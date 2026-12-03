@@ -569,6 +569,13 @@ else{W.addEventListener("load",arm,false);}
 <script src="js/pages-part2.js?v=20261128j"></script>
 <script src="js/pages-part3.js?v=20261128j"></script>
 <script>
+  // GitHub Pages 是纯静态托管，不能处理 POST；账号/云存档/联机接口改走仍在运行的 Netlify 后端。
+  // 主站仍然用同源 /api，不经过这里。
+  if (location.hostname === "xiaopingzai.github.io" && window.NET_CONFIG) {
+    NET_CONFIG.api = "https://mc-xiaopingzai.netlify.app/api";
+  }
+</script>
+<script>
   // 去掉 Netlify 免费版右下角的 "Powered by Netlify" 注入层（它由 /.netlify/scripts/hud 动态建 iframe），
   // 同时移除该脚本本身，少一个请求、也避免它挡住触控。
   (function () {
