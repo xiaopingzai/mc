@@ -33231,40 +33231,75 @@ class LocalHost {
     // (left while dead: back at the spawn point, alive)
     if (saved && !(saved.health > 0)) saved = { ...saved, health: 20, food: 20, sat: 5, pos: [...(g.player.spawn || m.spawn || g.player.pos)] };
     const sp = g.player.pos;
-    const bes = [...g.blockEntities].filter(([k]) => beKey(k)).map(([k, be]) => [k, JSON.parse(beJson(be) || 'null')]), parts = [];
-    // (in parts under the connection's message size, counted in bytes: see P2PLink.maxSize)
-    const lim = Math.min(p.link.maxSize(), 65536) - 4096;
-    for (let i = 0, cur = [], n = 0; i <= bes.length; i++) {
-      const b = i < bes.length ? p2pBytes(JSON.stringify(bes[i])) + 1 : 0;
-      if (i === bes.length || (cur.length && n + b > lim)) { if (cur.length) parts.push({ t: 'wbes', list: cur }); cur = []; n = 0; if (i === bes.length) break; }
-      cur.push(bes[i]); n += b;
+    const bes = [...g.blockEntities].filter(([k]) => beKey(k)).map(([k, be]) => [k, JSON.parse(beJson(be) || 'null')]);
+    const arrival = saved && Array.isArray(saved.pos) && saved.pos.length >= 3 && saved.pos.slice(0, 3).every(Number.isFinite) ? saved.pos : sp;
+    const acx = Math.floor(arrival[0] / 16), acz = Math.floor(arrival[2] / 16);
+    const isNear = (k, r) => { let x, z; if ((typeof k === 'number' || /^-?\d+$/.test(String(k))) && Number.isFinite(+k)) { const n = +k; x = (Math.floor(n / 65536) - 32768) * 16; z = ((n % 65536) - 32768) * 16; } else { const a = String(k).split(','); if (a.length < 2) return false; x = +a[0]; z = +a[a.length - 1]; } return Number.isFinite(x) && Number.isFinite(z) && Math.abs((x >> 4) - acx) <= r && Math.abs((z >> 4) - acz) <= r; };
+    // 初始只先发客人出生点附近的区块键 / 方块实体；远处数据在进入世界后按低速队列补发。
+    // 原先先发全世界 wbes 再发 welcome，方块实体多时会把 8 MB 背压写满，welcome 本身发不出去，
+    // 客人就会一直停在“正在连接 / 正在下载世界”。这是 2026-12-04 的反馈复现。
+    const nearKeys = [], farKeys = [];
+    for (const k of keys) (isNear(k, 12) ? nearKeys : farKeys).push(k);
+    const nearBes = [], farBes = [];
+    for (const b of bes) (isNear(b[0], 12) ? nearBes : farBes).push(b);
+    const parts = [];
+    for (let i = 0; i < nearKeys.length; i += 2000) parts.push({ t: 'wkeys', list: nearKeys.slice(i, i + 2000) });
+    let nearBudget = 48 << 10;
+    let cur = [], n = 0;
+    for (const b of nearBes) {
+      const size = p2pBytes(JSON.stringify(b)) + 1;
+      if (cur.length && n + size > nearBudget) { parts.push({ t: 'wbes', list: cur }); cur = []; n = 0; }
+      if (size > nearBudget) { farBes.push(b); continue; }
+      cur.push(b); n += size;
     }
-    const kl = [...keys];
-    for (let i = 0; i < kl.length; i += 4000) parts.push({ t: 'wkeys', list: kl.slice(i, i + 4000) });
-    for (const q of parts) p.link.send(q);
+    if (cur.length) parts.push({ t: 'wbes', list: cur });
+    for (const q of parts) if (!p.link.send(q)) break;
     // (flat and structures: what the guest's world generates from the seed - without them a superflat host's guests
     // walked on normal terrain, feedback 11-01 20:36 / 20:38)
     const hostLook = Skins.share(g), looks = [{ name: this.hostName(), look: hostLook }];
     for (const q of this.peers.values()) if (q.joined) looks.push({ name: q.name, look: q.skinWire || null });
     this.hostLook = hostLook; this.hostLookKey = Skins.key(g);
-    p.link.send({
+    const wm = {
       t: 'welcome', name: m.name, seed: m.seed, gen: m.gen, flat: !!m.flat, flatLayers: m.flatLayers, flatBiome: m.flatBiome, flatOpts: m.flatOpts, biome: m.biome, worldType: m.worldType, experiments: m.experiments, gameRules: g.gameRules || m.gameRules || {},
       structures: m.structures !== false, mode: g.mode === 'spectator' ? 'survival' : g.mode, difficulty: g.difficulty, hardcore: !!g.hardcore,
       time: g.worldTime, weather: g.weather, rain: g.rainTarget, spawn: g.player.spawn || m.spawn, near: [sp[0], sp[1], sp[2]], host: this.hostName(),
       saved, sponsor: this.sponsor, players: [...this.peers.values()].filter((q) => q.joined).map((q) => q.name), roster: this.roster(),
       modPerms: this.modPerm(p.name),
       hostLook, looks,
-    });
+    };
+    // welcome 是进房的必需包：自定义皮肤 PNG 等可选字段太大时逐级去掉，绝不让它被背压/大小挡掉。
+    let sent = p.link.send(wm);
+    if (!sent) { delete wm.looks; delete wm.hostLook; sent = p.link.send(wm); }
+    if (!sent) { delete wm.saved; sent = p.link.send(wm); }
+    if (!sent) { delete wm.roster; sent = p.link.send(wm); }
+    if (!sent) setTimeout(() => { if (this.peers.get(p.id) === p) p.link.send(wm); }, 500);
+    p.welcomeMsg = wm;
     p.joined = true;
     p.avatar = new GuestAvatar(g, p, sp[0], sp[1], sp[2]);
     g.entities.push(p.avatar);
     g.ui.message(`${p.name} 加入了游戏`, '#FFFF55');
     this.toAll({ t: 'chat', sys: true, text: `${p.name} 加入了游戏` }, p);
+    // 远处的区块键和方块实体在 welcome 之后慢慢补，不占用进房的第一时间。
+    const farParts = [];
+    for (let i = 0; i < farKeys.length; i += 2000) farParts.push({ t: 'wkeys', list: farKeys.slice(i, i + 2000) });
+    let farCur = [], farN = 0;
+    for (const b of farBes) {
+      const size = p2pBytes(JSON.stringify(b)) + 1, lim = Math.min(p.link.maxSize(), 65536) - 4096;
+      if (farCur.length && farN + size > lim) { farParts.push({ t: 'wbes', list: farCur }); farCur = []; farN = 0; }
+      farCur.push(b); farN += size;
+    }
+    if (farCur.length) farParts.push({ t: 'wbes', list: farCur });
+    p.metaQ = farParts;
+    this.pumpMeta(p);
     Telemetry.count && Telemetry.count('p2p_guest');
   }
-  // a guest's stand-in, made again when it is no longer in the world: one taken out (its tick threw 5 times running -
-  // tickEntity drops those -, /kill ...) was kept, so nobody saw that guest again, mobs no longer chased it, and its
-  // snapshots stayed centred where it was taken out (only what was there was sent to it)
+  // 低速补发 welcome 之后的远处元数据：连接忙（区块/实体快照优先）就等，不把 8MB 背压写满。
+  pumpMeta(p) {
+    if (!p || !p.metaQ || !p.metaQ.length || this.peers.get(p.id) !== p) return;
+    if (!p.link || p.link.backlog() > (64 << 10)) { setTimeout(() => this.pumpMeta(p), 100); return; }
+    if (p.link.send(p.metaQ[0])) { p.metaQ.shift(); setTimeout(() => this.pumpMeta(p), 16); }
+    else setTimeout(() => this.pumpMeta(p), 220);
+  }
   avatarOf(p) {
     const g = this.g, a = p.avatar;
     if (a && !a.dead && g.entities.includes(a)) return a;
@@ -33273,10 +33308,22 @@ class LocalHost {
     g.entities.push(n);
     return n;
   }
+  // 区块分片：某一片被 SCTP 背压挡住时从这一片重试，不从头发送（重发已成功的片会让客人拼出重复数据）。
+  sendChunkFrames(p, frames, i = 0) {
+    if (!p || !p.link || this.peers.get(p.id) !== p) return;
+    for (; i < frames.length; i++) {
+      if (!p.link.send(frames[i])) { setTimeout(() => this.sendChunkFrames(p, frames, i), 120); return; }
+    }
+  }
   onMsg(p, m) {
     const g = this.g;
     if (m instanceof Uint8Array || this.peers.get(p.id) !== p) return; // (a message still on its way from a guest that was let go)
     switch (m.t) {
+      case 'hello': {
+        if (!p.joined) this.welcome(p);
+        else if (p.welcomeMsg) p.link.send(p.welcomeMsg);
+        break;
+      }
       case 'state': {
         p.state = m; if (!p.joined || !Array.isArray(m.pos) || !m.pos.slice(0, 3).every(Number.isFinite)) return;
         const a = this.avatarOf(p);
@@ -33308,7 +33355,7 @@ class LocalHost {
         // a chunk the host's world changed: from memory (loaded) or the save
         const w = g.world, k = ckey(m.cx, m.cz), ch = w.chunks.get(k);
         // (a piece that didn't go: not the rest either - the guest's request times out, as for a reply that didn't go)
-        const reply = (rec) => { for (const f of p2pFrames(m.id, rec ? p2pPackChunk(rec) : new Uint8Array(0), p.link.maxSize())) if (!p.link.send(f)) break; };
+        const reply = (rec) => this.sendChunkFrames(p, p2pFrames(m.id, rec ? p2pPackChunk(rec) : new Uint8Array(0), p.link.maxSize()));
         if (ch && ch.modified) reply(encodeChunk(ch));
         else if (w.savedChunks && w.savedChunks.has(k)) reply(w.savedChunks.get(k));
         else DB.getChunk(w.savedStore, m.cx, m.cz).then((r) => reply(r || (ch ? encodeChunk(ch) : null)), () => reply(null));
@@ -33481,6 +33528,7 @@ class LocalGuest {
         .then((j) => {
           this.pid = j.peerId; this.hostName = j.host;
           this.link = G.attach((x) => this.onMsg(x), (st) => {
+            if (st === 'open') this.hello();
             if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.state !== 'left') this.lost(st === 'failed' ? '中继连接失败' : '和房主的中继连接断开了');
           });
           setTimeout(() => { if (this.state === 'connecting') this.lost('连接超时：房主可能不在，或中继服务器繁忙'); }, 30000);
@@ -33496,6 +33544,7 @@ class LocalGuest {
         .then((j) => {
           this.pid = j.peerId; this.hostName = j.host;
           this.link = new P2PLink(j.ice, (x) => this.onMsg(x), (st) => {
+            if (st === 'open') this.hello();
             if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.state !== 'left') this.lost(st === 'failed' ? '没连上房主（网络不通：可以换个网络再试，或者让房主开服务器上的公开房间）' : '和房主的连接断开了');
           });
           const pc = this.link.make((d) => this.sig(d));
@@ -33523,6 +33572,7 @@ class LocalGuest {
     if (this.state === 'left') return;
     const was = this.state; this.state = 'left';
     clearInterval(this.pollTimer);
+    if (this.helloTimer) { clearInterval(this.helloTimer); this.helloTimer = null; }
     try { this.link && this.link.close(); } catch (e) { }
     try { this.relayGuest && this.relayGuest.close(); } catch (e) { }
     if (!this.relayGuest && was !== 'connecting' && this.code && this.pid) p2pApi('leave', { code: this.code, peerId: this.pid }).catch(() => { });
@@ -33540,6 +33590,15 @@ class LocalGuest {
     setTimeout(() => { try { this.link && this.link.close(); } catch (e) { } }, 300);
   }
   send(o) { return this.link && this.link.send(o); }
+  // 数据通道可能比 welcome 早打开；hello 让房主重发 welcome（welcome 因背压/大小被丢时不会永久卡在连接）。
+  hello() {
+    this.send({ t: 'hello' });
+    if (this.helloTimer) return;
+    this.helloTimer = setInterval(() => {
+      if (this.state === 'connecting') this.send({ t: 'hello' });
+      else { clearInterval(this.helloTimer); this.helloTimer = null; }
+    }, 1200);
+  }
   // the host's world, as a world of this game: its store id makes the chunk reads go to the host
   async onWelcome(m) {
     const g = this.g, id = 'p2p~' + this.code;
@@ -33559,6 +33618,7 @@ class LocalGuest {
     // skins already known when entering: the host and the other guests, each with its PNG when custom
     if (Array.isArray(m.looks)) for (const x of m.looks) { const l = p2pLook(x && x.look); if (l && x.name) this.looks.set(String(x.name), l); }
     if (m.hostLook) { const l = p2pLook(m.hostLook); if (l) this.looks.set(m.host || '房主', l); }
+    if (this.helloTimer) { clearInterval(this.helloTimer); this.helloTimer = null; }
     g.p2pGuest = this; this.state = 'joined';
     await g.loadWorld(id);
     // 房客的页面往往不是从世界里的点击开始音效上下文；进房间后必须再初始化一次，否则整套 Sound.ctx 为空、
@@ -33597,8 +33657,25 @@ class LocalGuest {
       return;
     }
     switch (m.t) {
-      case 'wkeys': (this.wkeys || (this.wkeys = [])).push(...m.list); break;
-      case 'wbes': (this.wbes || (this.wbes = [])).push(...m.list); break;
+      case 'wkeys': {
+        const list = Array.isArray(m.list) ? m.list : [];
+        (this.wkeys || (this.wkeys = [])).push(...list);
+        // welcome 之后补发的远处键：world.savedIndex 同步扩大，客人到远处也能命中房主的改动。
+        if (g.worldMeta && g.worldMeta === this.meta && g.world && this.keys) for (const k of list) { this.keys.add(k); if (g.world.savedIndex) g.world.savedIndex.add(k); }
+        break;
+      }
+      case 'wbes': {
+        const list = Array.isArray(m.list) ? m.list : [];
+        (this.wbes || (this.wbes = [])).push(...list);
+        // welcome 之后才到的远处方块实体：直接补进当前世界；不能只存 this.wbes，否则箱子是空的。
+        if (g.worldMeta && g.worldMeta === this.meta && g.blockEntities) for (const [k, be] of list) {
+          if (!beKey(k) || !be || typeof be !== 'object') continue;
+          g.blockEntities.set(k, be); this.beSnap.set(k, beJson(be));
+          // 如果按 welcome 之后的队列到达，loadWorld 可能还在 initDims：同时写进 meta，重开维度不丢。
+          if (this.meta && this.meta.dims && this.meta.dims.overworld && this.meta.dims.overworld.blockEntities) this.meta.dims.overworld.blockEntities[k] = be;
+        }
+        break;
+      }
       // 房主（及其他房客经房主转来）的声音，在本机同一套音效引擎里播放
       case 'snd': if (window.p2pPlaySound) window.p2pPlaySound(m); break;
       // RTT：房主回 pong；房主广播的 roster 里有所有人的延迟（房主自己的不算）
@@ -33620,7 +33697,7 @@ class LocalGuest {
         for (const e of g.entities) if (e.type === 'player' && e.name === name) e.look = l;
         break;
       }
-      case 'welcome': this.onWelcome(m).catch((e) => this.lost('进入失败：' + e.message)); break;
+      case 'welcome': if (this.state === 'connecting') this.onWelcome(m).catch((e) => this.lost('进入失败：' + e.message)); break;
       case 'B': {
         const w = g.world; if (!w || g.worldMeta !== this.meta) break;
         p2pBlocks.applying++;

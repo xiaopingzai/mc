@@ -9480,14 +9480,20 @@ class Game {
       // 「正在下载地形」。房客不拿 dirty 当门槛（网格随后台流式补），8 秒后只要出生区块已经完成
       // 就先进入世界；15 秒兜底，绝不让手机卡在加载页。
       const guest = this.p2pGuest && this.p2pGuest.state === 'joined';
-      const guestReady = guest && (ready === need || (centerFinal && finalChunks >= need && now - loadT0 > 6000) || (centerFinal && finalChunks >= need - 2 && now - loadT0 > 10000) || (centerFinal && now - loadT0 > 18000));
+      // 联机房客进入的硬上限：即使房主某一块区块一直没回、出生区块的 final 一直没到，
+      // 12 秒也必须先进世界；否则手机上会永久停在「正在下载地形」。
+      const guestReady = guest && (ready === need || (centerFinal && finalChunks >= need && now - loadT0 > 6000) || (centerFinal && finalChunks >= need - 2 && now - loadT0 > 10000) || (now - loadT0 > 12000));
       // 单机也会遇到「差一个区块」：某个区块的 dirty 一直清不掉，进度停在 98% / 90%。
       // 出生区块已经 final 时，12 秒后先进入世界，剩下那块在后台补网格，绝不能永久卡住。
       const localReady = centerFinal && (now - loadT0 > 12000 && ready >= need - 1 || now - loadT0 > 18000 && ready >= need - 2);
       if (ready === need || guestReady || localReady) {
         if (this.onDimReady) { const f = this.onDimReady; this.onDimReady = null; f(); this.flushMesh(); }
         if (p.needsGround) {
-          if (this.world && this.world.debugWorld) {
+          // 房客被硬上限放进来时，出生区块可能还没 final；此时先用房主近旁的 Y，
+          // 不要把玩家放到区块尚未生成的 (0,0) 地形里。
+          if (guest && this.world && !this.world.getChunk(pcx, pcz) && this.p2pGuest && this.p2pGuest.meta && Array.isArray(this.p2pGuest.meta.near)) {
+            p.pos[1] = this.p2pGuest.meta.near[1] + 1; p.prev[1] = p.pos[1]; p.needsGround = false;
+          } else if (this.world && this.world.debugWorld) {
             p.pos = [0.5, 71, 0.5]; p.prev = [0.5, 71, 0.5]; p.spawn = [0, 71, 0]; p.needsGround = false;
             this.worldMeta.spawn = p.spawn;
           } else {

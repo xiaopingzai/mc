@@ -279,7 +279,7 @@ else{W.addEventListener("load",arm,false);}
 <video id="titlevideo" muted playsinline loop preload="auto"></video>
 <canvas id="ui"></canvas>
 <input id="textinput" type="text" autocomplete="off" spellcheck="false">
-<div id="boot"><video id="bootvideo" muted playsinline loop preload="auto" controlslist="nodownload" disablepictureinpicture></video><div id="bootplay"><i>▶</i><em>点击播放启动动画</em></div><b>OpusMC</b><div id="bootbar"><i></i></div><div id="boottext">正在加载… 0%</div><button id="bootretry" type="button" onclick="location.reload()">重新加载</button><div id="boothint">默认开启声音 · 加载完成后点「点击开始」进入主菜单</div><button id="bootcontinue" type="button">点击开始</button><div id="bootnote">原作：OpusMC（B站 Toy 平台）· 二创部署：xiaopingzai · 仅供学习交流</div></div>
+<div id="boot"><video id="bootvideo" muted playsinline loop preload="none" controlslist="nodownload" disablepictureinpicture></video><div id="bootplay"><i>▶</i><em>点击播放启动动画</em></div><b>OpusMC</b><div id="bootbar"><i></i></div><div id="boottext">正在加载… 0%</div><button id="bootretry" type="button" onclick="location.reload()">重新加载</button><div id="boothint">默认开启声音 · 加载完成后点「点击开始」进入主菜单</div><button id="bootcontinue" type="button">点击开始</button><div id="bootnote">原作：OpusMC（B站 Toy 平台）· 二创部署：xiaopingzai · 仅供学习交流</div></div>
 <noscript><div id="nojs">JavaScript 被关闭或当前内置浏览器禁止运行脚本，游戏无法加载。<br>请用 Safari / Chrome 打开本页，并允许 JavaScript。</div></noscript>
 <script>
 /* 早期 WebGL2 探测：游戏渲染器深度依赖 WebGL2（#version 300 es / 数组纹理 / fenceSync 等），
@@ -338,18 +338,19 @@ else{W.addEventListener("load",arm,false);}
     document.addEventListener('error', function (e) {
       if (!e.target || e.target.tagName !== 'SCRIPT' || !e.target.src) return;
       errors++;
-      txt.textContent = '游戏脚本加载失败（' + errors + ' 个）· 请检查网络后点「重新加载」';
+      if (txt) txt.textContent = '游戏脚本加载失败（' + errors + ' 个）· 请检查网络后点「重新加载」';
       if (retry) retry.style.display = 'inline-block';
     }, true);
     setTimeout(function () {
       if (!got && !errors && !window.__bootDone && window.__scriptProgress == null) {
         slow = true;
-        txt.textContent = '正在加载本站游戏资源… 若一直为 0%，请用 Safari / Chrome 打开';
+        if (txt) txt.textContent = '正在加载本站游戏资源… 若一直为 0%，请用 Safari / Chrome 打开';
         if (retry) retry.style.display = 'inline-block';
       }
     }, 8000);
     (function step() {
       var b = document.getElementById('boot'); if (!b || b.style.display === 'none' || window.__bootDone) return;
+      if (!txt) return;
       var prog = window.__scriptProgress, want;
       if (prog != null && !window.__scriptsReady) {
         want = 2 + 83 * Math.max(0, Math.min(1, prog));
@@ -600,11 +601,11 @@ else{W.addEventListener("load",arm,false);}
   // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
   // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
   (function () {
-    var VERSION = '20261204e';
+    var VERSION = '20261204f';
     var FILES = [
-      { key: 'part1', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@73ca2a4/js/min/pages-part1.js?v=' + VERSION, local: 'js/min/pages-part1.js?v=' + VERSION, size: 4209747, net: 1926193 },
-      { key: 'part2', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@73ca2a4/js/min/pages-part2.js?v=' + VERSION, local: 'js/min/pages-part2.js?v=' + VERSION, size: 8306072, net: 1798086 },
-      { key: 'part3', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@73ca2a4/js/min/pages-part3.js?v=' + VERSION, local: 'js/min/pages-part3.js?v=' + VERSION, size: 8005930, net: 2429347 }
+      { key: 'part1', cdn: 'https://xiaopingzai.github.io/mc/js/min/pages-part1.js?v=' + VERSION, local: 'js/min/pages-part1.js?v=' + VERSION, size: 4209747, net: 1926193 },
+      { key: 'part2', cdn: 'https://xiaopingzai.github.io/mc/js/min/pages-part2.js?v=' + VERSION, local: 'js/min/pages-part2.js?v=' + VERSION, size: 8306423, net: 1798043 },
+      { key: 'part3', cdn: 'https://xiaopingzai.github.io/mc/js/min/pages-part3.js?v=' + VERSION, local: 'js/min/pages-part3.js?v=' + VERSION, size: 8008413, net: 2429918 }
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
     var BYPASS_CACHE = /(?:^|[?&])nocache=1(?:&|$)/.test(location.search);
@@ -694,17 +695,47 @@ else{W.addEventListener("load",arm,false);}
       }
       return Promise.resolve(null);
     }
+    // 本地和 CDN 同时探测，谁先返回可用的响应就走谁；另一个立刻中止。
+    // 之前固定先等 CDN，jsDelivr 在部分网络一直只有几 KB/s 或直接挂起，页面就永远停在 0%。
+    function fetchOne(url, timeoutMs) {
+      return new Promise(function (resolve, reject) {
+        var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var timer = setTimeout(function () { if (ctrl) ctrl.abort(); reject(new Error('timeout')); }, timeoutMs);
+        fetch(url, { cache: 'default', signal: ctrl ? ctrl.signal : undefined }).then(function (resp) {
+          clearTimeout(timer);
+          if (!resp.ok) { if (ctrl) ctrl.abort(); reject(new Error('HTTP ' + resp.status)); return; }
+          resolve({ resp: resp, ctrl: ctrl });
+        }, function (err) { clearTimeout(timer); reject(err); });
+      });
+    }
+    function loadResponse(file) {
+      return new Promise(function (resolve, reject) {
+        if (typeof AbortController === 'undefined' || typeof fetch !== 'function') {
+          fetch(file.local, { cache: 'default' }).then(function (resp) {
+            if (!resp.ok) throw new Error('HTTP ' + resp.status); resolve(resp);
+          }).catch(reject); return;
+        }
+        var done = false, pending = 2, controllers = [];
+        function attempt(url) {
+          fetchOne(url, 15000).then(function (x) {
+            if (done) { if (x.ctrl) x.ctrl.abort(); return; }
+            done = true;
+            controllers.forEach(function (c) { if (c && c !== x.ctrl) { try { c.abort(); } catch (e) { } } });
+            resolve(x.resp);
+          }, function (e) {
+            if (done) return;
+            pending--;
+            if (pending === 0) reject(e);
+          });
+        }
+        attempt(file.local); attempt(file.cdn);
+      });
+    }
     async function loadOne(file) {
       if (!cache && cacheReady) await cacheReady;
       var hit = await getFile(file);
       if (hit) { window.__scriptCacheHit = true; return hit; }
-      var resp = null;
-      try {
-        resp = await fetch(file.cdn, { mode: 'cors', cache: 'default' });
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-      } catch (e) {
-        resp = await fetch(file.local, { cache: 'default' });
-      }
+      var resp = await loadResponse(file);
       var blob = await readResponse(resp, file);
       if (cache) {
         try { cache.put(file.cdn, new Response(blob, { headers: { 'Content-Type': 'application/javascript' } })).catch(function () { }); } catch (e) { }
