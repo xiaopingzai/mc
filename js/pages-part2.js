@@ -8819,18 +8819,18 @@ class Game {
     const saved = this.loadSettings();
     this.hadSettings = Object.keys(saved).length > 0;
     this.settings = Object.assign({ fov: 70, renderDist: 8, sens: 0.5, volume: 0.8, musicVolume: 0.5, gamma: 0.5, guiScale: 0, clouds: true, bobbing: true, advTooltips: false, resScale: 1, shaders: 0,
-      maxFps: 0, vsync: true, graphics: 'fancy', dynRes: false, rotatePortrait: false,
+      maxFps: 0, vsync: true, graphics: 'fancy', dynRes: false, rotatePortrait: true, rotatePortraitUiVersion: 3,
       // 开发者调试菜单（选项 → 开发者调试…）：只改本机显示和操作手感，不改存档里的世界
       devSpeed: 1, devReach: 0, devFly: false, devNoClip: false, devGod: false, devName: '',
       // 内置模组：连锁挖掘 / 矿透视。单机和房主用这两个开关，房客用房间权限
       modChain: false, modOre: false, modChainR: 4, modOreR: 4,
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示
       modAppleSkin: true }, saved); // maxFps 0 + VSync: the display's own rate
-    // 旧版「竖着拿手机时旋转画面」默认是开，很多设备上会把标题/菜单整个转 90°；
-    // 升级后默认改回正向竖屏，只迁移一次；之后玩家自己打开设置里的开关仍会保留。
-    if (saved.rotatePortrait === true && saved.rotatePortraitUiVersion !== 2) {
-      this.settings.rotatePortrait = false;
-      this.settings.rotatePortraitUiVersion = 2;
+    // 手机默认横屏（旧版行为）：竖着拿手机时把画面转成横屏；玩家仍可在选项里关掉。
+    // 用一个迁移版本号只强制一次，之后保留玩家自己的开关。
+    if (saved.rotatePortraitUiVersion !== 3) {
+      this.settings.rotatePortrait = true;
+      this.settings.rotatePortraitUiVersion = 3;
       this.saveSettings();
     }
     // the shader level is 0 - 4 (关 ... 极限); an older version saved it as on / off (true): that is 高 now. Any
@@ -8865,7 +8865,9 @@ class Game {
     initPresets(this, this.hadSettings);
     setFastLeaves(this.settings.graphics === 'fast');
     this.applySettings();
-    await DB.open();
+    // 数据库慢（尤其手机第一次打开、另一个标签页占着连接）时不再挡住启动：
+    // 标题世界先起来，存档读写自己等 DB.wait()，启动页不会卡在 98%。
+    const dbOpening = DB.open();
     this.resize();
     // (with the phone stage up - mobile.js Stage - its own listener resizes, once a frame; this one made each resize
     // event two, and an on-screen keyboard sends a run of them)
@@ -8874,6 +8876,7 @@ class Game {
     Sound.loadPack();
     if (typeof Music !== 'undefined') Music.loadManifest();
     this.startTitle();
+    dbOpening.catch(() => { });
     let acc = 0, frames = 0, fpsT = performance.now();
     // frames are started by the pacer (perf.js): the display's refresh, the frame-rate limit or unlimited
     this.pacer = new FramePacer(this, (now, dt) => {
@@ -9485,7 +9488,10 @@ class Game {
       // 就先进入世界；15 秒兜底，绝不让手机卡在加载页。
       const guest = this.p2pGuest && this.p2pGuest.state === 'joined';
       const guestReady = guest && (ready === need || (centerFinal && finalChunks >= need && now - loadT0 > 6000) || (centerFinal && finalChunks >= need - 2 && now - loadT0 > 10000) || (centerFinal && now - loadT0 > 18000));
-      if (ready === need || guestReady) {
+      // 单机也会遇到「差一个区块」：某个区块的 dirty 一直清不掉，进度停在 98% / 90%。
+      // 出生区块已经 final 时，12 秒后先进入世界，剩下那块在后台补网格，绝不能永久卡住。
+      const localReady = centerFinal && (now - loadT0 > 12000 && ready >= need - 1 || now - loadT0 > 18000 && ready >= need - 2);
+      if (ready === need || guestReady || localReady) {
         if (this.onDimReady) { const f = this.onDimReady; this.onDimReady = null; f(); this.flushMesh(); }
         if (p.needsGround) {
           if (this.world && this.world.debugWorld) {
