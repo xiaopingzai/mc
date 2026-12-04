@@ -698,7 +698,8 @@ else{W.addEventListener("load",arm,false);}
             last = performance.now();
             if (r.done) {
               var blob = new Blob(chunks, { type: 'application/javascript' });
-              loaded += blob.size; tick(); finish(null, blob); return;
+              // 每个分片已经累加过，不要再把整块大小加一次（否则启动页速度和进度都会翻倍）。
+              tick(); finish(null, blob); return;
             }
             chunks.push(r.value); loaded += r.value.byteLength; tick(); pump();
           }).catch(function (e) { if (!done) { try { reader.cancel(); } catch (x) { } finish(e); } });
