@@ -33608,7 +33608,7 @@ class LocalGuest {
     this.meta = {
       id, name: m.name + '（联机）', seed: String(m.seed), gen: m.gen || 2, mode: m.mode, flat: !!m.flat, flatLayers: m.flatLayers, flatBiome: m.flatBiome, flatOpts: m.flatOpts, biome: m.biome, worldType: m.worldType, experiments: m.experiments, gameRules: m.gameRules || {},
       structures: m.structures !== false, difficulty: m.difficulty, hardcore: m.hardcore, cheats: true,
-      time: m.time, weather: m.weather, rainTarget: m.rain, spawn: m.spawn, tutorial: -1, dims: { overworld: { blockEntities: Object.fromEntries(this.wbes || []), mobs: [] } },
+      time: m.time, weather: m.weather, rainTarget: m.rain, spawn: m.spawn, near: m.near, tutorial: -1, dims: { overworld: { blockEntities: Object.fromEntries(this.wbes || []), mobs: [] } },
       player: m.saved || null, created: Date.now(), lastPlayed: Date.now(),
     };
     this.keys = new Set(this.wkeys || []);
