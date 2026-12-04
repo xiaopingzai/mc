@@ -26176,7 +26176,12 @@ const Account = {
   get isAdmin() { return this.loggedIn && !this.isLocal && String(this.data.name || '').toLowerCase() === 'xpz'; },
   get name() { return this.data ? this.data.name : '玩家'; },
   device() { const u = navigator.userAgent; return (/Android/.test(u) ? 'Android' : /iPhone|iPad/.test(u) ? 'iOS' : /Windows/.test(u) ? 'Windows' : /Mac/.test(u) ? 'Mac' : '其他') + ' · ' + (/BiliApp/i.test(u) ? 'B站App' : /Edg\//.test(u) ? 'Edge' : /Chrome/.test(u) ? 'Chrome' : /Safari/.test(u) ? 'Safari' : /Firefox/.test(u) ? 'Firefox' : '浏览器'); },
-  apiBase() { return (window.NET_CONFIG && NET_CONFIG.api) || 'api'; },
+  apiBase() {
+    // GitHub Pages 只负责静态文件，任何 POST（注册/登录/云存档）都会被它回 405。
+    // 不能只依赖脚本加载完成后的 NET_CONFIG：账号初始化可能更早发起 refresh，必须在这里兜底。
+    if (location.hostname === 'xiaopingzai.github.io') return 'https://mc-xiaopingzai.netlify.app/api';
+    return (window.NET_CONFIG && NET_CONFIG.api) || 'api';
+  },
   // 旧前端路径 → 本站 PHP 端点；返回 null 表示该接口本地降级为空成功
   route(path) {
     const q = path.split('?'), p = q[0], query = q[1] || '';
