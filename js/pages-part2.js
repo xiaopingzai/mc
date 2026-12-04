@@ -7374,24 +7374,17 @@ class UI {
       catch (e) {
         // 以前这里会把异常直接抛给主循环：结果是背景模糊、屏幕上什么都没有，也按不到返回。
         // 现在兜底画一张错误卡片 + 返回按钮，至少不会把玩家困住。
-        if (!this.screen.__err) {
-          this.screen.__err = e;
+        const failed = this.screen;
+        if (!failed.__err) {
+          failed.__err = e;
           try { this.game.reportError && this.game.reportError('界面绘制', e, true); } catch (_) { }
         }
-        const c = this.ctx, w = Math.min(320, this.w - 16), x = Math.floor((this.w - w) / 2), y = 60;
-        c.fillStyle = 'rgba(0,0,0,0.85)'; c.fillRect(x, y, w, 64);
-        c.strokeStyle = '#FF6060'; c.lineWidth = 1; c.strokeRect(x + 0.5, y + 0.5, w - 1, 63);
-        try {
-          Font.draw(c, '这个界面出错了，已返回菜单', x + 10, y + 12, '#FF8080');
-          Font.draw(c, String((e && e.message) || e).slice(0, 44), x + 10, y + 26, '#A0A0A0');
-        } catch (_) { }
-        this.__errBack = this.__errBack || { x: x + w / 2 - 50, y: y + 40, w: 100, h: 18 };
-        const b = this.__errBack;
-        c.fillStyle = '#404040'; c.fillRect(b.x, b.y, b.w, b.h);
-        c.fillStyle = '#FFFFFF'; c.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
-        c.fillStyle = '#000000'; c.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
-        try { Font.center(c, '返回', b.x + b.w / 2, b.y + 5, '#FFFFFF'); } catch (_) { }
-        this.__errHit = b;
+        // 界面绘制出错不再画「这个界面出错了」卡片：直接回主菜单，避免玩家被困在错误页。
+        if (!failed.__errReturning) {
+          failed.__errReturning = true;
+          try { this.game.startTitle(); } catch (_) { }
+        }
+        return;
       }
     }
     if (typeof UnlockSparks !== 'undefined') UnlockSparks.draw(this); // (account.js: something just unlocked)
@@ -8819,7 +8812,7 @@ class Game {
     const saved = this.loadSettings();
     this.hadSettings = Object.keys(saved).length > 0;
     this.settings = Object.assign({ fov: 70, renderDist: 8, sens: 0.5, volume: 0.8, musicVolume: 0.5, gamma: 0.5, guiScale: 0, clouds: true, bobbing: true, advTooltips: false, resScale: 1, shaders: 0,
-      maxFps: 0, vsync: true, graphics: 'fancy', dynRes: false, rotatePortrait: true, rotatePortraitUiVersion: 3,
+      maxFps: 0, vsync: true, graphics: 'fancy', dynRes: false, rotatePortrait: true, rotatePortraitUiVersion: 4,
       // 开发者调试菜单（选项 → 开发者调试…）：只改本机显示和操作手感，不改存档里的世界
       devSpeed: 1, devReach: 0, devFly: false, devNoClip: false, devGod: false, devName: '',
       // 内置模组：连锁挖掘 / 矿透视。单机和房主用这两个开关，房客用房间权限
@@ -8828,9 +8821,9 @@ class Game {
       modAppleSkin: true }, saved); // maxFps 0 + VSync: the display's own rate
     // 手机默认横屏（旧版行为）：竖着拿手机时把画面转成横屏；玩家仍可在选项里关掉。
     // 用一个迁移版本号只强制一次，之后保留玩家自己的开关。
-    if (saved.rotatePortraitUiVersion !== 3) {
+    if (saved.rotatePortraitUiVersion !== 4) {
       this.settings.rotatePortrait = true;
-      this.settings.rotatePortraitUiVersion = 3;
+      this.settings.rotatePortraitUiVersion = 4;
       this.saveSettings();
     }
     // the shader level is 0 - 4 (关 ... 极限); an older version saved it as on / off (true): that is 高 now. Any

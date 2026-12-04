@@ -600,11 +600,11 @@ else{W.addEventListener("load",arm,false);}
   // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
   // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
   (function () {
-    var VERSION = '20261204c';
+    var VERSION = '20261204d';
     var FILES = [
-      { key: 'part1', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@440458b/js/min/pages-part1.js?v=' + VERSION, local: 'js/min/pages-part1.js?v=' + VERSION, size: 4209747, net: 1926193 },
-      { key: 'part2', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@440458b/js/min/pages-part2.js?v=' + VERSION, local: 'js/min/pages-part2.js?v=' + VERSION, size: 8306670, net: 1798105 },
-      { key: 'part3', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@440458b/js/min/pages-part3.js?v=' + VERSION, local: 'js/min/pages-part3.js?v=' + VERSION, size: 8005071, net: 2428881 }
+      { key: 'part1', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1.js?v=' + VERSION, local: 'js/min/pages-part1.js?v=' + VERSION, size: 4209747, net: 1926193 },
+      { key: 'part2', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2.js?v=' + VERSION, local: 'js/min/pages-part2.js?v=' + VERSION, size: 8306072, net: 1798086 },
+      { key: 'part3', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3.js?v=' + VERSION, local: 'js/min/pages-part3.js?v=' + VERSION, size: 8005358, net: 2429014 }
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
     var BYPASS_CACHE = /(?:^|[?&])nocache=1(?:&|$)/.test(location.search);

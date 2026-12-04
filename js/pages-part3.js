@@ -21351,7 +21351,11 @@ class TouchControls {
         if (typeof Telemetry !== 'undefined' && Telemetry.count) { Telemetry.count('fs_try'); Telemetry.flush && Telemetry.flush(false); }
         try {
           const r = req.call(de, { navigationUI: 'hide' });
-          if (r && r.then) r.then(() => { Telemetry.count && Telemetry.count('fs_ok'); }).catch(() => { });
+          if (r && r.then) r.then(() => {
+            Telemetry.count && Telemetry.count('fs_ok');
+            // 旧版横屏机制：全屏后能锁方向的浏览器直接锁横屏；不支持的原生 lock 的浏览器仍走 Stage 的 CSS 旋转。
+            try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () { }); } catch (e) { }
+          }).catch(() => { });
         } catch (e) { }
       }
     }
@@ -28576,8 +28580,11 @@ const Stage = {
   },
   want() {
     const g = typeof game !== 'undefined' && game;
-    // 手机默认横屏（旧版行为）；玩家仍可在选项里关掉。版本 2 / 3 都认。
-    return !!g && TouchDevice.kind === 'phone' && g.settings.rotatePortrait === true && (g.settings.rotatePortraitUiVersion || 2) >= 2 && innerHeight > innerWidth * 1.05;
+    // 旧版横屏机制：只要是触屏设备、竖着拿且玩家没关，就把画面转 90°。
+    // 不再只认 UA 判定成 phone 的浏览器（部分安卓浏览器 / 桌面模式会被判成 touchpc 或 pc）。
+    const touch = (typeof TouchDevice !== 'undefined' && (TouchDevice.kind === 'phone' || TouchDevice.kind === 'tablet' || TouchDevice.kind === 'touchpc' || TouchDevice.touch)) || (navigator.maxTouchPoints || 0) > 0;
+    const portrait = innerHeight > innerWidth * 1.05 || !!(window.matchMedia && matchMedia('(orientation: portrait)').matches);
+    return !!g && touch && g.settings.rotatePortrait !== false && portrait;
   },
   update() {
     if (!this.el) return;
@@ -29061,7 +29068,7 @@ const FpsChoice = {
       bt('编辑按钮布局…', () => g.ui.open(new TouchLayoutScreen(g, this))),
       Object.assign(bt(() => '帧率上限：' + FpsChoice.label(g, s.maxFps), () => FpsChoice.next(g)),
         { tip: ['越高越流畅，但更耗电、手机更热', '自动：90 / 120 Hz 的屏幕上是 60 帧', '手机热到跟不上时会自动降回 60 帧'] }),
-      bt(() => '竖着拿手机时旋转画面（默认横屏）：' + (s.rotatePortrait === true ? '开' : '关'), () => { s.rotatePortrait = s.rotatePortrait !== true; s.rotatePortraitUiVersion = 3; Stage.update(); }),
+      bt(() => '竖着拿手机时旋转画面（默认横屏）：' + (s.rotatePortrait !== false ? '开' : '关'), () => { s.rotatePortrait = s.rotatePortrait === false; s.rotatePortraitUiVersion = 4; Stage.update(); }),
     ];
   };
 })();
