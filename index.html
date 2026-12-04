@@ -727,6 +727,11 @@ else{W.addEventListener("load",arm,false);}
       var chain = Promise.resolve();
       blobs.forEach(function (blob, i) { chain = chain.then(function () { return appendScript(blob, FILES[i]); }); });
       return chain.then(function () {
+        // 游戏脚本执行后 NET_CONFIG 才存在；GitHub Pages 的 POST 会 405，必须在账号请求前改到 Netlify 后端。
+        if (location.hostname === 'xiaopingzai.github.io') {
+          window.NET_CONFIG = window.NET_CONFIG || {};
+          window.NET_CONFIG.api = 'https://mc-xiaopingzai.netlify.app/api';
+        }
         window.addEventListener = realAddEventListener;
         window.__scriptReplayDone = true;
         var ev = new Event('load');
