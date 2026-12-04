@@ -742,6 +742,15 @@ else{W.addEventListener("load",arm,false);}
             if (!resp.ok) throw new Error('HTTP ' + resp.status); resolve(resp);
           }).catch(reject); return;
         }
+        // 同一站点（GitHub Pages 本入口和 js/min 回退指向同一个文件）不要发两份请求；
+        // 只有本地与 CDN 真是不同来源时才竞速。
+        try {
+          var lu = new URL(file.local, location.href), cu = new URL(file.cdn, location.href);
+          if (lu.origin === cu.origin && lu.href === cu.href) {
+            fetchOne(file.local, 15000).then(function (x) { resolve({ resp: x.resp, url: file.local }); }, reject);
+            return;
+          }
+        } catch (e) { }
         var done = false, pending = 2, controllers = [];
         function attempt(url) {
           fetchOne(url, 15000).then(function (x) {
