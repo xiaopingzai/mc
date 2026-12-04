@@ -421,6 +421,11 @@ else{W.addEventListener("load",arm,false);}
     if (layer) layer.addEventListener('click', function () { layer.style.display = 'none'; v.volume = 1; begin(true); });
     function show(url) {
       if (!url) return;
+      // 首屏脚本和 5.2MB 启动动画在慢网会互相抢带宽：极慢连接下直接不加载视频，先保证进入标题页。
+      var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection || {};
+      if (window.__scriptSlow || conn.saveData || /(^|-)(slow-)?2g$/.test(conn.effectiveType || '') || (typeof conn.downlink === 'number' && conn.downlink > 0 && conn.downlink < 0.3)) {
+        v.style.display = 'none'; boot.classList.remove('hasvideo'); window.__bootHasVideo = false; return;
+      }
       v.src = url; v.muted = false; v.loop = true; v.playsInline = true; v.controls = false;
       v.style.display = 'none'; boot.classList.remove('hasvideo'); window.__bootHasVideo = false;
       // 触屏设备上浏览器一定拦截“带声音的自动播放”。与其让它露出原生白底播放键，
