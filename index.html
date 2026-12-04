@@ -666,21 +666,42 @@ else{W.addEventListener("load",arm,false);}
     function readResponse(resp, file) {
       return new Promise(function (resolve, reject) {
         if (!resp.ok) return reject(new Error('HTTP ' + resp.status));
-        var body = resp.body;
+        var body = resp.body, done = false, last = performance.now(), watchdog = null;
+        function finish(err, blob) {
+          if (done) return; done = true;
+          if (watchdog) { clearInterval(watchdog); watchdog = null; }
+          if (err) { try { if (body && body.getReader) { } } catch (e) { } reject(err); }
+          else resolve(blob);
+        }
+        function arm() {
+          watchdog = setInterval(function () {
+            if (!done && performance.now() - last > 15000) {
+              try { body && body.cancel && body.cancel(); } catch (e) { }
+              finish(new Error('下载长时间没有进度'));
+            }
+          }, 1000);
+        }
         if (!body || !body.getReader) {
-          return resp.arrayBuffer().then(function (buf) {
-            loaded += buf.byteLength; tick(); resolve(new Blob([buf], { type: 'application/javascript' }));
-          }).catch(reject);
+          arm();
+          var timer = setTimeout(function () { finish(new Error('下载超时')); }, 20000);
+          resp.arrayBuffer().then(function (buf) {
+            clearTimeout(timer); last = performance.now();
+            loaded += buf.byteLength; tick(); finish(null, new Blob([buf], { type: 'application/javascript' }));
+          }).catch(function (e) { clearTimeout(timer); finish(e); });
+          return;
         }
         var reader = body.getReader(), chunks = [];
+        arm();
         function pump() {
           reader.read().then(function (r) {
+            if (done) return;
+            last = performance.now();
             if (r.done) {
               var blob = new Blob(chunks, { type: 'application/javascript' });
-              loaded += blob.size; tick(); resolve(blob); return;
+              loaded += blob.size; tick(); finish(null, blob); return;
             }
             chunks.push(r.value); loaded += r.value.byteLength; tick(); pump();
-          }).catch(reject);
+          }).catch(function (e) { if (!done) { try { reader.cancel(); } catch (x) { } finish(e); } });
         }
         pump();
       });
@@ -721,7 +742,7 @@ else{W.addEventListener("load",arm,false);}
             if (done) { if (x.ctrl) x.ctrl.abort(); return; }
             done = true;
             controllers.forEach(function (c) { if (c && c !== x.ctrl) { try { c.abort(); } catch (e) { } } });
-            resolve(x.resp);
+            resolve({ resp: x.resp, url: url });
           }, function (e) {
             if (done) return;
             pending--;
@@ -735,8 +756,14 @@ else{W.addEventListener("load",arm,false);}
       if (!cache && cacheReady) await cacheReady;
       var hit = await getFile(file);
       if (hit) { window.__scriptCacheHit = true; return hit; }
-      var resp = await loadResponse(file);
-      var blob = await readResponse(resp, file);
+      var pick = await loadResponse(file), blob;
+      try { blob = await readResponse(pick.resp, file); }
+      catch (e) {
+        // 一条线路中途卡死：换另一条（本地文件 <-> jsDelivr）接着下，不让页面停在 0%。
+        var other = /jsdelivr\.net/.test(pick.url) ? file.local : file.cdn;
+        var fb = await fetchOne(other, 15000);
+        blob = await readResponse(fb.resp, file);
+      }
       if (cache) {
         try { cache.put(file.cdn, new Response(blob, { headers: { 'Content-Type': 'application/javascript' } })).catch(function () { }); } catch (e) { }
       }
