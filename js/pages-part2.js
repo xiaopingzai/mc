@@ -585,6 +585,20 @@ class VertexArena {
   }
 }
 
+// Canvas/WebGL drawing buffers above 4096 px on one side are rejected or silently left blank by some phone
+// GPUs (especially when the page is turned by Stage into a 1080×2340 portrait). Keep the longest side within
+// that limit: a slightly lower resolution is much better than a blank interface.
+function screenPixelRatio(extra) {
+  const stage = (typeof Stage !== 'undefined' && Stage.el);
+  const w = Math.max(1, stage ? Stage.w() : window.innerWidth);
+  const h = Math.max(1, stage ? Stage.h() : window.innerHeight);
+  const k = Math.max(0.25, Number(extra) || 1);
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const longest = Math.max(w, h) * k;
+  if (longest * dpr > 4096) dpr = 4096 / longest;
+  return Math.max(0.5, dpr);
+}
+
 class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -997,7 +1011,7 @@ class Renderer {
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = screenPixelRatio(this.resScale);
     let w = Math.floor(window.innerWidth * dpr * this.resScale), h = Math.floor(window.innerHeight * dpr * this.resScale);
     if (this.forceSize) [w, h] = this.forceSize; // panorama capture
     w = Math.max(1, w); h = Math.max(1, h); // a collapsed window must not leave zero-sized framebuffers
@@ -6993,6 +7007,17 @@ class UI {
     if (w <= 0 || h <= 0 || !img) return;
     const s = this.scale, W = Math.ceil(w * s), H = Math.ceil(h * s), k = key + '|' + W + 'x' + H + '|' + s;
     const cache = this.tileCache || (this.tileCache = new Map());
+    // A 1080×2340 phone with DPR 2 and a full-screen loading background asks for a 2160×4680 offscreen canvas.
+    // Some mobile GPUs cannot allocate that (the tile then throws and the loading screen keeps only its blurred
+    // panorama). For big areas use a repeating pattern on the main canvas instead of the giant intermediate.
+    if (W > 4096 || H > 4096 || W * H > 6000000) {
+      try {
+        const patterns = this.tilePatterns || (this.tilePatterns = new Map());
+        let pat = patterns.get(key);
+        if (!pat) { pat = this.ctx.createPattern(img, 'repeat'); patterns.set(key, pat); }
+        if (pat) { const sm = this.ctx.imageSmoothingEnabled; this.ctx.imageSmoothingEnabled = false; this.ctx.fillStyle = pat; this.ctx.fillRect(x, y, w, h); this.ctx.imageSmoothingEnabled = sm; return; }
+      } catch (e) { }
+    }
     let cv = cache.get(k);
     if (!cv) {
       cv = document.createElement('canvas'); cv.width = W; cv.height = H;
@@ -7370,23 +7395,22 @@ class UI {
     }
     this.wantBlur = false;
     if (this.screen) {
-      try { this.screen.draw(this); }
+      try { this.screen.draw(this); window.__uiDrawnAt = performance.now(); }
       catch (e) {
-        // 以前这里会把异常直接抛给主循环：结果是背景模糊、屏幕上什么都没有，也按不到返回。
-        // 现在兜底画一张错误卡片 + 返回按钮，至少不会把玩家困住。
-        const failed = this.screen;
-        if (!failed.__err) {
-          failed.__err = e;
-          try { this.game.reportError && this.game.reportError('界面绘制', e, true); } catch (_) { }
-        }
-        // 界面绘制出错不再画「这个界面出错了」卡片：直接回主菜单，避免玩家被困在错误页。
-        if (!failed.__errReturning) {
-          failed.__errReturning = true;
-          try { this.game.startTitle(); } catch (_) { }
-        }
+        // A screen that throws must not leave the player staring at the panorama with no way back. Keep the
+        // canvas usable and let the DOM safety menu (index.html) take over if the interface stays blank.
+        window.__uiError = String(e && e.message || e);
+        try { this.game.reportError && this.game.reportError('界面绘制', e, true); } catch (_) { }
+        try {
+          c.setTransform(1, 0, 0, 1, 0, 0);
+          c.fillStyle = '#1b2633'; c.fillRect(0, 0, this.canvas.width, this.canvas.height);
+          c.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+          Font.center(c, '界面正在恢复…', this.w / 2, this.h / 2, '#FFFFFF');
+        } catch (_) { }
         return;
       }
     }
+    window.__uiDrawnAt = performance.now();
     if (typeof UnlockSparks !== 'undefined') UnlockSparks.draw(this); // (account.js: something just unlocked)
     if (this.wantBlur !== !!this.blurOn) {
       this.blurOn = this.wantBlur;
@@ -8139,11 +8163,48 @@ class MenuScreen {
   constructor(game, title) { this.game = game; this.title = title; this.widgets = []; this.bgDim = 0.5; this.blurBg = true; }
   layout() { }
   draw(ui) {
-    if (this.blurBg) ui.menuBackground(); else if (this.bgDirt) this.drawDirt(ui); else if (this.bgDim) ui.dim(this.bgDim);
-    if (this.title) Font.center(ui.ctx, this.title, ui.w / 2, this.titleY ?? 30, '#FFFFFF');
-    if (this.drawExtra) this.drawExtra(ui);
-    for (const w of this.widgets) { if (w.slider) ui.slider(w); else if (w.text) Font.center(ui.ctx, typeof w.text === 'function' ? w.text() : w.text, w.x, w.y, w.color || '#FFFFFF'); else ui.button(w); }
-    for (const w of this.widgets) if (w.tip && ui.hit(w)) ui.tooltip(w.tip.map(t => ({ text: t })), ui.mouse.x, ui.mouse.y);
+    // One missing drawing resource must not take the whole menu with it. Before this, a throw in drawExtra (a
+    // logo image that had not decoded, a video frame without dimensions) left only the panorama behind: no logo,
+    // no buttons, and on a loading screen no "正在下载地形" either. Each part is now drawn on its own.
+    try {
+      if (this.blurBg) ui.menuBackground(); else if (this.bgDirt) this.drawDirt(ui); else if (this.bgDim) ui.dim(this.bgDim);
+    } catch (e) {
+      try { ui.ctx.fillStyle = '#1b2633'; ui.ctx.fillRect(0, 0, ui.w, ui.h); } catch (_) { }
+      try { this.game.reportError && this.game.reportError('菜单背景', e, true); } catch (_) { }
+    }
+    if (this.title) {
+      try { Font.center(ui.ctx, this.title, ui.w / 2, this.titleY ?? 30, '#FFFFFF'); }
+      catch (e) { try { this.game.reportError && this.game.reportError('菜单标题', e, true); } catch (_) { } }
+    }
+    if (this.drawExtra) {
+      try { this.drawExtra(ui); }
+      catch (e) {
+        try { this.game.reportError && this.game.reportError('菜单内容', e, true); } catch (_) { }
+        try { window.__uiError = String(e && e.message || e); } catch (_) { }
+      }
+    }
+    for (const w of this.widgets) {
+      try {
+        if (w.slider) ui.slider(w); else if (w.text) Font.center(ui.ctx, typeof w.text === 'function' ? w.text() : w.text, w.x, w.y, w.color || '#FFFFFF'); else ui.button(w);
+      } catch (e) {
+        try { this.game.reportError && this.game.reportError('按钮绘制', e, true); } catch (_) { }
+        this.fallbackWidget(ui, w);
+      }
+    }
+    for (const w of this.widgets) if (w.tip && ui.hit(w)) { try { ui.tooltip(w.tip.map(t => ({ text: t })), ui.mouse.x, ui.mouse.y); } catch (e) { } }
+  }
+  // Last-resort button when the texture atlas is missing a piece: still clickable, still readable.
+  fallbackWidget(ui, w) {
+    if (!w || w.slider || w.text || typeof w.x !== 'number') return;
+    const c = ui.ctx, label = typeof w.label === 'function' ? w.label() : w.label;
+    const k = w.icon ? '' : String(label == null ? '' : label);
+    c.fillStyle = w.enabled === false ? 'rgba(70,70,70,0.85)' : 'rgba(40,40,40,0.82)';
+    c.fillRect(w.x, w.y, w.w, w.h);
+    c.strokeStyle = '#A0A0A0'; c.lineWidth = 1; c.strokeRect(w.x + 0.5, w.y + 0.5, w.w - 1, w.h - 1);
+    if (k) {
+      try { Font.center(c, k, w.x + w.w / 2, w.y + (w.h - 8) / 2, w.enabled === false ? '#A0A0A0' : '#FFFFFF'); }
+      catch (e) { try { c.fillStyle = '#FFFFFF'; c.font = '8px monospace'; c.textAlign = 'center'; c.fillText(k, w.x + w.w / 2, w.y + w.h / 2 + 3); c.textAlign = 'left'; } catch (_) { } }
+    }
   }
   drawDirt(ui) {
     const r = this.game.renderer;

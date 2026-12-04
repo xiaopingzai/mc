@@ -3212,7 +3212,8 @@ class LoadingScreen extends MenuScreen {
   // vanilla 26.3 LevelLoadingScreen: the nether-portal texture fills the screen, a small chunk
   // status grid sits in the middle, "正在下载地形" above it and a 200x2 green progress bar under the text
   constructor(game, text) {
-    super(game, null); this.text = '正在下载地形'; this.blurBg = false; this.bgDirt = false; this.bgDim = 0; this.pauses = false; this.queue = null;
+    super(game, null); this.text = text || '正在下载地形'; this.blurBg = false; this.bgDirt = false; this.bgDim = 0; this.pauses = false; this.queue = null;
+    this.t0 = performance.now();
     this.MAP_R = 7; // Minecraft.doWorldLoad: max(5,3) + ChunkLevel.RADIUS_AROUND_FULL_CHUNK + 1, 15 x 15 chunks
   }
   setQueue(q) {
@@ -3226,7 +3227,15 @@ class LoadingScreen extends MenuScreen {
       { x: cx - 100, y: u.h / 2 + 60, w: 200, h: 20, label: '去公开房间（加入正在玩的）', onClick: () => { g.leaveServer(); onlineGate(g, () => g.ui.open(new MultiplayerScreen(g, null)), null); } },
       { x: cx - 100, y: u.h / 2 + 84, w: 200, h: 20, label: '取消排队', onClick: () => { g.leaveServer(); } },
     ];
+    // Every load gets a way out: before this a guest stuck on “正在下载地形” had no button at all.
+    this.widgets.push({ x: cx - 100, y: u.h - 24, w: 200, h: 20, label: '取消加载，返回主菜单', onClick: () => this.cancel() });
   }
+  cancel() {
+    const g = this.game;
+    try { if (g.leaveServer) g.leaveServer(); } catch (e) { }
+    try { g.startTitle(); } catch (e) { }
+  }
+  onEsc() { this.cancel(); }
   chunkColor(ch, isSpawn) {
     // 26.3 ChunkStatus colors (ChunkLoadStatusView). The browser generator runs several
     // stages synchronously, so the finest distinctions it can expose are: terrain arrays
@@ -3262,12 +3271,15 @@ class LoadingScreen extends MenuScreen {
       // vanilla Reason.OTHER draws panorama + blurred panorama + the 25%-alpha black menu veil over it.
       // use tile() instead of menuBackground(): the latter asks for a whole-canvas CSS blur, which
       // would also blur the chunk map and text drawn later in this screen
-      ui.tile('menu_bg', 0, 0, ui.w, ui.h);
-    } else { ui.tile('menu_bg', 0, 0, ui.w, ui.h); ui.dim(0.35); }
+      try { ui.tile('menu_bg', 0, 0, ui.w, ui.h); } catch (e) { ui.dim(0.30); }
+    } else { try { ui.tile('menu_bg', 0, 0, ui.w, ui.h); } catch (e) { } ui.dim(0.35); }
   }
   drawExtra(ui) {
     const c = ui.ctx, g = this.game, q = this.queue;
-    this.loadingBg(ui);
+    try { this.loadingBg(ui); } catch (e) {
+      try { this.game.reportError && this.game.reportError('加载背景', e, true); } catch (_) { }
+      ui.ctx.fillStyle = '#1b2633'; ui.ctx.fillRect(0, 0, ui.w, ui.h);
+    }
     if (q) {
       Font.center(c, '服务器上的房间已经满了，正在排队', ui.w / 2, ui.h / 2 - 30, '#FFFFFF');
       Font.center(c, `你的房间排在第 ${q.pos} 位（一共 ${q.of} 个在等），有位置时会自动启动`, ui.w / 2, ui.h / 2 - 14, '#A0A0A0');
@@ -3279,20 +3291,32 @@ class LoadingScreen extends MenuScreen {
     const R = this.MAP_R, N = R * 2 + 1, cell = 2, total = cell * N;
     const cx = Math.floor(ui.w / 2), cy = Math.floor(ui.h / 2);
     const x0 = cx - Math.floor(total / 2), y0 = cy - Math.floor(total / 2);
-    const p = g.player;
-    const pcx = Math.floor((p ? p.pos[0] : 0) / 16), pcz = Math.floor((p ? p.pos[2] : 0) / 16);
-    for (let dz = 0; dz < N; dz++) for (let dx = 0; dx < N; dx++) {
-      const ch = g.world ? g.world.getChunk(pcx + dx - R, pcz + dz - R) : null;
-      c.fillStyle = this.chunkColor(ch, dx === R && dz === R);
-      c.fillRect(x0 + dx * cell, y0 + dz * cell, cell, cell);
+    try {
+      const p = g.player;
+      const pcx = Math.floor((p ? p.pos[0] : 0) / 16), pcz = Math.floor((p ? p.pos[2] : 0) / 16);
+      for (let dz = 0; dz < N; dz++) for (let dx = 0; dx < N; dx++) {
+        const ch = g.world ? g.world.getChunk(pcx + dx - R, pcz + dz - R) : null;
+        c.fillStyle = this.chunkColor(ch, dx === R && dz === R);
+        c.fillRect(x0 + dx * cell, y0 + dz * cell, cell, cell);
+      }
+    } catch (e) {
+      try { this.game.reportError && this.game.reportError('加载地图', e, true); } catch (_) { }
     }
-    // vanilla: centered "正在下载地形" above the map, progress bar just below the text
+    // vanilla: centered status above the map, progress bar just below the text. The text is the actual stage
+    // (connecting room / downloading terrain), not a hardcoded line that made every hang look identical.
     const textTop = cy - R * 2 - 27; // yCenter - statusView.radius()*2 - 9*3
-    Font.center(c, '正在下载地形', cx, textTop, '#FFFFFF');
+    let msg = this.text || '正在下载地形';
+    if (g.p2pGuest && !g.p2pGuest.joined && !g.p2pGuest.meta) msg = '正在连接房主…';
+    else if (g.p2pGuest && !g.p2pGuest.ready) msg = '正在下载地形…';
+    Font.center(c, msg, cx, textTop, '#FFFFFF');
     const bw = Math.min(200, ui.w - 16), bh = 2, bx = Math.floor(cx - bw / 2), by = textTop + 12;
     const pct = Math.max(0, Math.min(1, g.loadProgress || 0));
     c.fillStyle = '#000000'; c.fillRect(bx, by, bw, bh);
     c.fillStyle = '#00FF00'; c.fillRect(bx, by, Math.round(bw * pct), bh);
+    if (performance.now() - this.t0 > 8000) {
+      const secs = Math.floor((performance.now() - this.t0) / 1000);
+      Font.center(c, '已等待 ' + secs + ' 秒 · 网络较慢时可点下方返回主菜单', cx, by + 12, '#FFFF55');
+    }
   }
 }
 
@@ -3342,8 +3366,9 @@ class TitleScreen extends MenuScreen {
     const short = !!this.short, lw = short ? 200 : 256, lh = short ? 34 : 44, ly = short ? 10 : 30;
     const lx = short ? Math.floor(w / 2 - lw / 2) : Math.floor(w / 2 - 128);
     c.imageSmoothingEnabled = true;
-    c.drawImage(lg, 0, 0, lg.width, lg.height * 44 / 64, lx, ly, lw, lh);
-    if (!short) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, lx + 64, ly + 37, 128, 14);
+    if (lg && lg.width) c.drawImage(lg, 0, 0, lg.width, lg.height * 44 / 64, lx, ly, lw, lh);
+    else Font.center(c, 'OpusMC', w / 2, ly + 8, '#FFFFFF');
+    if (!short && ed && ed.width) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, lx + 64, ly + 37, 128, 14);
     c.imageSmoothingEnabled = false;
     // SplashRenderer (the small screens have no room between the logo and the buttons)
     if (!short) {
@@ -28624,7 +28649,7 @@ UI.prototype.safe = function () {
 })();
 // the renderer and the interface size themselves from the stage
 Renderer.prototype.resize = function () {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = screenPixelRatio(this.resScale);
   let w = Math.floor(Stage.w() * dpr * this.resScale), h = Math.floor(Stage.h() * dpr * this.resScale);
   if (this.forceSize) [w, h] = this.forceSize; // panorama capture
   w = Math.max(1, w); h = Math.max(1, h);
@@ -28639,7 +28664,7 @@ Renderer.prototype.resize = function () {
   if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
 };
 UI.prototype.resize = function () {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = screenPixelRatio(1);
   // (only a new size is set: setting the same one still made the canvas over - a resize event that changed nothing)
   const cw = Math.floor(Stage.w() * dpr), ch = Math.floor(Stage.h() * dpr);
   if (this.canvas.width !== cw) this.canvas.width = cw;
@@ -28647,7 +28672,10 @@ UI.prototype.resize = function () {
   const auto = Math.max(1, Math.min(Math.floor(this.canvas.width / 320), Math.floor(this.canvas.height / 240)));
   const pref = this.game.settings.guiScale;
   this.scale = pref ? Math.min(pref * dpr, auto) : Math.min(auto, Math.round(3 * dpr));
-  this.scale = Math.max(1, Math.floor(this.scale));
+  // Keep the interface's logical size stable when the backing buffer is capped (a 1080×2340 phone, devicePixelRatio
+  // 2, used to ask for a 4680-px-wide canvas): do not floor a fractional scale, or the title/loading layout suddenly
+  // becomes much larger and its buttons can leave the safe area.
+  this.scale = Math.max(1, this.scale);
   this.w = Math.ceil(this.canvas.width / this.scale); this.h = Math.ceil(this.canvas.height / this.scale);
   this.dpr = dpr;
   if (this.screen && this.screen.layout) this.screen.layout();
