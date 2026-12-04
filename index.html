@@ -230,6 +230,25 @@ else{W.addEventListener("load",arm,false);}
     touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
   canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; image-rendering: pixelated; }
   #ui { pointer-events: none; z-index: 2; }
+  /* Emergency menu: shown only when the canvas interface has not been able to draw for a few seconds
+     (a phone GPU rejected the oversized canvas, a menu screen threw, a load page was left behind). It sits
+     under #boot, so the loading page still wins while scripts are being fetched. */
+  #safeui { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 9;
+    padding: calc(18px + env(safe-area-inset-top)) 18px calc(18px + env(safe-area-inset-bottom));
+    box-sizing: border-box; background: linear-gradient(180deg, #6f9bc7 0%, #8fb4d8 45%, #d9e5ef 100%);
+    color: #fff; font: 15px/1.55 "Microsoft YaHei", sans-serif; overflow: auto; }
+  #safeui .safe-card { width: min(360px, 100%); margin: 10vh auto 0; padding: 22px 20px 18px;
+    box-sizing: border-box; background: rgba(18, 25, 35, 0.82); border: 2px solid rgba(255,255,255,0.35);
+    box-shadow: 0 8px 30px rgba(0,0,0,0.35); text-align: center; }
+  #safeui .safe-logo { margin: 0 0 6px; font: 700 28px/1.2 "Microsoft YaHei", sans-serif; letter-spacing: 3px; }
+  #safeui .safe-small { margin: 0 0 14px; color: #d6e2ef; font-size: 13px; }
+  #safeui #safetext { margin: 0 0 16px; color: #fff; font-size: 14px; line-height: 1.65; }
+  #safeui button { display: block; width: 100%; min-height: 44px; margin: 8px 0 0; padding: 9px 12px;
+    border: 1px solid rgba(255,255,255,0.5); border-radius: 3px; background: rgba(60, 84, 108, 0.9);
+    color: #fff; font: 15px "Microsoft YaHei", sans-serif; touch-action: manipulation; }
+  #safeui button.primary { background: #3f7a4f; border-color: #9ed8ac; }
+  #safeui button.blue { background: #345f9e; border-color: #9dbcf0; }
+  #safeui button:active { filter: brightness(1.2); }
   #textinput { position: absolute; display: none; background: transparent; border: none; outline: none; color: transparent;
     caret-color: transparent; font-family: monospace; padding: 0 2px; z-index: 5; }
   #err { position: absolute; left: 10%; top: 30%; width: 80%; color: #fff; font: 18px sans-serif; white-space: pre-wrap; display: none; text-align: center; }
@@ -279,6 +298,17 @@ else{W.addEventListener("load",arm,false);}
 <video id="titlevideo" muted playsinline loop preload="auto"></video>
 <canvas id="ui"></canvas>
 <input id="textinput" type="text" autocomplete="off" spellcheck="false">
+<div id="safeui" aria-hidden="true">
+  <div class="safe-card">
+    <div class="safe-logo">OpusMC</div>
+    <div class="safe-small">网页版 · 安全菜单</div>
+    <p id="safetext">界面加载中…</p>
+    <button id="safesingle" class="primary" type="button">单人游戏</button>
+    <button id="safemulti" class="blue" type="button">多人游戏</button>
+    <button id="safeback" type="button">返回主菜单</button>
+    <button id="safereload" type="button">重新加载（跳过旧缓存）</button>
+  </div>
+</div>
 <div id="boot"><video id="bootvideo" muted playsinline loop preload="none" controlslist="nodownload" disablepictureinpicture></video><div id="bootplay"><i>▶</i><em>点击播放启动动画</em></div><b>OpusMC</b><div id="bootbar"><i></i></div><div id="boottext">正在加载… 0%</div><button id="bootretry" type="button" onclick="location.reload()">重新加载</button><div id="boothint">默认开启声音 · 加载完成后点「点击开始」进入主菜单</div><button id="bootcontinue" type="button">点击开始</button><div id="bootnote">原作：OpusMC（B站 Toy 平台）· 二创部署：xiaopingzai · 仅供学习交流</div></div>
 <noscript><div id="nojs">JavaScript 被关闭或当前内置浏览器禁止运行脚本，游戏无法加载。<br>请用 Safari / Chrome 打开本页，并允许 JavaScript。</div></noscript>
 <script>
@@ -606,11 +636,11 @@ else{W.addEventListener("load",arm,false);}
   // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
   // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
   (function () {
-    var VERSION = '20261204g';
+    var VERSION = '20261204h';
     var FILES = [
-      { key: 'part1', cdn: 'https://xiaopingzai.github.io/mc/js/min/pages-part1.js?v=' + VERSION, local: 'js/min/pages-part1.js?v=' + VERSION, size: 4209747, net: 1926193 },
-      { key: 'part2', cdn: 'https://xiaopingzai.github.io/mc/js/min/pages-part2.js?v=' + VERSION, local: 'js/min/pages-part2.js?v=' + VERSION, size: 8306423, net: 1798043 },
-      { key: 'part3', cdn: 'https://xiaopingzai.github.io/mc/js/min/pages-part3.js?v=' + VERSION, local: 'js/min/pages-part3.js?v=' + VERSION, size: 8008425, net: 2429923 }
+      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/a9b39c3/js/min/pages-part1.js?v=' + VERSION, alt: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@a9b39c3/js/min/pages-part1.js?v=' + VERSION, local: 'js/min/pages-part1.js?v=' + VERSION, size: 4209747, net: 1926193 },
+      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/a9b39c3/js/min/pages-part2.js?v=' + VERSION, alt: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@a9b39c3/js/min/pages-part2.js?v=' + VERSION, local: 'js/min/pages-part2.js?v=' + VERSION, size: 8308397, net: 1798801 },
+      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/a9b39c3/js/min/pages-part3.js?v=' + VERSION, alt: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@a9b39c3/js/min/pages-part3.js?v=' + VERSION, local: 'js/min/pages-part3.js?v=' + VERSION, size: 8009346, net: 2430432 }
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
     var BYPASS_CACHE = /(?:^|[?&])nocache=1(?:&|$)/.test(location.search);
@@ -735,23 +765,33 @@ else{W.addEventListener("load",arm,false);}
         }, function (err) { clearTimeout(timer); reject(err); });
       });
     }
+    // Every mirror is started together; the first response that is really usable wins, the rest are aborted.
+    // GitHub Pages, raw.githubusercontent.com and jsDelivr sit on different routes, so a block/slow line on one
+    // does not leave the boot page at 0% (China Mobile networks hit each of them differently).
+    function fileUrls(file) {
+      var out = [], seen = {};
+      [file.local, file.cdn, file.alt].forEach(function (u) {
+        if (!u) return;
+        try {
+          var x = new URL(u, location.href).href;
+          if (seen[x]) return; seen[x] = 1; out.push({ url: u, href: x });
+        } catch (e) { if (!seen[u]) { seen[u] = 1; out.push({ url: u, href: u }); } }
+      });
+      return out;
+    }
     function loadResponse(file) {
       return new Promise(function (resolve, reject) {
+        var choices = fileUrls(file);
         if (typeof AbortController === 'undefined' || typeof fetch !== 'function') {
-          fetch(file.local, { cache: 'default' }).then(function (resp) {
-            if (!resp.ok) throw new Error('HTTP ' + resp.status); resolve(resp);
+          fetch(choices[0].url, { cache: 'default' }).then(function (resp) {
+            if (!resp.ok) throw new Error('HTTP ' + resp.status); resolve({ resp: resp, url: choices[0].url });
           }).catch(reject); return;
         }
-        // 同一站点（GitHub Pages 本入口和 js/min 回退指向同一个文件）不要发两份请求；
-        // 只有本地与 CDN 真是不同来源时才竞速。
-        try {
-          var lu = new URL(file.local, location.href), cu = new URL(file.cdn, location.href);
-          if (lu.origin === cu.origin && lu.href === cu.href) {
-            fetchOne(file.local, 15000).then(function (x) { resolve({ resp: x.resp, url: file.local }); }, reject);
-            return;
-          }
-        } catch (e) { }
-        var done = false, pending = 2, controllers = [];
+        if (choices.length === 1) {
+          fetchOne(choices[0].url, 15000).then(function (x) { resolve({ resp: x.resp, url: choices[0].url }); }, reject);
+          return;
+        }
+        var done = false, pending = choices.length, lastErr = null, controllers = [];
         function attempt(url) {
           fetchOne(url, 15000).then(function (x) {
             if (done) { if (x.ctrl) x.ctrl.abort(); return; }
@@ -760,11 +800,11 @@ else{W.addEventListener("load",arm,false);}
             resolve({ resp: x.resp, url: url });
           }, function (e) {
             if (done) return;
-            pending--;
-            if (pending === 0) reject(e);
+            lastErr = e; pending--;
+            if (pending === 0) reject(lastErr);
           });
         }
-        attempt(file.local); attempt(file.cdn);
+        choices.forEach(function (c) { attempt(c.url); });
       });
     }
     async function loadOne(file) {
@@ -774,8 +814,12 @@ else{W.addEventListener("load",arm,false);}
       var pick = await loadResponse(file), blob;
       try { blob = await readResponse(pick.resp, file); }
       catch (e) {
-        // 一条线路中途卡死：换另一条（本地文件 <-> jsDelivr）接着下，不让页面停在 0%。
-        var other = /jsdelivr\.net/.test(pick.url) ? file.local : file.cdn;
+        // 一条线路中途卡死：换另一条还没试过的镜像接着下，不让页面停在 0%。
+        var tried = pick.url, choices = fileUrls(file), other = null;
+        for (var ci = 0; ci < choices.length; ci++) {
+          if (choices[ci].href !== new URL(tried, location.href).href) { other = choices[ci].url; break; }
+        }
+        if (!other) throw e;
         var fb = await fetchOne(other, 15000);
         blob = await readResponse(fb.resp, file);
       }
@@ -845,6 +889,93 @@ else{W.addEventListener("load",arm,false);}
     strip();
     try { new MutationObserver(strip).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) { }
     setInterval(strip, 1000);
+  })();
+</script>
+<script>
+  // DOM safety menu. The normal title/loading UI is drawn into a canvas; a phone GPU that rejects the oversized
+  // backing buffer, or one bad image/asset, can leave the canvas showing only the panorama. This menu appears
+  // only when that happens, so the player still has 单人 / 多人 / 返回 / 重载 instead of a blank blue screen.
+  (function () {
+    var el = document.getElementById('safeui');
+    if (!el) return;
+    var txt = document.getElementById('safetext');
+    var bSingle = document.getElementById('safesingle');
+    var bMulti = document.getElementById('safemulti');
+    var bBack = document.getElementById('safeback');
+    var bReload = document.getElementById('safereload');
+    var mode = '';
+
+    function hide() { el.style.display = 'none'; el.setAttribute('aria-hidden', 'true'); mode = ''; }
+    function show(kind, message) {
+      mode = kind || 'title';
+      if (txt) txt.textContent = message || (mode === 'loading' ? '世界还在加载，网络较慢时可以返回主菜单重试。' : '界面没有正常显示，已启用安全菜单。');
+      if (bSingle) bSingle.style.display = mode === 'title' ? 'block' : 'none';
+      if (bMulti) bMulti.style.display = mode === 'title' ? 'block' : 'none';
+      if (bBack) bBack.style.display = mode === 'title' ? 'none' : 'block';
+      el.style.display = 'block'; el.setAttribute('aria-hidden', 'false');
+    }
+    function reload() {
+      try {
+        var u = new URL(location.href);
+        u.searchParams.set('nocache', '1');
+        u.searchParams.set('safe', '1');
+        location.href = u.toString();
+      } catch (e) { location.reload(); }
+    }
+    function titleParent() {
+      var g = window.game;
+      try { if (g && g.ui && typeof TitleScreen !== 'undefined' && g.ui.screen instanceof TitleScreen) return g.ui.screen; } catch (e) { }
+      return null;
+    }
+    function needGame() {
+      var g = window.game;
+      return g && g.ui && typeof singleGate === 'function' && typeof WorldListScreen !== 'undefined';
+    }
+    if (bSingle) bSingle.onclick = function () {
+      hide();
+      if (!needGame()) return reload();
+      var g = window.game;
+      Promise.resolve(singleGate(g, function () { g.ui.open(new WorldListScreen(g)); }, titleParent())).catch(function (e) {
+        show('title', '单人游戏入口打不开：' + String(e && e.message || e));
+      });
+    };
+    if (bMulti) bMulti.onclick = function () {
+      hide();
+      if (!needGame() || typeof onlineGate !== 'function' || typeof MultiplayerScreen === 'undefined') return reload();
+      var g = window.game;
+      Promise.resolve(onlineGate(g, function () { g.ui.open(new MultiplayerScreen(g, titleParent())); }, titleParent())).catch(function (e) {
+        show('title', '多人游戏入口打不开：' + String(e && e.message || e));
+      });
+    };
+    if (bBack) bBack.onclick = function () {
+      var g = window.game; hide();
+      try { if (g && g.leaveServer) g.leaveServer(); } catch (e) { }
+      try { if (g && g.startTitle) g.startTitle(); else location.reload(); } catch (e) { location.reload(); }
+    };
+    if (bReload) bReload.onclick = reload;
+
+    setInterval(function () {
+      var g = window.game;
+      if (!g || !g.ui) { if (!window.__scriptsReady) hide(); return; }
+      // A web view can start at 0×0 or change size without firing resize; a zero-sized canvas draws nothing.
+      // Re-check the real stage size here, once a second, instead of leaving the player with a blank page.
+      try {
+        if (typeof Stage !== 'undefined' && Stage.el && typeof screenPixelRatio === 'function') {
+          var dpr = screenPixelRatio(1), cw = Math.floor(Stage.w() * dpr), ch = Math.floor(Stage.h() * dpr);
+          if (Math.abs(g.ui.canvas.width - cw) > 2 || Math.abs(g.ui.canvas.height - ch) > 2) g.resize();
+        }
+      } catch (e) { }
+      if (document.getElementById('boot') && getComputedStyle(document.getElementById('boot')).display !== 'none') return;
+      var drawn = window.__uiDrawnAt || 0;
+      var age = performance.now() - drawn;
+      if (g.state === 'title' && age > 2500) {
+        if (mode !== 'title') show('title', '界面没有正常显示，已启用安全菜单。');
+      } else if (g.state === 'loading' && age > 6500) {
+        if (mode !== 'loading') show('loading', '世界加载较慢或界面没有响应，可返回主菜单重试。');
+      } else if (g.state === 'title' || g.state === 'loading' || g.state === 'play') {
+        hide();
+      }
+    }, 500);
   })();
 </script>
 </body>
