@@ -219,6 +219,9 @@ else{W.addEventListener("load",arm,false);}
 }catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>OpusMC</title>
@@ -365,7 +368,7 @@ else{W.addEventListener("load",arm,false);}
         }
         if (window.__scriptSlow && !window.__scriptError) {
           var note = document.getElementById('bootnote');
-          if (note && !note.dataset.slow) { note.dataset.slow = '1'; note.textContent = '网速较慢：首次需下载约 6 MB 传输数据；打开一次后会缓存到本机，下次可秒开。'; }
+          if (note && !note.dataset.slow) { note.dataset.slow = '1'; note.textContent = '网速较慢；首次打开会缓存到本机，之后同一设备可秒开。'; }
         }
       } else {
         want = got ? (got < total ? 85 * got / total : 85 + 14 * (1 - Math.exp(-(performance.now() - (step.t || (step.t = performance.now()))) / 4000)))
@@ -597,13 +600,22 @@ else{W.addEventListener("load",arm,false);}
   // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
   // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
   (function () {
-    var VERSION = '20261204b';
+    var VERSION = '20261204c';
     var FILES = [
       { key: 'part1', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@440458b/js/min/pages-part1.js?v=' + VERSION, local: 'js/min/pages-part1.js?v=' + VERSION, size: 4209747, net: 1926193 },
       { key: 'part2', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@440458b/js/min/pages-part2.js?v=' + VERSION, local: 'js/min/pages-part2.js?v=' + VERSION, size: 8306670, net: 1798105 },
       { key: 'part3', cdn: 'https://gcore.jsdelivr.net/gh/xiaopingzai/mc@440458b/js/min/pages-part3.js?v=' + VERSION, local: 'js/min/pages-part3.js?v=' + VERSION, size: 8005071, net: 2428881 }
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
+    var BYPASS_CACHE = /(?:^|[?&])nocache=1(?:&|$)/.test(location.search);
+    // 只缓存三个脚本，不缓存 index.html；换版本时清掉旧版本缓存，避免旧脚本/旧界面被复用。
+    if ('caches' in window && !BYPASS_CACHE) {
+      caches.keys().then(function (keys) {
+        keys.forEach(function (k) {
+          if (k.indexOf('mcjs-scripts-') === 0 && k !== CACHE_NAME) { caches.delete(k); }
+        });
+      }).catch(function () { });
+    }
     // 游戏脚本是在 fetch 完成后才用 blob <script> 执行的，此时页面的 load 事件往往已经过去；
     // 先把脚本里注册的 load 回调扣下来，等三个包都执行完再按原顺序手动调一次，避免 Game.init 永远不启动。
     var earlyLoad = [], realAddEventListener = window.addEventListener;
@@ -614,7 +626,7 @@ else{W.addEventListener("load",arm,false);}
     var total = FILES.reduce(function (n, f) { return n + f.size; }, 0);
     var netTotal = FILES.reduce(function (n, f) { return n + f.net; }, 0);
     var loaded = 0, started = Date.now(), cache = null, cachedFiles = 0;
-    var cacheReady = ('caches' in window) ? caches.open(CACHE_NAME).then(function (c) { cache = c; return c; }).catch(function () { return null; }) : Promise.resolve(null);
+    var cacheReady = ('caches' in window && !BYPASS_CACHE) ? caches.open(CACHE_NAME).then(function (c) { cache = c; return c; }).catch(function () { return null; }) : Promise.resolve(null);
     window.__scriptTotal = total;
     window.__scriptTotalNet = netTotal;
     window.__scriptLoaded = 0;
