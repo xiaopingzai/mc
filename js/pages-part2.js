@@ -14713,7 +14713,11 @@ const Features = (() => {
       for (let j = 0; j < len; j++) {
         const lx = x + (d === 0 ? j : 0), lz = z + (d === 0 ? 0 : j);
         if (R.id(lx, y, lz) === 0) R.set(lx, y, lz, BID.poplar_log, meta);
-        if (BID.shelf_mushroom !== undefined && rand.nextFloat() < 0.5) shelf(lx, y + 1, lz, dirName[rand.nextInt(4)], rand.nextFloat() < 0.5);
+        if (BID.shelf_mushroom !== undefined && rand.nextFloat() < 0.5) {
+          // on the side of the fallen log, not floating one block above it
+          const sd = d === 0 ? (rand.nextInt(2) ? 2 : 3) : (rand.nextInt(2) ? 0 : 1);
+          shelf(lx + dirs[sd][0], y, lz + dirs[sd][1], dirName[sd], rand.nextFloat() < 0.5);
+        }
       }
     }
     // red shrubs in small patches

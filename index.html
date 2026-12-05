@@ -636,10 +636,10 @@ else{W.addEventListener("load",arm,false);}
   // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
   // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
   (function () {
-    var VERSION = '20261205c';
+    var VERSION = '20261205d';
     var FILES = [
       { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/5a441ff/js/min/pages-part1.js?v=' + VERSION, alt: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@5a441ff/js/min/pages-part1.js?v=' + VERSION, local: 'js/min/pages-part1.js?v=' + VERSION, size: 4209951, net: 1914537 },
-      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/5a441ff/js/min/pages-part2.js?v=' + VERSION, alt: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@5a441ff/js/min/pages-part2.js?v=' + VERSION, local: 'js/min/pages-part2.js?v=' + VERSION, size: 8308669, net: 1792157 },
+      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/5a441ff/js/min/pages-part2.js?v=' + VERSION, alt: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@5a441ff/js/min/pages-part2.js?v=' + VERSION, local: 'js/min/pages-part2.js?v=' + VERSION, size: 8308724, net: 1792173 },
       { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/5a441ff/js/min/pages-part3.js?v=' + VERSION, alt: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@5a441ff/js/min/pages-part3.js?v=' + VERSION, local: 'js/min/pages-part3.js?v=' + VERSION, size: 8012344, net: 2423054 }
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
