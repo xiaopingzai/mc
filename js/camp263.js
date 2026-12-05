@@ -117,28 +117,35 @@
     this.entities.push(seat); p.mount(seat); return true;
   };
 
-  // ---- explorer map item ----------------------------------------------------
-  const MAP_ID = 3600;
-  if (!ITEMS[MAP_ID]) {
-    ITEMS[MAP_ID] = { id: MAP_ID, key: 'abandoned_camp_map', cn: '营地探险地图', stack: 1, tex: T('i_filled_map'), flat: 'i_filled_map' };
-    ITEM_KEY.abandoned_camp_map = MAP_ID;
-  }
-  if (ITEM_DATA && !ITEM_DATA.some((x) => x.key === 'abandoned_camp_map')) {
-    ITEM_DATA.push({ key: 'abandoned_camp_map', tab: 'tools_and_utilities', id: MAP_ID, cn: '营地探险地图', stack: 1, tex: 'i_filled_map' });
-  }
-
-  const biomeAt = (g, x, z) => (g.vbiomeAt && g.vbiomeAt(Math.floor(x), Math.floor(z))) || null;
-  Game.prototype.makeExplorationMap = function (ox, oz, biome) {
-    let target = this.nearestStructure('abandoned_camp', ox, oz);
-    if (!target || Math.hypot(target.x - ox, target.z - oz) < 48) {
-      target = this.nearestStructure('abandoned_camp', ox + 2048, oz + 2048) || target;
+  // ---- explorer maps (26.3: camps bury maps of the surrounding structures) ---
+  // The camp loot tables hand out one map item per structure; using one turns it into a
+  // filled map centred on the nearest such structure (vanilla's exploration map behaviour).
+  const MAPS263 = [
+    ['abandoned_camp_map', '营地探险地图', 'abandoned_camp'],
+    ['buried_ancient_city_map', '埋藏的古城地图', 'ancient_city'],
+    ['buried_mineshaft_map', '埋藏的废弃矿井地图', 'mineshaft'],
+    ['buried_trial_chambers_map', '埋藏的试炼密室地图', 'trial_chambers'],
+    ['desert_pyramid_map', '沙漠神殿地图', 'desert_pyramid'],
+    ['jungle_pyramid_map', '丛林神庙地图', 'jungle_pyramid'],
+    ['warm_ocean_ruins_map', '暖水海洋废墟地图', 'ocean_ruin_warm'],
+    ['woodland_mansion_map', '林地府邸地图', 'mansion'],
+  ];
+  const MAP263 = {};
+  MAPS263.forEach(([key, cn, kind], i) => {
+    const id = 3600 + i;
+    if (!ITEMS[id]) {
+      ITEMS[id] = { id, key, cn, stack: 1, tex: T('i_filled_map'), flat: 'i_filled_map' };
+      ITEM_KEY[key] = id;
     }
-    const tx = target ? target.x : Math.floor(ox) + 512, tz = target ? target.z : Math.floor(oz) + 512;
-    const M = this.worldMeta.maps || (this.worldMeta.maps = {});
-    const id = (this.worldMeta.nextMap = (this.worldMeta.nextMap || 0) + 1) - 1;
-    const m = M[id] = { cx: tx, cz: tz, scale: 0, dim: 'overworld', locked: false, px: new Uint8Array(16384), icons: [['target_point', 0, 0, 0]] };
-    // draw the country around the target immediately, so the map is useful
-    // when it is first opened rather than staying blank until the player walks
+    MAP263[key] = { cn, kind };
+    if (ITEM_DATA && !ITEM_DATA.some((x) => x.key === key)) {
+      ITEM_DATA.push({ key, tab: 'tools_and_utilities', id, cn, stack: 1, tex: 'i_filled_map', exp: 'c263_test' });
+    }
+  });
+
+  // draw the country around the target immediately, so the map is useful when it is
+  // first opened rather than staying blank until the player walks there
+  Game.prototype.drawMapCountry = function (m) {
     try {
       const w = this.world, s = 1;
       for (let px = 0; px < 128; px++) for (let pz = 0; pz < 128; pz++) {
@@ -151,7 +158,47 @@
       }
       m.dirty = true;
     } catch (e) { /* a damaged/edge chunk must not break opening a chest */ }
+  };
+  Game.prototype.makeExplorationMap = function (ox, oz, biome, kind, title) {
+    kind = kind || 'abandoned_camp';
+    const M = this.worldMeta.maps || (this.worldMeta.maps = {});
+    const id = (this.worldMeta.nextMap = (this.worldMeta.nextMap || 0) + 1) - 1;
+    const m = M[id] = { cx: Math.floor(ox), cz: Math.floor(oz), scale: 0, dim: 'overworld', locked: false, px: new Uint8Array(16384), icons: [['target_point', 0, 0, 0]] };
+    if (title) m.title = title;
+    let target = this.nearestStructure(kind, ox, oz);
+    if (target && Math.hypot(target.x - ox, target.z - oz) < 48) {
+      target = this.nearestStructure(kind, ox + 2048, oz + 2048) || target;
+    }
+    if (target) { m.cx = target.x; m.cz = target.z; this.drawMapCountry(m); return id; }
+    // no chunk with that structure is loaded yet: ask the generator (same maths as /locate)
+    // and re-centre the map when the answer arrives
+    m.cx = Math.floor(ox) + 512; m.cz = Math.floor(oz) + 512;
+    this.drawMapCountry(m);
+    const game = this;
+    if (this.genPool && this.world && this.world.gen2 && (this.dim || 'overworld') === 'overworld') {
+      try {
+        this.genPool.request({ type: 'locate', name: kind, cx: Math.floor(ox) >> 4, cz: Math.floor(oz) >> 4, dim: 'overworld' }, (msg) => {
+          const r = msg && msg.r;
+          if (!r || !M[id]) return;
+          m.cx = r.x; m.cz = r.z; m.px = new Uint8Array(16384);
+          game.drawMapCountry(m); m.dirty = true;
+        });
+      } catch (e) { }
+    }
     return id;
+  };
+
+  const _use263 = Game.prototype.use;
+  Game.prototype.use = function () {
+    const p = this.player, held = p && p.inv && p.inv.held, it = held && ITEMS[held.id], def = it && MAP263[it.key];
+    if (!def) return _use263.call(this);
+    const id = this.makeExplorationMap(p.pos[0], p.pos[2], null, def.kind, def.cn);
+    swapHeld(this, p, 'filled_map', { mapId: id });
+    const st = p.inv.held;
+    if (st && st.mapId === id) st.name = def.cn;
+    Sound.ev('ui.cartography_table.take_result', p.pos, 1, 1);
+    p.swing();
+    return true;
   };
 
   // name in the inventory/tooltip, and let loot maps target the right biome

@@ -57,6 +57,8 @@ function defBlock(id, key, cn, o = {}) {
     climbable: !!o.climbable,
     facing: !!o.facing, axis: !!o.axis, beRender: !!o.beRender, chestLike: !!o.chestLike, be: o.be || null,
     needsSupport: !!o.needsSupport,
+    states: o.states || null,
+    bouncy: !!o.bouncy,
     onUse: o.onUse || null,
     flammable: !!o.flammable,
     texFn: o.texFn || null,

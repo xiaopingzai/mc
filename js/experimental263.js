@@ -22,6 +22,7 @@
   defBlock(3001, 'poplar_wood', '杨木', { tex: 'poplar_log', hardness: 2, tool: 'axe', sound: 'wood', axis: true, texFn: logTex, fuel: 300, flammable: true });
   defBlock(3002, 'stripped_poplar_log', '去皮杨木原木', { tex: { top: 'stripped_poplar_log_top', side: 'stripped_poplar_log' }, hardness: 2, tool: 'axe', sound: 'wood', axis: true, texFn: logTex, fuel: 300, flammable: true });
   defBlock(3003, 'stripped_poplar_wood', '去皮杨木', { tex: 'stripped_poplar_log', hardness: 2, tool: 'axe', sound: 'wood', axis: true, texFn: logTex, fuel: 300, flammable: true });
+  EX_KEYS.push('poplar_log', 'poplar_wood', 'stripped_poplar_log', 'stripped_poplar_wood');
   wood(3004, 'poplar_planks', '杨木木板', 'poplar_planks');
   // stairs: vanilla 26.3 has poplar stairs (the generic meta stair layout the other wood sets use)
   defBlock(3005, 'poplar_stairs', '杨木楼梯', { shape: SH_BOXES, boxes: stairBoxes, tex: 'poplar_planks', render: 'opaque', hardness: 2, tool: 'axe', sound: 'wood', stairs: true, fuel: 300 });
@@ -32,12 +33,10 @@
   EX_KEYS.push('poplar_fence');
   defBlock(3008, 'poplar_fence_gate', '杨木栅栏门', { shape: SH_BOXES, boxes: (m) => (m & 4) ? [[0, 0, 6, 16, 16, 10]] : [[6, 0, 0, 10, 16, 16]], collide: gateCollide, tex: 'poplar_planks', render: 'opaque', hardness: 2, tool: 'axe', sound: 'wood', gate: true, fuel: 300 });
   EX_KEYS.push('poplar_fence_gate');
-  defBlock(3009, 'poplar_door', '杨木门', { shape: SH_BOXES, boxes: (m) => { const f = (m & 3); return [[0, 0, 0, 3, 16, 16], [13, 0, 0, 16, 16, 16], [0, 0, 0, 16, 16, 3], [0, 0, 13, 16, 16, 16]][f]; }, tex: { top: 'poplar_door_top', bottom: 'poplar_door_top', side: 'poplar_door_bottom' }, render: 'cutout', hardness: 3, tool: 'axe', sound: 'wood', door: true, noItem: true, drops: (m) => (m & 8) ? [] : [['poplar_door', 1]] });
+  defBlock(3009, 'poplar_door', '杨木门', { shape: SH_BOXES, boxes: (m) => { const f = (m & 3); return [[0, 0, 0, 3, 16, 16], [13, 0, 0, 16, 16, 16], [0, 0, 0, 16, 16, 3], [0, 0, 13, 16, 16, 16]][f]; }, tex: 'poplar_door_bottom', render: 'cutout', hardness: 3, tool: 'axe', sound: 'wood', door: true, noItem: true, texFn: (face, meta) => T((meta & 8) ? 'poplar_door_top' : 'poplar_door_bottom'), drops: (m) => (m & 8) ? [] : [['poplar_door', 1]] });
   defItem('poplar_door', '杨木门', { places: 'poplar_door', fuel: 200 }); EX_KEYS.push('poplar_door');
   defBlock(3010, 'poplar_trapdoor', '杨木活板门', { shape: SH_BOXES, boxes: (m) => (m & 4) ? [[0, 0, 13, 16, 16, 16]] : ((m & 8) ? [[0, 13, 0, 16, 16, 16]] : [[0, 0, 0, 16, 3, 16]]), tex: 'poplar_trapdoor', render: 'cutout', hardness: 3, tool: 'axe', sound: 'wood', trapdoor: true, fuel: 300 });
   EX_KEYS.push('poplar_trapdoor');
-  defBlock(3017, 'poplar_shelf', '杨木书架', { shape: SH_BOXES, boxes: () => [[0, 0, 0, 16, 16, 16]], tex: { top: 'poplar_shelf', side: 'poplar_shelf', bottom: 'poplar_planks' }, render: 'opaque', hardness: 2, tool: 'axe', sound: 'wood', fuel: 300 });
-  EX_KEYS.push('poplar_shelf');
 
   // three leaf colours: the 26.3 poplar trees vary by tree, not by biome, so
   // like cherry leaves the textures carry their own colour and take no tint
@@ -59,11 +58,13 @@
     const f = (m & 3), big = (m & 4) ? 1 : 0, top = big ? 16 : 12;
     return f === 0 ? [[0, 4, 0, 16, top, 4]] : f === 1 ? [[12, 4, 0, 16, top, 16]] : f === 2 ? [[0, 4, 12, 16, top, 16]] : [[0, 4, 0, 4, top, 16]];
   };
-  const shelf = defBlock(3016, 'shelf_mushroom', '架生蘑菇', { shape: SH_BOXES, boxes: smBoxes, states: SM_STATES, tex: 'shelf_mushroom_stage0', solid: false, hardness: 0, sound: 'grass', needsSupport: true, bouncy: true, drops: (m, r) => [['shelf_mushroom', (m & 4) ? 2 : 1]], flatIcon: 'shelf_mushroom_stage0' });
+  const shelf = defBlock(3016, 'shelf_mushroom', '架生蘑菇', { shape: SH_BOXES, boxes: smBoxes, states: SM_STATES, tex: 'shelf_mushroom_stage0', texFn: (face, meta) => T((meta & 4) ? 'shelf_mushroom_stage1' : 'shelf_mushroom_stage0'), solid: false, hardness: 0, sound: 'grass', needsSupport: true, bouncy: true, drops: (m, r) => [['shelf_mushroom', (m & 4) ? 2 : 1]], flatIcon: 'shelf_mushroom_stage0' });
   EX_KEYS.push('shelf_mushroom');
   // straw bed: a real two-half bed, one use only and no respawn point (see game.js trySleep)
+  // meta layout must match the engine's beds (and vanilla): bits 0-1 facing north/east/south/west,
+  // bit 2 head; foot states first, then head states
   const SB_STATES = [];
-  for (const facing of ['south', 'west', 'north', 'east']) for (const part of ['foot', 'head']) SB_STATES.push({ facing, part, occupied: 'false' });
+  for (let head = 0; head < 2; head++) for (const facing of ['north', 'east', 'south', 'west']) SB_STATES.push({ facing, part: head ? 'head' : 'foot', occupied: 'false' });
   defBlock(3018, 'straw_bed', '草编床', { shape: SH_BOXES, boxes: () => [[0, 0, 0, 16, 6, 16]], states: SB_STATES, tex: 'straw_bed', render: 'cutout', hardness: 0.5, tool: 'hoe', sound: 'grass', bed: true, stack: 1, drops: (m) => (m & 4) ? [] : [['straw_bed', 1]] });
   EX_KEYS.push('straw_bed');
 
@@ -92,6 +93,9 @@
     ['oak_wall_hanging_sign', 'poplar_wall_hanging_sign'], ['oak_button', 'poplar_button'], ['oak_pressure_plate', 'poplar_pressure_plate']]) cloneBlockModels(a, b);
   // 26.3 also has a potted poplar sapling block state (flower pot + sapling model)
   cloneBlockModels('potted_oak_sapling', 'potted_poplar_sapling');
+  // the shelf is the same display-shelf model the twelve existing wood types use (state: facing/powered/side_chain)
+  cloneBlockModels('oak_shelf', 'poplar_shelf');
+  const shelfStates = BLOCKS[BID.oak_shelf] && BLOCKS[BID.oak_shelf].states;
   defBlock(3096, 'potted_poplar_sapling', '花盆里的杨树树苗', { shape: SH_MODEL, solid: false, render: 'cutout', tex: 'flower_pot', hardness: 0.25, sound: 'stone', noItem: true, drops: drop('flower_pot'), boxes: () => [] });
   const deferredStates = [];
   const withStates = (id, key, cn, o, states) => { const b = defBlock(id, key, cn, o); if (states) b.states = states; if (!o.noItem) EX_KEYS.push(key); return b; };
@@ -113,6 +117,7 @@
   withStates(3094, 'poplar_button', '杨木按钮', { shape: SH_MODEL, render: 'cutout', tex: 'poplar_planks', hardness: 0.5, tool: 'axe', sound: 'wood', facing: true, flammable: true, fuel: 100, boxes: (m) => modelBoxes(BLOCKS[BID.poplar_button], m) }, buttonStates);
   deferredStates.push(['oak_pressure_plate', 'poplar_pressure_plate']);
   withStates(3095, 'poplar_pressure_plate', '杨木压力板', { shape: SH_MODEL, render: 'cutout', tex: 'poplar_planks', hardness: 0.5, tool: 'axe', sound: 'wood', flammable: true, fuel: 100, boxes: (m) => modelBoxes(BLOCKS[BID.poplar_pressure_plate], m) }, plateStates);
+  withStates(3017, 'poplar_shelf', '杨木展示架', { shape: SH_MODEL, render: 'cutout', tex: 'poplar_shelf', hardness: 2, tool: 'axe', sound: 'wood', fuel: 300, flammable: true, facing: true, drops: drop('poplar_shelf'), boxes: (m) => modelBoxes(BLOCKS[BID.poplar_shelf], m) }, shelfStates);
 
   // boats and chest boats: the entity renderer already keys its texture by wood name
   if (typeof BOAT_WOODS !== 'undefined' && !BOAT_WOODS.includes('poplar')) BOAT_WOODS.push('poplar');
@@ -161,7 +166,7 @@
     shaped('poplar_fence_gate', 1, ['#S#', '#S#'], { '#': 'poplar_planks', S: 'stick' });
     shaped('poplar_door', 3, ['##', '##', '##'], { '#': 'poplar_planks' });
     shaped('poplar_trapdoor', 2, ['###', '###'], { '#': 'poplar_planks' });
-    shaped('poplar_shelf', 1, ['###', '   ', '###'], { '#': 'poplar_planks' });
+    shaped('poplar_shelf', 6, ['###', '   ', '###'], { '#': 'stripped_poplar_log' });
     shaped('straw_bed', 4, ['###'], { '#': 'hay_block' });
     shaped('poplar_sign', 3, ['###', '###', ' X '], { '#': 'poplar_planks', X: 'stick' });
     shaped('poplar_hanging_sign', 1, ['# #', '###', '###'], { '#': 'poplar_planks' });
@@ -177,6 +182,25 @@
     }
   }
 
+  // The shared tags were built before this experimental wood set existed, so poplar planks
+  // did not count as "any planks" in sticks / crafting table / chest / tools. Add them to
+  // every ingredient list that already accepts oak planks, and to the tag for later recipes.
+  if (typeof TAGS === 'object' && typeof RECIPES !== 'undefined' && ITEM_KEY.poplar_planks !== undefined) {
+    if (!TAGS.planks.includes('poplar_planks')) TAGS.planks.push('poplar_planks');
+    const pid = ITEM_KEY.poplar_planks;
+    for (const r of RECIPES) {
+      if (r.type === 'shaped') {
+        for (const k in r.keys) {
+          const list = r.keys[k];
+          if (Array.isArray(list) && list.includes(ITEM_KEY.oak_planks) && !list.includes(pid)) list.push(pid);
+        }
+      } else if (r.type === 'shapeless') {
+        for (const list of r.ing) {
+          if (Array.isArray(list) && list.includes(ITEM_KEY.oak_planks) && !list.includes(pid)) list.push(pid);
+        }
+      }
+    }
+  }
   // ---- behaviour: poplar sapling grows a poplar tree ------------------------
   // (the mesh worker only registers the blocks, it has no game/random-tick state)
   if (typeof BLOCK_RANDOM_TICK === 'undefined') return;
