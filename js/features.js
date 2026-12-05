@@ -343,6 +343,11 @@ const Features = (() => {
       case 'small_dripleaf': return sup('supports_small_dripleaf').has(below);
       case 'red_mushroom': case 'brown_mushroom': return !!SOLIDCUBE[below];
       case 'cocoa': return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => sup('supports_cocoa').has(R.id(x + dx, y, z + dz)));
+      case 'shelf_mushroom': {
+        const D = { north: [0, 1], south: [0, -1], west: [1, 0], east: [-1, 0] }[propOf(id, meta, 'facing')] || [0, 1];
+        const n = R.id(x + D[0], y, z + D[1]);
+        return !!SOLIDCUBE[n] || n === id;
+      }
       case 'snow': return (!!SOLIDCUBE[below] && !sup('cannot_support_snow_layer').has(below)) || sup('support_override_snow_layer').has(below) || LEAVES.has(below);
       case 'crimson_fungus': case 'warped_fungus': return sup(k === 'crimson_fungus' ? 'supports_crimson_fungus' : 'supports_warped_fungus').has(below);
       case 'crimson_roots': case 'warped_roots': return sup(k === 'crimson_roots' ? 'supports_crimson_roots' : 'supports_warped_roots').has(below);

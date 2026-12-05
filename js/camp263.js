@@ -193,9 +193,14 @@
     const p = this.player, held = p && p.inv && p.inv.held, it = held && ITEMS[held.id], def = it && MAP263[it.key];
     if (!def) return _use263.call(this);
     const id = this.makeExplorationMap(p.pos[0], p.pos[2], null, def.kind, def.cn);
-    swapHeld(this, p, 'filled_map', { mapId: id });
-    const st = p.inv.held;
-    if (st && st.mapId === id) st.name = def.cn;
+    if (this.mode === 'creative') {
+      // creative keeps the stack count, so the map in hand itself becomes the filled map
+      p.inv.slots[p.inv.sel] = { ...makeStack('filled_map', 1), mapId: id, name: def.cn };
+    } else {
+      swapHeld(this, p, 'filled_map', { mapId: id });
+      const st = p.inv.held;
+      if (st && st.mapId === id) st.name = def.cn;
+    }
     Sound.ev('ui.cartography_table.take_result', p.pos, 1, 1);
     p.swing();
     return true;

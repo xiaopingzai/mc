@@ -1182,7 +1182,7 @@ class Game {
       case 'red_mushroom': case 'brown_mushroom': return !!SOLIDCUBE[below];
       case 'nether_wart': return below === 120;
       case 'shelf_mushroom': {
-        const f = Features.propOf(id, meta, 'facing'), D = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] }[f] || [0, 0];
+        const f = Features.propOf(id, meta, 'facing'), D = { north: [0, 1], south: [0, -1], west: [1, 0], east: [-1, 0] }[f] || [0, 0];
         return !!SOLIDCUBE[w.getBlock(x + D[0], y, z + D[1])];
       }
     }
@@ -2291,6 +2291,9 @@ class Game {
           const add = /^(carrots|potatoes|beetroots|melon_stem|pumpkin_stem)$/.test(tb.key) ? 2 + ((Math.random() * 4) | 0) : 1;
           w.setMeta(x, y, z, Features.withProp(t.id, w.getMeta(x, y, z), 'age', String(Math.min(max, age + add)))); ok = true;
         }
+      }
+      else if (tb && tb.key === 'poplar_sapling') {
+        if (typeof self.GROW_POPLAR263 === 'function' && self.GROW_POPLAR263(this, x, y, z)) ok = true;
       }
       else if (t.id >= 65 && t.id <= 67 || (BLOCKS[t.id] && (BLOCKS[t.id].key.endsWith('_sapling') || BLOCKS[t.id].key === 'mangrove_propagule'))) {
         if (Math.random() < 0.45 && !(w.gen2 && this.growTreeV(x, y, z, t.id)) && t.id <= 67) this.growTree(x, y, z, t.id);

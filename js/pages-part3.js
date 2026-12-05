@@ -16034,9 +16034,21 @@ function checkWitherBuild(g, x, y, z) {
   const SM_FACES = ['north', 'east', 'south', 'west'];
   const SM_STATES = [];
   for (let age = 0; age < 2; age++) for (const facing of SM_FACES) SM_STATES.push({ age: String(age), facing });
+  // vanilla models: a flat shelf on the south side, two boxes (cap + underside),
+  // rotated to the facing; stage 1 is the larger cap
   const smBoxes = (m) => {
-    const f = (m & 3), big = (m & 4) ? 1 : 0, top = big ? 16 : 12;
-    return f === 0 ? [[0, 4, 0, 16, top, 4]] : f === 1 ? [[12, 4, 0, 16, top, 16]] : f === 2 ? [[0, 4, 12, 16, top, 16]] : [[0, 4, 0, 4, top, 16]];
+    const f = m & 3, big = (m & 4) ? 1 : 0;
+    const base = big
+      ? [[1, 8, 6, 15, 11, 16], [4, 6, 10, 12, 8, 16]]
+      : [[3, 9, 9, 13, 11, 16], [5, 8, 12, 11, 9, 16]];
+    const rot = (b) => {
+      const [x0, y0, z0, x1, y1, z1] = b;
+      if (f === 0) return [16 - x1, y0, 16 - z1, 16 - x0, y1, 16 - z0];
+      if (f === 1) return [z0, y0, 16 - x1, z1, y1, 16 - x0];
+      if (f === 2) return b;
+      return [16 - z1, y0, x0, 16 - z0, y1, x1];
+    };
+    return base.map(rot);
   };
   const shelf = defBlock(3016, 'shelf_mushroom', '架生蘑菇', { shape: SH_BOXES, boxes: smBoxes, states: SM_STATES, tex: 'shelf_mushroom_stage0', texFn: (face, meta) => T((meta & 4) ? 'shelf_mushroom_stage1' : 'shelf_mushroom_stage0'), solid: false, hardness: 0, sound: 'grass', needsSupport: true, bouncy: true, drops: (m, r) => [['shelf_mushroom', (m & 4) ? 2 : 1]], flatIcon: 'shelf_mushroom_stage0' });
   EX_KEYS.push('shelf_mushroom');
@@ -16045,7 +16057,31 @@ function checkWitherBuild(g, x, y, z) {
   // bit 2 head; foot states first, then head states
   const SB_STATES = [];
   for (let head = 0; head < 2; head++) for (const facing of ['north', 'east', 'south', 'west']) SB_STATES.push({ facing, part: head ? 'head' : 'foot', occupied: 'false' });
-  defBlock(3018, 'straw_bed', '草编床', { shape: SH_BOXES, boxes: () => [[0, 0, 0, 16, 6, 16]], states: SB_STATES, tex: 'straw_bed', render: 'cutout', hardness: 0.5, tool: 'hoe', sound: 'grass', bed: true, stack: 1, drops: (m) => (m & 4) ? [] : [['straw_bed', 1]] });
+  const sbLayer = () => T('straw_bed');
+  const sbFace = (u0, v0, u1, v1) => [u0, v0, u1, v1, sbLayer()];
+  // vanilla straw_bed_head / straw_bed_foot: a 4px base, the head half also has a 5px pillow (frills omitted)
+  const strawBedModel = (m) => {
+    const head = !!(m & 4);
+    const el = (from, to, f) => ({ from, to, faces: f });
+    const base = head
+      ? el([0, 0, 0], [16, 4, 8], {
+          north: sbFace(2, 5.25, 6, 6.25), east: sbFace(0, 5.25, 2, 6.25), south: sbFace(8, 5.25, 12, 6.25), west: sbFace(6, 5.25, 8, 6.25),
+          up: sbFace(6, 5.25, 2, 3.25), down: sbFace(10, 3.25, 6, 5.25)
+        })
+      : el([0, 0, 0], [16, 4, 16], {
+          north: sbFace(4, 10.25, 8, 11.25), east: sbFace(0, 10.25, 4, 11.25), west: sbFace(8, 10.25, 12, 11.25),
+          up: sbFace(8, 10.25, 4, 6.25), down: sbFace(12, 6.25, 8, 10.25)
+        });
+    const els = [base];
+    if (head) els.push(el([0, 0, 8], [16, 5, 16], {
+      north: sbFace(2, 2, 6, 3.25), east: sbFace(0, 2, 2, 3.25), south: sbFace(8, 2, 12, 3.25), west: sbFace(6, 2, 8, 3.25),
+      up: sbFace(6, 2, 2, 0), down: sbFace(10, 0, 6, 2)
+    }));
+    const f = ['north', 'east', 'south', 'west'][m & 3];
+    return { els, rot: { south: 0, west: 1, north: 2, east: 3 }[f] || 0 };
+  };
+  const strawBedBoxes = (m) => (m & 4) ? [[0, 0, 0, 16, 5, 16]] : [[0, 0, 0, 16, 4, 16]];
+  defBlock(3018, 'straw_bed', '草编床', { shape: SH_MODEL, model: strawBedModel, boxes: strawBedBoxes, collide: strawBedBoxes, states: SB_STATES, tex: 'straw_bed', render: 'cutout', hardness: 0.5, tool: 'hoe', sound: 'grass', bed: true, stack: 1, drops: (m) => (m & 4) ? [] : [['straw_bed', 1]] });
   EX_KEYS.push('straw_bed');
 
   // ---- 26.3 poplar signs / buttons / pressure plates / boats --------------
@@ -16184,13 +16220,11 @@ function checkWitherBuild(g, x, y, z) {
   // ---- behaviour: poplar sapling grows a poplar tree ------------------------
   // (the mesh worker only registers the blocks, it has no game/random-tick state)
   if (typeof BLOCK_RANDOM_TICK === 'undefined') return;
-  BLOCK_RANDOM_TICK.poplar_sapling = (g, x, y, z) => {
-    const w = g.world, l = w.getLight(x, y + 1, z);
-    if ((l >> 4) < 9) return;
-    if (Math.random() > 1 / 7) return;
+  const growPoplar263 = (g, x, y, z) => {
+    const w = g.world;
     const h = 4 + (Math.random() * 4 | 0);
     // the cell above must be free for the trunk
-    for (let i = 1; i <= h; i++) if (SOLIDCUBE[w.getBlock(x, y + i, z)]) return;
+    for (let i = 1; i <= h; i++) if (SOLIDCUBE[w.getBlock(x, y + i, z)]) return false;
     const leafKey = ['orange_poplar_leaves', 'red_poplar_leaves', 'yellow_poplar_leaves'][Math.random() * 3 | 0];
     const leaf = BID[leafKey];
     w.setBlock(x, y, z, 0, 0);
@@ -16206,7 +16240,15 @@ function checkWitherBuild(g, x, y, z) {
       }
     }
     Sound.ev('block.grass.place', [x + 0.5, y + h / 2, z + 0.5], 1, 1);
+    return true;
   };
+  BLOCK_RANDOM_TICK.poplar_sapling = (g, x, y, z) => {
+    const w = g.world, l = w.getLight(x, y + 1, z);
+    if ((l >> 4) < 9) return;
+    if (Math.random() > 1 / 7) return;
+    growPoplar263(g, x, y, z);
+  };
+  self.GROW_POPLAR263 = growPoplar263;
 
   // ---- 26.2 sulfur blocks: potent sulfur pools and spikes ------------------
   // Potent sulfur under up to four water blocks bubbles and, on the surface,
@@ -16471,9 +16513,14 @@ function checkWitherBuild(g, x, y, z) {
     const p = this.player, held = p && p.inv && p.inv.held, it = held && ITEMS[held.id], def = it && MAP263[it.key];
     if (!def) return _use263.call(this);
     const id = this.makeExplorationMap(p.pos[0], p.pos[2], null, def.kind, def.cn);
-    swapHeld(this, p, 'filled_map', { mapId: id });
-    const st = p.inv.held;
-    if (st && st.mapId === id) st.name = def.cn;
+    if (this.mode === 'creative') {
+      // creative keeps the stack count, so the map in hand itself becomes the filled map
+      p.inv.slots[p.inv.sel] = { ...makeStack('filled_map', 1), mapId: id, name: def.cn };
+    } else {
+      swapHeld(this, p, 'filled_map', { mapId: id });
+      const st = p.inv.held;
+      if (st && st.mapId === id) st.name = def.cn;
+    }
     Sound.ev('ui.cartography_table.take_result', p.pos, 1, 1);
     p.swing();
     return true;
