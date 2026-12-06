@@ -708,6 +708,14 @@ else{W.addEventListener("load",arm,false);}
       if (txt) txt.textContent = window.__scriptError + ' · 请检查网络后点「重新加载」';
       if (retry) retry.style.display = 'inline-block';
     }
+    // 有的主机把 js.php 当普通文件返回源码（200 + PHP/HTML 文本），这种响应必须丢掉换镜像，
+    // 否则会被当成脚本执行，报 “Unexpected token '<'”，整个启动链就断了。
+    function looksLikePage(blob) {
+      return blob.slice(0, 160).text().then(function (head) {
+        var h = head.replace(/^\uFEFF/, '').replace(/^\s+/, '').toLowerCase();
+        return h.indexOf('<?php') === 0 || h.indexOf('<!doctype') === 0 || h.indexOf('<html') === 0;
+      });
+    }
     function readResponse(resp, file) {
       return new Promise(function (resolve, reject) {
         if (!resp.ok) return reject(new Error('HTTP ' + resp.status));
@@ -715,8 +723,14 @@ else{W.addEventListener("load",arm,false);}
         function finish(err, blob) {
           if (done) return; done = true;
           if (watchdog) { clearInterval(watchdog); watchdog = null; }
-          if (err) { try { if (body && body.getReader) { } } catch (e) { } reject(err); }
-          else resolve(blob);
+          if (err) { try { if (body && body.getReader) { } } catch (e) { } reject(err); return; }
+          if (blob && blob.text) {
+            looksLikePage(blob).then(function (bad) {
+              if (bad) reject(new Error('返回的不是脚本')); else resolve(blob);
+            }, function () { resolve(blob); });
+            return;
+          }
+          resolve(blob);
         }
         function arm() {
           watchdog = setInterval(function () {
