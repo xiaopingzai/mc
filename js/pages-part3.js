@@ -4990,7 +4990,7 @@ class JEIScreen extends MenuScreen {
     this.detailRect = { x: this.listRect.x + lw + 5, y: this.panel.y + 4, w: this.panel.x + this.panel.w - (this.listRect.x + lw + 5) - 4, h: this.panel.h - 8 };
     this.closeBtn = { x: this.panel.x + this.panel.w - 45, y: this.panel.y + 4, w: 40, h: 17 };
     this.setBtn = { x: this.closeBtn.x - 44, y: this.closeBtn.y, w: 40, h: 17 };
-    const cw = Math.min(300, W - 40), chh = 116;
+    const cw = Math.min(300, W - 40), chh = 142;
     this.cfgRect = { x: Math.floor((W - cw) / 2), y: Math.floor((H - chh) / 2), w: cw, h: chh };
     this.cfgRows = [
       { key: 'cheat', y: this.cfgRect.y + 26, h: 22, label: '作弊模式：点物品直接拿到背包' },
@@ -4999,6 +4999,7 @@ class JEIScreen extends MenuScreen {
     ];
     this.cfgClose = { x: this.cfgRect.x + this.cfgRect.w - 52, y: this.cfgRect.y + this.cfgRect.h - 22, w: 46, h: 17 };
     this.matBtn = { x: this.detailRect.x + this.detailRect.w - 58, y: this.detailRect.y + this.detailRect.h - 19, w: 54, h: 17 };
+    this.pickBtn = { x: this.detailRect.x + this.detailRect.w - 66, y: this.detailRect.y + this.detailRect.h - 38, w: 62, h: 17 };
     this.searchRect = { x: this.listRect.x + 2, y: this.listRect.y + 2, w: this.listRect.w - 4, h: 16 };
     this.prevBtn = { x: this.listRect.x + 2, y: this.listRect.y + this.listRect.h - 18, w: 28, h: 16 };
     this.nextBtn = { x: this.listRect.x + this.listRect.w - 30, y: this.listRect.y + this.listRect.h - 18, w: 28, h: 16 };
@@ -5124,7 +5125,6 @@ class JEIScreen extends MenuScreen {
   drawSingle(ui, e, dx, dy, w, h) {
     const c = ui.ctx, kind = e.kind;
     if (kind === 'crafting') return this.drawGrid(ui, e.r, dx, dy, w, h);
-    Font.draw(c, this.label(e), dx + 4, dy + 2, '#FFFF55');
     const slot = 20;
     if (kind === 'fuel') {
       const ix = dx + 12, iy = dy + 26;
@@ -5170,7 +5170,9 @@ class JEIScreen extends MenuScreen {
       if (bl && bl.hardness >= 0) bits.push('硬度 ' + bl.hardness);
     }
     Font.draw(c, fitText(bits.join(' · '), d.w - 28), d.x + 23, d.y + 16, '#707070');
-    if (this.cheatOn()) Font.draw(c, '作弊模式 · 点格子直接获得', d.x + 3, d.y + 18, '#55FF55');
+    if (this.cheatOn()) {
+      this.btn(c, this.pickBtn, '拿一组', ui.hit(this.pickBtn));
+    }
     this.btn(c, this.tabRecipe, '配方', this.tab === 'recipe');
     this.btn(c, this.tabUses, '用途', this.tab === 'uses');
     const list = this.entries();
@@ -5240,7 +5242,7 @@ class JEIScreen extends MenuScreen {
     const txt = this.canCheat()
       ? '作弊模式：左键点物品给一组，点配方里的材料或成品也给。'
       : '这个世界没有开作弊（允许命令），作弊模式用不了。';
-    Font.draw(c, fitText(txt, r.w - 12), r.x + 6, r.y + r.h - 19, this.canCheat() ? '#9AD0FF' : '#FFAA55');
+    Font.draw(c, fitText(txt, r.w - 12), r.x + 6, r.y + r.h - 38, this.canCheat() ? '#9AD0FF' : '#FFAA55');
     this.btn(c, this.cfgClose, '关闭', ui.hit(this.cfgClose));
   }
   // ---- input -----------------------------------------------------------------
@@ -5254,7 +5256,7 @@ class JEIScreen extends MenuScreen {
     });
   }
   mouseDown(ui, mx, my, button) {
-    if (button !== 0) return;
+    if (button !== 0 && button !== 2) return;
     if (this.showCfg) {
       if (ui.hit(this.cfgClose, mx, my)) { this.showCfg = false; this.layout(); Sound.click(); return; }
       for (const row of this.cfgRows) {
@@ -5270,9 +5272,10 @@ class JEIScreen extends MenuScreen {
     if (ui.hit(this.setBtn, mx, my)) { this.showCfg = true; Sound.click(); return; }
     if (ui.hit(this.closeBtn, mx, my)) { ui.close(); return; }
     if (ui.hit(this.searchRect, mx, my)) { this.openSearch(); return; }
-    // cheat mode: every ingredient / result slot drawn by the recipe view is a
-    // pick-up button, which is how JEI's cheat mode behaves.
+    // cheat mode: the selected item can be taken as a full stack, and every
+    // ingredient / result slot drawn by the recipe view is a pick-up button.
     if (this.cheatOn()) {
+      if (this.sel && ui.hit(this.pickBtn, mx, my)) { this.give(this.sel, maxStack(this.sel)); return; }
       for (const sl of this._slots) {
         if (ui.hit(sl, mx, my)) { this.give(sl.id, maxStack(sl.id)); return; }
       }
@@ -5283,7 +5286,12 @@ class JEIScreen extends MenuScreen {
     }
     if (this.pages > 1 && ui.hit(this.prevBtn, mx, my)) { this.page--; this.layout(); Sound.click(); return; }
     if (this.pages > 1 && ui.hit(this.nextBtn, mx, my)) { this.page++; this.layout(); Sound.click(); return; }
-    for (const cell of this.cells) if (ui.hit(cell, mx, my)) { this.sel = cell.id; this.rpage = 0; this._ek = null; Sound.click(); return; }
+    for (const cell of this.cells) if (ui.hit(cell, mx, my)) {
+      this.sel = cell.id; this.rpage = 0; this._ek = null; Sound.click();
+      // JEI 的作弊模式：左键点列表里的物品直接给一组；右键只选中看配方。
+      if (this.cheatOn() && button === 0) this.give(cell.id, maxStack(cell.id));
+      return;
+    }
     if (ui.hit(this.tabRecipe, mx, my)) { this.tab = 'recipe'; this.rpage = 0; this._ek = null; Sound.click(); return; }
     if (ui.hit(this.tabUses, mx, my)) { this.tab = 'uses'; this.rpage = 0; this._ek = null; Sound.click(); return; }
     const n = this.entries().length;
@@ -5302,7 +5310,6 @@ class JEIScreen extends MenuScreen {
     return false;
   }
 }
-
 /* ===== js/commands.js ===== */
 'use strict';
 // ---------------------------------------------------------------------------
