@@ -96,18 +96,18 @@
     v.className = 'verdict warn';
     v.innerHTML = '只能创建 <b>WebGL1</b>，缺 WebGL2。OpusMC 的画面渲染需要 WebGL2，直接打开会停在“无法启动游戏”。' +
       (isWin7 ? '<br>Windows 7 上常见原因是显卡不支持 Direct3D 11，或浏览器没有开硬件加速。' : '');
-    S.push('先按下面的「软件渲染启动器」用同一台电脑打开，这条路不依赖显卡驱动。');
-    S.push('硬件加速：浏览器设置里打开「使用硬件加速模式」，完全退出浏览器再开；仍不行多是显卡太老（Direct3D 11 不支持），软件渲染是唯一出路。');
+    S.push('打开 <code>chrome://gpu</code>（Edge 是 <code>edge://gpu</code>）看 WebGL2 一栏：显示 Disabled 或 Software only 就是下面两条要处理的情况。');
   } else {
     v.className = 'verdict bad';
     v.innerHTML = 'WebGL1 和 WebGL2 都创建不了。浏览器把 3D 图形整个关掉了（或被精简版浏览器移除）。' +
       (isWin7 ? '<br>Windows 7 + 第三方精简浏览器很常见。' : '');
-    S.push('换一个完整版浏览器：Windows 7 可用 Firefox 115 ESR，或 Chromium 内核的完整安装版。');
-    S.push('用「软件渲染启动器」直接启动 Chrome/Edge，它带上了开启软件渲染的参数。');
+    S.push('先换一个完整版浏览器：Windows 7 可用 Firefox 115 ESR，或 Chromium 内核的完整安装版。');
     S.push('如果是在豆包、QQ、微信等软件内置的浏览器里打开的，请改用独立浏览器窗口。');
   }
   if (isWin7) S.push('Windows 7 的官方 Chrome/Edge 只到 109 版；网上所谓 120+ 的 Win7 版都是第三方改包，图形模块常被删，优先用启动器或 Firefox 115 ESR。');
-  S.push('启动器在 <code>tools/OpusMC-软件渲染启动.bat</code>，双击即可，不用改任何设置。');
+  S.push('地址栏打开 <code>chrome://flags/#enable-unsafe-swiftshader</code> 设为 Enabled，再开 <code>chrome://flags/#ignore-gpu-blocklist</code> 也设为 Enabled，点右下角重新启动，回到本页确认 WebGL2 变成 true。');
+  S.push('或者直接双击 <code>tools/OpusMC-软件渲染启动.bat</code>：它把这些参数都带上，另开一个窗口打开游戏，不用改浏览器设置。');
+  S.push('软件渲染不依赖显卡驱动，代价是帧率比硬件加速低；进游戏后在选项里把视野和渲染距离调小会明显更顺。');
   S.forEach(function (t) { var li = document.createElement('li'); li.innerHTML = t; steps.appendChild(li); });
 
   document.getElementById('copy').onclick = function () {
