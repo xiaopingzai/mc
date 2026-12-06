@@ -33507,7 +33507,16 @@ class LocalHost {
         else DB.getChunk(w.savedStore, m.cx, m.cz).then((r) => reply(r || (ch ? encodeChunk(ch) : null)), () => reply(null));
         break;
       }
-      case 'b': for (const [x, y, z, id, meta, wl] of m.list || []) { if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || !BLOCKS[id]) continue; p2pBlocks.from = p; g.world.setBlock(x, y, z, id, meta | 0, 3); if (wl !== undefined) g.world.setWaterlogged(x, y, z, !!wl); p2pBlocks.from = null; } break;
+      case 'b': {
+        // 1: 和原来一样通知邻居，但同时重算光照（原来的 3 只通知、跳过了光照）
+        for (const [x, y, z, id, meta, wl] of m.list || []) {
+          if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || !BLOCKS[id]) continue;
+          p2pBlocks.from = p; g.world.setBlock(x, y, z, id, meta | 0, 1);
+          if (wl !== undefined) g.world.setWaterlogged(x, y, z, !!wl); p2pBlocks.from = null;
+        }
+        g.flushMesh();
+        break;
+      }
       case 'be': if (beKey(m.k) && m.data && typeof m.data === 'object') { const be = g.blockEntities.get(m.k); if (be) Object.assign(be, m.data); else g.blockEntities.set(m.k, m.data); this.beSent.set(m.k, beJson(g.blockEntities.get(m.k))); this.toAll({ t: 'be', k: m.k, data: m.data }, p); } break;
       case 'drop': if (m.stack && ITEMS[m.stack.id] && Array.isArray(m.pos)) { const e = g.dropItem(m.pos[0], m.pos[1], m.pos[2], fixSavedStack({ ...m.stack }), m.vel); if (e) e.pickup = 40; } break;
       case 'pickup': {
@@ -33851,10 +33860,12 @@ class LocalGuest {
           for (const [x, y, z, id, meta, wl] of m.list) {
             const k = ckey(x >> 4, z >> 4);
             this.keys.add(k); if (w.savedIndex) w.savedIndex.add(k);
-            if (w.chunks.has(k)) { w.setBlock(x, y, z, id, meta, 3); if (wl !== undefined) w.setWaterlogged(x, y, z, !!wl); }
+            // 1: 和原来一样通知邻居，但同时重算光照（原来的 3 只通知、跳过了光照）
+            if (w.chunks.has(k)) { w.setBlock(x, y, z, id, meta, 1); if (wl !== undefined) w.setWaterlogged(x, y, z, !!wl); }
             else if (w.savedChunks) w.savedChunks.delete(k); // (read again from the host when it loads)
           }
         } finally { p2pBlocks.applying--; }
+        g.flushMesh();
         break;
       }
       case 'be': if (beKey(m.k) && m.data) { const be = g.blockEntities.get(m.k); if (be) { for (const k in m.data) be[k] = m.data[k]; } else g.blockEntities.set(m.k, m.data); this.beSnap.set(m.k, beJson(g.blockEntities.get(m.k))); } break;
