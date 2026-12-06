@@ -1153,7 +1153,9 @@ class PauseScreen extends MenuScreen {
     const step = bh + gap, y = short ? 26 : Math.floor((u.h - 166) / 4) + 50;
     this.titleY = short ? 12 : 40;
     this.widgets = [
-      { x: cx - 102, y, w: Companion.shown ? 150 : 204, h: bh, label: '回到游戏', onClick: () => g.ui.close() },
+      { x: cx - 102, y, w: Companion.shown ? 150 : 98, h: bh, label: '回到游戏', onClick: () => g.ui.close() },
+      // JEI is client-side, so it also needs a touch entry: phone players cannot press J.
+      !Companion.shown ? { x: cx + 4, y, w: 98, h: bh, label: 'JEI 配方', tip: ['物品与配方查询（电脑也可按 J）'], onClick: () => g.ui.open(new JEIScreen(g, this)) } : null,
       // (the AI companion, companion.js - only where the service has it on)
       !Companion.shown ? null : { x: cx + 52, y, w: 50, h: bh, label: () => fitText(Companion.name, 44), tip: ['AI 伙伴的设置（和它聊天按 V）'], onClick: () => g.ui.open(new CompanionScreen(g, this)) },
       { x: cx - 102, y: y + step, w: 98, h: bh, label: '进度', onClick: () => g.ui.open(new AdvancementsScreen(g, this)) },

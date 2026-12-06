@@ -4434,7 +4434,9 @@ class PauseScreen extends MenuScreen {
     const step = bh + gap, y = short ? 26 : Math.floor((u.h - 166) / 4) + 50;
     this.titleY = short ? 12 : 40;
     this.widgets = [
-      { x: cx - 102, y, w: Companion.shown ? 150 : 204, h: bh, label: '回到游戏', onClick: () => g.ui.close() },
+      { x: cx - 102, y, w: Companion.shown ? 150 : 98, h: bh, label: '回到游戏', onClick: () => g.ui.close() },
+      // JEI is client-side, so it also needs a touch entry: phone players cannot press J.
+      !Companion.shown ? { x: cx + 4, y, w: 98, h: bh, label: 'JEI 配方', tip: ['物品与配方查询（电脑也可按 J）'], onClick: () => g.ui.open(new JEIScreen(g, this)) } : null,
       // (the AI companion, companion.js - only where the service has it on)
       !Companion.shown ? null : { x: cx + 52, y, w: 50, h: bh, label: () => fitText(Companion.name, 44), tip: ['AI 伙伴的设置（和它聊天按 V）'], onClick: () => g.ui.open(new CompanionScreen(g, this)) },
       { x: cx - 102, y: y + step, w: 98, h: bh, label: '进度', onClick: () => g.ui.open(new AdvancementsScreen(g, this)) },
@@ -4892,11 +4894,29 @@ class JEIScreen extends MenuScreen {
     const seen = new Set(), out = [];
     for (let i = 0; i < ITEMS.length; i++) {
       const d = ITEMS[i];
-      if (!d || !d.key || d.key === 'air' || seen.has(i) || (BLOCKS[i] && BLOCKS[i].noItem)) continue;
-      seen.add(i); out.push(i);
+      if (!d || !d.key || d.key === 'air' || (BLOCKS[i] && BLOCKS[i].noItem)) continue;
+      // Item ids and block ids are separate tables, but a few vanilla-imported
+      // blocks reuse the key of an older block (white wool 128 / 1995). Show a
+      // single entry for them; the first id is the one the world actually drops.
+      if (seen.has(d.key)) continue;
+      seen.add(d.key); out.push(i);
     }
     this.all = out;
     return out;
+  }
+  itemIdsOf(id) {
+    const d = ITEMS[id];
+    if (!d || !d.key) return [id];
+    if (!this._keyIds) {
+      this._keyIds = new Map();
+      for (let i = 0; i < ITEMS.length; i++) {
+        const it = ITEMS[i];
+        if (!it || !it.key || it.key === 'air') continue;
+        const a = this._keyIds.get(it.key);
+        if (a) a.push(i); else this._keyIds.set(it.key, [i]);
+      }
+    }
+    return this._keyIds.get(d.key) || [id];
   }
   filtered() {
     const q = this.search.trim().toLowerCase();
@@ -4933,34 +4953,43 @@ class JEIScreen extends MenuScreen {
     this.rpage = Math.max(0, this.rpage || 0);
   }
   // ---- recipe data -----------------------------------------------------------
-  ingHas(alts, id) { return (alts || []).includes(id); }
+  ingHas(alts, id) {
+    if (!alts || !alts.length) return false;
+    const ids = this.itemIdsOf(id);
+    for (const x of ids) if (alts.includes(x)) return true;
+    return false;
+  }
   recipesFor(id) {
-    const out = [];
-    for (const r of (typeof RECIPES !== 'undefined' ? RECIPES : [])) if (r.result === id) out.push({ kind: 'crafting', r });
+    const out = [], ids = new Set(this.itemIdsOf(id));
+    for (const r of (typeof RECIPES !== 'undefined' ? RECIPES : [])) if (ids.has(r.result)) out.push({ kind: 'crafting', r });
     for (const kind in (typeof COOKING !== 'undefined' ? COOKING : {})) {
-      for (const inId in COOKING[kind]) if (COOKING[kind][inId].result === id) out.push({ kind, input: +inId, rec: COOKING[kind][inId] });
+      for (const inId in COOKING[kind]) if (ids.has(COOKING[kind][inId].result)) out.push({ kind, input: +inId, rec: COOKING[kind][inId] });
     }
     for (const inId in (typeof STONECUTTING !== 'undefined' ? STONECUTTING : {})) {
-      for (const rec of STONECUTTING[inId]) if (rec.result === id) out.push({ kind: 'stonecutting', input: +inId, rec });
+      for (const rec of STONECUTTING[inId]) if (ids.has(rec.result)) out.push({ kind: 'stonecutting', input: +inId, rec });
     }
-    for (const s of (typeof SMITHING !== 'undefined' ? SMITHING : [])) if (s.result === id) out.push({ kind: 'smithing', s });
+    for (const s of (typeof SMITHING !== 'undefined' ? SMITHING : [])) if (s.result !== null && ids.has(s.result)) out.push({ kind: 'smithing', s });
     return out;
   }
   usesFor(id) {
-    const out = [];
+    const out = [], ids = new Set(this.itemIdsOf(id));
     for (const r of (typeof RECIPES !== 'undefined' ? RECIPES : [])) {
       const ing = r.type === 'shaped' ? Object.values(r.keys || {}) : (r.ing || []);
-      if (ing.some((alts) => this.ingHas(alts, id))) out.push({ kind: 'crafting', r });
+      if (ing.some((alts) => (alts || []).some((x) => ids.has(x)))) out.push({ kind: 'crafting', r });
     }
     for (const kind in (typeof COOKING !== 'undefined' ? COOKING : {})) {
-      for (const inId in COOKING[kind]) if (+inId === id) out.push({ kind, input: +inId, rec: COOKING[kind][inId] });
+      for (const inId in COOKING[kind]) if (ids.has(+inId)) out.push({ kind, input: +inId, rec: COOKING[kind][inId] });
     }
     for (const inId in (typeof STONECUTTING !== 'undefined' ? STONECUTTING : {})) {
-      if (+inId === id) for (const rec of STONECUTTING[inId]) out.push({ kind: 'stonecutting', input: +inId, rec });
+      if (ids.has(+inId)) for (const rec of STONECUTTING[inId]) out.push({ kind: 'stonecutting', input: +inId, rec });
     }
     for (const s of (typeof SMITHING !== 'undefined' ? SMITHING : [])) {
       if (this.ingHas(s.template, id) || this.ingHas(s.base, id) || this.ingHas(s.addition, id)) out.push({ kind: 'smithing', s });
     }
+    // furnace fuel is a use too (JEI's fuel category); duplicate ids share it
+    let fuel = 0;
+    for (const x of ids) if (ITEMS[x] && ITEMS[x].fuel) fuel = Math.max(fuel, ITEMS[x].fuel);
+    if (fuel) out.push({ kind: 'fuel', fuel });
     return out;
   }
   entries() {
@@ -4980,6 +5009,7 @@ class JEIScreen extends MenuScreen {
     if (e.kind === 'campfire_cooking') return '营火烹饪';
     if (e.kind === 'stonecutting') return '切石机';
     if (e.kind === 'smithing') return '锻造台';
+    if (e.kind === 'fuel') return '熔炉燃料';
     return e.kind;
   }
   // ---- drawing helpers -------------------------------------------------------
@@ -5026,6 +5056,13 @@ class JEIScreen extends MenuScreen {
     if (kind === 'crafting') return this.drawGrid(ui, e.r, dx, dy, w, h);
     Font.draw(c, this.label(e), dx + 4, dy + 2, '#FFFF55');
     const slot = 20;
+    if (kind === 'fuel') {
+      const ix = dx + 12, iy = dy + 26;
+      this.drawItem(ui, this.sel, ix, iy);
+      Font.draw(c, '可烧炼 ' + (e.fuel / 200).toFixed(1).replace('.0', '') + ' 个物品', ix + 28, iy + 4, '#FFFFFF');
+      Font.center(c, '放入熔炉、高炉或烟熏炉', dx + w / 2, dy + h - 14, '#D0D0D0');
+      return;
+    }
     if (kind === 'stonecutting') {
       const ix = dx + 12, iy = dy + 26;
       this.drawItem(ui, e.input, ix, iy); Font.draw(c, '→', ix + 24, iy + 4, '#FFFFFF');
@@ -5055,7 +5092,12 @@ class JEIScreen extends MenuScreen {
     const it = ITEMS[this.sel];
     this.drawItem(ui, this.sel, d.x + 2, d.y + 2);
     Font.draw(c, fitText(it.cn || it.key, d.w - 28), d.x + 23, d.y + 6, '#FFFFFF');
-    Font.draw(c, '#' + (it.key || '') , d.x + 23, d.y + 16, '#707070');
+    const bits = ['#' + (it.key || '')];
+    if (it.stack) bits.push('堆叠 ' + it.stack);
+    if (it.fuel) bits.push('燃料 ' + (it.fuel / 200).toFixed(1).replace('.0', '') + ' 个');
+    const bl = BLOCKS[this.sel];
+    if (bl && bl.hardness >= 0) bits.push('硬度 ' + bl.hardness);
+    Font.draw(c, fitText(bits.join(' · '), d.w - 28), d.x + 23, d.y + 16, '#707070');
     this.btn(c, this.tabRecipe, '配方', this.tab === 'recipe');
     this.btn(c, this.tabUses, '用途', this.tab === 'uses');
     const list = this.entries();
