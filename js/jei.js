@@ -13,6 +13,62 @@ class JEIScreen extends MenuScreen {
     this.searching = false; this.cols = 6; this.rows = 6; this.per = 36;
     this.sel = (typeof ITEM_KEY !== 'undefined' && ITEM_KEY.crafting_table !== undefined) ? ITEM_KEY.crafting_table : null;
     this.all = null;
+    // Settings mirror JEI's own config: cheat mode (give items straight from the
+    // list), the extra info line, and focusing the search box on open.
+    this.cfg = this.readCfg();
+    this.showCfg = false;
+    this._slots = [];
+  }
+  readCfg() {
+    const out = { cheat: 0, tips: 1, focus: 0 };
+    try {
+      if (localStorage.getItem('opusmc.jei.cheat') === '1') out.cheat = 1;
+      if (localStorage.getItem('opusmc.jei.tips') === '0') out.tips = 0;
+      if (localStorage.getItem('opusmc.jei.focus') === '1') out.focus = 1;
+    } catch (e) { }
+    return out;
+  }
+  saveCfg() {
+    try {
+      localStorage.setItem('opusmc.jei.cheat', this.cfg.cheat ? '1' : '0');
+      localStorage.setItem('opusmc.jei.tips', this.cfg.tips ? '1' : '0');
+      localStorage.setItem('opusmc.jei.focus', this.cfg.focus ? '1' : '0');
+    } catch (e) { }
+  }
+  // Cheat mode only works where the game itself allows it: single player with
+  // cheats on, or an operator on a hosted room (same rule as game master blocks).
+  canCheat() {
+    const g = this.game;
+    return !!(g && (g.cheats || (g.net && (g.net.opLevel | 0) >= 2)));
+  }
+  cheatOn() { return this.cfg.cheat && this.canCheat(); }
+  give(id, n) {
+    const g = this.game, p = g && g.player;
+    if (!p || !ITEMS[id]) return false;
+    const total = Math.max(1, n || ITEMS[id].stack || 64);
+    const st = makeStack(id, total);
+    const left = p.inv.add(st);
+    if (left > 0) g.dropFromPlayer({ ...st, count: left });
+    const got = total - (left | 0);
+    if (got > 0 && g.ui && g.ui.message) g.ui.message('已获得 ' + (ITEMS[id].cn || ITEMS[id].key) + ' ×' + got, '#55FF55');
+    if (got > 0 && typeof Sound !== 'undefined' && Sound.pop) Sound.pop();
+    return got > 0;
+  }
+  entryMaterials(e) {
+    const ids = [];
+    if (!e) return ids;
+    if (e.kind === 'crafting') {
+      const r = e.r;
+      if (r.type === 'shaped') {
+        for (let y = 0; y < Math.min(3, r.h); y++) for (let x = 0; x < Math.min(3, r.w); x++) {
+          const ch = r.pattern[y][x];
+          if (ch && ch !== ' ') { const alts = r.keys[ch]; if (alts && alts.length) ids.push(alts[0]); }
+        }
+      } else (r.ing || []).slice(0, 9).forEach((alts) => { if (alts && alts.length) ids.push(alts[0]); });
+    } else if (e.kind === 'smithing') { ids.push(e.s.template[0], e.s.base[0], e.s.addition[0]); }
+    else if (e.kind === 'stonecutting') { ids.push(e.input); }
+    else if (e.rec) { ids.push(e.input); }
+    return ids.filter((x) => x !== undefined && x !== null);
   }
   items() {
     if (this.all) return this.all;
@@ -58,6 +114,16 @@ class JEIScreen extends MenuScreen {
     this.listRect = { x: this.panel.x + 4, y: this.panel.y + 28, w: lw, h: this.panel.h - 56 };
     this.detailRect = { x: this.listRect.x + lw + 5, y: this.panel.y + 4, w: this.panel.x + this.panel.w - (this.listRect.x + lw + 5) - 4, h: this.panel.h - 8 };
     this.closeBtn = { x: this.panel.x + this.panel.w - 45, y: this.panel.y + 4, w: 40, h: 17 };
+    this.setBtn = { x: this.closeBtn.x - 44, y: this.closeBtn.y, w: 40, h: 17 };
+    const cw = Math.min(300, W - 40), chh = 116;
+    this.cfgRect = { x: Math.floor((W - cw) / 2), y: Math.floor((H - chh) / 2), w: cw, h: chh };
+    this.cfgRows = [
+      { key: 'cheat', y: this.cfgRect.y + 26, h: 22, label: '作弊模式：点物品直接拿到背包' },
+      { key: 'tips', y: this.cfgRect.y + 52, h: 22, label: '显示堆叠 / 燃料 / 硬度' },
+      { key: 'focus', y: this.cfgRect.y + 78, h: 22, label: '打开时自动聚焦搜索框' },
+    ];
+    this.cfgClose = { x: this.cfgRect.x + this.cfgRect.w - 52, y: this.cfgRect.y + this.cfgRect.h - 22, w: 46, h: 17 };
+    this.matBtn = { x: this.detailRect.x + this.detailRect.w - 58, y: this.detailRect.y + this.detailRect.h - 19, w: 54, h: 17 };
     this.searchRect = { x: this.listRect.x + 2, y: this.listRect.y + 2, w: this.listRect.w - 4, h: 16 };
     this.prevBtn = { x: this.listRect.x + 2, y: this.listRect.y + this.listRect.h - 18, w: 28, h: 16 };
     this.nextBtn = { x: this.listRect.x + this.listRect.w - 30, y: this.listRect.y + this.listRect.h - 18, w: 28, h: 16 };
@@ -165,7 +231,10 @@ class JEIScreen extends MenuScreen {
       const x = gx + (i % 3) * slot, y = gy + Math.floor(i / 3) * slot;
       c.fillStyle = '#2A2A2A'; c.fillRect(x, y, slot, slot);
       c.strokeStyle = '#5A5A5A'; c.strokeRect(x + .5, y + .5, slot - 1, slot - 1);
-      if (grid[i] !== null) this.drawItem(ui, grid[i], x + 1, y + 1);
+      if (grid[i] !== null) {
+        this.drawItem(ui, grid[i], x + 1, y + 1);
+        this._slots.push({ x, y, w: slot, h: slot, id: grid[i] });
+      }
     }
     // result + arrow
     const ox = gx + slot * 3 + 14, oy = gy + slot + Math.floor(slot / 2) - 8;
@@ -173,6 +242,7 @@ class JEIScreen extends MenuScreen {
     c.fillStyle = '#2A2A2A'; c.fillRect(ox, oy, slot, slot);
     c.strokeStyle = '#8A6A2A'; c.strokeRect(ox + .5, oy + .5, slot - 1, slot - 1);
     this.drawItem(ui, r.result, ox + 1, oy + 1, r.count);
+    this._slots.push({ x: ox, y: oy, w: slot, h: slot, id: r.result, count: r.count });
     // result name under the arrow (tiny, clipped to the detail panel)
     if (h > 80) Font.center(c, fitText(ITEMS[r.result] ? ITEMS[r.result].cn : ''), dx + w / 2, dy + h - 14, '#D0D0D0');
   }
@@ -218,11 +288,14 @@ class JEIScreen extends MenuScreen {
     this.drawItem(ui, this.sel, d.x + 2, d.y + 2);
     Font.draw(c, fitText(it.cn || it.key, d.w - 28), d.x + 23, d.y + 6, '#FFFFFF');
     const bits = ['#' + (it.key || '')];
-    if (it.stack) bits.push('堆叠 ' + it.stack);
-    if (it.fuel) bits.push('燃料 ' + (it.fuel / 200).toFixed(1).replace('.0', '') + ' 个');
-    const bl = BLOCKS[this.sel];
-    if (bl && bl.hardness >= 0) bits.push('硬度 ' + bl.hardness);
+    if (this.cfg.tips) {
+      if (it.stack) bits.push('堆叠 ' + it.stack);
+      if (it.fuel) bits.push('燃料 ' + (it.fuel / 200).toFixed(1).replace('.0', '') + ' 个');
+      const bl = BLOCKS[this.sel];
+      if (bl && bl.hardness >= 0) bits.push('硬度 ' + bl.hardness);
+    }
     Font.draw(c, fitText(bits.join(' · '), d.w - 28), d.x + 23, d.y + 16, '#707070');
+    if (this.cheatOn()) Font.draw(c, '作弊模式 · 点格子直接获得', d.x + 3, d.y + 18, '#55FF55');
     this.btn(c, this.tabRecipe, '配方', this.tab === 'recipe');
     this.btn(c, this.tabUses, '用途', this.tab === 'uses');
     const list = this.entries();
@@ -234,6 +307,7 @@ class JEIScreen extends MenuScreen {
     const e = list[this.rpage];
     Font.draw(c, (this.tab === 'uses' ? '用于：' : '') + this.label(e), d.x + 3, d.y + 45, '#FFFF55');
     this.drawSingle(ui, e, d.x + 2, d.y + 54, d.w - 4, d.h - 78);
+    if (this.cheatOn() && this.entryMaterials(e).length) this.btn(c, this.matBtn, '拿材料', ui.hit(this.matBtn));
     Font.draw(c, (this.rpage + 1) + '/' + list.length, d.x + d.w - 30, d.y + 31, '#A0A0A0');
   }
   draw(ui) {
@@ -242,6 +316,7 @@ class JEIScreen extends MenuScreen {
     c.fillStyle = 'rgba(14,14,14,0.96)'; c.fillRect(p.x, p.y, p.w, p.h);
     c.strokeStyle = '#707070'; c.strokeRect(p.x + .5, p.y + .5, p.w - 1, p.h - 1);
     Font.draw(c, 'JEI 物品配方查询', p.x + 5, p.y + 5, '#FFFFFF');
+    this.btn(c, this.setBtn, '设置', ui.hit(this.setBtn));
     this.btn(c, this.closeBtn, '关闭', ui.hit(this.closeBtn));
     // search
     c.fillStyle = '#252525'; c.fillRect(this.searchRect.x, this.searchRect.y, this.searchRect.w, this.searchRect.h);
@@ -259,6 +334,7 @@ class JEIScreen extends MenuScreen {
     Font.center(c, (this.page + 1) + '/' + this.pages + '  ' + this.filtered().length + ' 个物品', this.listRect.x + this.listRect.w / 2, this.listRect.y + this.listRect.h - 14, '#909090');
     if (this.pages > 1) { this.btn(c, this.prevBtn, '上页', ui.hit(this.prevBtn)); this.btn(c, this.nextBtn, '下页', ui.hit(this.nextBtn)); }
     // detail
+    this._slots = [];
     c.fillStyle = 'rgba(255,255,255,0.035)'; c.fillRect(d.x, d.y, d.w, d.h);
     c.strokeStyle = '#505050'; c.strokeRect(d.x + .5, d.y + .5, d.w - 1, d.h - 1);
     this.drawDetail(ui);
@@ -266,7 +342,31 @@ class JEIScreen extends MenuScreen {
     if (list.length > 1) { this.btn(c, this.rPrev, '‹', ui.hit(this.rPrev)); this.btn(c, this.rNext, '›', ui.hit(this.rNext)); }
     // hovered item name at the bottom of the list
     const hov = this.cells.find((x) => ui.hit(x));
-    if (hov) Font.draw(c, fitText(ITEMS[hov.id].cn || ITEMS[hov.id].key, this.listRect.w - 6), this.listRect.x + 3, this.listRect.y + this.listRect.h - 28, '#FFFFFF');
+    if (hov) Font.draw(c, fitText(ITEMS[hov.id].cn || ITEMS[hov.id].key, this.listRect.w - 6), this.listRect.x + 3, this.listRect.y + this.listRect.h - 28, this.cheatOn() ? '#55FF55' : '#FFFFFF');
+    if (this.showCfg) this.drawCfg(ui);
+  }
+  // ---- settings ---------------------------------------------------------------
+  drawCfg(ui) {
+    const c = ui.ctx, r = this.cfgRect;
+    c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(0, 0, ui.w, ui.h);
+    c.fillStyle = 'rgba(20,20,20,0.98)'; c.fillRect(r.x, r.y, r.w, r.h);
+    c.strokeStyle = '#808080'; c.strokeRect(r.x + .5, r.y + .5, r.w - 1, r.h - 1);
+    Font.draw(c, 'JEI 设置', r.x + 6, r.y + 5, '#FFFFFF');
+    for (const row of this.cfgRows) {
+      const on = row.key === 'cheat' ? !!this.cfg.cheat : !!this.cfg[row.key];
+      const rr = { x: r.x + 4, y: row.y, w: r.w - 8, h: row.h };
+      const hot = ui.hit(rr, ui.mx, ui.my);
+      c.fillStyle = hot ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.03)'; c.fillRect(rr.x, rr.y, rr.w, rr.h);
+      c.strokeStyle = '#4A4A4A'; c.strokeRect(rr.x + .5, rr.y + .5, rr.w - 1, rr.h - 1);
+      c.fillStyle = on ? '#55FF55' : '#777777'; c.fillRect(rr.x + 5, rr.y + 6, 9, 9);
+      if (on) { c.fillStyle = '#0A0A0A'; c.fillRect(rr.x + 7, rr.y + 9, 5, 3); }
+      Font.draw(c, fitText(row.label, rr.w - 24), rr.x + 19, rr.y + 6, on ? '#FFFFFF' : '#B0B0B0');
+    }
+    const txt = this.canCheat()
+      ? '作弊模式：左键点物品给一组，点配方里的材料或成品也给。'
+      : '这个世界没有开作弊（允许命令），作弊模式用不了。';
+    Font.draw(c, fitText(txt, r.w - 12), r.x + 6, r.y + r.h - 19, this.canCheat() ? '#9AD0FF' : '#FFAA55');
+    this.btn(c, this.cfgClose, '关闭', ui.hit(this.cfgClose));
   }
   // ---- input -----------------------------------------------------------------
   openSearch() {
@@ -280,8 +380,32 @@ class JEIScreen extends MenuScreen {
   }
   mouseDown(ui, mx, my, button) {
     if (button !== 0) return;
+    if (this.showCfg) {
+      if (ui.hit(this.cfgClose, mx, my)) { this.showCfg = false; this.layout(); Sound.click(); return; }
+      for (const row of this.cfgRows) {
+        const rr = { x: this.cfgRect.x + 4, y: row.y, w: this.cfgRect.w - 8, h: row.h };
+        if (ui.hit(rr, mx, my)) {
+          if (row.key === 'cheat') { this.cfg.cheat = this.cfg.cheat ? 0 : 1; }
+          else this.cfg[row.key] = this.cfg[row.key] ? 0 : 1;
+          this.saveCfg(); this.layout(); Sound.click(); return;
+        }
+      }
+      return;
+    }
+    if (ui.hit(this.setBtn, mx, my)) { this.showCfg = true; Sound.click(); return; }
     if (ui.hit(this.closeBtn, mx, my)) { ui.close(); return; }
     if (ui.hit(this.searchRect, mx, my)) { this.openSearch(); return; }
+    // cheat mode: every ingredient / result slot drawn by the recipe view is a
+    // pick-up button, which is how JEI's cheat mode behaves.
+    if (this.cheatOn()) {
+      for (const sl of this._slots) {
+        if (ui.hit(sl, mx, my)) { this.give(sl.id, maxStack(sl.id)); return; }
+      }
+      if (this.entryMaterials(this.entries()[this.rpage]).length && ui.hit(this.matBtn, mx, my)) {
+        for (const id of this.entryMaterials(this.entries()[this.rpage])) this.give(id, 1);
+        return;
+      }
+    }
     if (this.pages > 1 && ui.hit(this.prevBtn, mx, my)) { this.page--; this.layout(); Sound.click(); return; }
     if (this.pages > 1 && ui.hit(this.nextBtn, mx, my)) { this.page++; this.layout(); Sound.click(); return; }
     for (const cell of this.cells) if (ui.hit(cell, mx, my)) { this.sel = cell.id; this.rpage = 0; this._ek = null; Sound.click(); return; }
@@ -297,7 +421,7 @@ class JEIScreen extends MenuScreen {
     if (n > 1 && ui.hit(this.detailRect)) { this.rpage = (this.rpage + (dy > 0 ? 1 : -1) + n) % n; }
   }
   key(ui, ev) {
-    if (ev.key === 'Escape') { ui.close(); return true; }
+    if (ev.key === 'Escape') { if (this.showCfg) { this.showCfg = false; return true; } ui.close(); return true; }
     if (ev.key === 'r' || ev.key === 'R') { this.tab = 'recipe'; this.rpage = 0; this._ek = null; return true; }
     if (ev.key === 'u' || ev.key === 'U') { this.tab = 'uses'; this.rpage = 0; this._ek = null; return true; }
     return false;
