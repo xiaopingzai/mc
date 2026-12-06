@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpusMC 图形环境诊断</title>
+<style>
+  html, body { margin: 0; background: #11131a; color: #e8e8ea; font: 15px/1.7 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 26px 18px 40px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: .5px; }
+  .sub { color: #8b8f9a; font-size: 13px; margin-bottom: 22px; }
+  .verdict { border-radius: 10px; padding: 14px 16px; font-size: 16px; margin-bottom: 18px; border: 1px solid #2a3550; background: #16202f; }
+  .ok { border-color: #1f5f3a; background: #10261a; color: #b9f5cd; }
+  .warn { border-color: #6b4a17; background: #2a1e0d; color: #ffd79a; }
+  .bad { border-color: #6d2a2a; background: #2a1212; color: #ffb4b4; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td { padding: 7px 10px; border-bottom: 1px solid #22262f; vertical-align: top; }
+  td.k { width: 38%; color: #9aa0ac; }
+  td.v { word-break: break-all; font-family: Consolas, "Courier New", monospace; }
+  .row-ok { color: #8ee6a8; } .row-no { color: #ff9d9d; }
+  h2 { font-size: 16px; margin: 26px 0 8px; color: #cfd3dc; }
+  .steps { font-size: 14px; color: #c3c7d0; }
+  .steps li { margin: 6px 0; }
+  button { margin-top: 22px; padding: 10px 18px; font-size: 14px; color: #dfe3ea; background: #222836; border: 1px solid #39425a; border-radius: 8px; cursor: pointer; }
+  button:active { transform: translateY(1px); }
+  .foot { margin-top: 26px; font-size: 12px; color: #6c7180; }
+  code { background: #1c2029; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>OpusMC 图形环境诊断</h1>
+  <div class="sub">这个页面只读取浏览器报告的图形能力，不会上传任何数据。</div>
+  <div id="verdict" class="verdict">正在检测…</div>
+  <table id="rows"></table>
+  <h2>怎么处理</h2>
+  <ol class="steps" id="steps"></ol>
+  <button id="copy" type="button">复制诊断信息</button>
+  <div class="foot">OpusMC · 二创部署 xiaopingzai</div>
+</div>
+<script>
+(function () {
+  var ua = navigator.userAgent || '';
+  function probe(kind, opts) {
+    var c = document.createElement('canvas');
+    c.width = c.height = 1;
+    var gl = null;
+    try { gl = c.getContext(kind, opts); } catch (e) {}
+    return gl;
+  }
+  var gl2 = probe('webgl2', { antialias: false, alpha: false, depth: true, stencil: false });
+  var gl1 = gl2 ? null : probe('webgl', { antialias: false, alpha: false });
+  var gl = gl2 || gl1;
+  var info = {};
+  info['WebGL2'] = !!gl2;
+  info['WebGL1'] = !!(gl1 || gl2);
+  if (gl) {
+    var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    info['显卡厂商'] = dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+    info['渲染器'] = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    info['版本'] = gl.getParameter(gl.VERSION);
+    info['着色器语言'] = gl.getParameter(gl.SHADING_LANGUAGE_VERSION);
+    info['最大纹理尺寸'] = gl.getParameter(gl.MAX_TEXTURE_SIZE) + ' × ' + gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    info['最大纹理单元'] = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
+    info['扩展数量'] = (gl.getSupportedExtensions() || []).length;
+    var lose = gl.getExtension('WEBGL_lose_context');
+    if (lose) { try { lose.loseContext(); } catch (e) {} }
+  }
+  info['系统标识'] = ua;
+  info['CPU 线程'] = (navigator.hardwareConcurrency || '未知') + '';
+  info['语言'] = navigator.language || '';
+  info['屏幕'] = screen.width + ' × ' + screen.height + ' @' + (window.devicePixelRatio || 1);
+  if (navigator.deviceMemory) info['内存'] = navigator.deviceMemory + ' GB';
+
+  var isWin7 = /Windows NT 6\.1/.test(ua);
+  var swr = /SwiftShader|llvmpipe|Software/i.test(String(info['渲染器'] || ''));
+
+  var rows = document.getElementById('rows');
+  Object.keys(info).forEach(function (k) {
+    var tr = document.createElement('tr');
+    var td1 = document.createElement('td'); td1.className = 'k'; td1.textContent = k;
+    var td2 = document.createElement('td'); td2.className = 'v'; td2.textContent = String(info[k]);
+    if (k === 'WebGL2' || k === 'WebGL1') td2.className = 'v ' + (info[k] ? 'row-ok' : 'row-no');
+    tr.appendChild(td1); tr.appendChild(td2); rows.appendChild(tr);
+  });
+
+  var v = document.getElementById('verdict'), steps = document.getElementById('steps');
+  var S = [];
+  if (gl2) {
+    v.className = 'verdict ok';
+    v.innerHTML = swr
+      ? '可以启动，但当前是<b>软件渲染</b>（没有用到显卡）。能玩，画质和帧率会比硬件加速低，视野开小一点更流畅。'
+      : '这台设备可以正常启动 OpusMC（硬件 WebGL2 可用）。';
+    if (isWin7) S.push('系统是 Windows 7，能创建 WebGL2 说明显卡驱动可用；如果进游戏后黑屏或掉帧，再换软件渲染启动器试。');
+  } else if (gl1) {
+    v.className = 'verdict warn';
+    v.innerHTML = '只能创建 <b>WebGL1</b>，缺 WebGL2。OpusMC 的画面渲染需要 WebGL2，直接打开会停在“无法启动游戏”。' +
+      (isWin7 ? '<br>Windows 7 上常见原因是显卡不支持 Direct3D 11，或浏览器没有开硬件加速。' : '');
+    S.push('先按下面的「软件渲染启动器」用同一台电脑打开，这条路不依赖显卡驱动。');
+    S.push('硬件加速：浏览器设置里打开「使用硬件加速模式」，完全退出浏览器再开；仍不行多是显卡太老（Direct3D 11 不支持），软件渲染是唯一出路。');
+  } else {
+    v.className = 'verdict bad';
+    v.innerHTML = 'WebGL1 和 WebGL2 都创建不了。浏览器把 3D 图形整个关掉了（或被精简版浏览器移除）。' +
+      (isWin7 ? '<br>Windows 7 + 第三方精简浏览器很常见。' : '');
+    S.push('换一个完整版浏览器：Windows 7 可用 Firefox 115 ESR，或 Chromium 内核的完整安装版。');
+    S.push('用「软件渲染启动器」直接启动 Chrome/Edge，它带上了开启软件渲染的参数。');
+    S.push('如果是在豆包、QQ、微信等软件内置的浏览器里打开的，请改用独立浏览器窗口。');
+  }
+  if (isWin7) S.push('Windows 7 的官方 Chrome/Edge 只到 109 版；网上所谓 120+ 的 Win7 版都是第三方改包，图形模块常被删，优先用启动器或 Firefox 115 ESR。');
+  S.push('启动器在 <code>tools/OpusMC-软件渲染启动.bat</code>，双击即可，不用改任何设置。');
+  S.forEach(function (t) { var li = document.createElement('li'); li.innerHTML = t; steps.appendChild(li); });
+
+  document.getElementById('copy').onclick = function () {
+    var text = 'OpusMC 图形诊断\n' + Object.keys(info).map(function (k) { return k + ': ' + info[k]; }).join('\n') + '\nWebGL2: ' + (gl2 ? 'ok' : 'no');
+    var done = function () { document.getElementById('copy').textContent = '已复制'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallback(text, done); });
+    } else fallback(text, done);
+  };
+  function fallback(text, done) {
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) { alert(text); }
+    document.body.removeChild(ta);
+  }
+  window.__DIAG__ = { gl2: !!gl2, gl1: !!(gl1 || gl2), renderer: info['渲染器'] || '', win7: isWin7 };
+})();
+</script>
+</body>
+</html>

@@ -331,17 +331,27 @@ else{W.addEventListener("load",arm,false);}
     ? '浏览器能创建旧版 WebGL1 环境，但缺少 WebGL2，通常是浏览器版本过旧或硬件加速未开启。'
     : '浏览器既无法创建 WebGL2 也无法创建 WebGL1，通常是硬件加速被关闭、显卡驱动异常，或设备本身不支持 3D 图形。';
   boot.style.background = '#1b1b22';
+  var win7 = /Windows NT 6\.1/.test(navigator.userAgent || '');
+  var btn = 'display:inline-block;margin:0 8px 8px 0;padding:8px 14px;border:1px solid #5a6478;border-radius:6px;' +
+    'color:#e6e8ee;text-decoration:none;font-size:14px;background:#242b3a;';
   boot.innerHTML =
     '<b>无法启动游戏</b>' +
     '<div style="max-width:620px;padding:0 22px;font-size:15px;line-height:1.75;text-align:left;">' +
-    '<p style="margin:0 0 10px;">本游戏需要 <b>WebGL2</b>（浏览器硬件加速图形）才能运行，但当前环境未能创建 WebGL2 图形环境。' + esc(reason) + '</p>' +
+    '<p style="margin:0 0 10px;">本游戏需要 <span style="font-weight:700">WebGL2</span>（浏览器硬件加速图形）才能运行，但当前环境未能创建 WebGL2 图形环境。' + esc(reason) + '</p>' +
     '<p style="margin:0 0 6px;">请按以下顺序排查：</p>' +
     '<ol style="margin:0;padding-left:22px;">' +
     '<li>把浏览器和系统更新到最新版本，推荐使用最新版 Chrome / Edge / Firefox；</li>' +
     '<li>在浏览器设置中打开「使用硬件加速」，然后完全退出并重启浏览器；</li>' +
     '<li>更新显卡驱动；若在虚拟机 / 远程桌面 / 精简系统中打开，请开启 3D / 图形加速；</li>' +
+    (win7 ? '<li>Windows 7 / 老显卡：显卡往往不支持 Direct3D 11，硬件加速开不起来。用下面的「软件渲染启动器」打开，不依赖显卡驱动；</li>' : '<li>设备实在太老（显卡不支持 Direct3D 11）时，用下面的「软件渲染启动器」以软件渲染打开；</li>') +
     '<li>以上都无效则说明设备本身不支持，请更换一台电脑或手机再试。</li>' +
     '</ol>' +
+    '<p style="margin:16px 0 8px;">' +
+    '<a style="' + btn + '" href="tools/OpusMC-软件渲染启动.zip" download>下载软件渲染启动器（.zip）</a>' +
+    '<a style="' + btn + '" href="tools/webgl-diag.html">查看本机图形诊断</a>' +
+    '</p>' +
+    '<p style="margin:0 0 10px;font-size:13px;opacity:.85;">下载后解压，双击 <span style="font-weight:700">OpusMC-软件渲染启动.bat</span>：它会让 Chrome / Edge 用软件渲染另开一个窗口打开游戏，不改原有浏览器设置。' +
+    (win7 ? 'Windows 7 的官方 Chrome / Edge 只到 109 版，网上 120+ 的 Win7 改包常删掉图形模块，装不上时可用 Firefox 115 ESR。' : '') + '</p>' +
     '<p style="margin:14px 0 0;font-size:12px;opacity:.75;">浏览器标识：' + esc(navigator.userAgent || '未知') + '</p>' +
     '</div>';
 })();
