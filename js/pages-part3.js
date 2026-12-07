@@ -21320,6 +21320,95 @@ function rpTmo(ms) {
   return undefined;
 }
 
+
+// 纯 JS 的 raw-deflate 解压（老手机浏览器没有 DecompressionStream 时兜底）
+function rpInflateRaw(src) {
+  var pos = 0, bitbuf = 0, bitcnt = 0, outLen = 0, buf = new Uint8Array(1 << 16);
+  function ensure(n) {
+    if (outLen + n <= buf.length) return;
+    var nb = new Uint8Array(Math.max(buf.length * 2, outLen + n));
+    nb.set(buf.subarray(0, outLen)); buf = nb;
+  }
+  function bits(n) {
+    while (bitcnt < n) { bitbuf |= (src[pos++] << bitcnt); bitcnt += 8; }
+    var v = bitbuf & ((1 << n) - 1); bitbuf >>>= n; bitcnt -= n; return v;
+  }
+  var LBASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+  var LEXT = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+  var DBASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+  var DEXT = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+  function tree(lens) {
+    var counts = new Uint16Array(16), offs = new Uint16Array(16), syms = [], i;
+    for (i = 0; i < lens.length; i++) counts[lens[i]]++;
+    counts[0] = 0;
+    for (i = 1; i < 16; i++) offs[i] = offs[i - 1] + counts[i - 1];
+    for (i = 0; i < lens.length; i++) if (lens[i]) syms[offs[lens[i]]++] = i;
+    return { counts: counts, syms: syms };
+  }
+  var FIXL = new Uint8Array(288), FIXD = new Uint8Array(30), i;
+  for (i = 0; i < 144; i++) FIXL[i] = 8;
+  for (; i < 256; i++) FIXL[i] = 9;
+  for (; i < 280; i++) FIXL[i] = 7;
+  for (; i < 288; i++) FIXL[i] = 8;
+  for (i = 0; i < 30; i++) FIXD[i] = 5;
+  var FT = tree(FIXL), FD = tree(FIXD);
+  function sym(t) {
+    var code = 0, first = 0, index = 0, len;
+    for (len = 1; len < 16; len++) {
+      code |= bits(1);
+      var c = t.counts[len];
+      if (code - first < c) return t.syms[index + (code - first)];
+      index += c; first = (first + c) << 1; code <<= 1;
+    }
+    throw new Error('huffman');
+  }
+  var last = 0;
+  while (!last) {
+    last = bits(1); var type = bits(2);
+    if (type === 0) {
+      bitcnt = 0; bitbuf = 0;
+      var len = src[pos] | (src[pos + 1] << 8); pos += 4;
+      ensure(len);
+      for (var k = 0; k < len; k++) buf[outLen++] = src[pos++];
+      continue;
+    }
+    var lt, dt;
+    if (type === 1) { lt = FT; dt = FD; }
+    else if (type === 2) {
+      var hlit = bits(5) + 257, hdist = bits(5) + 1, hclen = bits(4) + 4;
+      var order = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+      var cl = new Uint8Array(19);
+      for (i = 0; i < hclen; i++) cl[order[i]] = bits(3);
+      var ct = tree(cl), lens = new Uint8Array(hlit + hdist), n = 0;
+      while (n < hlit + hdist) {
+        var s2 = sym(ct);
+        if (s2 < 16) lens[n++] = s2;
+        else {
+          var rep, val = 0;
+          if (s2 === 16) { val = lens[n - 1]; rep = 3 + bits(2); }
+          else if (s2 === 17) rep = 3 + bits(3);
+          else rep = 11 + bits(7);
+          while (rep--) lens[n++] = val;
+        }
+      }
+      lt = tree(lens.subarray(0, hlit)); dt = tree(lens.subarray(hlit));
+    } else throw new Error('bad block');
+    for (;;) {
+      var s3 = sym(lt);
+      if (s3 < 256) { ensure(1); buf[outLen++] = s3; }
+      else if (s3 === 256) break;
+      else {
+        s3 -= 257;
+        var len2 = LBASE[s3] + bits(LEXT[s3]);
+        var ds = sym(dt), dist = DBASE[ds] + bits(DEXT[ds]);
+        ensure(len2);
+        for (var j = 0; j < len2; j++) { buf[outLen] = buf[outLen - dist]; outLen++; }
+      }
+    }
+  }
+  return buf.subarray(0, outLen);
+}
+
 // 去掉 Markdown 标记，留纯文字
 function rpMdText(s) {
   return String(s || '')
@@ -21494,7 +21583,7 @@ const RPack = {
     let n = dv.getUint16(eocd + 10, true), off = dv.getUint32(eocd + 16, true);
     const files = [];
     const dec = new TextDecoder();
-    let seen = 0, iconInfo = null;
+    let seen = 0, iconInfo = null, texEntries = 0;
     for (let i = 0; i < n && off + 46 <= u8.length; i++) {
       if (dv.getUint32(off, true) !== 0x02014b50) break;
       const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), usize = dv.getUint32(off + 24, true);
@@ -21507,18 +21596,26 @@ const RPack = {
       const k = this.tileOf(name);
       if (k < 0) continue;
       if (usize > 8 * 1024 * 1024) continue;
+      texEntries++;
       const lnlen = dv.getUint16(lho + 26, true), lelen = dv.getUint16(lho + 28, true), start = lho + 30 + lnlen + lelen;
       const raw = u8.subarray(start, start + csize);
       let data = raw;
       if (method === 8) {
-        if (typeof DecompressionStream === 'undefined') continue;
-        try {
-          data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
-        } catch (e) { continue; }
+        data = null;
+        if (typeof DecompressionStream !== 'undefined') {
+          try {
+            data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+          } catch (e) { data = null; }
+        }
+        if (!data) {
+          try { data = rpInflateRaw(raw); } catch (e) { data = null; }
+        }
+        if (!data) continue;
       } else if (method !== 0) continue;
       files.push({ path: name, tile: k, blob: new Blob([data], { type: 'image/png' }) });
       if (onProgress && (++seen % 100 === 0)) onProgress(files.length, seen);
     }
+    if (!files.length && texEntries > 0) throw new Error('有 ' + texEntries + ' 张贴图解不开：手机浏览器不支持解压，换个浏览器（Chrome/Edge 最新版）再试');
     if (iconInfo && iconInfo.usize <= 512 * 1024) {
       try {
         const lnlen = dv.getUint16(iconInfo.lho + 26, true), lelen = dv.getUint16(iconInfo.lho + 28, true);
