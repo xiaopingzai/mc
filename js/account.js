@@ -58,10 +58,8 @@ const Account = {
   // 云端被墙 / 注册不了时，切成「本站服务器」就能在这台机器上注册，互不影响。
   get store() {
     try { const v = localStorage.getItem('opusmc.account.store'); if (v === 'cloud' || v === 'local') return v; } catch (e) { }
-    // 放在自己主机（xpz1.fwh.is 这类）时默认用本站后台，静态站（GitHub Pages）默认云端
-    if (/fwh\.is$/.test(location.hostname)) return 'local';
-    const cfg = (window.NET_CONFIG && NET_CONFIG.api) || '';
-    return /^https?:/.test(cfg) ? 'cloud' : 'local';
+    // 默认云端（换设备直接同步）；想用本站 api/ 后台时在登录页点“本站服务器”
+    return 'cloud';
   },
   setStore(v) { try { localStorage.setItem('opusmc.account.store', v === 'local' ? 'local' : 'cloud'); } catch (e) { } },
   get storeLabel() { return this.store === 'local' ? '本站服务器' : '云端服务器'; },
