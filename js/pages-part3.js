@@ -26489,12 +26489,22 @@ const Account = {
   get isAdmin() { return this.loggedIn && !this.isLocal && String(this.data.name || '').toLowerCase() === 'xpz'; },
   get name() { return this.data ? this.data.name : '玩家'; },
   device() { const u = navigator.userAgent; return (/Android/.test(u) ? 'Android' : /iPhone|iPad/.test(u) ? 'iOS' : /Windows/.test(u) ? 'Windows' : /Mac/.test(u) ? 'Mac' : '其他') + ' · ' + (/BiliApp/i.test(u) ? 'B站App' : /Edg\//.test(u) ? 'Edge' : /Chrome/.test(u) ? 'Chrome' : /Safari/.test(u) ? 'Safari' : /Firefox/.test(u) ? 'Firefox' : '浏览器'); },
-  apiBase() {
-    // GitHub Pages 只负责静态文件，任何 POST（注册/登录/云存档）都会被它回 405。
-    // 不能只依赖脚本加载完成后的 NET_CONFIG：账号初始化可能更早发起 refresh，必须在这里兜底。
-    if (location.hostname === 'xiaopingzai.github.io') return 'https://mc-xiaopingzai.netlify.app/api';
-    return (window.NET_CONFIG && NET_CONFIG.api) || 'api';
+  // 账号可以存两处：云端（另一个站点上的 Netlify 后端）或本站（同目录 api/ 里的 PHP）。
+  // 云端被墙 / 注册不了时，切成「本站服务器」就能在这台机器上注册，互不影响。
+  get store() {
+    try { const v = localStorage.getItem('opusmc.account.store'); if (v === 'cloud' || v === 'local') return v; } catch (e) { }
+    // 放在自己主机（xpz1.fwh.is 这类）时默认用本站后台，静态站（GitHub Pages）默认云端
+    if (/fwh\.is$/.test(location.hostname)) return 'local';
+    const cfg = (window.NET_CONFIG && NET_CONFIG.api) || '';
+    return /^https?:/.test(cfg) ? 'cloud' : 'local';
   },
+  setStore(v) { try { localStorage.setItem('opusmc.account.store', v === 'local' ? 'local' : 'cloud'); } catch (e) { } },
+  get storeLabel() { return this.store === 'local' ? '本站服务器' : '云端服务器'; },
+  cloudBase() {
+    const cfg = (window.NET_CONFIG && NET_CONFIG.api) || '';
+    return /^https?:/.test(cfg) ? cfg : 'https://mc-xiaopingzai.netlify.app/api';
+  },
+  apiBase() { return this.store === 'local' ? 'api' : this.cloudBase(); },
   // 旧前端路径 → 本站 PHP 端点；返回 null 表示该接口本地降级为空成功
   route(path) {
     const q = path.split('?'), p = q[0], query = q[1] || '';
@@ -26535,8 +26545,19 @@ const Account = {
       resp = await fetch(this.apiBase() + '/' + r.url, r.method === 'GET'
         ? undefined
         : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
-    } catch (e) { throw new Error('连不上服务器'); }
-    const j = await resp.json().catch(() => ({ error: '服务器没有回应（HTTP ' + resp.status + '）' }));
+    } catch (e) {
+      throw new Error(this.store === 'local'
+        ? '连不上本站后端（检查 api/ 是否上传、PHP 有没有开）'
+        : '连不上云端服务器（可以点上面的「本站服务器」再试）');
+    }
+    const ct = String(resp.headers.get('content-type') || '');
+    let j = null;
+    if (ct.indexOf('json') >= 0) j = await resp.json().catch(() => null);
+    if (!j) {
+      throw new Error(this.store === 'local'
+        ? '本站没有装账号后端：把 api/ 目录上传到游戏根目录，或切回「云端服务器」'
+        : '云端接口返回的不是账号数据（HTTP ' + resp.status + '）');
+    }
     if (!resp.ok || (j && j.error)) throw Object.assign(new Error((j && j.error) || 'HTTP ' + resp.status), { gate: !!(j && j.gate) });
     return j;
   },
@@ -26785,14 +26806,23 @@ class AccountAuthScreen extends FormScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2;
     this.fields = {};
-    this.addField('name', cx - 110, 70, 220, '用户名（3–16 位字母/数字/下划线）', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
-    this.addField('pass', cx - 110, 102, 220, '密码（4–32 位）', 32, (v) => v.slice(0, 32));
+    this.addField('name', cx - 110, 60, 220, '用户名（3–16 位字母/数字/下划线）', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
+    this.addField('pass', cx - 110, 88, 220, '密码（4–32 位）', 32, (v) => v.slice(0, 32));
     this.widgets = [
-      { x: cx - 110, y: 134, w: 108, h: 20, gold: true, label: () => (this.busy ? '正在…' : this.register ? '注册' : '登录'), enabled: !this.busy, onClick: () => this.submit() },
-      { x: cx + 2, y: 134, w: 108, h: 20, label: () => (this.register ? '已有账号？去登录' : '没有账号？注册'), enabled: !this.busy, onClick: () => { this.register = !this.register; this.title = this.register ? '注册新账号' : '账号登录'; this.layout(); } },
-      { x: cx - 100, y: 160, w: 200, h: 18, label: '返回', onClick: () => this.back() },
-      { x: cx - 100, y: 182, w: 200, h: 18, label: '用识别码登录', tip: ['换个设备、或者忘了密码时用'], onClick: () => this.game.ui.open(new CodeLoginScreen(this.game, this.parent)) },
+      { x: cx - 110, y: 116, w: 108, h: 20, gold: true, label: () => (this.busy ? '正在…' : this.register ? '注册' : '登录'), enabled: !this.busy, onClick: () => this.submit() },
+      { x: cx + 2, y: 116, w: 108, h: 20, label: () => (this.register ? '已有账号？去登录' : '没有账号？注册'), enabled: !this.busy, onClick: () => { this.register = !this.register; this.title = this.register ? '注册新账号' : '账号登录'; this.layout(); } },
+      // 两个存储位置：云端（另一个站点）或本站（这台机器上的 api/）
+      { x: cx - 34, y: 140, w: 84, h: 17, gold: Account.store === 'cloud', label: () => '云端服务器', tip: ['账号存在 mc-xiaopingzai.netlify.app'], enabled: !this.busy, onClick: () => this.useStore('cloud') },
+      { x: cx + 56, y: 140, w: 84, h: 17, gold: Account.store === 'local', label: () => '本站服务器', tip: ['账号存在这台机器的 api/ 目录', '云端注册不了时用这个'], enabled: !this.busy, onClick: () => this.useStore('local') },
+      { x: cx - 100, y: 158, w: 200, h: 18, label: '返回', onClick: () => this.back() },
+      { x: cx - 100, y: 178, w: 200, h: 16, label: '用识别码登录', tip: ['换个设备、或者忘了密码时用'], onClick: () => this.game.ui.open(new CodeLoginScreen(this.game, this.parent)) },
     ];
+  }
+  useStore(v) {
+    if (Account.store === v) return;
+    Account.setStore(v);
+    this.say('已切换到' + Account.storeLabel + (v === 'local' ? '：账号会存在这台机器上' : '：账号存在云端'), false);
+    this.layout();
   }
   async submit() {
     if (this.busy) return;
@@ -26810,7 +26840,10 @@ class AccountAuthScreen extends FormScreen {
   }
   drawExtra(ui) {
     this.drawFields(ui);
-    Font.center(ui.ctx, this.register ? '注册后外观、云存档会保存在本站账号，换设备可同步' : '登录后可联机、同步云存档、换皮肤和披风', ui.w / 2, 204, '#808080');
+    const c = ui.ctx;
+    Font.draw(c, '存储位置：', ui.w / 2 - 110, 144, '#B0B0B0');
+    const cloud = Account.store === 'cloud';
+    Font.center(c, '账号存哪边由这里切换：两个都能注册、都能联机', ui.w / 2, 202, '#9AD0FF');
   }
 }
 class CodeLoginScreen extends FormScreen {
@@ -27276,10 +27309,6 @@ async function onlineGate(g, then, parent) {
   }
   then();
 }
-
-
-;
-
 /* ===== js/capes.js ===== */
 'use strict';
 // ---------------------------------------------------------------------------
