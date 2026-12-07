@@ -655,11 +655,12 @@ class Renderer {
   get inFrame() { return this._inFrame; }
   set inFrame(v) { this._inFrame = v; if (v) { this.matI = 0; this.ufEpoch++; } }
 
-  async init() {
+  // 载入图集：方块纹理数组（供渲染）+ 2D 图集（供界面图标），换材质包时重跑这一遍
+  async loadTiles(stripURL) {
     const gl = this.gl;
     // ---- texture array
     // the tiles come in rows of ASSETS.cols (tileXY); the texture wants them one after another
-    const strip = await loadImage(ASSETS.strip);
+    const strip = await loadImage(stripURL || ASSETS.strip);
     const n = ASSETS.count, sc = this.stripCols = ASSETS.cols || 1;
     const cv = document.createElement('canvas'); cv.width = strip.width; cv.height = strip.height;
     const cx = cv.getContext('2d'); cx.drawImage(strip, 0, 0);
@@ -734,6 +735,21 @@ class Renderer {
     initAnimTable();
     this.portalLayer = T('end_portal_marker');
     try { this.texSelfTest(n, data); } catch (e) { }
+    return n;
+  }
+
+  // 换材质包后立即重建：纹理数组 + 物品图标（地形网格不用重建，图块编号没变）
+  async reloadTiles(stripURL) {
+    const old = this.texArray;
+    await this.loadTiles(stripURL || ASSETS.strip);
+    if (old) { try { this.gl.deleteTexture(old); } catch (e) { } }
+    try { this.buildIcons(); } catch (e) { console.warn('图标重建失败', e); }
+    this.iconAtlasKey = null;
+  }
+
+  async init() {
+    const gl = this.gl;
+    await this.loadTiles(ASSETS.strip);
 
     // ---- 2D images
     this.images = {};
@@ -1907,8 +1923,14 @@ void main(){ vec4 t = texture(u_tex, v_uv); o = t * vec4(1.0, 1.0, 1.0, v_a); }`
         continue;
       }
       if (!model) {
-        const flat = !it.block || it.flat || (b && (b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door));
-        if (flat) { this.drawFlatIcon(actx, it.block ? (it.flat ? T(it.flat) : b.tex[0]) : it.tex, cx, cy, S, b && b.tint === 'grass' ? [124, 189, 107] : null); continue; }
+        // 屏障 / 光源 / 结构空位：世界里的方块本身透明，物品图标要用 i_ 开头的平面贴图
+        const invis = b && b.be === 'invisible';
+        const flat = invis || !it.block || it.flat || (b && (b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door));
+        if (flat) {
+          const tex = invis ? T('i_' + it.key) : (it.block ? (it.flat ? T(it.flat) : b.tex[0]) : it.tex);
+          this.drawFlatIcon(actx, tex, cx, cy, S, b && b.tint === 'grass' ? [124, 189, 107] : null);
+          continue;
+        }
       }
       gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       const d = (model && model.display.gui) || { r: [30, 225, 0], t: [0, 0, 0], s: [0.625, 0.625, 0.625] };
@@ -12014,6 +12036,8 @@ class Game {
   // by the model's tint sources. Only the first layer used to be drawn, untinted (a potion was a grey blob of liquid
   // without its bottle)
   itemLayers(st, def, vim, b) {
+    // 屏障 / 光源 / 结构空位：世界里是透明的，拿在手上和图标用 i_ 开头的平面贴图（不然手里什么都没有）
+    if (b && b.be === 'invisible') return [[T('i_' + def.key), null]];
     if (!(vim && vim.gen && vim.model.layers && vim.model.layers.length)) return [[b ? (def.flat ? T(def.flat) : b.tex[0]) : def.tex, null]];
     const info = VM.data.items[def.key];
     return vim.model.layers.map((l, k) => [T(l), stackTint(this.renderer, info, k, st)]);
@@ -12031,7 +12055,7 @@ class Game {
     if (!def) return; // (an item this game doesn't have - a room's, another version's: nothing to draw instead of an error a frame)
     const b = def.block !== undefined ? BLOCKS[def.block] : null;
     const vim = r.itemModel(id);
-    const flat = vim ? (vim.gen || (!b && !vim.mesh)) : (!b || def.flat || b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door);
+    const flat = (b && b.be === 'invisible') || (vim ? (vim.gen || (!b && !vim.mesh)) : (!b || def.flat || b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door));
     if (flat) {
       const mm = new Float32Array(m);
       if (ctx === 'ground') { M4.scale(mm, 0.5, 0.5, 0.5); M4.translate(mm, -0.5, 0, 0); }
@@ -12085,7 +12109,7 @@ class Game {
       const def = ITEMS[held.id];
       const b = def.block !== undefined ? BLOCKS[def.block] : null;
       const vim = r.itemModel(held.id);
-      const flat = vim ? (vim.gen || (!b && !vim.mesh)) : (!b || def.flat || b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door);
+      const flat = (b && b.be === 'invisible') || (vim ? (vim.gen || (!b && !vim.mesh)) : (!b || def.flat || b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door));
       // eating and drinking (potions, milk, honey, ominous bottles) share vanilla's applyEatTransform; the honey
       // bottle takes 40 ticks, the rest 32
       const eating = p.usingItem && (def.food || /^(potion|milk_bucket|honey_bottle|ominous_bottle)$/.test(def.key));
