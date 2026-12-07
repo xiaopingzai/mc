@@ -21298,9 +21298,29 @@ Game.prototype.createWorld = function (...a) {
 /* ===== js/respack.js ===== */
 'use strict';
 // ---------------------------------------------------------------------------
-// 材质包（资源包）：搜索 Modrinth → 看简介（可翻译）→ 选版本 → 导入 → 立即生效
-// 包存在浏览器 IndexedDB 里；启用后把贴图“转译”进游戏的图集（方块/物品 16x16 图块）
+// 材质包（资源包）：像启动器那样打开就列资源 → 简介（可翻译）→ 版本列表 → 下载导入
+// 数据来源：Modrinth（主站 + MCIM 国内镜像备份）
+// 导入后把贴图“转译”进游戏图集，并在手机上直接生效（不用重启）
 // ---------------------------------------------------------------------------
+
+// 老浏览器兜底：Promise.any / AbortSignal.timeout
+if (!Promise.any) {
+  Promise.any = function (ps) {
+    return new Promise(function (res, rej) {
+      var n = 0, errs = [];
+      if (!ps.length) rej(new Error('empty'));
+      ps.forEach(function (pr, i) {
+        Promise.resolve(pr).then(res, function (e) { errs[i] = e; if (++n === ps.length) rej(errs[0]); });
+      });
+    });
+  };
+}
+function rpTmo(ms) {
+  try { if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) return AbortSignal.timeout(ms); } catch (e) { }
+  return undefined;
+}
+
+// 去掉 Markdown 标记，留纯文字
 function rpMdText(s) {
   return String(s || '')
     .replace(/<[^>]+>/g, ' ')
@@ -21321,11 +21341,15 @@ function rpWrap(text, maxW) {
   for (const para of String(text || '').split('\n')) {
     if (!para) { out.push(''); continue; }
     let line = '';
-    for (const ch of para) {
-      if (ch === ' ' && !line) continue;
-      const t = line + ch;
-      if (Font.width(t) > maxW && line) { out.push(line); line = ch === ' ' ? '' : ch; }
-      else line = t;
+    for (const word of para.split(' ')) {
+      const add = line ? ' ' + word : word;
+      if (Font.width(line + add) > maxW && line) {
+        out.push(line); line = '';
+        for (const ch of word) {
+          if (Font.width(line + ch) > maxW && line) { out.push(line); line = ch; }
+          else line += ch;
+        }
+      } else line += add;
     }
     if (line) out.push(line);
   }
@@ -21334,6 +21358,7 @@ function rpWrap(text, maxW) {
 
 const RPack = {
   DB: 'opusmc-packs', STORE: 'packs', _db: null, MAX: 60 * 1024 * 1024, _base: null,
+  API: ['https://api.modrinth.com/v2', 'https://mod.mcimirror.top/modrinth/v2'],
   db() {
     if (this._db) return Promise.resolve(this._db);
     return new Promise((res, rej) => {
@@ -21347,14 +21372,15 @@ const RPack = {
     const d = await this.db();
     return new Promise((res, rej) => {
       const q = d.transaction(this.STORE, 'readonly').objectStore(this.STORE).getAll();
-      q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error);
-    });
-  },
-  async get(id) {
-    const d = await this.db();
-    return new Promise((res, rej) => {
-      const q = d.transaction(this.STORE, 'readonly').objectStore(this.STORE).get(id);
-      q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error);
+      q.onsuccess = () => {
+        const list = (q.result || []).slice().sort((a, b) => {
+          const ao = a.ord === undefined ? (a.changed || 0) : a.ord;
+          const bo = b.ord === undefined ? (b.changed || 0) : b.ord;
+          return ao - bo;
+        });
+        res(list);
+      };
+      q.onerror = () => rej(q.error);
     });
   },
   async put(rec) {
@@ -21371,69 +21397,79 @@ const RPack = {
       q.onsuccess = () => res(true); q.onerror = () => rej(q.error);
     });
   },
-  // ---- Modrinth：只搜资源包 ----
+  // 依次试主站和国内镜像（MCIM 只镜像接口，文件仍走 Modrinth CDN）
+  async apiGet(path, timeout) {
+    let err = null;
+    for (const base of this.API) {
+      try {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), timeout || 12000);
+        const r = await fetch(base + path, { headers: { Accept: 'application/json' }, signal: ctl.signal });
+        clearTimeout(t);
+        if (!r.ok) { err = new Error('接口 ' + r.status); continue; }
+        return await r.json();
+      } catch (e) { err = e; }
+    }
+    throw err || new Error('接口连不上');
+  },
   async search(q, opts) {
     opts = opts || {};
     const limit = opts.limit || 8, offset = opts.offset || 0;
+    const idx = opts.sort || 'downloads';
     const facets = JSON.stringify([['project_type:resourcepack']]);
-    const sort = opts.sort === 'downloads' ? 'downloads' : 'relevance';
-    const url = 'https://api.modrinth.com/v2/search?query=' + encodeURIComponent(q || '')
-      + '&facets=' + encodeURIComponent(facets) + '&limit=' + limit + '&offset=' + offset + '&index=' + sort;
-    const r = await fetch(url, { headers: { Accept: 'application/json' } });
-    if (!r.ok) throw new Error('搜索失败（' + r.status + '）');
-    const j = await r.json();
-    return (j.hits || []).map((h) => ({
-      id: h.project_id, slug: h.slug, title: h.title, desc: h.description || '',
-      icon: h.icon_url || '', downloads: h.downloads || 0, follows: h.follows || 0,
-      cats: (h.display_categories || h.categories || []).slice(0, 4), author: h.author || '',
-    }));
+    const j = await this.apiGet('/search?query=' + encodeURIComponent(q || '')
+      + '&facets=' + encodeURIComponent(facets) + '&limit=' + limit + '&offset=' + offset + '&index=' + idx, 15000);
+    return {
+      total: j.total_hits || 0,
+      hits: (j.hits || []).map((h) => ({
+        id: h.project_id, slug: h.slug, title: h.title, desc: h.description || '',
+        icon: h.icon_url || '', downloads: h.downloads || 0, follows: h.follows || 0,
+        updated: (h.date_modified || '').slice(0, 10), cats: (h.display_categories || h.categories || []).slice(0, 3),
+        author: h.author || '',
+      })),
+    };
   },
   async project(slug) {
-    const r = await fetch('https://api.modrinth.com/v2/project/' + encodeURIComponent(slug), { headers: { Accept: 'application/json' } });
-    if (!r.ok) throw new Error('取简介失败（' + r.status + '）');
-    const p = await r.json();
+    const p = await this.apiGet('/project/' + encodeURIComponent(slug), 15000);
     return {
       id: p.id, slug: p.slug, title: p.title, desc: p.description || '', body: rpMdText(p.body || ''),
       icon: p.icon_url || '', downloads: p.downloads || 0, follows: p.followers || 0,
-      cats: (p.categories || []), updated: (p.updated || '').slice(0, 10),
+      cats: (p.categories || []), updated: (p.updated || '').slice(0, 10), published: (p.published || '').slice(0, 10),
     };
   },
   async versions(slug) {
-    const r = await fetch('https://api.modrinth.com/v2/project/' + encodeURIComponent(slug) + '/version', { headers: { Accept: 'application/json' } });
-    if (!r.ok) throw new Error('取版本失败（' + r.status + '）');
-    const j = await r.json();
+    const j = await this.apiGet('/project/' + encodeURIComponent(slug) + '/version', 18000);
     const out = [];
     for (const v of (j || [])) {
       const f = (v.files || []).find((x) => /\.zip$/i.test(x.filename || '') && (x.primary || (x.url || '').indexOf('.zip') >= 0));
       if (!f) continue;
       out.push({
-        id: v.id, name: v.name || v.version_number, num: v.version_number || '', game: v.game_versions || [],
-        date: (v.date_published || '').slice(0, 10), url: f.url, size: f.size || 0, file: f.filename,
+        id: v.id, name: v.name || v.version_number, num: v.version_number || '',
+        game: v.game_versions || [], date: (v.date_published || '').slice(0, 10),
+        type: v.version_type || 'release', url: f.url, size: f.size || 0, file: f.filename,
       });
     }
     out.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     return out;
   },
   // ---- zip：只取方块/物品贴图，做“额外转译” ----
-  // 旧版目录 textures/blocks、textures/items；旧名字 grass_top / planks_oak / wool_white …
-  // 动画贴图只取第一帧；高分辨率统一缩到 16x16
   alias(name) {
-    const wood = 'oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|bamboo|crimson|warped';
+    const wood = 'oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|bamboo|crimson|warped|pale_oak';
     const color = 'white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black';
     const legacy = {
       grass_top: 'grass_block_top', grass_side: 'grass_block_side', grass_side_overlay: 'grass_block_side_overlay',
       grass_side_snowed: 'grass_block_snow', grass_path_top: 'dirt_path_top', grass_path_side: 'dirt_path_side',
       brick_block: 'bricks', nether_brick: 'nether_bricks', stonebrick: 'stone_bricks', stone_slab: 'smooth_stone_slab',
-      hard_clay: 'terracotta',
+      hard_clay: 'terracotta', log: 'oak_log', log_top: 'oak_log_top', planks: 'oak_planks', sapling: 'oak_sapling',
+      wool: 'white_wool', water: 'water_still', lava: 'lava_still', fire: 'fire_0',
     };
     if (legacy[name]) return legacy[name];
-    let m = name.match(new RegExp('^(planks|log|log_top|leaves|sapling|slab|stairs|fence|fence_gate|door|trapdoor|button|pressure_plate|sign|boat|wood|stripped_log|stripped_wood)_(' + wood + ')$'));
+    let m = name.match(new RegExp('^(planks|log|log_top|leaves|sapling|slab|stairs|fence|fence_gate|door|trapdoor|button|pressure_plate|sign|boat|wood|stripped_log|stripped_wood|stem|stem_top|hyphae|hyphae_top)_(' + wood + ')$'));
     if (m) return m[2] + '_' + m[1];
-    m = name.match(new RegExp('^(wool|concrete|concrete_powder|terracotta|stained_glass|stained_glass_pane|carpet|banner|glazed_terracotta)_(' + color + ')$'));
+    m = name.match(new RegExp('^(wool|concrete|concrete_powder|terracotta|stained_glass|stained_glass_pane|carpet|banner|glazed_terracotta|shulker_box)_(' + color + ')$'));
     if (m) return m[2] + '_' + m[1];
     return name;
   },
-  // 找到贴图对应的图块编号（block：同名；item：i_ 前缀）
   tileOf(path) {
     const m = path.match(/assets\/minecraft\/textures\/(blocks?|items?)\/(.+)\.png$/i);
     if (!m) return -1;
@@ -21443,9 +21479,14 @@ const RPack = {
     if (kind === 'item') { const k = tiles['i_' + base]; return k === undefined ? -1 : k; }
     let k = tiles[base];
     if (k === undefined) k = tiles[this.alias(base)];
+    if (k === undefined) {
+      const pre = base.replace(/_(top|side|bottom|front|end|inner|outer|overlay)$/i, '');
+      if (pre !== base) k = tiles[pre];
+    }
     return k === undefined ? -1 : k;
   },
   async unzipTextures(buf, onProgress) {
+    this._iconBlob = null;
     const dv = new DataView(buf), u8 = new Uint8Array(buf);
     let eocd = -1;
     for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
@@ -21453,7 +21494,7 @@ const RPack = {
     let n = dv.getUint16(eocd + 10, true), off = dv.getUint32(eocd + 16, true);
     const files = [];
     const dec = new TextDecoder();
-    let seen = 0;
+    let seen = 0, iconInfo = null;
     for (let i = 0; i < n && off + 46 <= u8.length; i++) {
       if (dv.getUint32(off, true) !== 0x02014b50) break;
       const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), usize = dv.getUint32(off + 24, true);
@@ -21461,6 +21502,7 @@ const RPack = {
       const lho = dv.getUint32(off + 42, true), name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
       off += 46 + nlen + elen + clen;
       if (!/\.png$/i.test(name)) continue;
+      if (/(^|\/)pack\.png$/i.test(name) && !iconInfo) { iconInfo = { method, csize, lho, usize }; continue; }
       if (!/assets\/minecraft\/textures\/(blocks?|items?)\//.test(name)) continue;
       const k = this.tileOf(name);
       if (k < 0) continue;
@@ -21475,7 +21517,17 @@ const RPack = {
         } catch (e) { continue; }
       } else if (method !== 0) continue;
       files.push({ path: name, tile: k, blob: new Blob([data], { type: 'image/png' }) });
-      if (onProgress && (++seen % 300 === 0)) onProgress(seen);
+      if (onProgress && (++seen % 100 === 0)) onProgress(files.length, seen);
+    }
+    if (iconInfo && iconInfo.usize <= 512 * 1024) {
+      try {
+        const lnlen = dv.getUint16(iconInfo.lho + 26, true), lelen = dv.getUint16(iconInfo.lho + 28, true);
+        const start = iconInfo.lho + 30 + lnlen + lelen, raw = u8.subarray(start, start + iconInfo.csize);
+        let data = raw;
+        if (iconInfo.method === 8) data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+        else if (iconInfo.method !== 0) data = null;
+        if (data) this._iconBlob = new Blob([data], { type: 'image/png' });
+      } catch (e) { }
     }
     return files;
   },
@@ -21483,42 +21535,50 @@ const RPack = {
     if (!this._base) this._base = window.ASSETS && ASSETS.strip;
     return this._base;
   },
-  // 把材质包贴图压进图集
-  async applyToStrip(stripURL, packs) {
+  async decode(blob) {
+    if (typeof createImageBitmap === 'function') {
+      try { return await createImageBitmap(blob); } catch (e) { }
+    }
+    return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('贴图解码失败')); i.src = URL.createObjectURL(blob); });
+  },
+  // 把材质包贴图压进图集（按 16x16 图块对齐，动画贴图只取第一帧）
+  async applyToStrip(stripURL, packs, onProgress) {
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('图集读取失败')); i.src = stripURL; });
     const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
     const cx = cv.getContext('2d'); cx.imageSmoothingEnabled = false; cx.drawImage(img, 0, 0);
     const cols = (window.ASSETS && ASSETS.cols) || 1;
-    let replaced = 0;
+    let replaced = 0, skipped = 0;
     for (const p of packs) {
       try {
         const files = await this.unzipTextures(await p.zip.arrayBuffer());
-        for (const f of files) {
-          const im = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = URL.createObjectURL(f.blob); });
-          if (!im) continue;
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          let im;
+          try { im = await this.decode(f.blob); } catch (e) { skipped++; continue; }
           const sw = im.width, sh = im.height > im.width ? im.width : im.height; // 动画贴图只取第一帧
           cx.drawImage(im, 0, 0, sw, sh, (f.tile % cols) * 16, Math.floor(f.tile / cols) * 16, 16, 16);
-          URL.revokeObjectURL(im.src); replaced++;
+          if (im.close) im.close(); else URL.revokeObjectURL(im.src);
+          replaced++;
+          if (onProgress && replaced % 40 === 0) onProgress(replaced, files.length);
         }
       } catch (e) { console.warn('材质包读取失败', p.title, e); }
     }
-    return replaced ? { url: cv.toDataURL('image/png'), replaced } : null;
+    return replaced ? { url: cv.toDataURL('image/png'), replaced, skipped } : null;
   },
-  // 立即生效：换图集 + 重建物品图标 + 重新上传纹理数组
-  async applyLive(live) {
+  async applyLive(live, onProgress) {
     const packs = (await this.all()).filter((p) => p.enabled);
     const base = this.base();
-    let url = base, replaced = 0;
+    let url = base, replaced = 0, skipped = 0;
     if (packs.length) {
-      const r = await this.applyToStrip(base, packs);
-      if (r) { url = r.url; replaced = r.replaced; }
+      const r = await this.applyToStrip(base, packs, onProgress);
+      if (r) { url = r.url; replaced = r.replaced; skipped = r.skipped; }
     }
     window.ASSETS.strip = url;
     window.__RPACK_N = replaced;
     if (live && window.game && window.game.renderer && window.game.renderer.reloadTiles) {
       await window.game.renderer.reloadTiles(url);
     }
-    return { packs: packs.length, replaced };
+    return { packs: packs.length, replaced, skipped };
   },
   async boot() {
     try {
@@ -21526,378 +21586,573 @@ const RPack = {
       if (r.packs) console.log('[材质包] ' + r.packs + ' 个已启用，替换 ' + r.replaced + ' 张贴图');
     } catch (e) { console.warn('[材质包] 启动应用失败', e); }
   },
+  // 下载：带进度、超时、失败重试
+  async download(v, onProgress) {
+    let last = null;
+    for (let i = 0; i < 2; i++) {
+      try {
+        const ctl = new AbortController();
+        const to = setTimeout(() => ctl.abort(), 45000);
+        const r = await fetch(v.url, { signal: ctl.signal });
+        if (!r.ok) throw new Error('服务器返回 ' + r.status);
+        const total = Number(r.headers.get('content-length')) || v.size || 0;
+        if (!r.body || !r.body.getReader) {
+          clearTimeout(to);
+          const blob = await r.blob();
+          if (onProgress) onProgress('dl', blob.size, total || blob.size);
+          return blob;
+        }
+        const reader = r.body.getReader();
+        const chunks = []; let got = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value); got += value.length;
+          if (onProgress) onProgress('dl', got, total);
+        }
+        clearTimeout(to);
+        return new Blob(chunks);
+      } catch (e) { last = e; }
+    }
+    throw new Error('下载失败：' + ((last && last.message) || '网络不通') + '，可换网络或稍后再试');
+  },
+  blobDataUrl(b) {
+    return new Promise((res) => {
+      if (!b) { res(''); return; }
+      const fr = new FileReader();
+      fr.onload = () => res(String(fr.result || ''));
+      fr.onerror = () => res('');
+      fr.readAsDataURL(b);
+    });
+  },
+  async iconData(url) {
+    if (!url) return '';
+    try {
+      const r = await fetch(url);
+      if (!r.ok) return '';
+      return await this.blobDataUrl(await r.blob());
+    } catch (e) { return ''; }
+  },
   async installVersion(hit, v, onProgress) {
-    const r = await fetch(v.url);
-    if (!r.ok) throw new Error('下载失败（' + r.status + '）');
-    const blob = await r.blob();
+    const blob = await this.download(v, onProgress);
     if (blob.size > this.MAX) throw new Error('包太大（' + (blob.size / 1048576).toFixed(1) + 'MB，上限 60MB）');
-    const files = await this.unzipTextures(await blob.arrayBuffer(), onProgress);
-    if (!files.length) throw new Error('这个版本里没有能识别的方块/物品贴图');
+    const files = await this.unzipTextures(await blob.arrayBuffer(), (n2, seen) => onProgress && onProgress('zip', n2, seen));
+    if (!files.length) throw new Error('这个版本里没有能识别的方块/物品贴图（可能是光影包或纯音效包）');
+    let iconData = await this.iconData(hit.icon);
+    if (!iconData && this._iconBlob) iconData = await this.blobDataUrl(this._iconBlob);
     const rec = {
-      id: hit.id, title: hit.title, slug: hit.slug, desc: hit.desc, icon: hit.icon, author: hit.author,
-      version: v.name, game: v.game, size: blob.size, zip: blob, enabled: true, changed: Date.now(), count: files.length,
+      id: hit.id, title: hit.title, slug: hit.slug, desc: hit.desc, icon: hit.icon || '', iconData,
+      author: hit.author, version: v.name, game: v.game, size: blob.size, zip: blob,
+      enabled: true, changed: Date.now(), count: files.length, ord: Date.now(),
     };
     await this.put(rec);
     return rec;
   },
+  async importFile(file, onProgress) {
+    if (file.size > this.MAX) throw new Error('文件太大（上限 60MB）');
+    const files = await this.unzipTextures(await file.arrayBuffer(), (n2, seen) => onProgress && onProgress('zip', n2, seen));
+    if (!files.length) throw new Error('里面没有能识别的方块/物品贴图（确认是 Java 版材质包）');
+    const rec = {
+      id: 'local_' + Date.now(), title: file.name.replace(/\.zip$/i, ''), slug: '',
+      desc: '本地导入', icon: '', iconData: (await this.blobDataUrl(this._iconBlob)) || '', author: '', size: file.size, zip: file,
+      enabled: true, changed: Date.now(), count: files.length, game: [], ord: Date.now(),
+    };
+    await this.put(rec);
+    return rec;
+  },
+  // 导出：把原 zip 存到本机（换设备/换浏览器时转移用）
+  exportPack(p) {
+    if (!p || !p.zip) return false;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(p.zip);
+    a.download = (p.title || 'resourcepack').replace(/[\\/:*?"<>|]/g, '_') + '.zip';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    return true;
+  },
 };
 
 // ---------------------------------------------------------------------------
-// 界面
+// 浏览页（启动器式：打开就列榜单，左边分类，上方搜索 + 排序）
 // ---------------------------------------------------------------------------
 class PacksScreen extends MenuScreen {
   constructor(game, parent) {
     super(game, '材质包');
-    this.parent = parent; this.titleY = 9;
-    this.tab = 'search'; this.q = ''; this.sort = 'relevance'; this.hits = []; this.page = 0;
-    this.installed = []; this.sel = -1; this.isel = -1; this.busy = ''; this.note = ''; this.icons = {};
-    setTimeout(() => { this.refreshInstalled().catch(() => { }); }, 0);
+    this.parent = parent; this.titleY = 8; this.bgDim = 0.72;
+    this.tab = 'browse'; this.cat = 'resourcepack';
+    this.sort = 'downloads'; this.q = ''; this.hits = []; this.page = 0; this.total = 0;
+    this.sel = -1; this.isel = -1; this.busy = ''; this.note = '';
+    this.installed = []; this.icons = {};
+    this.firstLoaded = false;
+    this.layout();
+    setTimeout(() => {
+      this.refreshInstalled().catch(() => { });
+      this.load(true);
+    }, 0);
   }
-  onOpen() { this.refreshInstalled().catch(() => { }); }
-  async refreshInstalled() { this.installed = (await RPack.all()).sort((a, b) => (b.changed || 0) - (a.changed || 0)); this.layout(); }
-  async doSearch(q) {
-    this.q = q == null ? this.q : q;
-    if (!this.q.trim()) { this.hits = []; this.note = ''; this.layout(); return; }
-    this.busy = '搜索中…'; this.note = ''; this.sel = -1; this.layout();
+  onOpen() { }
+  async refreshInstalled() {
+    this.installed = await RPack.all();
+    this.layout();
+  }
+  async load(first) {
+    if (!first && this.busy) return;
+    this.busy = '加载中…'; this.note = ''; this.layout();
     try {
-      this.hits = await RPack.search(this.q.trim(), { sort: this.sort, limit: 8, offset: this.page * 8 });
-      if (!this.hits.length) this.note = '没搜到材质包，换个关键词试试';
-    } catch (e) { this.hits = []; this.note = e.message || '搜索失败（检查网络）'; }
+      const r = await RPack.search(this.q.trim(), { sort: this.sort, limit: 8, offset: this.page * 8 });
+      this.hits = r.hits; this.total = r.total; this.sel = -1;
+      if (!r.hits.length) this.note = this.q ? '没搜到，换个关键词' : '榜单拉取失败，点「刷新」重试';
+      this.firstLoaded = true;
+    } catch (e) { this.hits = []; this.note = '连不上资源站：' + (e.message || e); }
     this.busy = ''; this.layout();
   }
   layout() {
-    const u = this.game.ui;
-    this.widgets = [];
-    this.rowRects = [];
-    this.widgets.push({ x: 4, y: 5, w: 52, h: 15, label: '搜索', gold: this.tab === 'search', onClick: () => { this.tab = 'search'; this.layout(); } });
-    this.widgets.push({ x: 60, y: 5, w: 52, h: 15, label: '已安装', gold: this.tab === 'installed', onClick: () => { this.tab = 'installed'; this.sel = -1; this.refreshInstalled(); this.layout(); } });
-    if (this.tab === 'search') {
-      this.searchBox = { x: 4, y: 23, w: u.w - 92, h: 15 };
-      this.widgets.push({ x: u.w - 84, y: 23, w: 38, h: 15, label: '相关', gold: this.sort === 'relevance', onClick: () => { this.sort = 'relevance'; this.page = 0; this.doSearch(); } });
-      this.widgets.push({ x: u.w - 44, y: 23, w: 40, h: 15, label: '下载量', gold: this.sort === 'downloads', onClick: () => { this.sort = 'downloads'; this.page = 0; this.doSearch(); } });
-      if (!this.hits.length && !this.busy && !this.q) {
-        ['原版风', '卡通', '16x', '写实'].forEach((t, i) => this.widgets.push({ x: 4 + i * 54, y: 66, w: 50, h: 15, label: t, onClick: () => { this.q = t; this.page = 0; this.doSearch(t); } }));
+    const u = this.game.ui, w = u.w, h = u.h;
+    this.widgets = []; this.rowRects = []; this.catRects = [];
+    this.widgets.push({ x: 4, y: 4, w: 44, h: 15, label: '浏览', gold: this.tab === 'browse', onClick: () => { this.tab = 'browse'; this.layout(); } });
+    this.widgets.push({ x: 50, y: 4, w: 50, h: 15, label: '已安装', gold: this.tab === 'installed', onClick: () => { this.tab = 'installed'; this.refreshInstalled().catch(() => { }); this.layout(); } });
+    if (this.tab === 'browse') {
+      const cats = [['resourcepack', '材质包'], ['shader', '光影包'], ['datapack', '数据包']];
+      for (let i = 0; i < cats.length; i++) {
+        const y = 26 + i * 21;
+        this.catRects.push({ x: 4, y, w: 54, h: 18, key: cats[i][0] });
+        this.widgets.push({
+          x: 4, y, w: 54, h: 18, label: cats[i][1], gold: this.cat === cats[i][0],
+          enabled: cats[i][0] === 'resourcepack',
+          onClick: () => {
+            if (cats[i][0] !== 'resourcepack') { this.note = '光影包/数据包暂未开放'; this.layout(); return; }
+            this.cat = cats[i][0]; this.page = 0; this.load();
+          },
+        });
       }
-      for (let i = 0; i < this.hits.length; i++) this.rowRects.push({ x: 4, y: 44 + i * 19, w: u.w - 8, h: 18, i });
-      const h = this.hits[this.sel];
-      this.widgets.push({ x: 4, y: u.h - 20, w: 16, h: 16, label: '‹', enabled: this.page > 0 && !this.busy, onClick: () => { this.page--; this.doSearch(); } });
-      this.widgets.push({ x: 22, y: u.h - 20, w: 16, h: 16, label: '›', enabled: this.hits.length === 8 && !this.busy, onClick: () => { this.page++; this.doSearch(); } });
-      this.widgets.push({ x: 42, y: u.h - 20, w: 62, h: 16, label: '简介', enabled: !!h, onClick: () => this.game.ui.open(new PackInfoScreen(this.game, this, h)) });
-      this.widgets.push({ x: 108, y: u.h - 20, w: 86, h: 16, label: '版本与导入', gold: true, enabled: !!h && !this.busy, onClick: () => this.game.ui.open(new PackVersionsScreen(this.game, this, h)) });
-      this.widgets.push({ x: 198, y: u.h - 20, w: 70, h: 16, label: '打开网页', enabled: !!h, onClick: () => h && h.slug && window.open('https://modrinth.com/resourcepack/' + h.slug, '_blank') });
-      this.widgets.push({ x: 272, y: u.h - 20, w: 60, h: 16, label: '从文件', onClick: () => this.pickFile() });
-      this.widgets.push({ x: 336, y: u.h - 20, w: 60, h: 16, label: '返回', onClick: () => this.back() });
+      this.searchBox = { x: 63, y: 26, w: w - 63 - 8 - 46, h: 16 };
+      this.widgets.push({ x: w - 49, y: 26, w: 45, h: 16, label: '搜索', onClick: () => { this.page = 0; this.load(); } });
+      const sorts = [['downloads', '下载量'], ['follows', '关注量'], ['newest', '最新发布'], ['updated', '最近更新']];
+      const bw = Math.floor((w - 63 - 8 - 3 * 3) / 4);
+      for (let i = 0; i < sorts.length; i++) {
+        this.widgets.push({
+          x: 63 + i * (bw + 3), y: 45, w: bw, h: 14, label: sorts[i][1], gold: this.sort === sorts[i][0],
+          onClick: () => { this.sort = sorts[i][0]; this.page = 0; this.load(); },
+        });
+      }
+      for (let i = 0; i < this.hits.length; i++) this.rowRects.push({ x: 63, y: 63 + i * 19, w: w - 63 - 4, h: 18, i });
+      const hit = this.hits[this.sel];
+      this.widgets.push({ x: 4, y: h - 20, w: 16, h: 16, label: '‹', enabled: this.page > 0 && !this.busy, onClick: () => { this.page--; this.load(); } });
+      this.widgets.push({ x: 22, y: h - 20, w: 16, h: 16, label: '›', enabled: this.page < this.maxPage() && !this.busy, onClick: () => { this.page++; this.load(); } });
+      this.widgets.push({ x: 42, y: h - 20, w: 46, h: 16, label: '简介', enabled: !!hit, onClick: () => hit && this.game.ui.open(new PackInfoScreen(this.game, this, hit)) });
+      this.widgets.push({ x: 90, y: h - 20, w: 62, h: 16, label: '版本列表', gold: true, enabled: !!hit, onClick: () => hit && this.game.ui.open(new PackVersionsScreen(this.game, this, hit)) });
+      this.widgets.push({ x: 154, y: h - 20, w: 52, h: 16, label: '打开网页', enabled: !!hit, onClick: () => hit && hit.slug && window.open('https://modrinth.com/resourcepack/' + hit.slug, '_blank') });
+      this.widgets.push({ x: 208, y: h - 20, w: 50, h: 16, label: '从文件', onClick: () => this.pickFile() });
+      this.widgets.push({ x: 260, y: h - 20, w: 40, h: 16, label: '返回', onClick: () => this.back() });
+      this.widgets.push({ x: w - 44, y: h - 20, w: 40, h: 16, label: '刷新', onClick: () => { this.load(); } });
     } else {
-      for (let i = 0; i < Math.min(this.installed.length, 7); i++) this.rowRects.push({ x: 4, y: 44 + i * 19, w: u.w - 8, h: 18, i });
+      this.maxRows = Math.floor((h - 63 - 26) / 19);
+      for (let i = 0; i < Math.min(this.installed.length, this.maxRows); i++) this.rowRects.push({ x: 4, y: 26 + i * 19, w: w - 8, h: 18, i });
       const p = this.installed[this.isel];
-      this.widgets.push({ x: 4, y: u.h - 20, w: 62, h: 16, label: () => (p && p.enabled ? '停用' : '启用'), gold: !!p && !p.enabled, enabled: !!p, onClick: () => this.toggle(p) });
-      this.widgets.push({ x: 70, y: u.h - 20, w: 52, h: 16, label: '删除', enabled: !!p, onClick: () => this.remove(p) });
-      this.widgets.push({ x: 126, y: u.h - 20, w: 70, h: 16, label: '从文件导入', onClick: () => this.pickFile() });
-      this.widgets.push({ x: 200, y: u.h - 20, w: 62, h: 16, label: '重启游戏', enabled: !!p, onClick: () => { if (confirm('重新加载页面，让材质包完整生效？')) location.reload(); } });
-      this.widgets.push({ x: 266, y: u.h - 20, w: 60, h: 16, label: '返回', onClick: () => this.back() });
+      this.widgets.push({ x: 4, y: h - 20, w: 50, h: 16, label: () => (p && p.enabled ? '停用' : '启用'), gold: !!p && !p.enabled, enabled: !!p, onClick: () => this.toggle(p) });
+      this.widgets.push({ x: 56, y: h - 20, w: 40, h: 16, label: '上移', enabled: !!p && this.isel > 0, onClick: () => this.move(-1) });
+      this.widgets.push({ x: 98, y: h - 20, w: 40, h: 16, label: '下移', enabled: !!p && this.isel < this.installed.length - 1, onClick: () => this.move(1) });
+      this.widgets.push({ x: 140, y: h - 20, w: 42, h: 16, label: '导出', enabled: !!p, onClick: () => this.exportIt(p) });
+      this.widgets.push({ x: 184, y: h - 20, w: 40, h: 16, label: '删除', enabled: !!p, onClick: () => this.remove(p) });
+      this.widgets.push({ x: 226, y: h - 20, w: 52, h: 16, label: '从文件导入', onClick: () => this.pickFile() });
+      this.widgets.push({ x: 280, y: h - 20, w: 40, h: 16, label: '返回', onClick: () => this.back() });
+      this.widgets.push({ x: w - 46, y: h - 20, w: 42, h: 16, label: '重启游戏', enabled: !!p, onClick: () => { if (confirm('重新加载页面，让材质包完整生效？')) location.reload(); } });
     }
   }
+  maxPage() { return Math.max(0, Math.ceil(this.total / 8) - 1); }
   async toggle(p) {
     if (!p) return;
     p.enabled = !p.enabled; p.changed = Date.now();
     await RPack.put(p);
     await this.refreshInstalled();
-    this.busy = '正在应用…'; this.layout();
-    try { const r = await RPack.applyLive(true); this.note = r.packs ? '已应用 ' + r.packs + ' 个包（' + r.replaced + ' 张贴图）' : '材质包已全部停用，恢复原版贴图'; }
-    catch (e) { this.note = '应用失败：' + (e.message || e) + '（重启游戏后生效）'; }
+    this.busy = p.enabled ? '正在应用…' : '正在恢复…'; this.layout();
+    try {
+      const r = await RPack.applyLive(true);
+      this.note = r.packs ? '已应用 ' + r.packs + ' 个（' + r.replaced + ' 张贴图）' : '已停用全部，恢复原版贴图';
+    } catch (e) { this.note = '应用失败：' + (e.message || e) + '，重启后生效'; }
     this.busy = ''; this.layout();
     this.game.ui.message(this.note, '#55FF55');
   }
+  async move(d) {
+    const p = this.installed[this.isel]; if (!p) return;
+    const j = this.isel + d; if (j < 0 || j >= this.installed.length) return;
+    const arr = this.installed.slice();
+    const t = arr[this.isel]; arr[this.isel] = arr[j]; arr[j] = t;
+    for (let i = 0; i < arr.length; i++) { arr[i].ord = i; await RPack.put(arr[i]); }
+    this.isel = j;
+    await this.refreshInstalled();
+    try { await RPack.applyLive(true); } catch (e) { }
+  }
   async remove(p) {
     if (!p) return;
+    if (!confirm('删除材质包「' + p.title + '」？')) return;
     await RPack.del(p.id); this.isel = -1; await this.refreshInstalled();
     try { await RPack.applyLive(true); } catch (e) { }
-    this.note = '已删除材质包'; this.layout();
+    this.note = '已删除，贴图已恢复'; this.layout();
+  }
+  exportIt(p) {
+    if (!p) return;
+    if (!RPack.exportPack(p)) { this.note = '这个包没有原始文件可导出'; this.layout(); return; }
+    this.note = '已导出「' + p.title + '.zip」';
+    this.layout();
   }
   pickFile() {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.zip,application/zip'; inp.style.display = 'none';
-    inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return; this.importFile(f); inp.remove(); };
+    inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return; this.importOne(f); inp.remove(); };
     document.body.appendChild(inp); inp.click();
   }
-  async importFile(file) {
+  async importOne(file) {
     this.busy = '正在读取…'; this.note = ''; this.layout();
     try {
-      if (file.size > RPack.MAX) throw new Error('文件太大（上限 60MB）');
-      const files = await RPack.unzipTextures(await file.arrayBuffer());
-      if (!files.length) throw new Error('里面没有能识别的方块/物品贴图');
-      const rec = { id: 'local_' + Date.now(), title: file.name.replace(/\.zip$/i, ''), slug: '', desc: '本地导入', icon: '', author: '', size: file.size, zip: file, enabled: true, changed: Date.now(), count: files.length, game: [] };
-      await RPack.put(rec);
+      const rec = await RPack.importFile(file, () => { this.busy = '正在识别贴图…'; this.layout(); });
+      this.busy = '正在应用…'; this.layout();
       const r = await RPack.applyLive(true);
-      this.note = '已导入「' + rec.title + '」（识别 ' + files.length + ' 张，应用 ' + r.replaced + ' 张）';
+      this.note = '已导入「' + rec.title + '」：识别 ' + rec.count + ' 张，应用 ' + r.replaced + ' 张';
       this.busy = ''; await this.refreshInstalled(); this.tab = 'installed'; this.isel = 0; this.layout();
       this.game.ui.message(this.note, '#55FF55');
-    } catch (e) { this.busy = ''; this.note = '导入失败：' + (e.message || e); this.layout(); }
+    } catch (e) {
+      this.busy = ''; this.note = '导入失败：' + (e.message || e); this.layout();
+      this.game.ui.message(this.note, '#FF5555');
+    }
   }
   back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
   onEsc() { this.back(); }
-  key(ui, ev) { if (ev.key === 'Escape') { this.back(); return true; } return false; }
+  key(ui, ev) {
+    if (ev.key === 'Escape') { this.back(); return true; }
+    if (ev.key === 'Enter' && this.tab === 'browse') { this.page = 0; this.load(); return true; }
+    return false;
+  }
+  wheel(ui, dy) {
+    const n = dy > 0 ? 1 : -1;
+    if (this.tab === 'browse') { this.sel = clamp((this.sel < 0 ? 0 : this.sel) + n, 0, Math.max(0, this.hits.length - 1)); this.layout(); }
+    else { this.isel = clamp((this.isel < 0 ? 0 : this.isel) + n, 0, Math.max(0, this.installed.length - 1)); this.layout(); }
+  }
   mouseDown(ui, mx, my, button) {
     if (button !== 0) return;
-    if (this.tab === 'search' && this.searchBox && ui.hit(this.searchBox, mx, my) && !this.busy) {
+    if (this.tab === 'browse' && this.searchBox && ui.hit(this.searchBox, mx, my)) {
       Sound.click();
       const b = this.searchBox;
-      ui.showInput(b.x + 3, b.y + 3, b.w - 6, b.h - 4, this.q, () => { ui.hideInput(); this.page = 0; this.doSearch(this.q); },
-        { onInput: (v) => { this.q = v; }, onEsc: () => { ui.hideInput(); this.doSearch(this.q); }, max: 40 });
+      ui.showInput(b.x + 3, b.y + 4, b.w - 6, b.h - 5, this.q, () => { ui.hideInput(); this.page = 0; this.load(); },
+        { onInput: (v) => { this.q = v; }, onEsc: () => { ui.hideInput(); this.page = 0; this.load(); }, max: 40 });
       return;
     }
     for (const r of this.rowRects || []) {
-      if (mx >= r.x && my >= r.y && mx < r.x + r.w && my < r.y + r.h) {
+      if (ui.hit(r, mx, my)) {
         Sound.click();
-        if (this.tab === 'search') this.sel = r.i; else this.isel = r.i;
+        if (this.tab === 'browse') this.sel = r.i; else this.isel = r.i;
         this.layout(); return;
       }
     }
     super.mouseDown(ui, mx, my, button);
   }
+  iconBox(c, p, x, y, s) {
+    const key = p.id || p.slug || p.title;
+    let im = this.icons[key];
+    if (im === undefined) {
+      this.icons[key] = null;
+      const url = p.iconData || p.icon;
+      if (url) {
+        const i = new Image();
+        i.onload = () => { this.icons[key] = i; };
+        i.onerror = () => { this.icons[key] = 0; };
+        i.src = url;
+      } else this.icons[key] = 0;
+      im = null;
+    }
+    if (im) { c.imageSmoothingEnabled = false; c.drawImage(im, x, y, s, s); c.imageSmoothingEnabled = true; return; }
+    c.fillStyle = '#3B3B3B'; c.fillRect(x, y, s, s);
+    c.fillStyle = '#555'; c.fillRect(x + 1, y + 1, s - 2, s - 2);
+    Font.center(c, '?', x + s / 2, y + s / 2 - 4, '#9A9A9A');
+  }
   drawExtra(ui) {
     const c = ui.ctx, w = ui.w, h = ui.h;
-    if (this.tab === 'search') {
-      const b = this.searchBox || (this.searchBox = { x: 4, y: 23, w: w - 92, h: 15 });
+    c.fillStyle = 'rgba(18,18,22,0.62)'; c.fillRect(0, 0, w, h);
+    if (this.tab === 'browse') {
+      const b = this.searchBox || { x: 63, y: 26, w: w - 117, h: 16 };
       c.fillStyle = '#000'; c.fillRect(b.x, b.y, b.w, b.h);
       c.fillStyle = '#A0A0A0'; c.fillRect(b.x, b.y, b.w, 1); c.fillRect(b.x, b.y + b.h - 1, b.w, 1);
       c.fillRect(b.x, b.y, 1, b.h); c.fillRect(b.x + b.w - 1, b.y, 1, b.h);
       const editing = document.activeElement === ui.input;
       if (!editing) {
-        if (this.q) Font.draw(c, this.q, b.x + 4, b.y + 4, '#E0E0E0');
-        else Font.draw(c, '搜材质包（回车搜索）', b.x + 4, b.y + 4, '#707070');
+        if (this.q) Font.draw(c, fitText(this.q, b.w - 8), b.x + 4, b.y + 4, '#E8E8E8');
+        else Font.draw(c, '搜材质包（留空显示榜单）', b.x + 4, b.y + 4, '#707070');
       }
       for (let i = 0; i < this.hits.length; i++) {
-        const y = 44 + i * 19, it = this.hits[i];
-        c.fillStyle = this.sel === i ? 'rgba(255,255,255,0.18)' : (i % 2 ? 'rgba(0,0,0,0.16)' : 'rgba(0,0,0,0.24)');
-        c.fillRect(4, y, w - 8, 18);
-        this.icon(c, it, 6, y + 1, 16);
-        Font.draw(c, fitText(it.title, 140), 26, y + 5, this.sel === i ? '#FFFF7F' : '#FFFFFF');
-        const dn = it.downloads >= 1000000 ? (it.downloads / 1000000).toFixed(1) + 'M' : it.downloads >= 1000 ? (it.downloads / 1000).toFixed(0) + 'k' : String(it.downloads);
-        const dt = '↓ ' + dn;
-        Font.draw(c, dt, w - 8 - Font.width(dt), y + 5, '#7FB7FF');
+        const y = 63 + i * 19, it = this.hits[i], on = this.sel === i;
+        c.fillStyle = on ? 'rgba(255,235,120,0.18)' : (i % 2 ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.30)');
+        c.fillRect(63, y, w - 67, 18);
+        if (on) { c.fillStyle = '#FFE45C'; c.fillRect(63, y, 2, 18); }
+        this.iconBox(c, it, 66, y + 1, 16);
+        Font.draw(c, fitText(it.title, 132), 86, y + 2, on ? '#FFFFA0' : '#FFFFFF');
+        Font.draw(c, fitText(it.desc, 150), 86, y + 11, '#9E9E9E');
+        const dn = it.downloads >= 1000000 ? (it.downloads / 1000000).toFixed(1) + 'M' : it.downloads >= 1000 ? Math.round(it.downloads / 1000) + 'k' : String(it.downloads);
+        Font.draw(c, '↓' + dn, w - 10 - Font.width('↓' + dn), y + 2, '#7FB7FF');
+        if (it.updated) { const d2 = it.updated.slice(0, 7); Font.draw(c, d2, w - 10 - Font.width(d2), y + 11, '#8A8A8A'); }
       }
       if (!this.hits.length && !this.busy) {
-        if (this.note) Font.center(c, this.note, w / 2, 82, '#FFAA55');
-        else if (!this.q) {
-          Font.center(c, '输入关键词，回车或点右上「相关」搜索', w / 2, 44, '#A0A0A0');
-          Font.center(c, '也可以点下面的常用词', w / 2, 56, '#808080');
-        }
+        const msg = this.note || (this.q ? '没搜到，换个关键词' : '正在准备榜单…');
+        Font.center(c, msg, (63 + w) / 2, 96, '#FFAA55');
       }
-      if (this.busy) Font.center(c, this.busy, w / 2, 90, '#FFFF55');
-      const hh = this.hits[this.sel];
-      if (hh) Font.draw(c, '选中：' + fitText(hh.title + ' · ' + hh.desc, 250), 4, h - 33, '#A0A0A0');
-      if (this.installed.length) Font.draw(c, '已装 ' + this.installed.length, w - 46, 9, '#808080');
+      if (this.busy) Font.center(c, this.busy, (63 + w) / 2, 100, '#FFFF55');
+      const pg = '第 ' + (this.page + 1) + '/' + (this.maxPage() + 1) + ' 页 · 共 ' + this.total + ' 个';
+      Font.draw(c, pg, w - 10 - Font.width(pg), 8, '#9A9A9A');
+      const hit = this.hits[this.sel];
+      if (hit) Font.draw(c, '选中：' + fitText(hit.title + ' · ' + hit.desc, 250), 63, h - 29, '#B0B0B0');
     } else {
-      Font.center(c, this.installed.length ? '已安装 ' + this.installed.length + ' 个（存本机浏览器，换浏览器要重导）' : '还没有材质包：去「搜索」找，或点「从文件导入」', w / 2, 27, '#A0A0A0');
-      for (let i = 0; i < this.installed.length && i < 7; i++) {
-        const y = 44 + i * 19, p = this.installed[i];
-        c.fillStyle = this.isel === i ? 'rgba(255,255,255,0.18)' : (i % 2 ? 'rgba(0,0,0,0.16)' : 'rgba(0,0,0,0.24)');
+      const cnt = this.installed.length ? '共 ' + this.installed.length + ' 个 · 越靠上越先生效' : '';
+      if (cnt) Font.draw(c, cnt, w - 8 - Font.width(cnt), 8, '#A8A8A8');
+      if (!this.installed.length) Font.center(c, '没有材质包：去「浏览」找，或「从文件导入」', w / 2, 70, '#FFAA55');
+      for (let i = 0; i < this.installed.length && i < (this.maxRows || 7); i++) {
+        const y = 26 + i * 19, p = this.installed[i], on = this.isel === i;
+        c.fillStyle = on ? 'rgba(255,235,120,0.18)' : (i % 2 ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.30)');
         c.fillRect(4, y, w - 8, 18);
-        this.icon(c, p, 6, y + 1, 16);
-        Font.draw(c, fitText(p.title, 118), 26, y + 5, this.isel === i ? '#FFFF7F' : '#FFFFFF');
-        Font.draw(c, p.enabled ? '已启用' : '已停用', 150, y + 5, p.enabled ? '#80FF80' : '#909090');
-        if (p.version) Font.draw(c, fitText(p.version, 54), 190, y + 5, '#909090');
-        const sz = (p.size ? (p.size / 1048576).toFixed(1) + 'MB' : '');
-        Font.draw(c, sz, w - 8 - Font.width(sz), y + 5, '#7FB7FF');
+        if (on) { c.fillStyle = '#FFE45C'; c.fillRect(4, y, 2, 18); }
+        this.iconBox(c, p, 7, y + 1, 16);
+        Font.draw(c, fitText(p.title, 110), 27, y + 2, on ? '#FFFFA0' : '#FFFFFF');
+        Font.draw(c, p.enabled ? '启用' : '停用', 146, y + 2, p.enabled ? '#7CFF7C' : '#9A9A9A');
+        const vv = p.version ? String(p.version).replace(p.title, '').trim() : '';
+        if (vv) Font.draw(c, fitText(vv, 62), 170, y + 2, '#9A9A9A');
+        Font.draw(c, (p.count || 0) + ' 张', 234, y + 2, '#8A8A8A');
+        const sz = p.size ? (p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(p.size / 1024)) + 'KB') : '';
+        Font.draw(c, sz, w - 10 - Font.width(sz), y + 11, '#7FB7FF');
+        const dt = new Date(p.changed || Date.now());
+        const ds = (dt.getMonth() + 1) + '-' + dt.getDate();
+        Font.draw(c, ds, w - 10 - Font.width(ds), y + 2, '#8A8A8A');
       }
-      if (this.note) Font.center(c, this.note, w / 2, 176, '#FFFF55');
+      if (this.note) Font.draw(c, fitText(this.note, w - 12), 5, h - 40, '#FFFF55');
       const p = this.installed[this.isel];
-      if (p) Font.draw(c, '选中：' + fitText(p.title + '   ' + (p.desc || ''), 280), 4, h - 33, '#A0A0A0');
+      if (p) Font.draw(c, '选中：' + fitText(p.title + ' · ' + (p.desc || ''), 300), 5, h - 29, '#B0B0B0');
     }
-  }
-  icon(c, p, x, y, s) {
-    if (!p.icon) { c.fillStyle = '#555'; c.fillRect(x, y, s, s); Font.center(c, '?', x + s / 2, y + s / 2 - 4, '#AAA'); return; }
-    let im = this.icons[p.id];
-    if (im === undefined) {
-      im = this.icons[p.id] = null;
-      const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => { this.icons[p.id] = i; }; i.onerror = () => { }; i.src = p.icon;
-    }
-    if (im) { c.imageSmoothingEnabled = false; c.drawImage(im, x, y, s, s); c.imageSmoothingEnabled = true; }
-    else { c.fillStyle = '#333'; c.fillRect(x, y, s, s); }
   }
 }
 
-// 简介：完整正文 + 翻译 + 打开 Modrinth
+// 简介页：完整正文 + 翻译 + 打开 Modrinth
 class PackInfoScreen extends MenuScreen {
   constructor(game, parent, pack) {
     super(game, '材质包简介');
-    this.parent = parent; this.pack = pack; this.titleY = 9;
-    this.full = null; this.err = ''; this.scroll = 0; this.zh = null; this.showZh = false; this.trBusy = false; this.busy = '正在取简介…';
+    this.parent = parent; this.pack = pack; this.titleY = 8; this.bgDim = 0.72;
+    this.full = null; this.err = ''; this.scroll = 0; this.zh = null; this.showZh = false; this.trBusy = false;
+    this.busy = '正在取简介…'; this.per = 12;
+    this.layout();
     setTimeout(() => this.load(), 0);
   }
-  onOpen() { this.load(); }
   async load() {
     try { this.full = await RPack.project(this.pack.slug); this.busy = ''; }
-    catch (e) { this.busy = ''; this.err = e.message || '取简介失败'; this.full = { body: this.pack.desc, desc: this.pack.desc }; }
+    catch (e) { this.busy = ''; this.err = e.message || '取简介失败'; this.full = { body: this.pack.desc, desc: this.pack.desc, cats: this.pack.cats }; }
     this.layout();
   }
   text() { const f = this.full || {}; return (this.showZh && this.zh) ? this.zh : (f.body || f.desc || this.pack.desc || ''); }
-  lines() { return rpWrap(this.text(), this.game.ui.w - 16); }
+  lines() { return rpWrap(this.text(), this.game.ui.w - 14); }
   layout() {
     const u = this.game.ui;
+    this.pages = Math.max(1, Math.ceil(this.lines().length / this.per));
     this.widgets = [
-      { x: 4, y: u.h - 20, w: 60, h: 16, label: () => this.trBusy ? '翻译中…' : (this.showZh ? '看原文' : '翻译'), gold: !this.showZh, enabled: !this.trBusy, onClick: () => this.toggleTr() },
-      { x: 68, y: u.h - 20, w: 72, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open('https://modrinth.com/resourcepack/' + this.pack.slug, '_blank') },
-      { x: 144, y: u.h - 20, w: 82, h: 16, label: '版本与导入', gold: true, onClick: () => this.game.ui.open(new PackVersionsScreen(this.game, this.parent, this.pack)) },
-      { x: 230, y: u.h - 20, w: 60, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
+      { x: 4, y: u.h - 20, w: 52, h: 16, label: () => this.trBusy ? '翻译中…' : (this.showZh ? '看原文' : '翻译中文'), gold: !this.showZh, enabled: !this.trBusy, onClick: () => this.toggleTr() },
+      { x: 60, y: u.h - 20, w: 48, h: 16, label: '复制原文', onClick: () => this.copy() },
+      { x: 112, y: u.h - 20, w: 62, h: 16, label: '版本列表', gold: true, onClick: () => this.game.ui.open(new PackVersionsScreen(this.game, this.parent, this.pack)) },
+      { x: 178, y: u.h - 20, w: 52, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open('https://modrinth.com/resourcepack/' + this.pack.slug, '_blank') },
+      { x: 234, y: u.h - 20, w: 40, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
     ];
-    this.pages = Math.max(1, Math.ceil(this.lines().length / 14));
+  }
+  copy() {
+    const t = (this.full && this.full.body) || this.pack.desc || '';
+    try {
+      navigator.clipboard.writeText(t).then(() => this.game.ui.message('简介已复制', '#55FF55'), () => this.game.ui.message('复制失败', '#FF5555'));
+    } catch (e) { this.game.ui.message('复制失败', '#FF5555'); }
   }
   async toggleTr() {
-    if (this.showZh) { this.showZh = false; this.layout(); return; }
+    if (this.showZh) { this.showZh = false; this.scroll = 0; this.layout(); return; }
     if (this.zh) { this.showZh = true; this.scroll = 0; this.layout(); return; }
     this.trBusy = true; this.layout();
     try {
       const src = (this.full && this.full.body) || this.pack.desc || '';
       this.zh = await Tr.toZh(src);
       this.showZh = true; this.scroll = 0;
-    } catch (e) { this.game.ui.message('翻译失败：' + (e.message || e), '#FF5555'); }
+      this.game.ui.message('已翻译', '#55FF55');
+    } catch (e) {
+      this.game.ui.message('翻译失败：' + (e.message || e), '#FF5555');
+    }
     this.trBusy = false; this.layout();
   }
   wheel(ui, dy) { this.scroll = clamp(this.scroll + Math.sign(dy), 0, Math.max(0, this.pages - 1)); }
-  key(ui, ev) { if (ev.key === 'Escape') { this.game.ui.open(this.parent); return true; } return false; }
+  key(ui, ev) {
+    if (ev.key === 'Escape') { this.game.ui.open(this.parent); return true; }
+    if (ev.key === 'ArrowDown') { this.wheel(ui, 1); return true; }
+    if (ev.key === 'ArrowUp') { this.wheel(ui, -1); return true; }
+    return false;
+  }
   onEsc() { this.game.ui.open(this.parent); }
   drawExtra(ui) {
     const c = ui.ctx, w = ui.w, h = ui.h, p = this.pack, f = this.full || {};
-    c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, 20, w - 8, 36);
-    if (p.icon) {
-      let im = this._im;
-      if (im === undefined) { im = this._im = null; const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => { this._im = i; }; i.src = p.icon; }
-      if (im) c.drawImage(im, 6, 22, 32, 32); else { c.fillStyle = '#333'; c.fillRect(6, 22, 32, 32); }
+    c.fillStyle = 'rgba(18,18,22,0.62)'; c.fillRect(0, 0, w, h);
+    c.fillStyle = 'rgba(255,255,255,0.07)'; c.fillRect(4, 18, w - 8, 34);
+    let im = this._im;
+    if (im === undefined) {
+      this._im = null;
+      const u2 = p.iconData || p.icon;
+      if (u2) { const i = new Image(); i.onload = () => { this._im = i; }; i.src = u2; }
     }
-    Font.draw(c, fitText(f.title || p.title, w - 60), 44, 24, '#FFFFFF');
+    if (im) { c.imageSmoothingEnabled = false; c.drawImage(im, 7, 20, 28, 28); c.imageSmoothingEnabled = true; }
+    else { c.fillStyle = '#3a3a3a'; c.fillRect(7, 20, 28, 28); }
+    Font.draw(c, fitText(f.title || p.title, w - 52), 40, 21, '#FFFFFF');
     const dl = f.downloads || p.downloads || 0;
-    Font.draw(c, fitText((p.author ? p.author + ' · ' : '') + '↓' + (dl >= 1000 ? (dl / 1000).toFixed(0) + 'k' : dl) + ' · ' + ((f.cats || p.cats || []).join('/')), w - 60), 44, 34, '#A0A0A0');
-    Font.draw(c, fitText(p.desc || f.desc || '', w - 60), 44, 44, '#808080');
-    const L = this.lines(), per = 14, start = this.scroll * per;
-    let y = 60;
-    for (let i = start; i < Math.min(L.length, start + per); i++) { Font.draw(c, L[i], 6, y, '#D0D0D0'); y += 9; }
-    if (this.pages > 1) Font.draw(c, (this.scroll + 1) + '/' + this.pages + ' 滚轮翻页', w - 92, 20, '#808080');
-    if (this.busy) Font.center(c, this.busy, w / 2, 62, '#FFFF55');
-    if (this.err) Font.draw(c, this.err, 6, h - 29, '#FFAA55');
-    if (this.showZh) Font.draw(c, '已翻译', 4, 9, '#80FF80');
+    const meta = (p.author ? p.author + ' · ' : '') + '↓' + (dl >= 1000 ? Math.round(dl / 1000) + 'k' : dl)
+      + ((f.cats || p.cats || []).length ? ' · ' + (f.cats || p.cats).join('/') : '')
+      + (f.updated ? ' · 更新于 ' + f.updated : '');
+    Font.draw(c, fitText(meta, w - 52), 40, 31, '#A8A8A8');
+    Font.draw(c, fitText(p.desc || f.desc || '', w - 52), 40, 41, '#8C8C8C');
+    const L = this.lines(), start = this.scroll * this.per;
+    let y = 58;
+    if (this.busy) Font.center(c, this.busy, w / 2, 70, '#FFFF55');
+    else for (let i = start; i < Math.min(L.length, start + this.per); i++) { Font.draw(c, L[i], 7, y, '#DADADA'); y += 10; }
+    if (this.pages > 1) {
+      const s = (this.scroll + 1) + '/' + this.pages;
+      Font.draw(c, s, w - 8 - Font.width(s), 20, '#9A9A9A');
+    }
+    if (this.err) Font.draw(c, fitText(this.err, w - 12), 7, h - 30, '#FFAA55');
+    if (this.showZh) Font.draw(c, '中文', 6, 10, '#7CFF7C');
   }
 }
 
-// 版本列表：选一个版本导入
+// 版本列表：选一个版本下载导入
 class PackVersionsScreen extends MenuScreen {
   constructor(game, parent, pack) {
-    super(game, '选择版本');
-    this.parent = parent; this.pack = pack; this.titleY = 9;
-    this.list = []; this.sel = 0; this.page = 0; this.busy = '正在取版本…'; this.note = '';
+    super(game, '版本列表');
+    this.parent = parent; this.pack = pack; this.titleY = 8; this.bgDim = 0.72;
+    this.list = []; this.sel = 0; this.page = 0; this.busy = ''; this.note = ''; this.prog = null; this.per = 8;
+    this.layout();
     setTimeout(() => this.load(), 0);
   }
-  onOpen() { this.load(); }
   async load() {
-    try { this.list = await RPack.versions(this.pack.slug); if (!this.list.length) this.note = '这个包没有 .zip 版本'; }
-    catch (e) { this.note = e.message || '取版本失败'; }
+    this.busy = '正在取版本…'; this.note = ''; this.layout();
+    try {
+      this.list = await RPack.versions(this.pack.slug);
+      if (!this.list.length) this.note = '这个包没有 zip 版本';
+    } catch (e) { this.note = '取版本失败：' + (e.message || e); }
     this.busy = ''; this.layout();
   }
   layout() {
     const u = this.game.ui;
     this.rowRects = [];
-    for (let i = 0; i < Math.min(8, this.list.length - this.page * 8); i++) this.rowRects.push({ x: 4, y: 26 + i * 19, w: u.w - 8, h: 18, i: this.page * 8 + i });
+    for (let i = 0; i < Math.min(this.per, this.list.length - this.page * this.per); i++) this.rowRects.push({ x: 4, y: 24 + i * 18, w: u.w - 8, h: 17, i: this.page * this.per + i });
     this.widgets = [
-      { x: 4, y: u.h - 20, w: 16, h: 16, label: '‹', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
-      { x: 22, y: u.h - 20, w: 16, h: 16, label: '›', enabled: (this.page + 1) * 8 < this.list.length, onClick: () => { this.page++; this.layout(); } },
-      { x: 44, y: u.h - 20, w: 96, h: 16, label: () => this.busy ? '请稍候' : '导入所选版本', gold: true, enabled: !!this.list[this.sel] && !this.busy, onClick: () => this.install() },
-      { x: 144, y: u.h - 20, w: 60, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
+      { x: 4, y: u.h - 20, w: 16, h: 16, label: '‹', enabled: this.page > 0 && !this.busy, onClick: () => { this.page--; this.layout(); } },
+      { x: 22, y: u.h - 20, w: 16, h: 16, label: '›', enabled: (this.page + 1) * this.per < this.list.length && !this.busy, onClick: () => { this.page++; this.layout(); } },
+      { x: 44, y: u.h - 20, w: 96, h: 16, label: () => this.busy ? '请稍候…' : '下载并导入', gold: true, enabled: !!this.list[this.sel] && !this.busy, onClick: () => this.install() },
+      { x: 146, y: u.h - 20, w: 52, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open('https://modrinth.com/resourcepack/' + this.pack.slug, '_blank') },
+      { x: 202, y: u.h - 20, w: 40, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
     ];
   }
   async install() {
     const v = this.list[this.sel]; if (!v) return;
-    this.busy = '正在下载…'; this.note = ''; this.layout();
+    this.busy = '连接中…'; this.note = ''; this.prog = null; this.layout();
     try {
-      const rec = await RPack.installVersion(this.pack, v, (n) => { this.busy = '正在读取 ' + n + '…'; this.layout(); });
+      const rec = await RPack.installVersion(this.pack, v, (phase, a, b) => {
+        this.prog = { phase, a, b };
+        this.busy = phase === 'dl' ? '下载中' : '识别贴图';
+        this.layout();
+      });
       this.busy = '正在应用…'; this.layout();
       const r = await RPack.applyLive(true);
-      this.note = '已导入「' + rec.title + ' ' + rec.version + '」，应用 ' + r.replaced + ' 张贴图';
+      this.note = '已导入「' + (String(rec.version || '').indexOf(rec.title) === 0 ? rec.version : rec.title + ' ' + rec.version) + '」：识别 ' + rec.count + ' 张，应用 ' + r.replaced + ' 张';
+      this.busy = ''; this.prog = null; this.layout();
       this.game.ui.message(this.note, '#55FF55');
-      this.busy = ''; this.layout();
-    } catch (e) { this.busy = ''; this.note = '导入失败：' + (e.message || e); this.layout(); }
+    } catch (e) {
+      this.busy = ''; this.prog = null; this.note = '导入失败：' + (e.message || e); this.layout();
+      this.game.ui.message(this.note, '#FF5555');
+    }
   }
   mouseDown(ui, mx, my, button) {
     if (button !== 0) return;
-    for (const r of this.rowRects || []) if (mx >= r.x && my >= r.y && mx < r.x + r.w && my < r.y + r.h) { Sound.click(); this.sel = r.i; this.layout(); return; }
+    for (const r of this.rowRects || []) if (ui.hit(r, mx, my)) { Sound.click(); this.sel = r.i; this.layout(); return; }
     super.mouseDown(ui, mx, my, button);
   }
+  wheel(ui, dy) { this.sel = clamp(this.sel + (dy > 0 ? 1 : -1), 0, Math.max(0, this.list.length - 1)); this.page = Math.floor(this.sel / this.per); this.layout(); }
   key(ui, ev) { if (ev.key === 'Escape') { this.game.ui.open(this.parent); return true; } return false; }
   onEsc() { this.game.ui.open(this.parent); }
   drawExtra(ui) {
     const c = ui.ctx, w = ui.w, h = ui.h;
+    c.fillStyle = 'rgba(18,18,22,0.62)'; c.fillRect(0, 0, w, h);
     const cnt = '共 ' + this.list.length + ' 个版本';
-    Font.draw(c, cnt, w - 8 - Font.width(cnt), 9, '#A0A0A0');
-    for (let i = this.page * 8; i < Math.min(this.list.length, this.page * 8 + 8); i++) {
-      const v = this.list[i], y = 26 + (i - this.page * 8) * 19;
-      c.fillStyle = this.sel === i ? 'rgba(255,255,255,0.18)' : ((i & 1) ? 'rgba(0,0,0,0.16)' : 'rgba(0,0,0,0.24)');
-      c.fillRect(4, y, w - 8, 18);
-      Font.draw(c, fitText(v.name, 150), 8, y + 5, this.sel === i ? '#FFFF7F' : '#FFFFFF');
-      Font.draw(c, fitText((v.game || []).slice(0, 3).join(' '), 86), 166, y + 5, '#7FB7FF');
-      const right = (v.date || '').slice(2) + (v.size ? ' ' + (v.size / 1048576).toFixed(1) + 'MB' : '');
-      Font.draw(c, right, w - 10 - Font.width(right), y + 5, '#909090');
+    Font.draw(c, cnt, w - 8 - Font.width(cnt), 8, '#A0A0A0');
+    for (let i = this.page * this.per; i < Math.min(this.list.length, this.page * this.per + this.per); i++) {
+      const v = this.list[i], y = 24 + (i - this.page * this.per) * 18, on = this.sel === i;
+      c.fillStyle = on ? 'rgba(255,235,120,0.18)' : ((i & 1) ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.30)');
+      c.fillRect(4, y, w - 8, 17);
+      if (on) { c.fillStyle = '#FFE45C'; c.fillRect(4, y, 2, 17); }
+      Font.draw(c, fitText(v.name, 126), 13, y + 2, on ? '#FFFFA0' : '#FFFFFF');
+      Font.draw(c, fitText((v.game || []).slice(0, 3).join(' '), 88), 145, y + 2, '#7FB7FF');
+      const right = (v.date || '').slice(2) + (v.size ? ' ' + (v.size / 1048576).toFixed(1) + 'M' : '');
+      Font.draw(c, right, w - 10 - Font.width(right), y + 2, '#9A9A9A');
+      Font.draw(c, v.type === 'release' ? '正式版' : (v.type === 'beta' ? '测试版' : '前瞻版'), 238, y + 2, v.type === 'release' ? '#7CFF7C' : '#FFC46A');
     }
-    if (this.busy) Font.center(c, this.busy, w / 2, 60, '#FFFF55');
-    if (this.note) Font.center(c, this.note, w / 2, h - 30, '#FFAA55');
-    const v = this.list[this.sel];
-    if (v) Font.draw(c, '选中：' + fitText(v.name + ' · 游戏 ' + (v.game || []).join('/'), 300), 4, h - 33, '#A0A0A0');
+    if (this.busy) {
+      Font.center(c, this.busy + '…', w / 2, h - 38, '#FFFF55');
+      if (this.prog && this.prog.phase === 'dl' && this.prog.b) {
+        const pct = Math.min(1, this.prog.a / this.prog.b);
+        c.fillStyle = '#000'; c.fillRect(60, h - 30, w - 120, 6);
+        c.fillStyle = '#FFE45C'; c.fillRect(60, h - 30, (w - 120) * pct, 6);
+        const t = (this.prog.a / 1048576).toFixed(1) + '/' + (this.prog.b / 1048576).toFixed(1) + 'MB  ' + Math.round(pct * 100) + '%';
+        Font.center(c, t, w / 2, h - 22, '#E0E0E0');
+      } else if (this.prog && this.prog.phase === 'zip') {
+        Font.center(c, '已识别 ' + this.prog.a + ' 张 / 扫描 ' + this.prog.b, w / 2, h - 24, '#E0E0E0');
+      }
+    }
+    if (this.note) Font.draw(c, fitText(this.note, w - 12), 6, h - 31, '#FFAA55');
   }
 }
 
 // ---------------------------------------------------------------------------
-// 翻译：谷歌免费接口，失败退回 MyMemory；结果缓存在本机
+// 翻译：本站 PHP 代理优先，再退到云端后端 / 谷歌 / MyMemory
 // ---------------------------------------------------------------------------
 const Tr = {
-  cache: null,
+  cache: null, _bad: {},
   load() { if (!this.cache) { try { this.cache = JSON.parse(localStorage.getItem('opusmc.tr.cache') || '{}') || {}; } catch (e) { this.cache = {}; } } return this.cache; },
   save() { try { const k = Object.keys(this.cache); if (k.length > 120) for (const x of k.slice(0, k.length - 120)) delete this.cache[x]; localStorage.setItem('opusmc.tr.cache', JSON.stringify(this.cache)); } catch (e) { } },
+  async api(url, q, timeout) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), timeout || 12000);
+    try {
+      const r = await fetch(url + encodeURIComponent(q), { signal: ctl.signal, cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      const out = j.text || j.target || (j.translation && j.translation[0]) || '';
+      if (out) return String(out);
+      throw new Error('空结果');
+    } finally { clearTimeout(t); }
+  },
   async toZh(s) {
     s = String(s || '').trim();
     if (!s) return '';
     const c = this.load();
     const key = s.slice(0, 240);
     if (c[key]) return c[key];
-    const q = encodeURIComponent(s.slice(0, 1500));
-    // 依次尝试：本站 PHP 代理 → 谷歌 → 公共 CORS 代理 → MyMemory（国内可直连，按天配额）
-    const tries = [
-      async () => {
-        const r = await fetch('api/translate.php?q=' + q, { cache: 'no-store' });
-        if (!r.ok) throw 0;
-        const j = await r.json();
-        if (j && j.text) return j.text;
-        throw 0;
-      },
-      async () => {
-        const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + q);
-        if (!r.ok) throw 0;
-        const j = await r.json();
-        const out = (j[0] || []).map((x) => x[0]).filter(Boolean).join('');
-        if (out) return out;
-        throw 0;
-      },
-      async () => {
-        const r = await fetch('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + s.slice(0, 1500)));
-        if (!r.ok) throw 0;
-        const j = await r.json();
-        const out = (j[0] || []).map((x) => x[0]).filter(Boolean).join('');
-        if (out) return out;
-        throw 0;
-      },
-      async () => {
-        const r = await fetch('https://api.mymemory.translated.net/get?q=' + q + '&langpair=en%7Czh-CN');
-        if (!r.ok) throw 0;
-        const j = await r.json();
-        const out = j && j.responseData && j.responseData.translatedText;
-        if (out && !/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(out)) return out;
-        throw 0;
-      },
-    ];
-    for (const f of tries) {
-      try {
-        const out = await Promise.race([f(), new Promise((_, rej) => setTimeout(() => rej(0), 9000))]);
-        if (out) { c[key] = out; this.save(); return out; }
-      } catch (e) { }
+    const q = s.slice(0, 1500), g = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(q);
+    const pick = (j) => (j[0] || []).map((x) => x[0]).filter(Boolean).join('');
+    const got = (out, src) => { if (out) { this._src = src; c[key] = out; this.save(); return out; } throw new Error('空'); };
+    const race = [];
+    // 1) 自己的 PHP 代理（有 PHP 的站点最快最稳）
+    for (const h of ['api/translate.php?q=', 'https://xpz1.fwh.is/api/translate.php?q=']) {
+      if (this._bad[h]) continue;
+      race.push(this.api(h, q, 9000).then((o) => got(o, h), (e) => { this._bad[h] = true; throw e; }));
     }
-    throw new Error('翻译服务暂时连不上，稍后再试');
+    // 2) 谷歌直连
+    race.push(fetch(g, { signal: rpTmo(10000) }).then((r) => r.ok ? r.json() : Promise.reject(new Error('http'))).then((j) => got(pick(j), 'google')));
+    // 3) allorigins 中转（服务器在海外，偶尔抽风，两次）
+    for (let i = 0; i < 2; i++) {
+      race.push(fetch('https://api.allorigins.win/raw?url=' + encodeURIComponent(g), { cache: 'no-store', signal: rpTmo(12000) })
+        .then((r) => r.ok ? r.json() : Promise.reject(new Error('http'))).then((j) => got(pick(j), 'allorigins')));
+    }
+    // 4) MyMemory
+    race.push(fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(q) + '&langpair=en%7Czh-CN', { signal: rpTmo(10000) })
+      .then((r) => r.ok ? r.json() : Promise.reject(new Error('http')))
+      .then((j) => {
+        const o = j && j.responseData && j.responseData.translatedText;
+        if (o && !/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(o)) return got(o, 'mymemory');
+        throw new Error('quota');
+      }));
+    try { return await Promise.any(race); }
+    catch (e) { throw new Error('翻译服务都没连上：请把补丁包里的 api/translate.php 上传到站点 api 目录'); }
   },
 };
 

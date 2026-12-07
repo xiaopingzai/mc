@@ -927,6 +927,29 @@ function createApi({ store, fetchImpl = fetch }) {
     return err(ctx.origin, '未知操作', 404);
   }
 
+  async function handleTranslate(ctx) {
+    const q = String((ctx.in && ctx.in.q) || '').trim().slice(0, 1500);
+    if (!q) return jsonReply(200, { text: '', from: 'none' }, ctx.origin);
+    const g = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(q);
+    try {
+      const r = await fetch(g);
+      if (r.ok) {
+        const j = await r.json();
+        const out = (j[0] || []).map((x) => x[0]).filter(Boolean).join('');
+        if (out) return jsonReply(200, { text: out, from: 'google' }, ctx.origin);
+      }
+    } catch (e) { }
+    try {
+      const r = await fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(q) + '&langpair=en%7Czh-CN');
+      if (r.ok) {
+        const j = await r.json();
+        const out = j && j.responseData && j.responseData.translatedText;
+        if (out && !/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(out)) return jsonReply(200, { text: out, from: 'mymemory' }, ctx.origin);
+      }
+    } catch (e) { }
+    return jsonReply(503, { text: '', error: 'translate unavailable' }, ctx.origin);
+  }
+
   async function handle(event) {
     const method = String((event && event.httpMethod) || 'GET').toUpperCase();
     const headers = (event && event.headers) || {};
@@ -969,6 +992,7 @@ function createApi({ store, fetchImpl = fetch }) {
       case 'skin': return handleSkin(ctx);
       case 'telemetry': return handleTelemetry(ctx);
       case 'p2p': return handleP2P(ctx);
+      case 'translate': return handleTranslate(ctx);
       case 'probe': return jsonReply(200, {
         ok: true, backend: 'netlify-blobs', php: false, time: nowMs(),
         cloudQuota: CLOUD_QUOTA, cloudExpireDays: CLOUD_EXPIRE_DAYS,
