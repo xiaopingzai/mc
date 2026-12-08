@@ -4285,6 +4285,41 @@ class GameRulesScreen extends MenuScreen {
   onEsc() { this.cancel(); }
 }
 
+// 语言：简繁两套完整界面（字形即时转换，物品名/聊天/菜单一起变）
+class LanguageScreen extends MenuScreen {
+  constructor(game, parent) { super(game, '语言'); this.parent = parent; this.pauses = game.state === 'play'; this.titleY = 12; this.sel = game.settings.lang === 'zh_tw' ? 1 : 0; }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2, top = Math.max(40, Math.floor((u.h - 60) / 2) - 14);
+    this.rows = [
+      { x: cx - 150, y: top, w: 300, h: 20, label: '简体中文（中国）', i: 0 },
+      { x: cx - 150, y: top + 24, w: 300, h: 20, label: '繁體中文（台灣）', i: 1 },
+    ];
+    this.widgets = [{ x: cx - 100, y: u.h - 27, w: 200, h: 20, label: '完成', onClick: () => this.done() }];
+  }
+  choose(i) {
+    const g = this.game; g.settings.lang = i ? 'zh_tw' : 'zh_cn'; g.saveSettings();
+    this.sel = i; Font.cache.clear(); this.layout();
+    g.ui.message(i ? '已切换为繁體中文' : '已切换为简体中文', '#55FF55');
+  }
+  mouseDown(ui, mx, my, b) {
+    if (b === 0) for (const r of this.rows || []) if (ui.hit(r, mx, my)) { Sound.click(); this.choose(r.i); return; }
+    super.mouseDown(ui, mx, my, b);
+  }
+  done() { this.game.saveSettings(); this.game.ui.open(this.parent); }
+  onEsc() { this.done(); }
+  drawExtra(ui) {
+    const c = ui.ctx;
+    Font.center(c, '选择界面语言（切换后立即生效）', ui.w / 2, 27, '#A0A0A0');
+    for (const r of this.rows || []) {
+      const on = this.sel === r.i;
+      c.fillStyle = on ? 'rgba(255,235,120,0.20)' : 'rgba(0,0,0,0.45)'; c.fillRect(r.x, r.y, r.w, r.h);
+      if (on) { c.fillStyle = '#FFE45C'; c.fillRect(r.x, r.y, 2, r.h); }
+      Font.draw(c, r.label, r.x + 8, r.y + 5, on ? '#FFFFA0' : '#FFFFFF');
+      if (on) Font.draw(c, '✓', r.x + r.w - 14, r.y + 5, '#55FF55');
+    }
+  }
+}
+
 // vanilla OptionsScreen: header (title + FOV / difficulty), 2-column grid of sub-menus, 完成
 class OptionsScreen extends MenuScreen {
   constructor(game, parent) { super(game, '选项'); this.parent = parent; this.pauses = game.state === 'play'; this.titleY = 12; }
@@ -4305,8 +4340,8 @@ class OptionsScreen extends MenuScreen {
       sub(1, '声音…', () => new OptionsListScreen(g, this, '声音选项', 'sound')),
       sub(2, '视频设置…', () => new OptionsListScreen(g, this, '视频设置', 'video')),
       sub(3, '控制…', () => new OptionsListScreen(g, this, '按键控制', 'controls')),
-      sub(4, '语言…', null),
-      sub(5, '聊天设置…', null),
+      sub(4, '语言…', () => new LanguageScreen(g, this)),
+      sub(5, '聊天设置…', () => new OptionsListScreen(g, this, '聊天设置', 'chat')),
       sub(6, '模组（高级）…', () => new ModsScreen(g, this)),
       sub(11, '材质包（资源包）…', () => new PacksScreen(g, this)),
       sub(7, '辅助功能设置…', () => new OptionsListScreen(g, this, '辅助功能设置', 'access')),
@@ -4356,6 +4391,18 @@ class OptionsListScreen extends MenuScreen {
         bt('选择本地视频…', pick, { wide: true, tip: ['支持 mp4 / webm；选好后自动设为启动动画', '太大的视频会占用浏览器存储空间'] }),
         bt('预览启动动画', () => M.preview(), { wide: true, tip: ['全屏播一次，点画面结束'] }),
         bt('恢复内置动画', () => M.useBuiltin().then(() => { g.ui.message('已恢复内置动画', '#55FF55'); if (g.ui.screen && g.ui.screen.layout) g.ui.screen.layout(); }), { wide: true }),
+      ];
+    }
+    // 聊天设置（原版 ChatOptionsScreen）：聊天可见性、背景不透明度、宽度、未聚焦/聚焦高度、颜色
+    if (this.page === 'chat') {
+      const vis = s.chatVisibility || 'full', VL = { full: '显示', commands: '仅命令', hidden: '隐藏' };
+      return [
+        bt(() => '聊天：' + (VL[vis] || '显示'), () => { s.chatVisibility = vis === 'full' ? 'commands' : vis === 'commands' ? 'hidden' : 'full'; }, { wide: true, tip: ['显示：玩家聊天和系统消息都显示', '仅命令：只显示系统消息，隐藏 <玩家名> 聊天', '隐藏：聊天栏完全不显示'] }),
+        sl(() => '聊天背景不透明度：' + Math.round((s.chatOpacity == null ? 0.5 : s.chatOpacity) * 100) + '%', s.chatOpacity == null ? 0.5 : s.chatOpacity, v => s.chatOpacity = Math.max(0.1, Math.min(1, v)), true),
+        sl(() => '聊天宽度：' + Math.round((s.chatWidth == null ? 1 : s.chatWidth) * 100) + '%', ((s.chatWidth == null ? 1 : s.chatWidth) - 0.4) / 0.6, v => s.chatWidth = 0.4 + v * 0.6, true),
+        sl(() => '未聚焦高度：' + Math.round(s.chatHeight == null ? 10 : s.chatHeight) + ' 行', (s.chatHeight == null ? 10 : s.chatHeight) / 10, v => s.chatHeight = Math.max(1, Math.round(v * 10)), true),
+        sl(() => '聚焦高度：' + Math.round(s.chatFocusHeight == null ? 20 : s.chatFocusHeight) + ' 行', (s.chatFocusHeight == null ? 20 : s.chatFocusHeight) / 20, v => s.chatFocusHeight = Math.max(5, Math.round(v * 20)), true),
+        bt(() => '聊天颜色：' + (s.chatColors === false ? '关' : '开'), () => s.chatColors = s.chatColors === false, { wide: true, tip: ['关：所有聊天文字统一白色，方便阅读'] }),
       ];
     }
     // vanilla accessibility: how much flying, sprinting and drawing a bow change the field of view
@@ -30810,7 +30857,7 @@ const FpsChoice = {
       bt('编辑按钮布局…', () => g.ui.open(new TouchLayoutScreen(g, this))),
       Object.assign(bt(() => '帧率上限：' + FpsChoice.label(g, s.maxFps), () => FpsChoice.next(g)),
         { tip: ['越高越流畅，但更耗电、手机更热', '自动：90 / 120 Hz 的屏幕上是 60 帧', '手机热到跟不上时会自动降回 60 帧'] }),
-      bt(() => '竖着拿手机时旋转画面（默认横屏）：' + (s.rotatePortrait !== false ? '开' : '关'), () => { s.rotatePortrait = s.rotatePortrait === false; s.rotatePortraitUiVersion = 4; Stage.update(); }),
+      bt(() => '竖着拿手机时旋转画面（默认横屏）：' + (s.rotatePortrait !== false ? '开' : '关'), () => { s.rotatePortrait = s.rotatePortrait === false; s.rotatePortraitUiVersion = 5; Stage.update(); }),
     ];
   };
 })();
