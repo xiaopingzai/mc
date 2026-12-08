@@ -21518,6 +21518,56 @@ const RPack = {
       })),
     };
   },
+
+  CFAPI: 'https://mod.mcimirror.top/curseforge/v1',
+  async cfGet(path, timeout) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), timeout || 15000);
+    try {
+      const r = await fetch(this.CFAPI + path, { headers: { Accept: 'application/json' }, signal: ctl.signal });
+      if (!r.ok) throw new Error('CurseForge 接口 ' + r.status);
+      return await r.json();
+    } finally { clearTimeout(t); }
+  },
+  async searchCF(q, opts) {
+    opts = opts || {};
+    const limit = opts.limit || 8, offset = opts.offset || 0;
+    const fields = { downloads: 6, follows: 2, newest: 3, updated: 3 };
+    const j = await this.cfGet('/mods/search?gameId=432&classId=12&searchFilter=' + encodeURIComponent(q || '')
+      + '&pageSize=' + limit + '&index=' + offset + '&sortField=' + (fields[opts.sort] || 6) + '&sortOrder=desc', 15000);
+    return {
+      total: (j.pagination && j.pagination.totalCount) || 0,
+      hits: (j.data || []).map((m) => ({
+        cfId: m.id, id: 'cf' + m.id, title: m.name, desc: m.summary || '',
+        icon: (m.logo && m.logo.thumbnailUrl) || '', downloads: m.downloadCount || 0, follows: 0,
+        updated: (m.dateModified || '').slice(0, 10), cats: [],
+        author: (m.authors && m.authors[0] && m.authors[0].name) || '', slug: m.slug || '',
+        site: (m.links && m.links.websiteUrl) || '', src: 'cf',
+      })),
+    };
+  },
+  async projectCF(id) {
+    const j = await this.cfGet('/mods/' + id, 15000), m = j.data || {};
+    let body = '';
+    try { const d = await this.cfGet('/mods/' + id + '/description', 15000); body = typeof d.data === 'string' ? d.data : ''; } catch (e) { }
+    return {
+      title: m.name, desc: m.summary || '', body: rpMdText(body), icon: (m.logo && m.logo.thumbnailUrl) || '',
+      downloads: m.downloadCount || 0, follows: (m.followers || 0), cats: [], updated: (m.dateModified || '').slice(0, 10), published: '',
+    };
+  },
+  cfFileUrl(f) {
+    let u = f.downloadUrl || '';
+    if (!u && f.id) u = 'https://edge.forgecdn.net/files/' + Math.floor(f.id / 1000) + '/' + (f.id % 1000) + '/' + encodeURIComponent(f.fileName || 'file.zip');
+    return u.replace('https://edge.forgecdn.net/', 'https://mod.mcimirror.top/');
+  },
+  async versionsCF(id) {
+    const j = await this.cfGet('/mods/' + id + '/files?pageSize=20&index=0', 18000);
+    return (j.data || []).filter((f) => /\.zip$/i.test(f.fileName || '')).map((f) => ({
+      id: f.id, name: f.displayName || f.fileName, num: String(f.id), game: f.gameVersions || [],
+      date: (f.fileDate || '').slice(0, 10), type: f.releaseType === 1 ? 'release' : (f.releaseType === 2 ? 'beta' : 'alpha'),
+      url: this.cfFileUrl(f), size: f.fileLength || 0, file: f.fileName, cf: true,
+    })).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  },
   async project(slug) {
     const p = await this.apiGet('/project/' + encodeURIComponent(slug), 15000);
     return {
@@ -21583,13 +21633,14 @@ const RPack = {
     let n = dv.getUint16(eocd + 10, true), off = dv.getUint32(eocd + 16, true);
     const files = [];
     const dec = new TextDecoder();
-    let seen = 0, iconInfo = null, texEntries = 0;
+    let seen = 0, iconInfo = null, texEntries = 0, modelEntries = 0;
     for (let i = 0; i < n && off + 46 <= u8.length; i++) {
       if (dv.getUint32(off, true) !== 0x02014b50) break;
       const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), usize = dv.getUint32(off + 24, true);
       const nlen = dv.getUint16(off + 28, true), elen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true);
       const lho = dv.getUint32(off + 42, true), name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
       off += 46 + nlen + elen + clen;
+      if (/\/models\/block\//.test(name) || /^assets\/minecraft\/blockstates\//.test(name)) { modelEntries++; continue; }
       if (!/\.png$/i.test(name)) continue;
       if (/(^|\/)pack\.png$/i.test(name) && !iconInfo) { iconInfo = { method, csize, lho, usize }; continue; }
       if (!/assets\/minecraft\/textures\/(blocks?|items?)\//.test(name)) continue;
@@ -21617,6 +21668,7 @@ const RPack = {
       if (seen % 40 === 0) await new Promise((r) => setTimeout(r, 0));
     }
     if (!files.length && texEntries > 0) throw new Error('有 ' + texEntries + ' 张贴图解不开：手机浏览器不支持解压，换个浏览器（Chrome/Edge 最新版）再试');
+    if (!files.length && texEntries === 0 && modelEntries > 0) throw new Error('这是模型类材质包（如 Xray）：靠改方块模型生效，网页版只支持贴图类材质包');
     if (iconInfo && iconInfo.usize <= 512 * 1024) {
       try {
         const lnlen = dv.getUint16(iconInfo.lho + 26, true), lelen = dv.getUint16(iconInfo.lho + 28, true);
@@ -21759,12 +21811,18 @@ const RPack = {
       try {
         const ctl = new AbortController();
         const to = setTimeout(() => ctl.abort(), 45000);
-        const r = await fetch(v.url, { signal: ctl.signal });
+        const url = v.cf ? (i === 0 ? 'api/cfdl.php?u=' + encodeURIComponent(v.url) : v.url) : v.url;
+        const r = await fetch(url, { signal: ctl.signal });
         if (!r.ok) throw new Error('服务器返回 ' + r.status);
+        if (v.cf) {
+          const ct = String(r.headers.get('content-type') || '');
+          if (!/zip|octet-stream|binary/i.test(ct)) throw new Error('CurseForge 下载被拦');
+        }
         const total = Number(r.headers.get('content-length')) || v.size || 0;
         if (!r.body || !r.body.getReader) {
           clearTimeout(to);
           const blob = await r.blob();
+          if (v.cf && blob.size && !(blob.size > 2 && (await blob.slice(0, 2).text()).startsWith('PK'))) throw new Error('代理没生效');
           if (onProgress) onProgress('dl', blob.size, total || blob.size);
           return blob;
         }
@@ -21777,10 +21835,13 @@ const RPack = {
           if (onProgress) onProgress('dl', got, total);
         }
         clearTimeout(to);
+        if (v.cf && chunks[0] && !(chunks[0][0] === 0x50 && chunks[0][1] === 0x4b)) throw new Error('代理没生效');
         return new Blob(chunks);
       } catch (e) { last = e; }
     }
-    throw new Error('下载失败：' + ((last && last.message) || '网络不通') + '，可换网络或稍后再试');
+    throw new Error(v.cf
+      ? 'CurseForge 下载被浏览器拦住了：把 api/cfdl.php 上传到站点 api 目录，或去 curseforge 网页下载后点「从文件」导入'
+      : '下载失败：' + ((last && last.message) || '网络不通') + '，可换网络或稍后再试');
   },
   blobDataUrl(b) {
     return new Promise((res) => {
@@ -21851,7 +21912,7 @@ class PacksScreen extends MenuScreen {
   constructor(game, parent) {
     super(game, '材质包');
     this.parent = parent; this.titleY = 8; this.bgDim = 0.72;
-    this.tab = 'browse'; this.cat = 'resourcepack';
+    this.tab = 'browse'; this.cat = 'resourcepack'; this.src = 'mr';
     this.sort = 'downloads'; this.q = ''; this.hits = []; this.page = 0; this.total = 0;
     this.sel = -1; this.isel = -1; this.busy = ''; this.note = '';
     this.installed = []; this.icons = {};
@@ -21871,7 +21932,9 @@ class PacksScreen extends MenuScreen {
     if (!first && this.busy) return;
     this.busy = '加载中…'; this.note = ''; this.layout();
     try {
-      const r = await RPack.search(this.q.trim(), { sort: this.sort, limit: 8, offset: this.page * 8 });
+      const r = this.src === 'cf'
+        ? await RPack.searchCF(this.q.trim(), { sort: this.sort, limit: 8, offset: this.page * 8 })
+        : await RPack.search(this.q.trim(), { sort: this.sort, limit: 8, offset: this.page * 8 });
       this.hits = r.hits; this.total = r.total; this.sel = -1;
       if (!r.hits.length) this.note = this.q ? '没搜到，换个关键词' : '榜单拉取失败，点「刷新」重试';
       this.firstLoaded = true;
@@ -21883,6 +21946,8 @@ class PacksScreen extends MenuScreen {
     this.widgets = []; this.rowRects = []; this.catRects = [];
     this.widgets.push({ x: 4, y: 4, w: 44, h: 15, label: '浏览', gold: this.tab === 'browse', onClick: () => { this.tab = 'browse'; this.layout(); } });
     this.widgets.push({ x: 50, y: 4, w: 50, h: 15, label: '已安装', gold: this.tab === 'installed', onClick: () => { this.tab = 'installed'; this.refreshInstalled().catch(() => { }); this.layout(); } });
+    this.widgets.push({ x: 104, y: 4, w: 56, h: 15, label: 'Modrinth', gold: this.src === 'mr', onClick: () => { if (this.src === 'mr') return; this.src = 'mr'; this.page = 0; this.sel = -1; this.load(); } });
+    this.widgets.push({ x: 162, y: 4, w: 62, h: 15, label: 'CurseForge', gold: this.src === 'cf', onClick: () => { if (this.src === 'cf') return; this.src = 'cf'; this.page = 0; this.sel = -1; this.load(); } });
     if (this.tab === 'browse') {
       const cats = [['resourcepack', '材质包'], ['shader', '光影包'], ['datapack', '数据包']];
       for (let i = 0; i < cats.length; i++) {
@@ -21899,7 +21964,9 @@ class PacksScreen extends MenuScreen {
       }
       this.searchBox = { x: 63, y: 26, w: w - 63 - 8 - 46, h: 16 };
       this.widgets.push({ x: w - 49, y: 26, w: 45, h: 16, label: '搜索', onClick: () => { this.page = 0; this.load(); } });
-      const sorts = [['downloads', '下载量'], ['follows', '关注量'], ['newest', '最新发布'], ['updated', '最近更新']];
+      const sorts = this.src === 'cf'
+        ? [['downloads', '下载量'], ['follows', '人气'], ['newest', '最新发布'], ['updated', '最近更新']]
+        : [['downloads', '下载量'], ['follows', '关注量'], ['newest', '最新发布'], ['updated', '最近更新']];
       const bw = Math.floor((w - 63 - 8 - 3 * 3) / 4);
       for (let i = 0; i < sorts.length; i++) {
         this.widgets.push({
@@ -21913,7 +21980,7 @@ class PacksScreen extends MenuScreen {
       this.widgets.push({ x: 22, y: h - 20, w: 16, h: 16, label: '›', enabled: this.page < this.maxPage() && !this.busy, onClick: () => { this.page++; this.load(); } });
       this.widgets.push({ x: 42, y: h - 20, w: 46, h: 16, label: '简介', enabled: !!hit, onClick: () => hit && this.game.ui.open(new PackInfoScreen(this.game, this, hit)) });
       this.widgets.push({ x: 90, y: h - 20, w: 62, h: 16, label: '版本列表', gold: true, enabled: !!hit, onClick: () => hit && this.game.ui.open(new PackVersionsScreen(this.game, this, hit)) });
-      this.widgets.push({ x: 154, y: h - 20, w: 52, h: 16, label: '打开网页', enabled: !!hit, onClick: () => hit && hit.slug && window.open('https://modrinth.com/resourcepack/' + hit.slug, '_blank') });
+      this.widgets.push({ x: 154, y: h - 20, w: 52, h: 16, label: '打开网页', enabled: !!hit, onClick: () => hit && window.open(hit.site || ('https://modrinth.com/resourcepack/' + hit.slug), '_blank') });
       this.widgets.push({ x: 208, y: h - 20, w: 50, h: 16, label: '从文件', onClick: () => this.pickFile() });
       this.widgets.push({ x: 260, y: h - 20, w: 40, h: 16, label: '返回', onClick: () => this.back() });
       this.widgets.push({ x: w - 44, y: h - 20, w: 40, h: 16, label: '刷新', onClick: () => { this.load(); } });
@@ -22111,7 +22178,7 @@ class PackInfoScreen extends MenuScreen {
     setTimeout(() => this.load(), 0);
   }
   async load() {
-    try { this.full = await RPack.project(this.pack.slug); this.busy = ''; }
+    try { this.full = this.pack.cfId ? await RPack.projectCF(this.pack.cfId) : await RPack.project(this.pack.slug); this.busy = ''; }
     catch (e) { this.busy = ''; this.err = e.message || '取简介失败'; this.full = { body: this.pack.desc, desc: this.pack.desc, cats: this.pack.cats }; }
     this.layout();
   }
@@ -22124,7 +22191,7 @@ class PackInfoScreen extends MenuScreen {
       { x: 4, y: u.h - 20, w: 52, h: 16, label: () => this.trBusy ? '翻译中…' : (this.showZh ? '看原文' : '翻译中文'), gold: !this.showZh, enabled: !this.trBusy, onClick: () => this.toggleTr() },
       { x: 60, y: u.h - 20, w: 48, h: 16, label: '复制原文', onClick: () => this.copy() },
       { x: 112, y: u.h - 20, w: 62, h: 16, label: '版本列表', gold: true, onClick: () => this.game.ui.open(new PackVersionsScreen(this.game, this.parent, this.pack)) },
-      { x: 178, y: u.h - 20, w: 52, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open('https://modrinth.com/resourcepack/' + this.pack.slug, '_blank') },
+      { x: 178, y: u.h - 20, w: 52, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(this.pack.site || ('https://modrinth.com/resourcepack/' + this.pack.slug), '_blank') },
       { x: 234, y: u.h - 20, w: 40, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
     ];
   }
@@ -22200,7 +22267,7 @@ class PackVersionsScreen extends MenuScreen {
   async load() {
     this.busy = '正在取版本…'; this.note = ''; this.layout();
     try {
-      this.list = await RPack.versions(this.pack.slug);
+      this.list = this.pack.cfId ? await RPack.versionsCF(this.pack.cfId) : await RPack.versions(this.pack.slug);
       if (!this.list.length) this.note = '这个包没有 zip 版本';
     } catch (e) { this.note = '取版本失败：' + (e.message || e); }
     this.busy = ''; this.layout();
@@ -22213,7 +22280,7 @@ class PackVersionsScreen extends MenuScreen {
       { x: 4, y: u.h - 20, w: 16, h: 16, label: '‹', enabled: this.page > 0 && !this.busy, onClick: () => { this.page--; this.layout(); } },
       { x: 22, y: u.h - 20, w: 16, h: 16, label: '›', enabled: (this.page + 1) * this.per < this.list.length && !this.busy, onClick: () => { this.page++; this.layout(); } },
       { x: 44, y: u.h - 20, w: 96, h: 16, label: () => this.busy ? '请稍候…' : '下载并导入', gold: true, enabled: !!this.list[this.sel] && !this.busy, onClick: () => this.install() },
-      { x: 146, y: u.h - 20, w: 52, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open('https://modrinth.com/resourcepack/' + this.pack.slug, '_blank') },
+      { x: 146, y: u.h - 20, w: 52, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(this.pack.site || ('https://modrinth.com/resourcepack/' + this.pack.slug), '_blank') },
       { x: 202, y: u.h - 20, w: 40, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
     ];
   }
@@ -22233,6 +22300,10 @@ class PackVersionsScreen extends MenuScreen {
       this.game.ui.message(this.note, '#55FF55');
     } catch (e) {
       this.busy = ''; this.prog = null; this.note = '导入失败：' + (e.message || e); this.layout();
+      if (v.cf && /CurseForge/.test(String(e.message || ''))) {
+        try { window.open('https://www.curseforge.com' + (this.pack.slug ? '/minecraft/texture-packs/' + this.pack.slug + '/download/' + v.id : '/minecraft/texture-packs'), '_blank'); } catch (x) { }
+        this.note = '浏览器不让网页直接抓 CurseForge 文件：已打开下载页，下好后回「已安装→从文件」导入';
+      }
       this.game.ui.message(this.note, '#FF5555');
     }
   }
