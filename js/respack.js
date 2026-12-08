@@ -630,17 +630,24 @@ class PacksScreen extends MenuScreen {
     this.installed = await RPack.all();
     this.layout();
   }
+  switchSrc(v) {
+    if (this.src === v) return;
+    this.src = v; this.page = 0; this.sel = -1; this.busy = '';
+    this.load(true);
+  }
   async load(first) {
     if (!first && this.busy) return;
+    const tok = this._tok = (this._tok || 0) + 1;
     this.busy = '加载中…'; this.note = ''; this.layout();
     try {
       const r = this.src === 'cf'
         ? await RPack.searchCF(this.q.trim(), { sort: this.sort, limit: 8, offset: this.page * 8 })
         : await RPack.search(this.q.trim(), { sort: this.sort, limit: 8, offset: this.page * 8 });
+      if (tok !== this._tok) return;
       this.hits = r.hits; this.total = r.total; this.sel = -1;
       if (!r.hits.length) this.note = this.q ? '没搜到，换个关键词' : '榜单拉取失败，点「刷新」重试';
       this.firstLoaded = true;
-    } catch (e) { this.hits = []; this.note = '连不上资源站：' + (e.message || e); }
+    } catch (e) { if (tok !== this._tok) return; this.hits = []; this.note = '连不上资源站：' + (e.message || e); }
     this.busy = ''; this.layout();
   }
   layout() {
@@ -648,8 +655,8 @@ class PacksScreen extends MenuScreen {
     this.widgets = []; this.rowRects = []; this.catRects = [];
     this.widgets.push({ x: 4, y: 4, w: 44, h: 15, label: '浏览', gold: this.tab === 'browse', onClick: () => { this.tab = 'browse'; this.layout(); } });
     this.widgets.push({ x: 50, y: 4, w: 50, h: 15, label: '已安装', gold: this.tab === 'installed', onClick: () => { this.tab = 'installed'; this.refreshInstalled().catch(() => { }); this.layout(); } });
-    this.widgets.push({ x: 104, y: 4, w: 56, h: 15, label: 'Modrinth', gold: this.src === 'mr', onClick: () => { if (this.src === 'mr') return; this.src = 'mr'; this.page = 0; this.sel = -1; this.load(); } });
-    this.widgets.push({ x: 162, y: 4, w: 62, h: 15, label: 'CurseForge', gold: this.src === 'cf', onClick: () => { if (this.src === 'cf') return; this.src = 'cf'; this.page = 0; this.sel = -1; this.load(); } });
+    this.widgets.push({ x: 104, y: 4, w: 56, h: 15, label: 'Modrinth', gold: this.src === 'mr', onClick: () => this.switchSrc('mr') });
+    this.widgets.push({ x: 162, y: 4, w: 62, h: 15, label: 'CurseForge', gold: this.src === 'cf', onClick: () => this.switchSrc('cf') });
     if (this.tab === 'browse') {
       const cats = [['resourcepack', '材质包'], ['shader', '光影包'], ['datapack', '数据包']];
       for (let i = 0; i < cats.length; i++) {
