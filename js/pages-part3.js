@@ -21893,7 +21893,13 @@ const RPack = {
         e.faces = fs;
         if (Object.keys(fs).length) els.push(e);
       }
-      return { name: key, ao: r.ao !== false, elements: els };
+      // Xray 的方块模型是一层贴着方块边界的 0.5 像素薄壳：画出来只是线框，透视没有意义。
+      // 这里把“所有面都是薄片”的模型直接清空 —— 方块完全不可见，矿石/实体保持原样，才是真正的 X 光。
+      const thin = els.length > 0 && els.every((e) => {
+        const d = [e.to[0] - e.from[0], e.to[1] - e.from[1], e.to[2] - e.from[2]];
+        return Math.min(d[0], d[1], d[2]) <= 1.01 && Math.max(d[0], d[1], d[2]) >= 15;
+      });
+      return { name: key, ao: r.ao !== false, elements: thin ? [] : els };
     };
     const idx = new Map(), list = [];
     const get = (name) => {
@@ -21992,6 +21998,14 @@ const RPack = {
     }
     VM.baked.clear();
     if (window.vmResetCache) window.vmResetCache();
+    // 模型透视包开启时自动打开内置「矿透视」轮廓：地形已隐藏，矿石会隔墙描边，
+    // 手机上也一眼能看到矿。关掉材质包时恢复玩家原来的开关。
+    const g = window.game;
+    if (g && typeof g.modSet === 'function') {
+      if (this._vmOn && !this._oreSaved) { this._oreSaved = { on: g.modUse('ore') }; }
+      if (this._vmOn) g.modSet('ore', true);
+      else if (this._oreSaved) { g.modSet('ore', !!this._oreSaved.on); this._oreSaved = null; }
+    }
     return this._vmOn ? Object.keys(blocks).length : 0;
   },
   // 下载：带进度、超时、失败重试
