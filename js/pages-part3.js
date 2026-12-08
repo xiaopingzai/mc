@@ -21614,6 +21614,7 @@ const RPack = {
       } else if (method !== 0) continue;
       files.push({ path: name, tile: k, blob: new Blob([data], { type: 'image/png' }) });
       if (onProgress && (++seen % 100 === 0)) onProgress(files.length, seen);
+      if (seen % 40 === 0) await new Promise((r) => setTimeout(r, 0));
     }
     if (!files.length && texEntries > 0) throw new Error('有 ' + texEntries + ' 张贴图解不开：手机浏览器不支持解压，换个浏览器（Chrome/Edge 最新版）再试');
     if (iconInfo && iconInfo.usize <= 512 * 1024) {
@@ -21639,46 +21640,114 @@ const RPack = {
     return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('贴图解码失败')); i.src = URL.createObjectURL(blob); });
   },
   // 把材质包贴图压进图集（按 16x16 图块对齐，动画贴图只取第一帧）
-  async applyToStrip(stripURL, packs, onProgress) {
-    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('图集读取失败')); i.src = stripURL; });
-    const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
-    const cx = cv.getContext('2d'); cx.imageSmoothingEnabled = false; cx.drawImage(img, 0, 0);
+  loadImg(url) {
+    return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('图集读取失败')); i.src = url; });
+  },
+  // 把一批贴图画成“透明底覆盖图”，存这一张就够，不用每次重解压 zip
+  async buildOverlay(files, baseURL, onProgress) {
+    const base = await this.loadImg(baseURL);
+    const cv = document.createElement('canvas'); cv.width = base.width; cv.height = base.height;
+    const cx = cv.getContext('2d'); cx.imageSmoothingEnabled = false;
     const cols = (window.ASSETS && ASSETS.cols) || 1;
-    let replaced = 0, skipped = 0;
-    for (const p of packs) {
-      try {
-        const files = await this.unzipTextures(await p.zip.arrayBuffer());
-        for (let i = 0; i < files.length; i++) {
-          const f = files[i];
-          let im;
-          try { im = await this.decode(f.blob); } catch (e) { skipped++; continue; }
-          const sw = im.width, sh = im.height > im.width ? im.width : im.height; // 动画贴图只取第一帧
-          cx.drawImage(im, 0, 0, sw, sh, (f.tile % cols) * 16, Math.floor(f.tile / cols) * 16, 16, 16);
-          if (im.close) im.close(); else URL.revokeObjectURL(im.src);
-          replaced++;
-          if (onProgress && replaced % 40 === 0) onProgress(replaced, files.length);
-        }
-      } catch (e) { console.warn('材质包读取失败', p.title, e); }
+    let n = 0;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      let im;
+      try { im = await this.decode(f.blob); } catch (e) { continue; }
+      const sw = im.width, sh = im.height > im.width ? im.width : im.height; // 动画贴图只取第一帧
+      cx.drawImage(im, 0, 0, sw, sh, (f.tile % cols) * 16, Math.floor(f.tile / cols) * 16, 16, 16);
+      if (im.close) im.close(); else URL.revokeObjectURL(im.src);
+      n++;
+      if (onProgress && n % 100 === 0) onProgress(n, files.length);
+      if (n % 60 === 0) await new Promise((r) => setTimeout(r, 0));
     }
-    return replaced ? { url: cv.toDataURL('image/png'), replaced, skipped } : null;
+    return await new Promise((res) => cv.toBlob((b) => res(b), 'image/png'));
+  },
+  async haveRoom(bytes) {
+    try {
+      if (!navigator.storage || !navigator.storage.estimate) return true;
+      const e = await navigator.storage.estimate();
+      const free = (e.quota || 0) - (e.usage || 0);
+      return free > bytes * 2 + 16 * 1048576;
+    } catch (e) { return true; }
+  },
+  async makeOverlayFor(p) {
+    if (p.overlay) return p.overlay;
+    if (!p.zip) return null;
+    const files = await this.unzipTextures(await p.zip.arrayBuffer());
+    if (!files.length) return null;
+    const ov = await this.buildOverlay(files, this.base());
+    if (!ov) return null;
+    p.overlay = ov; p.count = files.length;
+    await this.put(p);
+    return ov;
+  },
+  // 空间不足时：把原 zip 丢掉，只留覆盖图（材质包照常生效）
+  async slim() {
+    let freed = 0;
+    for (const p of await this.all()) {
+      if (!p.zip) continue;
+      try {
+        if (!p.overlay) await this.makeOverlayFor(p);
+        if (!p.overlay) continue;
+        freed += p.zip.size || 0;
+        p.zip = null; p.slim = true; p.changed = Date.now();
+        await this.put(p);
+      } catch (e) { console.warn('精简失败', p.title, e); }
+    }
+    return freed;
   },
   async applyLive(live, onProgress) {
     const packs = (await this.all()).filter((p) => p.enabled);
     const base = this.base();
     let url = base, replaced = 0, skipped = 0;
     if (packs.length) {
-      const r = await this.applyToStrip(base, packs, onProgress);
-      if (r) { url = r.url; replaced = r.replaced; skipped = r.skipped; }
+      const img = await this.loadImg(base);
+      const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
+      const cx = cv.getContext('2d'); cx.imageSmoothingEnabled = false; cx.drawImage(img, 0, 0);
+      const cols = (window.ASSETS && ASSETS.cols) || 1;
+      for (const p of packs) {
+        if (p.overlay) {
+          try {
+            const o = await this.decode(p.overlay);
+            cx.drawImage(o, 0, 0);
+            replaced += p.count || 0;
+          } catch (e) { skipped++; }
+          continue;
+        }
+        if (!p.zip) { skipped++; continue; }
+        try {
+          const files = await this.unzipTextures(await p.zip.arrayBuffer());
+          for (let i = 0; i < files.length; i++) {
+            const f = files[i];
+            let im;
+            try { im = await this.decode(f.blob); } catch (e) { skipped++; continue; }
+            const sw = im.width, sh = im.height > im.width ? im.width : im.height;
+            cx.drawImage(im, 0, 0, sw, sh, (f.tile % cols) * 16, Math.floor(f.tile / cols) * 16, 16, 16);
+            if (im.close) im.close(); else URL.revokeObjectURL(im.src);
+            replaced++;
+            if (onProgress && replaced % 40 === 0) onProgress(replaced, files.length);
+            if (replaced % 40 === 0) await new Promise((r) => setTimeout(r, 0));
+          }
+        } catch (e) { console.warn('材质包读取失败', p.title, e); }
+      }
+      if (replaced) url = cv.toDataURL('image/png');
     }
     window.ASSETS.strip = url;
     window.__RPACK_N = replaced;
-    if (live && window.game && window.game.renderer && window.game.renderer.reloadTiles) {
+    if (live && window.game && window.game.state === 'play' && window.game.renderer && window.game.renderer.reloadTiles) {
       await window.game.renderer.reloadTiles(url);
     }
     return { packs: packs.length, replaced, skipped };
   },
   async boot() {
     try {
+      try {
+        if (navigator.storage && navigator.storage.estimate) {
+          const e = await navigator.storage.estimate();
+          if ((e.quota || 0) - (e.usage || 0) < 12 * 1048576) await this.slim();
+        }
+      } catch (e) { }
       const r = await this.applyLive(false);
       if (r.packs) console.log('[材质包] ' + r.packs + ' 个已启用，替换 ' + r.replaced + ' 张贴图');
     } catch (e) { console.warn('[材质包] 启动应用失败', e); }
@@ -21737,10 +21806,12 @@ const RPack = {
     if (!files.length) throw new Error('这个版本里没有能识别的方块/物品贴图（可能是光影包或纯音效包）');
     let iconData = await this.iconData(hit.icon);
     if (!iconData && this._iconBlob) iconData = await this.blobDataUrl(this._iconBlob);
+    const overlay = await this.buildOverlay(files, this.base(), (n2, tt) => onProgress && onProgress('ov', n2, tt));
+    const keepZip = overlay ? await this.haveRoom(blob.size) : true;
     const rec = {
       id: hit.id, title: hit.title, slug: hit.slug, desc: hit.desc, icon: hit.icon || '', iconData,
-      author: hit.author, version: v.name, game: v.game, size: blob.size, zip: blob,
-      enabled: true, changed: Date.now(), count: files.length, ord: Date.now(),
+      author: hit.author, version: v.name, game: v.game, size: blob.size, zip: keepZip ? blob : null,
+      overlay: overlay || null, enabled: true, changed: Date.now(), count: files.length, ord: Date.now(),
     };
     await this.put(rec);
     return rec;
@@ -21749,9 +21820,12 @@ const RPack = {
     if (file.size > this.MAX) throw new Error('文件太大（上限 60MB）');
     const files = await this.unzipTextures(await file.arrayBuffer(), (n2, seen) => onProgress && onProgress('zip', n2, seen));
     if (!files.length) throw new Error('里面没有能识别的方块/物品贴图（确认是 Java 版材质包）');
+    const overlay = await this.buildOverlay(files, this.base(), (n2, tt) => onProgress && onProgress('ov', n2, tt));
+    const keepZip = overlay ? await this.haveRoom(file.size) : true;
     const rec = {
       id: 'local_' + Date.now(), title: file.name.replace(/\.zip$/i, ''), slug: '',
-      desc: '本地导入', icon: '', iconData: (await this.blobDataUrl(this._iconBlob)) || '', author: '', size: file.size, zip: file,
+      desc: '本地导入', icon: '', iconData: (await this.blobDataUrl(this._iconBlob)) || '', author: '', size: file.size,
+      zip: keepZip ? file : null, overlay: overlay || null,
       enabled: true, changed: Date.now(), count: files.length, game: [], ord: Date.now(),
     };
     await this.put(rec);
@@ -21759,7 +21833,8 @@ const RPack = {
   },
   // 导出：把原 zip 存到本机（换设备/换浏览器时转移用）
   exportPack(p) {
-    if (!p || !p.zip) return false;
+    if (!p) return false;
+    if (!p.zip) return 'slim';
     const a = document.createElement('a');
     a.href = URL.createObjectURL(p.zip);
     a.download = (p.title || 'resourcepack').replace(/[\\/:*?"<>|]/g, '_') + '.zip';
@@ -21889,8 +21964,10 @@ class PacksScreen extends MenuScreen {
   }
   exportIt(p) {
     if (!p) return;
-    if (!RPack.exportPack(p)) { this.note = '这个包没有原始文件可导出'; this.layout(); return; }
-    this.note = '已导出「' + p.title + '.zip」';
+    const r = RPack.exportPack(p);
+    if (r === 'slim') this.note = '这个包为省手机空间只存了贴图，重新下载一次才能导出';
+    else if (!r) this.note = '这个包没有原始文件可导出';
+    else this.note = '已导出「' + p.title + '.zip」';
     this.layout();
   }
   pickFile() {
@@ -22146,7 +22223,7 @@ class PackVersionsScreen extends MenuScreen {
     try {
       const rec = await RPack.installVersion(this.pack, v, (phase, a, b) => {
         this.prog = { phase, a, b };
-        this.busy = phase === 'dl' ? '下载中' : '识别贴图';
+        this.busy = phase === 'dl' ? '下载中' : (phase === 'ov' ? '生成贴图' : '识别贴图');
         this.layout();
       });
       this.busy = '正在应用…'; this.layout();
@@ -22193,6 +22270,8 @@ class PackVersionsScreen extends MenuScreen {
         Font.center(c, t, w / 2, h - 22, '#E0E0E0');
       } else if (this.prog && this.prog.phase === 'zip') {
         Font.center(c, '已识别 ' + this.prog.a + ' 张 / 扫描 ' + this.prog.b, w / 2, h - 24, '#E0E0E0');
+      } else if (this.prog && this.prog.phase === 'ov') {
+        Font.center(c, '正在生成贴图 ' + this.prog.a + ' / ' + this.prog.b, w / 2, h - 24, '#E0E0E0');
       }
     }
     if (this.note) Font.draw(c, fitText(this.note, w - 12), 6, h - 31, '#FFAA55');
@@ -22252,6 +22331,30 @@ const Tr = {
     catch (e) { throw new Error('翻译服务都没连上：请把补丁包里的 api/translate.php 上传到站点 api 目录'); }
   },
 };
+
+// 存档写不进去（空间满）时：先把材质包的原 zip 精简成覆盖图，腾出空间再重试一次
+(function () {
+  if (typeof Game === 'undefined' || !Game.prototype) return;
+  const quota = (e) => !!e && (e.name === 'QuotaExceededError' || /quota|存储空间/i.test(String(e.message || '')));
+  const wrap = (name) => {
+    const fn = Game.prototype[name];
+    if (typeof fn !== 'function' || fn.__rpack) return;
+    const w = async function (...a) {
+      try { return await fn.apply(this, a); }
+      catch (e) {
+        if (!quota(e)) throw e;
+        let freed = 0;
+        try { freed = await RPack.slim(); } catch (e2) { }
+        if (!freed) throw e;
+        return await fn.apply(this, a);
+      }
+    };
+    w.__rpack = true;
+    Game.prototype[name] = w;
+  };
+  wrap('createWorld');
+  wrap('saveWorld');
+})();
 
 /* ===== js/main.js ===== */
 'use strict';
