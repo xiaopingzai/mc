@@ -9316,7 +9316,7 @@ class Game {
     cand.sort((a, b) => a[1] - b[1]);
     // streamed chunks are meshed in the chunk worker (only gathering their blocks happens here); while
     // loading, and for the player's own edits (flushMesh), meshing stays immediate
-    const cw = this.chunkWorker, async = cw && cw.ready && !cw.failed && this.state !== 'loading' && (cw.meshOnly || w.useCW);
+    const cw = this.chunkWorker, async = cw && cw.ready && !cw.failed && this.state !== 'loading' && (cw.meshOnly || w.useCW) && !(window.RPack && RPack.modelActive && RPack.modelActive());
     for (const [ch] of cand) {
       if (async && !ch.syncMesh) {
         if (cw.inflightMeshes() > 64 || !this.workFits(t0, budgetMs, 'gather')) break;

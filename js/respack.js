@@ -370,7 +370,7 @@ const RPack = {
       if (seen % 40 === 0) await new Promise((r) => setTimeout(r, 0));
     }
     if (!files.length && texEntries > 0) throw new Error('有 ' + texEntries + ' 张贴图解不开：手机浏览器不支持解压，换个浏览器（Chrome/Edge 最新版）再试');
-    if (!files.length && texEntries === 0 && modelEntries > 0) throw new Error('这是模型类材质包（如 Xray）：靠改方块模型生效，网页版只支持贴图类材质包');
+    this._modelEntries = modelEntries;
     if (iconInfo && iconInfo.usize <= 512 * 1024) {
       try {
         const lnlen = dv.getUint16(iconInfo.lho + 26, true), lelen = dv.getUint16(iconInfo.lho + 28, true);
@@ -489,10 +489,12 @@ const RPack = {
     }
     window.ASSETS.strip = url;
     window.__RPACK_N = replaced;
+    const modelCount = await this.applyModels(packs);
     if (live && window.game && window.game.state === 'play' && window.game.renderer && window.game.renderer.reloadTiles) {
       await window.game.renderer.reloadTiles(url);
+      await this.rebuildForModels();
     }
-    return { packs: packs.length, replaced, skipped };
+    return { packs: packs.length, replaced, skipped, models: modelCount };
   },
   async boot() {
     try {
@@ -505,6 +507,194 @@ const RPack = {
       const r = await this.applyLive(false);
       if (r.packs) console.log('[材质包] ' + r.packs + ' 个已启用，替换 ' + r.replaced + ' 张贴图');
     } catch (e) { console.warn('[材质包] 启动应用失败', e); }
+  },
+  // ============ 模型类材质包（Xray 这类靠改方块模型生效的包）============
+  // 解析 zip 里的 blockstates/*.json 与 models/block/*.json，转成引擎的 VMODELS 格式：
+  // 模型按 parent 链合并 elements/textures，方块状态按 variants / multipart 转成引擎的选择表。
+  async scanModelZip(buf, onProgress) {
+    const dv = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder();
+    let eocd = -1;
+    for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('不是有效的 zip');
+    const n = dv.getUint16(eocd + 10, true); let off = dv.getUint32(eocd + 16, true);
+    const entries = [];
+    for (let i = 0; i < n && off + 46 <= u8.length; i++) {
+      if (dv.getUint32(off, true) !== 0x02014b50) break;
+      const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), usize = dv.getUint32(off + 24, true);
+      const nlen = dv.getUint16(off + 28, true), elen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true);
+      const lho = dv.getUint32(off + 42, true);
+      const name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
+      off += 46 + nlen + elen + clen;
+      if ((/^assets\/minecraft\/blockstates\/.+\.json$/).test(name) || (/^assets\/minecraft\/models\/block\/.+\.json$/).test(name)) {
+        entries.push({ name, method, csize, usize, lho });
+      }
+    }
+    const bs = {}, models = {};
+    let done = 0;
+    for (const en of entries) {
+      if (en.usize > 2 * 1024 * 1024) continue;
+      const lnlen = dv.getUint16(en.lho + 26, true), lelen = dv.getUint16(en.lho + 28, true);
+      const start = en.lho + 30 + lnlen + lelen;
+      const raw = u8.subarray(start, start + en.csize);
+      let data = raw;
+      if (en.method === 8) {
+        data = null;
+        if (typeof DecompressionStream !== 'undefined') {
+          try { data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); } catch (e) { data = null; }
+        }
+        if (!data) { try { data = rpInflateRaw(raw); } catch (e) { data = null; } }
+        if (!data) continue;
+      } else if (en.method !== 0) continue;
+      let obj;
+      try { obj = JSON.parse(new TextDecoder().decode(data)); } catch (e) { continue; }
+      if (en.name.indexOf('/blockstates/') >= 0) bs[en.name] = obj; else models[en.name.replace(/^assets\/minecraft\//, '').replace(/\.json$/, '')] = obj;
+      if (onProgress && (++done % 40 === 0)) onProgress(done, entries.length);
+      if (done % 40 === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+    return { bs, models };
+  },
+  buildVMData(raw) {
+    if (!raw || !raw.bs || !raw.models) return null;
+    const models = raw.models;
+    const norm = (r) => String(r || '').replace(/^minecraft:/, '');
+    const mkey = (r) => { const n = norm(r); return n.indexOf('models/') === 0 ? n : 'models/' + n; };
+    const memo = new Map();
+    const resolve = (key, stack) => {
+      if (memo.has(key)) return memo.get(key);
+      const m = models[key];
+      if (!m) return { elements: [], textures: {}, ao: true };
+      const chain = (stack || []).concat(key);
+      let base = { elements: [], textures: {}, ao: true };
+      if (m.parent && chain.length < 10) {
+        const p = resolve(mkey(m.parent), chain);
+        base = { elements: p.elements, textures: Object.assign({}, p.textures), ao: p.ao };
+      }
+      if (Array.isArray(m.elements)) base.elements = m.elements;
+      if (m.ambientocclusion !== undefined) base.ao = !!m.ambientocclusion;
+      if (m.textures) for (const k in m.textures) base.textures[k] = m.textures[k];
+      memo.set(key, base); return base;
+    };
+    const texName = (t, texs) => {
+      let d = 0;
+      while (t && t[0] === '#' && d < 8) { t = texs[t.slice(1)]; d++; }
+      if (!t) return null;
+      return norm(t).split('/').pop();
+    };
+    const conv = (key) => {
+      const r = resolve(key), els = [];
+      for (const el of (r.elements || [])) {
+        const e = { from: el.from, to: el.to };
+        if (el.rotation) e.rot = el.rotation;
+        if (el.shade === false) e.shade = false;
+        const fs = {};
+        for (const dn in (el.faces || {})) {
+          const f = el.faces[dn]; if (!f) continue;
+          const tex = texName(f.texture, r.textures); if (!tex) continue;
+          fs[dn] = { uv: f.uv || [0, 0, 16, 16], tex, cull: f.cullface || null, tint: -1, rot: f.rotation || 0 };
+        }
+        e.faces = fs;
+        if (Object.keys(fs).length) els.push(e);
+      }
+      return { name: key, ao: r.ao !== false, elements: els };
+    };
+    const idx = new Map(), list = [];
+    const get = (name) => {
+      if (idx.has(name)) return idx.get(name);
+      const i = list.length; idx.set(name, i); list.push(conv(name)); return i;
+    };
+    const blocks = {};
+    let matched = 0;
+    for (const path in raw.bs) {
+      const key = path.split('/').pop().replace(/\.json$/, '');
+      if (typeof BID !== 'undefined' && BID[key] === undefined) continue;
+      const item = raw.bs[path], out = {};
+      if (item.variants) {
+        const vars = [];
+        for (const cond in item.variants) {
+          const arr0 = Array.isArray(item.variants[cond]) ? item.variants[cond] : [item.variants[cond]];
+          const props = {};
+          String(cond).split(',').forEach((kv) => { if (!kv) return; const q = kv.split('='); props[q[0]] = q[1]; });
+          const arr = [];
+          for (const v of arr0) {
+            if (!v || !v.model) continue;
+            const name = mkey(v.model); if (!models[name]) continue;
+            arr.push({ m: get(name), x: v.x || 0, y: v.y || 0, uvlock: !!v.uvlock, w: v.weight || 1 });
+          }
+          if (arr.length) vars.push([props, arr]);
+        }
+        if (vars.length) out.variants = vars;
+      } else if (item.multipart) {
+        const mp = [];
+        for (const part of item.multipart) {
+          const arr0 = Array.isArray(part.apply) ? part.apply : [part.apply];
+          const arr = [];
+          for (const v of arr0) {
+            if (!v || !v.model) continue;
+            const name = mkey(v.model); if (!models[name]) continue;
+            arr.push({ m: get(name), x: v.x || 0, y: v.y || 0, uvlock: !!v.uvlock, w: v.weight || 1 });
+          }
+          if (arr.length) mp.push([part.when || {}, arr]);
+        }
+        if (mp.length) out.multipart = mp;
+      }
+      if (out.variants || out.multipart) { blocks[key] = out; matched++; }
+    }
+    if (!matched) return null;
+    return { models: list, blocks, count: matched };
+  },
+  async makeVMBlob(vm) {
+    const json = JSON.stringify(vm);
+    if (typeof CompressionStream !== 'undefined') {
+      try {
+        const blob = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+        return { blob, gz: true };
+      } catch (e) { }
+    }
+    return { blob: new Blob([json], { type: 'application/json' }), gz: false };
+  },
+  async readVM(p) {
+    if (!p || !p.vm) return null;
+    let text;
+    if (p.vmGz && typeof DecompressionStream !== 'undefined') {
+      try { text = await new Response(p.vm.stream().pipeThrough(new DecompressionStream('gzip'))).text(); } catch (e) { return null; }
+    } else text = await p.vm.text();
+    try { return JSON.parse(text); } catch (e) { return null; }
+  },
+  modelActive() { return !!this._vmOn; },
+  async rebuildForModels() {
+    const g = window.game;
+    if (!g || g.state !== 'play' || !g.renderer || !g.world) return;
+    g.renderer.clearSections();
+    for (const ch of g.world.chunks.values()) { ch.dirty = (typeof ALL_SECTIONS !== 'undefined' ? ALL_SECTIONS : 0xFFFF); ch.syncMesh = true; }
+  },
+  async applyModels(packs) {
+    if (typeof VM === 'undefined' || !VM.ready) return 0;
+    let models = [], blocks = null;
+    for (const p of (packs || [])) {
+      if (!p.vm) continue;
+      const d = await this.readVM(p);
+      if (d && d.blocks && Object.keys(d.blocks).length) { models = d.models || []; blocks = d.blocks; break; }
+    }
+    if (!VM._rpBase) VM._rpBase = { n: VM.data.models.length, blocks: VM.data.blocks };
+    VM.data.models.length = VM._rpBase.n;
+    for (const m of models) VM.data.models.push(m);
+    if (blocks) {
+      const base = VM._rpBase.n, out = {};
+      for (const k in blocks) {
+        const src = blocks[k], o = {};
+        if (src.variants) o.variants = src.variants.map(([c, arr]) => [c, arr.map((v) => Object.assign({}, v, { m: v.m + base }))]);
+        if (src.multipart) o.multipart = src.multipart.map(([w, arr]) => [w, arr.map((v) => Object.assign({}, v, { m: v.m + base }))]);
+        out[k] = o;
+      }
+      VM.data.blocks = Object.assign({}, VM._rpBase.blocks, out);
+      this._vmOn = true;
+    } else {
+      VM.data.blocks = VM._rpBase.blocks;
+      this._vmOn = false;
+    }
+    VM.baked.clear();
+    if (window.vmResetCache) window.vmResetCache();
+    return this._vmOn ? Object.keys(blocks).length : 0;
   },
   // 下载：带进度、超时、失败重试
   async download(v, onProgress) {
@@ -565,31 +755,48 @@ const RPack = {
   async installVersion(hit, v, onProgress) {
     const blob = await this.download(v, onProgress);
     if (blob.size > this.MAX) throw new Error('包太大（' + (blob.size / 1048576).toFixed(1) + 'MB，上限 60MB）');
-    const files = await this.unzipTextures(await blob.arrayBuffer(), (n2, seen) => onProgress && onProgress('zip', n2, seen));
-    if (!files.length) throw new Error('这个版本里没有能识别的方块/物品贴图（可能是光影包或纯音效包）');
+    const buf = await blob.arrayBuffer();
+    const files = await this.unzipTextures(buf, (n2, seen) => onProgress && onProgress('zip', n2, seen));
+    let vm = null;
+    if (!files.length && this._modelEntries) {
+      const raw = await this.scanModelZip(buf, (n2, seen) => onProgress && onProgress('ov', n2, seen));
+      vm = this.buildVMData(raw);
+      if (!vm) throw new Error('这是模型类材质包，但里面的方块名和游戏对不上，暂时不能转换');
+    }
+    if (!files.length && !vm) throw new Error('这个版本里没有能识别的方块/物品贴图（可能是光影包或纯音效包）');
     let iconData = await this.iconData(hit.icon);
     if (!iconData && this._iconBlob) iconData = await this.blobDataUrl(this._iconBlob);
-    const overlay = await this.buildOverlay(files, this.base(), (n2, tt) => onProgress && onProgress('ov', n2, tt));
+    const overlay = vm ? null : await this.buildOverlay(files, this.base(), (n2, tt) => onProgress && onProgress('ov', n2, tt));
+    const packed = vm ? await this.makeVMBlob(vm) : null;
     const keepZip = overlay ? await this.haveRoom(blob.size) : true;
     const rec = {
       id: hit.id, title: hit.title, slug: hit.slug, desc: hit.desc, icon: hit.icon || '', iconData,
       author: hit.author, version: v.name, game: v.game, size: blob.size, zip: keepZip ? blob : null,
-      overlay: overlay || null, enabled: true, changed: Date.now(), count: files.length, ord: Date.now(),
+      overlay: overlay || null, vm: packed ? packed.blob : null, vmGz: packed ? packed.gz : false, model: !!vm,
+      enabled: true, changed: Date.now(), count: vm ? vm.count : files.length, ord: Date.now(),
     };
     await this.put(rec);
     return rec;
   },
   async importFile(file, onProgress) {
     if (file.size > this.MAX) throw new Error('文件太大（上限 60MB）');
-    const files = await this.unzipTextures(await file.arrayBuffer(), (n2, seen) => onProgress && onProgress('zip', n2, seen));
-    if (!files.length) throw new Error('里面没有能识别的方块/物品贴图（确认是 Java 版材质包）');
-    const overlay = await this.buildOverlay(files, this.base(), (n2, tt) => onProgress && onProgress('ov', n2, tt));
+    const buf = await file.arrayBuffer();
+    const files = await this.unzipTextures(buf, (n2, seen) => onProgress && onProgress('zip', n2, seen));
+    let vm = null;
+    if (!files.length && this._modelEntries) {
+      const raw = await this.scanModelZip(buf, (n2, seen) => onProgress && onProgress('ov', n2, seen));
+      vm = this.buildVMData(raw);
+      if (!vm) throw new Error('这是模型类材质包，但里面的方块名和游戏对不上，暂时不能转换');
+    }
+    if (!files.length && !vm) throw new Error('里面没有能识别的方块/物品贴图（确认是 Java 版材质包）');
+    const overlay = vm ? null : await this.buildOverlay(files, this.base(), (n2, tt) => onProgress && onProgress('ov', n2, tt));
+    const packed = vm ? await this.makeVMBlob(vm) : null;
     const keepZip = overlay ? await this.haveRoom(file.size) : true;
     const rec = {
       id: 'local_' + Date.now(), title: file.name.replace(/\.zip$/i, ''), slug: '',
-      desc: '本地导入', icon: '', iconData: (await this.blobDataUrl(this._iconBlob)) || '', author: '', size: file.size,
-      zip: keepZip ? file : null, overlay: overlay || null,
-      enabled: true, changed: Date.now(), count: files.length, game: [], ord: Date.now(),
+      desc: vm ? '模型包（已转换）' : '本地导入', icon: '', iconData: (await this.blobDataUrl(this._iconBlob)) || '', author: '', size: file.size,
+      zip: keepZip ? file : null, overlay: overlay || null, vm: packed ? packed.blob : null, vmGz: packed ? packed.gz : false, model: !!vm,
+      enabled: true, changed: Date.now(), count: vm ? vm.count : files.length, game: [], ord: Date.now(),
     };
     await this.put(rec);
     return rec;
@@ -862,7 +1069,7 @@ class PacksScreen extends MenuScreen {
         Font.draw(c, p.enabled ? '启用' : '停用', 146, y + 2, p.enabled ? '#7CFF7C' : '#9A9A9A');
         const vv = p.version ? String(p.version).replace(p.title, '').trim() : '';
         if (vv) Font.draw(c, fitText(vv, 62), 170, y + 2, '#9A9A9A');
-        Font.draw(c, (p.count || 0) + ' 张', 234, y + 2, '#8A8A8A');
+        Font.draw(c, p.model ? (p.count || 0) + ' 个模型' : (p.count || 0) + ' 张', 234, y + 2, '#8A8A8A');
         const sz = p.size ? (p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(p.size / 1024)) + 'KB') : '';
         Font.draw(c, sz, w - 10 - Font.width(sz), y + 11, '#7FB7FF');
         const dt = new Date(p.changed || Date.now());

@@ -6903,6 +6903,7 @@ for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) {
 }
 const AO_V = new Float64Array(4), AO_SK = new Float64Array(4), AO_BK = new Float64Array(4);
 const VM_HAS = new Uint8Array(MAX_BLOCKS); // 0 not looked up yet, 1 no vanilla model, 2 one (Mesher.block)
+window.vmResetCache = function () { VM_HAS.fill(0); };
 // 图形品质 流畅 (vanilla's fast leaves): leaves are drawn solid (the overlay field's top bit tells the shaders
 // to skip the alpha test) and the faces between two leaf blocks are left out - inside a canopy most of them
 const LEAF_BLOCK = new Uint8Array(MAX_BLOCKS), SOLID_LEAF = 0x8000;
