@@ -21561,8 +21561,17 @@ const RPack = {
     return u.replace('https://edge.forgecdn.net/', 'https://mod.mcimirror.top/');
   },
   async versionsCF(id) {
-    const j = await this.cfGet('/mods/' + id + '/files?pageSize=20&index=0', 18000);
-    return (j.data || []).filter((f) => /\.zip$/i.test(f.fileName || '')).map((f) => ({
+    // CurseForge 一页最多 50 条，这里一直翻到没有下一页为止，版本列表才是“全部版本”。
+    const all = [];
+    for (let page = 0; page < 8; page++) {
+      let j;
+      try { j = await this.cfGet('/mods/' + id + '/files?pageSize=50&index=' + page, 18000); }
+      catch (e) { if (page === 0) throw e; break; }
+      const data = j.data || [];
+      all.push(...data);
+      if (data.length < 50) break;
+    }
+    return all.filter((f) => /\.zip$/i.test(f.fileName || '')).map((f) => ({
       id: f.id, name: f.displayName || f.fileName, num: String(f.id), game: f.gameVersions || [],
       date: (f.fileDate || '').slice(0, 10), type: f.releaseType === 1 ? 'release' : (f.releaseType === 2 ? 'beta' : 'alpha'),
       url: this.cfFileUrl(f), size: f.fileLength || 0, file: f.fileName, cf: true,
@@ -22503,6 +22512,8 @@ class PackVersionsScreen extends MenuScreen {
   layout() {
     const u = this.game.ui;
     this.rowRects = [];
+    // 版本列表按屏幕高度铺满，一屏能看多少就列多少，不再固定 8 个。
+    this.per = Math.max(8, Math.floor((u.h - 58) / 18));
     for (let i = 0; i < Math.min(this.per, this.list.length - this.page * this.per); i++) this.rowRects.push({ x: 4, y: 24 + i * 18, w: u.w - 8, h: 17, i: this.page * this.per + i });
     this.widgets = [
       { x: 4, y: u.h - 20, w: 16, h: 16, label: '‹', enabled: this.page > 0 && !this.busy, onClick: () => { this.page--; this.layout(); } },
