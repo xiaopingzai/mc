@@ -1125,8 +1125,13 @@ const Tr = {
         if (!quota(e)) throw e;
         let freed = 0;
         try { freed = await RPack.slim(); } catch (e2) { }
-        if (!freed) throw e;
-        return await fn.apply(this, a);
+        try { localStorage.removeItem('opusmc.tr.cache'); } catch (e2) { }
+        try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e2) { }
+        try { return await fn.apply(this, a); }
+        catch (e2) {
+          if (!quota(e2)) throw e2;
+          throw new Error('存储空间真的满了：材质包缓存已自动清理，仍需删掉不玩的存档或清理手机空间 (QuotaExceededError)');
+        }
       }
     };
     w.__rpack = true;
