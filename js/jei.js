@@ -42,6 +42,17 @@ class JEIScreen extends MenuScreen {
     return !!(g && (g.cheats || (g.net && (g.net.opLevel | 0) >= 2)));
   }
   cheatOn() { return this.cfg.cheat && this.canCheat(); }
+  // 把物品拿到鼠标上（原生“点击直接拿取”：再点背包格子就放进去了）
+  pick(id, n) {
+    const ui = this.game && this.game.ui;
+    if (!ui || !ITEMS[id]) return false;
+    const ms = maxStack(id), total = Math.min(Math.max(1, n || 1), ms);
+    const cur = ui.cursor;
+    if (cur && cur.id === id) cur.count = Math.min(ms, cur.count + total);
+    else ui.cursor = { ...makeStack(id, total), dmg: 0 };
+    if (typeof Sound !== 'undefined' && Sound.pop) Sound.pop();
+    return true;
+  }
   give(id, n) {
     const g = this.game, p = g && g.player;
     if (!p || !ITEMS[id]) return false;
@@ -118,7 +129,7 @@ class JEIScreen extends MenuScreen {
     const cw = Math.min(300, W - 40), chh = 142;
     this.cfgRect = { x: Math.floor((W - cw) / 2), y: Math.floor((H - chh) / 2), w: cw, h: chh };
     this.cfgRows = [
-      { key: 'cheat', y: this.cfgRect.y + 26, h: 22, label: '作弊模式：点物品直接拿到背包' },
+      { key: 'cheat', y: this.cfgRect.y + 26, h: 22, label: '作弊模式：点物品拿到手上（Shift 进背包）' },
       { key: 'tips', y: this.cfgRect.y + 52, h: 22, label: '显示堆叠 / 燃料 / 硬度' },
       { key: 'focus', y: this.cfgRect.y + 78, h: 22, label: '打开时自动聚焦搜索框' },
     ];
@@ -365,7 +376,7 @@ class JEIScreen extends MenuScreen {
       Font.draw(c, fitText(row.label, rr.w - 24), rr.x + 19, rr.y + 6, on ? '#FFFFFF' : '#B0B0B0');
     }
     const txt = this.canCheat()
-      ? '作弊模式：左键点物品给一组，点配方里的材料或成品也给。'
+      ? '作弊模式：左键点物品拿到鼠标上，再点背包放下；Shift+左键直接进背包。'
       : '这个世界没有开作弊（允许命令），作弊模式用不了。';
     Font.draw(c, fitText(txt, r.w - 12), r.x + 6, r.y + r.h - 38, this.canCheat() ? '#9AD0FF' : '#FFAA55');
     this.btn(c, this.cfgClose, '关闭', ui.hit(this.cfgClose));
@@ -380,7 +391,7 @@ class JEIScreen extends MenuScreen {
       max: 40,
     });
   }
-  mouseDown(ui, mx, my, button) {
+  mouseDown(ui, mx, my, button, shift) {
     if (button !== 0 && button !== 2) return;
     if (this.showCfg) {
       if (ui.hit(this.cfgClose, mx, my)) { this.showCfg = false; this.layout(); Sound.click(); return; }
@@ -400,9 +411,9 @@ class JEIScreen extends MenuScreen {
     // cheat mode: the selected item can be taken as a full stack, and every
     // ingredient / result slot drawn by the recipe view is a pick-up button.
     if (this.cheatOn()) {
-      if (this.sel && ui.hit(this.pickBtn, mx, my)) { this.give(this.sel, maxStack(this.sel)); return; }
+      if (this.sel && ui.hit(this.pickBtn, mx, my)) { if (shift) this.give(this.sel, maxStack(this.sel)); else this.pick(this.sel, maxStack(this.sel)); return; }
       for (const sl of this._slots) {
-        if (ui.hit(sl, mx, my)) { this.give(sl.id, maxStack(sl.id)); return; }
+        if (ui.hit(sl, mx, my)) { if (shift) this.give(sl.id, maxStack(sl.id)); else this.pick(sl.id, maxStack(sl.id)); return; }
       }
       if (this.entryMaterials(this.entries()[this.rpage]).length && ui.hit(this.matBtn, mx, my)) {
         for (const id of this.entryMaterials(this.entries()[this.rpage])) this.give(id, 1);
@@ -413,8 +424,12 @@ class JEIScreen extends MenuScreen {
     if (this.pages > 1 && ui.hit(this.nextBtn, mx, my)) { this.page++; this.layout(); Sound.click(); return; }
     for (const cell of this.cells) if (ui.hit(cell, mx, my)) {
       this.sel = cell.id; this.rpage = 0; this._ek = null; Sound.click();
-      // JEI 的作弊模式：左键点列表里的物品直接给一组；右键只选中看配方。
-      if (this.cheatOn() && button === 0) this.give(cell.id, maxStack(cell.id));
+      // JEI 作弊模式：左键把一组拿到鼠标上；Shift+左键直接进背包；右键只选中看配方。
+      if (this.cheatOn()) {
+        if (button === 0 && shift) this.give(cell.id, maxStack(cell.id));
+        else if (button === 0) this.pick(cell.id, maxStack(cell.id));
+        else if (button === 2) this.pick(cell.id, 1);
+      }
       return;
     }
     if (ui.hit(this.tabRecipe, mx, my)) { this.tab = 'recipe'; this.rpage = 0; this._ek = null; Sound.click(); return; }

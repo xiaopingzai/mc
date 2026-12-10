@@ -239,6 +239,27 @@ function cmdSetBlock(g, x, y, z, id, meta) {
 }
 const CMD_RUN = {
   help() { this.ui.open(new CommandHelpScreen(this)); },
+  // 数据包（datapack.js）：/datapack list|enable|disable <名字>
+  datapack(ctx, a) {
+    if (typeof DataPacks === 'undefined') cmdFail('这个版本没有数据包支持');
+    const sub = String(a[0] || 'list').toLowerCase();
+    if (sub === 'list') {
+      const ps = DataPacks.packs;
+      if (!ps.length) { ctx.say('没有装数据包（创建世界 -> 更多 -> 数据包 导入）', '#FFFFFF', true); return; }
+      ctx.say('共 ' + ps.length + ' 个数据包，启用 ' + DataPacks.enabledCount() + ' 个', '#FFFFFF', true);
+      for (const p of ps) ctx.say((p.on !== false ? '[开] ' : '[关] ') + p.name + '（配方 ' + p.stats.recipes + ' / 函数 ' + p.stats.functions + '）', p.on !== false ? '#55FF55' : '#AAAAAA', true);
+      return;
+    }
+    if (sub === 'enable' || sub === 'disable') {
+      const name = a.slice(1).join(' ').replace(/\.zip$/i, '');
+      if (!name) cmdFail('用法：/datapack ' + sub + ' <数据包名字>');
+      if (!DataPacks.find(name)) cmdFail('没有叫「' + name + '」的数据包');
+      DataPacks.setOn(name, sub === 'enable');
+      ctx.say('数据包「' + name + '」已' + (sub === 'enable' ? '启用' : '停用'), '#FFFFFF', true);
+      return;
+    }
+    cmdFail('用法：/datapack list|enable|disable <名字>');
+  },
   seed(ctx) { ctx.say('种子：[' + (this.worldMeta ? this.worldMeta.seed : this.world.seed) + ']', '#FFFFFF', true); },
   list(ctx) { ctx.say(`当前共有 1 名玩家在线（最大玩家数为 1）：${this.playerName || '玩家'}`, '#FFFFFF', true); },
   gamemode(ctx, a) {

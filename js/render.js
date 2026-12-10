@@ -284,6 +284,20 @@ class VertexArena {
   }
 }
 
+// Canvas/WebGL drawing buffers above 4096 px on one side are rejected or silently left blank by some phone
+// GPUs (especially when the page is turned by Stage into a 1080×2340 portrait). Keep the longest side within
+// that limit: a slightly lower resolution is much better than a blank interface.
+function screenPixelRatio(extra) {
+  const stage = (typeof Stage !== 'undefined' && Stage.el);
+  const w = Math.max(1, stage ? Stage.w() : window.innerWidth);
+  const h = Math.max(1, stage ? Stage.h() : window.innerHeight);
+  const k = Math.max(0.25, Number(extra) || 1);
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const longest = Math.max(w, h) * k;
+  if (longest * dpr > 4096) dpr = 4096 / longest;
+  return Math.max(0.5, dpr);
+}
+
 class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -340,11 +354,12 @@ class Renderer {
   get inFrame() { return this._inFrame; }
   set inFrame(v) { this._inFrame = v; if (v) { this.matI = 0; this.ufEpoch++; } }
 
-  async init() {
+  // 载入图集：方块纹理数组（供渲染）+ 2D 图集（供界面图标），换材质包时重跑这一遍
+  async loadTiles(stripURL) {
     const gl = this.gl;
     // ---- texture array
     // the tiles come in rows of ASSETS.cols (tileXY); the texture wants them one after another
-    const strip = await loadImage(ASSETS.strip);
+    const strip = await loadImage(stripURL || ASSETS.strip);
     const n = ASSETS.count, sc = this.stripCols = ASSETS.cols || 1;
     const cv = document.createElement('canvas'); cv.width = strip.width; cv.height = strip.height;
     const cx = cv.getContext('2d'); cx.drawImage(strip, 0, 0);
@@ -419,6 +434,21 @@ class Renderer {
     initAnimTable();
     this.portalLayer = T('end_portal_marker');
     try { this.texSelfTest(n, data); } catch (e) { }
+    return n;
+  }
+
+  // 换材质包后立即重建：纹理数组 + 物品图标（地形网格不用重建，图块编号没变）
+  async reloadTiles(stripURL) {
+    const old = this.texArray;
+    await this.loadTiles(stripURL || ASSETS.strip);
+    if (old) { try { this.gl.deleteTexture(old); } catch (e) { } }
+    try { this.buildIcons(); } catch (e) { console.warn('图标重建失败', e); }
+    this.iconAtlasKey = null;
+  }
+
+  async init() {
+    const gl = this.gl;
+    await this.loadTiles(ASSETS.strip);
 
     // ---- 2D images
     this.images = {};
@@ -696,7 +726,7 @@ class Renderer {
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = screenPixelRatio(this.resScale);
     let w = Math.floor(window.innerWidth * dpr * this.resScale), h = Math.floor(window.innerHeight * dpr * this.resScale);
     if (this.forceSize) [w, h] = this.forceSize; // panorama capture
     w = Math.max(1, w); h = Math.max(1, h); // a collapsed window must not leave zero-sized framebuffers
@@ -1592,8 +1622,14 @@ void main(){ vec4 t = texture(u_tex, v_uv); o = t * vec4(1.0, 1.0, 1.0, v_a); }`
         continue;
       }
       if (!model) {
-        const flat = !it.block || it.flat || (b && (b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door));
-        if (flat) { this.drawFlatIcon(actx, it.block ? (it.flat ? T(it.flat) : b.tex[0]) : it.tex, cx, cy, S, b && b.tint === 'grass' ? [124, 189, 107] : null); continue; }
+        // 屏障 / 光源 / 结构空位：世界里的方块本身透明，物品图标要用 i_ 开头的平面贴图
+        const invis = b && b.be === 'invisible';
+        const flat = invis || !it.block || it.flat || (b && (b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door));
+        if (flat) {
+          const tex = invis ? T('i_' + it.key) : (it.block ? (it.flat ? T(it.flat) : b.tex[0]) : it.tex);
+          this.drawFlatIcon(actx, tex, cx, cy, S, b && b.tint === 'grass' ? [124, 189, 107] : null);
+          continue;
+        }
       }
       gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       const d = (model && model.display.gui) || { r: [30, 225, 0], t: [0, 0, 0], s: [0.625, 0.625, 0.625] };

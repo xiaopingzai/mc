@@ -2,6 +2,22 @@
 // ---------------------------------------------------------------------------
 // 2D UI (HUD, inventories, menus) drawn on an overlay canvas in GUI pixels
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 语言：简体 / 繁體。只做字形转换，不改写任何游戏数据；所有画到屏幕上的文字
+// （Font.width / draw / center）都会先过这里，所以菜单、物品名、聊天全部即时切换。
+// 映射表由 OpenCC s2t 生成，只收本项目实际用到的字。
+// ---------------------------------------------------------------------------
+window.LANG_S2T = {"红":"紅","读":"讀","颜":"顏","简":"簡","恒":"恆","锅":"鍋","经":"經","挥":"揮","跃":"躍","浑":"渾","导":"導","号":"號","胜":"勝","题":"題","龙":"龍","诊":"診","酿":"釀","医":"醫","饥":"飢","逻":"邏","猎":"獵","弃":"棄","恼":"惱","储":"儲","冻":"凍","极":"極","岛":"島","药":"藥","礼":"禮","却":"卻","辑":"輯","虫":"蟲","询":"詢","欢":"歡","饱":"飽","从":"從","属":"屬","诚":"誠","虑":"慮","诉":"訴","节":"節","伤":"傷","撑":"撐","宝":"寶","毁":"毀","脉":"脈","误":"誤","干":"幹","畅":"暢","种":"種","观":"觀","终":"終","灵":"靈","边":"邊","庄":"莊","庙":"廟","荡":"蕩","类":"類","惊":"驚","尝":"嘗","坠":"墜","为":"爲","镶":"鑲","达":"達","尸":"屍","讲":"講","邻":"鄰","岁":"歲","华":"華","这":"這","浆":"漿","楼":"樓","东":"東","炽":"熾","锚":"錨","过":"過","绒":"絨","稳":"穩","挂":"掛","砾":"礫","滩":"灘","价":"價","师":"師","矿":"礦","处":"處","运":"運","职":"職","宠":"寵","纸":"紙","银":"銀","际":"際","径":"徑","称":"稱","顺":"順","残":"殘","辅":"輔","潜":"潛","猫":"貓","层":"層","温":"溫","飘":"飄","涌":"湧","员":"員","暂":"暫","书":"書","鲑":"鮭","务":"務","条":"條","摄":"攝","髅":"髏","驯":"馴","锹":"鍬","风":"風","帮":"幫","荧":"熒","寻":"尋","盘":"盤","点":"點","静":"靜","门":"門","标":"標","驱":"驅","长":"長","远":"遠","鹅":"鵝","烧":"燒","专":"專","锁":"鎖","适":"適","临":"臨","担":"擔","阅":"閱","递":"遞","战":"戰","码":"碼","炉":"爐","樱":"櫻","遗":"遺","灾":"災","丢":"丟","贝":"貝","续":"續","与":"與","托":"託","骑":"騎","侧":"側","觉":"覺","烂":"爛","须":"須","虚":"虛","泪":"淚","还":"還","报":"報","习":"習","备":"備","剑":"劍","变":"變","藓":"蘚","葱":"蔥","鹉":"鵡","苍":"蒼","显":"顯","诱":"誘","饰":"飾","触":"觸","饿":"餓","据":"據","湿":"溼","拦":"攔","灯":"燈","墙":"牆","刚":"剛","级":"級","兽":"獸","给":"給","纯":"純","献":"獻","郁":"鬱","访":"訪","炼":"煉","弹":"彈","谁":"誰","试":"試","轻":"輕","铁":"鐵","准":"準","场":"場","两":"兩","闯":"闖","扩":"擴","蜡":"蠟","数":"數","剧":"劇","儿":"兒","乐":"樂","缩":"縮","铠":"鎧","权":"權","捣":"搗","烁":"爍","断":"斷","协":"協","词":"詞","锤":"錘","胶":"膠","复":"復","内":"內","应":"應","该":"該","户":"戶","针":"針","销":"銷","错":"錯","闭":"閉","敌":"敵","块":"塊","树":"樹","涡":"渦","昼":"晝","忆":"憶","尽":"盡","违":"違","涂":"塗","竖":"豎","对":"對","统":"統","账":"賬","钥":"鑰","够":"夠","约":"約","维":"維","说":"說","垫":"墊","喷":"噴","岗":"崗","隐":"隱","组":"組","现":"現","卖":"賣","栈":"棧","迁":"遷","焕":"煥","马":"馬","励":"勵","泽":"澤","们":"們","让":"讓","桦":"樺","负":"負","开":"開","进":"進","谢":"謝","袭":"襲","档":"檔","雾":"霧","择":"擇","叶":"葉","占":"佔","议":"議","软":"軟","细":"細","鲸":"鯨","鹦":"鸚","抢":"搶","并":"並","栅":"柵","饮":"飲","发":"發","传":"傳","伙":"夥","区":"區","龟":"龜","别":"別","电":"電","浇":"澆","构":"構","营":"營","诡":"詭","顶":"頂","汉":"漢","踪":"蹤","溃":"潰","缝":"縫","仅":"僅","谊":"誼","无":"無","韧":"韌","笼":"籠","减":"減","云":"雲","万":"萬","旧":"舊","砖":"磚","溅":"濺","释":"釋","换":"換","烫":"燙","决":"決","图":"圖","鱼":"魚","阵":"陣","悦":"悅","独":"獨","丝":"絲","垦":"墾","检":"檢","绝":"絕","纪":"紀","证":"證","执":"執","闪":"閃","驻":"駐","锄":"鋤","鸟":"鳥","败":"敗","体":"體","验":"驗","扫":"掃","间":"間","轴":"軸","装":"裝","苹":"蘋","馈":"饋","荆":"荊","译":"譯","审":"審","络":"絡","钮":"鈕","产":"產","麦":"麥","当":"當","浊":"濁","饵":"餌","脏":"髒","设":"設","铃":"鈴","愤":"憤","输":"輸","难":"難","悬":"懸","吗":"嗎","养":"養","挡":"擋","颅":"顱","蓝":"藍","劳":"勞","滨":"濱","诗":"詩","会":"會","垒":"壘","台":"臺","质":"質","宽":"寬","栏":"欄","杂":"雜","槛":"檻","峰":"峯","详":"詳","横":"橫","螨":"蟎","损":"損","夹":"夾","卫":"衛","壳":"殼","盖":"蓋","采":"採","迹":"跡","铆":"鉚","启":"啓","屿":"嶼","团":"團","强":"強","抛":"拋","监":"監","览":"覽","戏":"戲","绘":"繪","继":"繼","乱":"亂","掷":"擲","鸡":"雞","渗":"滲","帜":"幟","筑":"築","况":"況","样":"樣","业":"業","赐":"賜","几":"幾","仪":"儀","烟":"煙","诶":"誒","补":"補","积":"積","斗":"鬥","肤":"膚","丽":"麗","币":"幣","张":"張","锭":"錠","调":"調","个":"個","视":"視","规":"規","摇":"搖","联":"聯","护":"護","计":"計","归":"歸","获":"獲","连":"連","严":"嚴","里":"裏","声":"聲","学":"學","捡":"撿","床":"牀","态":"態","话":"話","游":"遊","压":"壓","赢":"贏","头":"頭","将":"將","遥":"遙","敛":"斂","么":"麼","险":"險","颂":"頌","猪":"豬","奖":"獎","余":"餘","萝":"蘿","浏":"瀏","诅":"詛","辉":"輝","贵":"貴","坛":"壇","钓":"釣","铜":"銅","识":"識","页":"頁","锋":"鋒","齐":"齊","叠":"疊","机":"機","纳":"納","仓":"倉","签":"籤","总":"總","飞":"飛","范":"範","顿":"頓","双":"雙","录":"錄","紧":"緊","热":"熱","栋":"棟","饪":"飪","颗":"顆","广":"廣","黄":"黃","载":"載","键":"鍵","绳":"繩","坏":"壞","柜":"櫃","线":"線","写":"寫","转":"轉","桥":"橋","恶":"惡","夺":"奪","缀":"綴","结":"結","镐":"鎬","责":"責","钟":"鍾","纹":"紋","滞":"滯","渔":"漁","链":"鏈","异":"異","阴":"陰","丛":"叢","离":"離","库":"庫","击":"擊","于":"於","带":"帶","熏":"燻","费":"費","领":"領","删":"刪","轮":"輪","选":"選","础":"礎","锻":"鍛","国":"國","围":"圍","贴":"貼","画":"畫","雇":"僱","划":"劃","纤":"纖","没":"沒","厂":"廠","绿":"綠","兰":"蘭","农":"農","摆":"擺","状":"狀","关":"關","锥":"錐","创":"創","环":"環","记":"記","问":"問","杀":"殺","认":"認","镜":"鏡","频":"頻","参":"參","挤":"擠","资":"資","见":"見","随":"隨","实":"實","岩":"巖","昵":"暱","来":"來","队":"隊","脑":"腦","响":"響","滤":"濾","请":"請","劲":"勁","冲":"衝","阶":"階","项":"項","语":"語","霉":"黴","撸":"擼","滚":"滾","侠":"俠","鉴":"鑑","峡":"峽","时":"時","编":"編","缘":"緣","拥":"擁","鳕":"鱈","缓":"緩","铺":"鋪","疗":"療","钻":"鑽","帧":"幀","测":"測","气":"氣","迟":"遲","顾":"顧","杨":"楊","义":"義","骂":"罵","术":"術","预":"預","网":"網","群":"羣","腾":"騰","唤":"喚","废":"廢","尔":"爾","圆":"圓","赖":"賴","绑":"綁","拟":"擬","势":"勢","确":"確","吃":"喫","织":"織","鳞":"鱗","后":"後","举":"舉","车":"車","优":"優","赞":"贊","脱":"脫","脚":"腳","满":"滿","动":"動","较":"較","单":"單","钱":"錢","则":"則","刘":"劉","听":"聽","梦":"夢","许":"許","额":"額","荐":"薦","册":"冊"};
+const Lang = {
+  get() { const g = typeof game !== 'undefined' && game; return (g && g.settings && g.settings.lang) || 'zh_cn'; },
+  tr(str) {
+    str = String(str == null ? '' : str);
+    if (this.get() !== 'zh_tw' || !str) return str;
+    const M = window.LANG_S2T; let out = '';
+    for (const ch of str) out += (M[ch] || ch);
+    return out;
+  },
+};
 // Text uses the vanilla font (ascii.png + Unifont, tools/build_font.py -> font.js): a 16 px glyph atlas drawn
 // at half size, so Latin letters land on whole GUI pixels and CJK on half pixels, like vanilla's
 // Unifont. Each (string, colour) pair is rendered once into a small cached canvas.
@@ -27,7 +43,7 @@ const Font = {
     const i = this.index.get(c);
     return i !== undefined ? this.adv[i] / 2 : (c.charCodeAt(0) < 128 ? 6 : 9);
   },
-  width(str) { let w = 0; for (const c of String(str)) w += this.charW(c); return w; },
+  width(str) { str = Lang.tr(str); let w = 0; for (const c of String(str)) w += this.charW(c); return w; },
   // the string rendered at atlas scale (16 px tall), tinted
   render(str, color) {
     const key = color + (this.noEmo ? '\u0001' : '\u0000') + str;
@@ -58,7 +74,7 @@ const Font = {
     return cv;
   },
   drawRaw(ctx, str, x, y, color) {
-    str = String(str);
+    str = Lang.tr(String(str));
     if (!str) return x;
     if (!this.atlas) return x + this.width(str);
     const cv = this.render(str, color);
@@ -150,7 +166,10 @@ class UI {
     return out;
   }
 
-  message(text, color = '#FFFFFF') { this.chat.push({ text, color, t: performance.now() }); if (this.chat.length > 100) this.chat.shift(); }
+  message(text, color = '#FFFFFF') {
+    const player = /^<[^>]+>/.test(String(text));
+    this.chat.push({ text, color, player, t: performance.now() }); if (this.chat.length > 100) this.chat.shift();
+  }
   // a line held on the chat's bottom row for ms (shown even with the chat closed; what comes meanwhile goes above
   // it), then an ordinary message that scrolls up and fades like the rest (the room service's sponsor line)
   pinMessage(text, ms, color = '#FFAA00') { this.pinned = { text, color, until: performance.now() + ms }; }
@@ -470,6 +489,17 @@ class UI {
     if (w <= 0 || h <= 0 || !img) return;
     const s = this.scale, W = Math.ceil(w * s), H = Math.ceil(h * s), k = key + '|' + W + 'x' + H + '|' + s;
     const cache = this.tileCache || (this.tileCache = new Map());
+    // A 1080×2340 phone with DPR 2 and a full-screen loading background asks for a 2160×4680 offscreen canvas.
+    // Some mobile GPUs cannot allocate that (the tile then throws and the loading screen keeps only its blurred
+    // panorama). For big areas use a repeating pattern on the main canvas instead of the giant intermediate.
+    if (W > 4096 || H > 4096 || W * H > 6000000) {
+      try {
+        const patterns = this.tilePatterns || (this.tilePatterns = new Map());
+        let pat = patterns.get(key);
+        if (!pat) { pat = this.ctx.createPattern(img, 'repeat'); patterns.set(key, pat); }
+        if (pat) { const sm = this.ctx.imageSmoothingEnabled; this.ctx.imageSmoothingEnabled = false; this.ctx.fillStyle = pat; this.ctx.fillRect(x, y, w, h); this.ctx.imageSmoothingEnabled = sm; return; }
+      } catch (e) { }
+    }
     let cv = cache.get(k);
     if (!cv) {
       cv = document.createElement('canvas'); cv.width = W; cv.height = H;
@@ -712,23 +742,31 @@ class UI {
   }
   drawChat() {
     const c = this.ctx, now = performance.now(), open = this.screen && this.screen.isChat;
+    const s = (this.game && this.game.settings) || {};
+    if (s.chatVisibility === 'hidden') { this.pinned = null; return; }
+    const cw = Math.max(80, Math.min(this.w - 4, Math.round(320 * (Number(s.chatWidth) || 1))));
+    const op = Math.max(0.1, Math.min(1, Number(s.chatOpacity == null ? 0.5 : s.chatOpacity)));
+    const col = (m) => (s.chatColors === false ? '#FFFFFF' : m.color);
     let y = this.h - 48 - (this.touch ? this.touch.chatLift() : 0);
     const pin = this.pinned;
     if (pin && now >= pin.until) { this.pinned = null; this.message(pin.text, pin.color); }
     else if (pin) {
-      c.globalAlpha = 0.5; c.fillStyle = '#000'; c.fillRect(2, y - 1, 320, 10); c.globalAlpha = 1;
-      Font.draw(c, pin.text, 4, y, pin.color);
+      c.globalAlpha = op; c.fillStyle = '#000'; c.fillRect(2, y - 1, cw, 10); c.globalAlpha = 1;
+      Font.draw(c, pin.text, 4, y, s.chatColors === false ? '#FFFFFF' : pin.color);
       y -= 10;
     }
-    const off = open ? Math.min(this.chatOff || 0, Math.max(0, this.chat.length - 20)) : 0, n = open ? (this.pinned ? 19 : 20) : (this.pinned ? 9 : 10);
-    const list = this.chat.slice(Math.max(0, this.chat.length - off - n), this.chat.length - off);
+    const nOpen = Math.max(1, Math.min(20, Math.round(Number(s.chatFocusHeight) || 20)));
+    const nClosed = Math.max(1, Math.min(10, Math.round(Number(s.chatHeight) || 10)));
+    const off = open ? Math.min(this.chatOff || 0, Math.max(0, this.chat.length - 20)) : 0, n = open ? nOpen : nClosed;
+    let list = this.chat.slice(Math.max(0, this.chat.length - off - n), this.chat.length - off);
+    if (s.chatVisibility === 'commands') list = list.filter((m) => !m.player);
     for (let i = list.length - 1; i >= 0; i--) {
       const m = list[i], age = now - m.t;
       if (!open && age > 10000) continue;
       const a = open ? 1 : clamp((10000 - age) / 1000, 0, 1);
-      c.globalAlpha = a * 0.5; c.fillStyle = '#000'; c.fillRect(2, y - 1, 320, 10); c.globalAlpha = a;
-      if (m.parts) { let x = 4; for (const [t, col] of m.parts) { Font.draw(c, t, x, y, col); x += Font.width(t); } } // (an administrator's coloured name)
-      else Font.draw(c, m.text, 4, y, m.color);
+      c.globalAlpha = a * op; c.fillStyle = '#000'; c.fillRect(2, y - 1, cw, 10); c.globalAlpha = a;
+      if (m.parts) { let x = 4; for (const [t, pc] of m.parts) { const tc = s.chatColors === false ? '#FFFFFF' : pc; Font.draw(c, t, x, y, tc); x += Font.width(t); } }
+      else Font.draw(c, m.text, 4, y, col(m));
       c.globalAlpha = 1;
       y -= 10;
     }
@@ -847,30 +885,22 @@ class UI {
     }
     this.wantBlur = false;
     if (this.screen) {
-      try { this.screen.draw(this); }
+      try { this.screen.draw(this); window.__uiDrawnAt = performance.now(); }
       catch (e) {
-        // 以前这里会把异常直接抛给主循环：结果是背景模糊、屏幕上什么都没有，也按不到返回。
-        // 现在兜底画一张错误卡片 + 返回按钮，至少不会把玩家困住。
-        if (!this.screen.__err) {
-          this.screen.__err = e;
-          try { this.game.reportError && this.game.reportError('界面绘制', e, true); } catch (_) { }
-        }
-        const c = this.ctx, w = Math.min(320, this.w - 16), x = Math.floor((this.w - w) / 2), y = 60;
-        c.fillStyle = 'rgba(0,0,0,0.85)'; c.fillRect(x, y, w, 64);
-        c.strokeStyle = '#FF6060'; c.lineWidth = 1; c.strokeRect(x + 0.5, y + 0.5, w - 1, 63);
+        // A screen that throws must not leave the player staring at the panorama with no way back. Keep the
+        // canvas usable and let the DOM safety menu (index.html) take over if the interface stays blank.
+        window.__uiError = String(e && e.message || e);
+        try { this.game.reportError && this.game.reportError('界面绘制', e, true); } catch (_) { }
         try {
-          Font.draw(c, '这个界面出错了，已返回菜单', x + 10, y + 12, '#FF8080');
-          Font.draw(c, String((e && e.message) || e).slice(0, 44), x + 10, y + 26, '#A0A0A0');
+          c.setTransform(1, 0, 0, 1, 0, 0);
+          c.fillStyle = '#1b2633'; c.fillRect(0, 0, this.canvas.width, this.canvas.height);
+          c.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+          Font.center(c, '界面正在恢复…', this.w / 2, this.h / 2, '#FFFFFF');
         } catch (_) { }
-        this.__errBack = this.__errBack || { x: x + w / 2 - 50, y: y + 40, w: 100, h: 18 };
-        const b = this.__errBack;
-        c.fillStyle = '#404040'; c.fillRect(b.x, b.y, b.w, b.h);
-        c.fillStyle = '#FFFFFF'; c.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
-        c.fillStyle = '#000000'; c.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
-        try { Font.center(c, '返回', b.x + b.w / 2, b.y + 5, '#FFFFFF'); } catch (_) { }
-        this.__errHit = b;
+        return;
       }
     }
+    window.__uiDrawnAt = performance.now();
     if (typeof UnlockSparks !== 'undefined') UnlockSparks.draw(this); // (account.js: something just unlocked)
     if (this.wantBlur !== !!this.blurOn) {
       this.blurOn = this.wantBlur;
@@ -1623,11 +1653,48 @@ class MenuScreen {
   constructor(game, title) { this.game = game; this.title = title; this.widgets = []; this.bgDim = 0.5; this.blurBg = true; }
   layout() { }
   draw(ui) {
-    if (this.blurBg) ui.menuBackground(); else if (this.bgDirt) this.drawDirt(ui); else if (this.bgDim) ui.dim(this.bgDim);
-    if (this.title) Font.center(ui.ctx, this.title, ui.w / 2, this.titleY ?? 30, '#FFFFFF');
-    if (this.drawExtra) this.drawExtra(ui);
-    for (const w of this.widgets) { if (w.slider) ui.slider(w); else if (w.text) Font.center(ui.ctx, typeof w.text === 'function' ? w.text() : w.text, w.x, w.y, w.color || '#FFFFFF'); else ui.button(w); }
-    for (const w of this.widgets) if (w.tip && ui.hit(w)) ui.tooltip(w.tip.map(t => ({ text: t })), ui.mouse.x, ui.mouse.y);
+    // One missing drawing resource must not take the whole menu with it. Before this, a throw in drawExtra (a
+    // logo image that had not decoded, a video frame without dimensions) left only the panorama behind: no logo,
+    // no buttons, and on a loading screen no "正在下载地形" either. Each part is now drawn on its own.
+    try {
+      if (this.blurBg) ui.menuBackground(); else if (this.bgDirt) this.drawDirt(ui); else if (this.bgDim) ui.dim(this.bgDim);
+    } catch (e) {
+      try { ui.ctx.fillStyle = '#1b2633'; ui.ctx.fillRect(0, 0, ui.w, ui.h); } catch (_) { }
+      try { this.game.reportError && this.game.reportError('菜单背景', e, true); } catch (_) { }
+    }
+    if (this.title) {
+      try { Font.center(ui.ctx, this.title, ui.w / 2, this.titleY ?? 30, '#FFFFFF'); }
+      catch (e) { try { this.game.reportError && this.game.reportError('菜单标题', e, true); } catch (_) { } }
+    }
+    if (this.drawExtra) {
+      try { this.drawExtra(ui); }
+      catch (e) {
+        try { this.game.reportError && this.game.reportError('菜单内容', e, true); } catch (_) { }
+        try { window.__uiError = String(e && e.message || e); } catch (_) { }
+      }
+    }
+    for (const w of this.widgets) {
+      try {
+        if (w.slider) ui.slider(w); else if (w.text) Font.center(ui.ctx, typeof w.text === 'function' ? w.text() : w.text, w.x, w.y, w.color || '#FFFFFF'); else ui.button(w);
+      } catch (e) {
+        try { this.game.reportError && this.game.reportError('按钮绘制', e, true); } catch (_) { }
+        this.fallbackWidget(ui, w);
+      }
+    }
+    for (const w of this.widgets) if (w.tip && ui.hit(w)) { try { ui.tooltip(w.tip.map(t => ({ text: t })), ui.mouse.x, ui.mouse.y); } catch (e) { } }
+  }
+  // Last-resort button when the texture atlas is missing a piece: still clickable, still readable.
+  fallbackWidget(ui, w) {
+    if (!w || w.slider || w.text || typeof w.x !== 'number') return;
+    const c = ui.ctx, label = typeof w.label === 'function' ? w.label() : w.label;
+    const k = w.icon ? '' : String(label == null ? '' : label);
+    c.fillStyle = w.enabled === false ? 'rgba(70,70,70,0.85)' : 'rgba(40,40,40,0.82)';
+    c.fillRect(w.x, w.y, w.w, w.h);
+    c.strokeStyle = '#A0A0A0'; c.lineWidth = 1; c.strokeRect(w.x + 0.5, w.y + 0.5, w.w - 1, w.h - 1);
+    if (k) {
+      try { Font.center(c, k, w.x + w.w / 2, w.y + (w.h - 8) / 2, w.enabled === false ? '#A0A0A0' : '#FFFFFF'); }
+      catch (e) { try { c.fillStyle = '#FFFFFF'; c.font = '8px monospace'; c.textAlign = 'center'; c.fillText(k, w.x + w.w / 2, w.y + w.h / 2 + 3); c.textAlign = 'left'; } catch (_) { } }
+    }
   }
   drawDirt(ui) {
     const r = this.game.renderer;

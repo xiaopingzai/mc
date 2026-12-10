@@ -3738,7 +3738,10 @@ class CreateWorldScreen extends MenuScreen {
         tip: ['红石实验、交易重平衡、矿车改进，以及新增的末影龙增强'], onClick: () => this.game.ui.open(new ExperimentsScreen(this.game, this)) });
       W.push({ x: cw, y: y + rH + rowGap, w: 210, h: rH, label: () => '游戏规则' + (Object.keys(this.gameRules).length ? '（已改 ' + Object.keys(this.gameRules).length + ' 项）' : ''),
         tip: ['控制死亡不掉落、生物生成、随机刻、伤害与命令反馈等'], onClick: () => this.game.ui.open(new GameRulesScreen(this.game, this)) });
-      W.push({ x: cw, y: y + 2 * (rH + rowGap), w: 210, h: rH, label: '数据包', enabled: false, tip: ['数据包需要服务器资源包，本网页版暂不支持'] });
+      W.push({ x: cw, y: y + 2 * (rH + rowGap), w: 210, h: rH,
+        label: () => '数据包' + (typeof DataPacks !== 'undefined' && DataPacks.enabledCount() ? '（启用 ' + DataPacks.enabledCount() + '）' : ''),
+        tip: ['导入 zip 数据包：合成 / 熔炉 / 切石 / 锻造配方、函数（/function）、物品标签', '结构、战利品表、进度暂不支持'],
+        onClick: () => this.game.ui.open(new DataPacksScreen(this.game, this)) });
     }
     W.push({ x: cx - 154, y: footY, w: 150, h: footH, label: this.editMode ? '保存修改' : '创建新的世界', onClick: () => this.create() });
     W.push({ x: cx + 4, y: footY, w: 150, h: footH, label: '取消', onClick: () => this.back() });
@@ -4438,7 +4441,15 @@ class OptionsListScreen extends MenuScreen {
       bt(() => '界面尺寸：' + (s.guiScale || '自动'), () => { s.guiScale = (s.guiScale + 1) % 5; setTimeout(() => g.ui.resize(), 0); }),
       fsSupported() ? bt(() => '全屏：' + onoff(!!fsElement()), () => toggleFullscreen()) : bt('全屏：不支持', () => { }, { enabled: false, tip: ['这个浏览器不支持网页全屏'] }),
       bt(() => '视角摇晃：' + onoff(s.bobbing), () => s.bobbing = !s.bobbing),
-      bt('平滑光照：开', () => { }, { enabled: false }),
+      bt(() => '平滑光照：' + onoff(s.smoothLight !== false), () => {
+        s.smoothLight = s.smoothLight === false;
+        SMOOTH_LIGHT = s.smoothLight !== false;
+        g.saveSettings();
+        // 光照烘焙在网格里：改完要把已经加载的区块重画一遍才看得出差别
+        const n = g.remeshAll();
+        if (this.note !== undefined) this.note = '已' + (s.smoothLight !== false ? '打开' : '关闭') + '平滑光照，重建了 ' + n + ' 个区块';
+        g.ui.message((s.smoothLight !== false ? '平滑光照：开' : '平滑光照：关（更省性能）') + (n ? '（重建 ' + n + ' 个区块）' : ''), '#FFFF55');
+      }, { tip: ['开：原版的平滑光照（角落变暗、方块间过渡自然）', '关：每个面只用面中心一点的光照，没有阴影过渡，省性能'] }),
       bt('复制性能报告', () => copyText(PerfMon.report(g, null, 0)).then(ok => g.ui.message(ok ? '性能报告已复制到剪贴板' : '无法写入剪贴板，报告已输出到浏览器控制台', '#FFFF55')),
         { tip: ['复制最近 240 帧的帧时间、内存和设备信息', '游戏中按 F3 + L 记录 10 秒的完整报告'] }),
     ];
@@ -5374,6 +5385,10 @@ class JEIScreen extends MenuScreen {
     return false;
   }
 }
+
+
+;
+
 /* ===== js/commands.js ===== */
 'use strict';
 // ---------------------------------------------------------------------------
@@ -20337,6 +20352,27 @@ function cmdSetBlock(g, x, y, z, id, meta) {
 }
 const CMD_RUN = {
   help() { this.ui.open(new CommandHelpScreen(this)); },
+  // 数据包（datapack.js）：/datapack list|enable|disable <名字>
+  datapack(ctx, a) {
+    if (typeof DataPacks === 'undefined') cmdFail('这个版本没有数据包支持');
+    const sub = String(a[0] || 'list').toLowerCase();
+    if (sub === 'list') {
+      const ps = DataPacks.packs;
+      if (!ps.length) { ctx.say('没有装数据包（创建世界 -> 更多 -> 数据包 导入）', '#FFFFFF', true); return; }
+      ctx.say('共 ' + ps.length + ' 个数据包，启用 ' + DataPacks.enabledCount() + ' 个', '#FFFFFF', true);
+      for (const p of ps) ctx.say((p.on !== false ? '[开] ' : '[关] ') + p.name + '（配方 ' + p.stats.recipes + ' / 函数 ' + p.stats.functions + '）', p.on !== false ? '#55FF55' : '#AAAAAA', true);
+      return;
+    }
+    if (sub === 'enable' || sub === 'disable') {
+      const name = a.slice(1).join(' ').replace(/\.zip$/i, '');
+      if (!name) cmdFail('用法：/datapack ' + sub + ' <数据包名字>');
+      if (!DataPacks.find(name)) cmdFail('没有叫「' + name + '」的数据包');
+      DataPacks.setOn(name, sub === 'enable');
+      ctx.say('数据包「' + name + '」已' + (sub === 'enable' ? '启用' : '停用'), '#FFFFFF', true);
+      return;
+    }
+    cmdFail('用法：/datapack list|enable|disable <名字>');
+  },
   seed(ctx) { ctx.say('种子：[' + (this.worldMeta ? this.worldMeta.seed : this.world.seed) + ']', '#FFFFFF', true); },
   list(ctx) { ctx.say(`当前共有 1 名玩家在线（最大玩家数为 1）：${this.playerName || '玩家'}`, '#FFFFFF', true); },
   gamemode(ctx, a) {
@@ -21215,14 +21251,22 @@ CMD_RUN.schedule = function (ctx, a) {
   ctx.say('已计划在 ' + ticks + ' tick 后执行：/' + text); return;
 };
 
-// ---- /function：执行一个已注册的命令函数（用 /function <名字>；内置几个常用例子） ----
+// ---- /function：执行数据包里的函数（datapack.js），没有就找游戏里注册的旧函数表 ----
 CMD_RUN.function = function (ctx, a) {
-  const g = this, n = stripNs(a[0]); const f = g.functions && g.functions[n];
-  if (!f) cmdFail('未知函数：' + n); for (const c of (Array.isArray(f) ? f : [f])) cmdExec(g, '/' + c); ctx.say('已执行函数 ' + n); return;
+  const g = this, raw = String(a[0] === undefined ? '' : a[0]).replace(/^minecraft:/, '');
+  if (!raw) cmdFail('用法：/function <命名空间>:<路径>');
+  if (typeof DataPacks !== 'undefined' && DataPacks.run(g, raw, 0)) return;
+  const n = stripNs(raw), f = g.functions && g.functions[n];
+  if (!f) cmdFail('找不到函数「' + raw + '」（数据包里没有，或者不是启用状态）');
+  for (const c of (Array.isArray(f) ? f : [f])) cmdExec(g, '/' + c);
+  ctx.say('已执行函数 ' + n); return;
 };
 // ---- /save、/reload、/spreadplayers、/fillbiome、/kick、/op、/deop：补上原版常用但本版之前没有入口的命令 ----
 CMD_RUN.save = function (ctx) { this.saveWorld(true).then(() => ctx.say('世界已保存'), () => ctx.say('保存失败', '#FF5555')); };
-CMD_RUN.reload = function (ctx) { ctx.say('已重新加载（本版没有数据包，方块与配方保持内置）'); };
+CMD_RUN.reload = function (ctx) {
+  if (typeof DataPacks !== 'undefined') { DataPacks.load(); DataPacks.apply(); ctx.say('已重新加载数据包：' + DataPacks.enabledCount() + ' 个启用'); return; }
+  ctx.say('已重新加载（方块与配方保持内置）');
+};
 CMD_RUN.stop = function (ctx) { ctx.say('正在停止世界'); this.quitToTitle(); };
 CMD_RUN.op = function (ctx, a) { const n = a[0] || (this.playerName || '玩家'); (this.ops = this.ops || new Set()).add(n); ctx.say(n + ' 已被设为管理员（本地房间内有效）'); };
 CMD_RUN.deop = function (ctx, a) { const n = a[0] || (this.playerName || '玩家'); this.ops && this.ops.delete(n); ctx.say(n + ' 已取消管理员'); };
@@ -21254,7 +21298,8 @@ if (typeof CMDS_LOCAL !== 'undefined') CMDS_LOCAL.push(
   ['bossbar', '/bossbar add|remove|list|set|get …', 'Boss 条', [['add', 'remove', 'list', 'set', 'get']]],
   ['trigger', '/trigger <计分项> [add|set] [值]', '触发计分项', [['add', 'set']]],
   ['schedule', '/schedule function <命令> <时间>', '计划执行', [['function', 'clear']]],
-  ['function', '/function <名字>', '执行已注册函数', []],
+  ['function', '/function <命名空间>:<路径>', '执行数据包里的函数（创建世界 -> 更多 -> 数据包）', [() => (typeof DataPacks !== 'undefined' ? DataPacks.names() : [])]],
+  ['datapack', '/datapack list|enable|disable <名字>', '查看或开关数据包（创建世界 -> 更多 -> 数据包 导入）', [['list', 'enable', 'disable'], () => (typeof DataPacks !== 'undefined' ? DataPacks.packs.map((p) => p.name) : [])]],
   ['save', '/save', '立即保存世界', []],
   ['reload', '/reload', '重新加载内置数据', []],
   ['spreadplayers', '/spreadplayers <x> <z> <距离> <最大> [目标]', '把实体分散到区域内', [CMD_SEL]],
@@ -22717,6 +22762,428 @@ const Tr = {
   wrap('createWorld');
   wrap('saveWorld');
 })();
+
+
+
+;
+
+/* ===== js/datapack.js ===== */
+'use strict';
+// ---------------------------------------------------------------------------
+// 数据包（datapack）
+// 原版数据包是一堆 JSON + .mcfunction，放 data/<命名空间>/... 下。网页版支持其中用得最多的两类：
+//   data/<ns>/recipe/*.json        合成（有序/无序）、熔炉、烟熏、营火、切石、锻造台配方
+//   data/<ns>/function/*.mcfunction /function <ns:路径> 逐行执行（# 注释、/execute run、最多递归 32 层）
+//   data/<ns>/tags/item/*.json     物品标签，配方里的 #标签 会先用这里的定义
+// 结构（structure）、战利品表（loot_table）、进度（advancement）、谓词（predicate）等暂不支持：
+// 导入时会把跳过的数量写在包的信息里，界面里也能看到。
+// 包存在 localStorage（存解析后的配方与函数文本，不存 zip 本身），对所有存档生效。
+// ---------------------------------------------------------------------------
+const DP_KEY = 'mcjs:datapacks';
+const DP_MAX_BYTES = 3 * 1024 * 1024;   // localStorage 大约 5 MB：留一半给存档和材质包
+const DP_MAX_FILE = 512 * 1024;         // 单个 json / mcfunction 的上限
+
+function dpStrip(s) { return String(s == null ? '' : s).replace(/^minecraft:/, ''); }
+
+// 物品键 / #标签 / 数组 -> 物品 id 列表
+function dpTag(name) {
+  const key = String(name || '').replace(/^#/, '');
+  const tags = (self.RECIPE_DATA && self.RECIPE_DATA.tags) || {};
+  const arr = tags[key] || tags[dpStrip(key)] || [];
+  return [...new Set(arr.flatMap((v) => itemIds(v)))];
+}
+function dpIng(ing) {
+  if (!ing) return [];
+  if (Array.isArray(ing)) return [...new Set(ing.flatMap(dpIng))];
+  if (typeof ing === 'string') return ing[0] === '#' ? dpTag(ing) : itemIds(dpStrip(ing));
+  const out = [];
+  if (ing.item) out.push(...itemIds(dpStrip(ing.item)));
+  if (ing.tag) out.push(...dpTag(ing.tag));
+  if (Array.isArray(ing.items)) out.push(...dpIng(ing.items));
+  return [...new Set(out)];
+}
+// 配方结果 {id,count} 或 "minecraft:stone"
+function dpResult(r) {
+  if (!r) return null;
+  const key = dpStrip(typeof r === 'string' ? r : (r.id || r.item || ''));
+  if (!key) return null;
+  const id = ITEM_KEY[key];
+  if (id === undefined) return null;
+  return { id, count: Math.max(1, Math.min(64, Number((r && r.count) || 1) | 0)) };
+}
+
+// ---- zip：读出所有 json / mcfunction 的文本（中央目录，deflate 用浏览器的 DecompressionStream，老设备退回纯 JS 解压）
+async function dpUnzip(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder();
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('不是有效的 zip 文件');
+  const n = dv.getUint16(eocd + 10, true);
+  let off = dv.getUint32(eocd + 16, true), total = 0;
+  const out = new Map();
+  for (let i = 0; i < n && off + 46 <= u8.length; i++) {
+    if (dv.getUint32(off, true) !== 0x02014b50) break;
+    const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), usize = dv.getUint32(off + 24, true);
+    const nlen = dv.getUint16(off + 28, true), elen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true);
+    const lho = dv.getUint32(off + 42, true);
+    const name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
+    off += 46 + nlen + elen + clen;
+    if (!/\.(json|mcfunction)$/i.test(name) || usize > DP_MAX_FILE) continue;
+    total += usize; if (total > 8 * 1024 * 1024) break;
+    if (lho + 30 > u8.length) continue;
+    const lnlen = dv.getUint16(lho + 26, true), lelen = dv.getUint16(lho + 28, true);
+    const start = lho + 30 + lnlen + lelen;
+    const raw = u8.subarray(start, start + csize);
+    let data = raw;
+    if (method === 8) {
+      data = null;
+      if (typeof DecompressionStream !== 'undefined') {
+        try { data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); } catch (e) { data = null; }
+      }
+      if (!data && typeof rpInflateRaw === 'function') { try { data = rpInflateRaw(raw); } catch (e) { data = null; } }
+      if (!data) continue;
+    } else if (method !== 0) continue;
+    out.set(name, dec.decode(data));
+  }
+  return out;
+}
+
+// ---- 一条配方 JSON -> 引擎配方（不认识 / 物品缺失 -> null，计入跳过）
+function dpRecipe(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const type = dpStrip(obj.type || '');
+  if (type === 'crafting_shaped') {
+    let pattern = (obj.pattern || []).map((s) => String(s));
+    if (!pattern.length) return null;
+    const w = Math.max(...pattern.map((p) => p.length));
+    pattern = pattern.map((p) => (p + ' '.repeat(w)).slice(0, w));
+    const keys = {};
+    for (const c in (obj.key || {})) {
+      const v = dpIng(obj.key[c]);
+      if (!v.length) return null;   // 用到了本游戏没有的物品：整条跳过（原版也是这个配方不生效）
+      keys[c] = v;
+    }
+    const res = dpResult(obj.result);
+    if (!res) return null;
+    return { cls: 'craft', rec: { type: 'shaped', result: res.id, count: res.count, pattern, keys, w, h: pattern.length } };
+  }
+  if (type === 'crafting_shapeless') {
+    const ing = (obj.ingredients || []).map(dpIng);
+    const res = dpResult(obj.result);
+    if (!res || !ing.length || ing.some((a) => !a.length)) return null;
+    return { cls: 'craft', rec: { type: 'shapeless', result: res.id, count: res.count, ing } };
+  }
+  if (type === 'crafting_transmute') {
+    const res = dpResult(obj.result), ing = dpIng(obj.input);
+    if (!res || !ing.length) return null;
+    const mat = dpIng(obj.material);
+    if (!mat.length) return null;
+    // 染色类：结果保留第一个材料的数据，这里用 keep 的第一格
+    return { cls: 'craft', rec: { type: 'shapeless', result: res.id, count: res.count, ing: [ing, mat], keep: 0 } };
+  }
+  if (type === 'smelting' || type === 'blasting' || type === 'smoking' || type === 'campfire_cooking') {
+    const ing = dpIng(obj.ingredient), res = dpResult(obj.result);
+    if (!ing.length || !res) return null;
+    return { cls: 'cook', kind: type, ing: Array.from(ing), result: res.id, xp: Number(obj.experience) || 0,
+      time: Math.max(1, Number(obj.cookingtime) || (type === 'smelting' ? 200 : type === 'campfire_cooking' ? 600 : 100)) };
+  }
+  if (type === 'stonecutting') {
+    const ing = dpIng(obj.ingredient), res = dpResult(obj.result);
+    if (!ing.length || !res) return null;
+    // 原版把数量写在 result.count 里，有些包写在顶层 count：两边都认
+    const count = Math.max(1, Math.min(64, Number(obj.count || res.count) | 0));
+    return { cls: 'stone', ing: Array.from(ing), result: res.id, count };
+  }
+  if (type === 'smithing_transform' || type === 'smithing_trim') {
+    const base = dpIng(obj.base), add = dpIng(obj.addition), tpl = dpIng(obj.template);
+    if (!base.length || !add.length) return null;
+    if (type === 'smithing_trim') return { cls: 'smith', rec: { trim: true, template: tpl, base: Array.from(base), addition: Array.from(add), result: null, pattern: obj.pattern || null } };
+    const res = dpResult(obj.result);
+    if (!res) return null;
+    return { cls: 'smith', rec: { trim: false, template: tpl, base: Array.from(base), addition: Array.from(add), result: res.id, pattern: null } };
+  }
+  return null;
+}
+
+const DataPacks = {
+  packs: [],      // {name, at, on, items:[...], fns:{'ns:path':[lines]}, tags:{'ns:tag':[vals]}, stats:{...}}
+  base: null,     // 原版配方快照（第一次 apply 时记下，重装数据包时先还原）
+  depth: 0,
+
+  load() {
+    try {
+      const raw = localStorage.getItem(DP_KEY);
+      const j = raw ? JSON.parse(raw) : null;
+      this.packs = j && Array.isArray(j.packs) ? j.packs : [];
+    } catch (e) { this.packs = []; }
+    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
+    return this.packs.length;
+  },
+  save() {
+    const text = JSON.stringify({ v: 1, packs: this.packs });
+    if (text.length > DP_MAX_BYTES) throw new Error('数据包总大小超过 ' + Math.round(DP_MAX_BYTES / 1048576) + ' MB（浏览器本地存储放不下），先删掉一些');
+    try { localStorage.setItem(DP_KEY, text); } catch (e) { throw new Error('本地存储写不进去（空间不足？）：' + (e && e.message)); }
+  },
+  enabled() { return this.packs.filter((p) => p.on !== false); },
+  enabledCount() { return this.enabled().length; },
+  find(name) { return this.packs.find((p) => p.name === name) || null; },
+
+  // 把一个数据包 zip 读进来（解析成配方 / 函数 / 标签），同名包覆盖
+  async addZip(buf, filename) {
+    const files = await dpUnzip(buf);
+    const name = String(filename || '数据包').replace(/\.zip$/i, '').slice(0, 60);
+    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {},
+      stats: { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} } };
+    const bad = (k) => { pack.stats.unsupported[k] = (pack.stats.unsupported[k] || 0) + 1; };
+    for (const [path, text] of files) {
+      const m = path.match(/^data\/([^/]+)\/(.+)$/);
+      if (!m) continue;
+      const ns = m[1], rest = m[2];
+      const recipe = rest.match(/^recipes?\/(.+)\.json$/i);
+      const fn = rest.match(/^functions?\/(.+)\.mcfunction$/i);
+      const tag = rest.match(/^tags\/items?\/(.+)\.json$/i);
+      if (recipe) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const r = dpRecipe(obj);
+        if (r) { pack.items.push(r); pack.stats.recipes++; } else pack.stats.skipped++;
+      } else if (fn) {
+        const lines = String(text).split(/\r?\n/).map((s) => s.trim()).filter((s) => s && s[0] !== '#');
+        if (lines.length) { pack.fns[ns + ':' + fn[1]] = lines; pack.stats.functions++; } else pack.stats.skipped++;
+      } else if (tag) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const vals = (obj && obj.values ? obj.values : []).map((v) => (typeof v === 'string' ? v : (v && v.id) || '')).filter(Boolean);
+        if (vals.length) { pack.tags[ns + ':' + tag[1]] = vals; pack.stats.tags++; } else pack.stats.skipped++;
+      } else if (/^(advancements?|predicates?|loot_tables?|structures?|worldgen|dimensions?|damage_type|enchantments?|tags\/blocks?|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
+        bad(rest.split('/')[0]);
+      }
+    }
+    const i = this.packs.findIndex((p) => p.name === name);
+    if (i >= 0) this.packs[i] = pack; else this.packs.push(pack);
+    this.save();
+    this.apply();
+    return pack;
+  },
+  remove(name) {
+    this.packs = this.packs.filter((p) => p.name !== name);
+    this.save(); this.apply();
+  },
+  setOn(name, on) {
+    const p = this.find(name);
+    if (!p) return;
+    p.on = !!on;
+    this.save(); this.apply();
+  },
+  setAll(on) {
+    for (const p of this.packs) p.on = !!on;
+    this.save(); this.apply();
+  },
+
+  // 还原成原版配方，再按顺序把启用的包装回去（自定义配方排在前面：同名优先）
+  apply() {
+    if (typeof RECIPES === 'undefined') return null;
+    if (!this.base) {
+      this.base = {
+        recipes: RECIPES.slice(),
+        cooking: Object.fromEntries(Object.keys(COOKING).map((k) => [k, Object.assign({}, COOKING[k])])),
+        stone: JSON.parse(JSON.stringify(STONECUTTING)),
+        smith: SMITHING.slice(),
+        tags: Object.assign({}, (self.RECIPE_DATA && self.RECIPE_DATA.tags) || {}),
+      };
+    }
+    const b = this.base;
+    RECIPES.length = 0; for (const r of b.recipes) RECIPES.push(r);
+    for (const k in COOKING) { const m = COOKING[k]; for (const id in m) delete m[id]; Object.assign(m, b.cooking[k] || {}); }
+    for (const id in STONECUTTING) delete STONECUTTING[id];
+    for (const id in b.stone) STONECUTTING[id] = b.stone[id].map((r) => Object.assign({}, r));
+    SMITHING.length = 0; for (const s of b.smith) SMITHING.push(s);
+    const tags = (self.RECIPE_DATA && RECIPE_DATA.tags) || null;
+    if (tags) {
+      for (const t in tags) if (!(t in b.tags)) delete tags[t];
+      for (const t in b.tags) tags[t] = b.tags[t];
+    }
+    const craft = [], smith = [], stone = [], cook = [];
+    for (const p of this.enabled()) {
+      for (const it of p.items) {
+        if (it.cls === 'craft') craft.push(it.rec);
+        else if (it.cls === 'smith') smith.push(it.rec);
+        else if (it.cls === 'stone') stone.push(it);
+        else if (it.cls === 'cook') cook.push(it);
+      }
+    }
+    // 自定义的排在前面（原版同名配方先匹配会盖住自定义的）
+    for (let i = craft.length - 1; i >= 0; i--) RECIPES.unshift(craft[i]);
+    for (let i = smith.length - 1; i >= 0; i--) SMITHING.unshift(smith[i]);
+    for (const s of stone) for (const id of s.ing) (STONECUTTING[id] = STONECUTTING[id] || []).unshift({ result: s.result, count: s.count });
+    for (const c of cook) { const m = COOKING[c.kind] || (COOKING[c.kind] = {}); for (const id of c.ing) m[id] = { result: c.result, xp: c.xp, time: c.time }; }
+    // 标签：先注册带命名空间的键，再给不带命名空间的短名（自定义的盖住同名的原版标签）
+    if (tags) {
+      const shorts = {};
+      for (const p of this.enabled()) {
+        for (const t in p.tags) {
+          tags[t] = p.tags[t].slice();
+          const short = t.slice(t.indexOf(':') + 1);
+          if (!shorts[short] || t.indexOf('minecraft:') === 0) shorts[short] = tags[t];
+        }
+      }
+      for (const s in shorts) tags[s] = shorts[s];
+    }
+    return { recipes: this.enabled().reduce((n, p) => n + p.stats.recipes, 0), functions: this.enabled().reduce((n, p) => n + p.stats.functions, 0) };
+  },
+
+  // /function <命名空间>:<路径>
+  run(g, id, depth) {
+    const key = dpStrip(id);
+    if (!key) return false;
+    const pack = this.enabled().find((p) => p.fns && p.fns[key]);
+    if (!pack) return false;
+    if (this.depth > 32) { g.ui.message('函数调用太深（超过 32 层），已停下', '#FF5555'); return true; }
+    const lines = pack.fns[key];
+    const p = g.player;
+    const src = { pos: [...p.pos], rot: [p.yaw, p.pitch], entity: p, name: '函数', fn: key,
+      say: (m, color, always) => g.ui.message(m, color || '#AAAAAA', always),
+      fail: (m) => g.ui.message(m, '#FF5555') };
+    this.depth++;
+    try {
+      for (const line of lines) {
+        // 每行自己跑一遍（cmdExec 出错时会通过 src.fail 把原因写进聊天框）
+        cmdExec(g, line[0] === '/' ? line : '/' + line, src);
+      }
+    } finally { this.depth--; }
+    return true;
+  },
+  // 命令补全用：所有启用包里的函数名
+  names() { const out = []; for (const p of this.enabled()) for (const k in p.fns) out.push(k); return out; },
+  // 启动时调用（main.js 里 Game 建好前、脚本加载后都可以）
+  boot() { try { this.load(); this.apply(); } catch (e) { console.warn('[数据包] 启动应用失败', e); } },
+};
+
+// ---- 数据包管理界面（创建世界 -> 更多 -> 数据包） ----
+class DataPacksScreen extends MenuScreen {
+  constructor(game, parent) {
+    super(game, '数据包');
+    this.parent = parent;
+    this.pauses = game.state === 'play';
+    this.titleY = 12;
+    this.note = ''; this.noteColor = '#A0A0A0'; this.busy = ''; this.rows = []; this.del = []; this.scroll = 0;
+    this.layout();
+  }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2;
+    const w = [];
+    const bw = 76, gap = 4, n = 4, total = n * bw + (n - 1) * gap;
+    const x0 = Math.round(cx - total / 2), by = u.h - 42;
+    w.push({ x: x0, y: by, w: bw, h: 20, gold: true, label: () => (this.busy || '导入 zip…'), enabled: !this.busy, onClick: () => this.pick() });
+    w.push({ x: x0 + bw + gap, y: by, w: bw, h: 20, label: '全部启用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(true); this.layout(); } });
+    w.push({ x: x0 + 2 * (bw + gap), y: by, w: bw, h: 20, label: '全部停用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(false); this.layout(); } });
+    w.push({ x: x0 + 3 * (bw + gap), y: by, w: bw, h: 20, label: '完成', onClick: () => this.back() });
+    this.widgets = w;
+    this.listTop = 58;
+    this.listBottom = u.h - 52;
+    this.visible = Math.max(1, Math.floor((this.listBottom - this.listTop) / 40));
+  }
+  back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
+  onEsc() { this.back(); }
+  say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#55FF55'; this.layout(); }
+  pick() {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.zip,application/zip'; inp.style.display = 'none';
+    inp.onchange = () => { const f = inp.files && inp.files[0]; if (f) this.importFile(f); inp.remove(); };
+    document.body.appendChild(inp); inp.click();
+  }
+  async importFile(file) {
+    this.busy = '正在解析…'; this.layout(); this.note = '';
+    try {
+      const buf = await file.arrayBuffer();
+      const pack = await DataPacks.addZip(buf, file.name);
+      const st = pack.stats;
+      const skip = Object.keys(st.unsupported || {}).map((k) => k + ' ' + st.unsupported[k]).join('、');
+      this.busy = '';
+      this.say('已导入「' + pack.name + '」：配方 ' + st.recipes + '、函数 ' + st.functions + '、标签 ' + st.tags +
+        (st.skipped ? '，跳过 ' + st.skipped + ' 条认不出的' : '') + (skip ? '；不支持的内容：' + skip : ''));
+      this.game.ui.message('已导入数据包「' + pack.name + '」', '#55FF55');
+    } catch (e) {
+      this.busy = '';
+      this.say('导入失败：' + (e && e.message ? e.message : e), true);
+    }
+  }
+  drawExtra(ui) {
+    const c = ui.ctx, cx = ui.w / 2, W = Math.min(440, ui.w - 24);
+    this.rows = []; this.del = [];
+    const x0 = Math.round((ui.w - W) / 2);
+    const tips = typeof fbWrap === 'function'
+      ? fbWrap('支持：合成 / 熔炉 / 烟熏 / 营火 / 切石 / 锻造 配方、函数（/function）、物品标签', W - 8, 2)
+      : ['支持：配方与函数'];
+    tips.forEach((l, i) => Font.center(c, l, cx, 30 + i * 10, '#A0A0A0'));
+    if (!DataPacks.packs.length) {
+      Font.center(c, '还没有数据包', cx, this.listTop + 24, '#A0A0A0');
+      Font.center(c, '点「导入 zip…」选一个原版或社区数据包', cx, this.listTop + 38, '#707070');
+      Font.center(c, '结构、战利品表、进度暂不支持（其余内容照常生效）', cx, this.listTop + 52, '#606060');
+    } else {
+      let y = this.listTop;
+      const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);
+      if (this.scroll > maxScroll) this.scroll = maxScroll;
+      const shown = DataPacks.packs.slice(this.scroll, this.scroll + this.visible);
+      for (const p of shown) {
+        if (y + 40 > this.listBottom) break;
+        const on = p.on !== false;
+        const box = { x: x0, y, w: W, h: 38 };
+        if (ui.hit(box)) { c.fillStyle = 'rgba(255,255,255,0.08)'; c.fillRect(x0, y, W, 38); }
+        Font.draw(c, on ? '开' : '关', x0 + 3, y + 3, on ? '#55FF55' : '#808080');
+        Font.draw(c, p.name, x0 + 24, y + 3, on ? '#FFFFFF' : '#A0A0A0');
+        const st = p.stats || {};
+        Font.draw(c, '配方 ' + (st.recipes || 0) + ' · 函数 ' + (st.functions || 0) + ' · 标签 ' + (st.tags || 0) + (st.skipped ? ' · 跳过 ' + st.skipped : ''),
+          x0 + 24, y + 15, '#808080');
+        const uns = Object.keys(st.unsupported || {});
+        if (uns.length) Font.draw(c, '不支持：' + uns.map((k) => k + ' ' + st.unsupported[k]).join('、'), x0 + 24, y + 27, '#707070');
+        else Font.draw(c, on ? '点一下停用' : '点一下启用', x0 + 24, y + 27, '#606060');
+        // 右侧的删除
+        const dr = { x: x0 + W - 26, y: y + 10, w: 22, h: 18 };
+        c.fillStyle = 'rgba(255,80,80,0.18)'; c.fillRect(dr.x, dr.y, dr.w, dr.h);
+        Font.center(c, '删', dr.x + dr.w / 2, dr.y + 5, '#FF8888');
+        this.rows.push(Object.assign({ p }, box));
+        this.del.push(Object.assign({ p }, dr));
+        y += 40;
+      }
+      if (y + 20 < this.listBottom) Font.center(c, '共 ' + DataPacks.packs.length + ' 个，启用 ' + DataPacks.enabledCount() + ' 个' + (maxScroll ? '（滚轮翻页）' : ''), cx, y + 6, '#707070');
+    }
+    if (this.busy) Font.center(c, this.busy, cx, this.listBottom + 4, '#FFFF55');
+    else if (this.note) {
+      const lines = typeof fbWrap === 'function' ? fbWrap(this.note, W, 2) : [this.note];
+      lines.forEach((l, i) => Font.center(c, l, cx, this.listBottom + 2 + i * 10, this.noteColor));
+    }
+  }
+  wheel(ui, dy) {
+    const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);
+    this.scroll = clamp((this.scroll || 0) + Math.sign(dy), 0, maxScroll);
+  }
+  mouseDown(ui, mx, my, b) {
+    if (b === 0) {
+      for (const r of this.del) if (ui.hit(r, mx, my)) {
+        Sound.click();
+        const p = r.p;
+        this.game.ui.open(new ConfirmScreen(this.game, '删除数据包', '删除「' + p.name + '」？配方和函数会立刻失效', '删除', (yes) => {
+          if (yes) { DataPacks.remove(p.name); this.say('已删除「' + p.name + '」'); }
+          this.game.ui.open(this);
+        }));
+        return;
+      }
+      for (const r of this.rows) if (ui.hit(r, mx, my)) {
+        Sound.click();
+        DataPacks.setOn(r.p.name, r.p.on === false);
+        this.layout();
+        return;
+      }
+    }
+    super.mouseDown(ui, mx, my, b);
+  }
+}
+
+DataPacks.boot();
+
+
+;
 
 /* ===== js/main.js ===== */
 'use strict';
@@ -27411,7 +27878,7 @@ class MyFeedbackScreen extends MenuScreen {
   constructor(game, parent) {
     super(game, '我的反馈');
     this.parent = parent; this.pauses = game.state === 'play' && !game.net;
-    this.items = null; this.err = ''; this.page = 0; this.per = 4;
+    this.items = null; this.err = ''; this.page = 0; this.per = 4; this.rows = [];
     this.layout(); // 先放一个可用的返回按钮，接口回来后再按条数重排
     this.load();
   }
@@ -27447,12 +27914,14 @@ class MyFeedbackScreen extends MenuScreen {
       Font.center(ui.ctx, '标题界面、暂停菜单和遥测数据页都能提交', cx, 104, '#808080');
       return;
     }
+    this.rows = [];
     let y = 46;
     for (const it of this.items.slice(this.page * this.per, this.page * this.per + this.per)) y = this.drawItem(ui, it, x0, y, W);
     const pages = Math.max(1, Math.ceil(this.items.length / this.per));
     Font.center(ui.ctx, `第 ${this.page + 1} / ${pages} 页，共 ${this.items.length} 条`, cx, ui.h - 60, '#808080');
   }
   drawItem(ui, it, x0, y, W) {
+    const y0 = y;
     const ctx = ui.ctx, st = FB_STATUS[it.status] || FB_STATUS.new, kind = fbKindName(it.kind);
     Font.draw(ctx, kind, x0, y, '#E0E0E0');
     Font.draw(ctx, st[0], x0 + Font.width(kind) + 12, y, st[1]);
@@ -27467,7 +27936,13 @@ class MyFeedbackScreen extends MenuScreen {
     } else {
       Font.draw(ctx, '等待处理', x0, y, '#606060'); y += 11;
     }
+    // 整条都能点：进详情看全文和管理员回复
+    this.rows.push({ x: x0, y: y0 - 2, w: W, h: y - y0 + 8, it });
     return y + 10;
+  }
+  mouseDown(ui, mx, my, b) {
+    if (b === 0 && this.rows) for (const r of this.rows) if (ui.hit(r, mx, my)) { Sound.click(); this.game.ui.open(new MyFeedbackDetailScreen(this.game, this, r.it)); return; }
+    super.mouseDown(ui, mx, my, b);
   }
   onEsc() { this.game.ui.open(this.parent); }
 }
@@ -27480,10 +27955,18 @@ class TelemetryScreen extends MenuScreen {
     const ty = compact ? 34 : u.h - 80;
     this.widgets = [
       { x: cx - 155, y: ty, w: 310, h: 20, label: () => '匿名统计上传（自动）：' + (s.telemetry !== false ? '开' : '关'), onClick: () => { s.telemetry = s.telemetry === false; g.saveSettings(); } },
-      { x: cx - 155, y: u.h - 55, w: 100, h: 20, label: '反馈问题…', onClick: () => g.ui.open(new FeedbackScreen(g, this, null)) },
-      { x: cx - 50, y: u.h - 55, w: 100, h: 20, label: '我的反馈…', onClick: () => g.ui.open(new MyFeedbackScreen(g, this)) },
-      { x: cx + 55, y: u.h - 55, w: 100, h: 20, label: '完成', onClick: () => g.ui.open(this.parent) },
     ];
+    // 管理员多一个「反馈管理」（列表 / 详情 / 回复），四个按钮平分一行
+    const admin = Account.isAdmin, bw = admin ? 75 : 100, gap = 5;
+    const row = [['反馈问题…', false, () => g.ui.open(new FeedbackScreen(g, this, null))],
+      ['我的反馈…', false, () => g.ui.open(new MyFeedbackScreen(g, this))]];
+    if (admin) row.push(['反馈管理…', true, () => g.ui.open(new AdminFeedbackScreen(g, this))]);
+    row.push(['完成', false, () => g.ui.open(this.parent)]);
+    const total = row.length * bw + (row.length - 1) * gap;
+    row.forEach((b, i) => {
+      this.widgets.push({ x: Math.round(cx - total / 2 + i * (bw + gap)), y: u.h - 55, w: bw, h: 20, label: b[0], gold: b[1], onClick: b[2],
+        tip: b[0] === '反馈管理…' ? ['只有管理员（xpz）能看到：全部反馈、上下文和截图，标记状态、回复'] : undefined });
+    });
   }
   drawExtra(ui) {
     if (ui.h < 260) {
@@ -27498,6 +27981,400 @@ class TelemetryScreen extends MenuScreen {
     lines.forEach((t, i) => Font.draw(ui.ctx, t, Math.round(ui.w / 2 - 155), 34 + i * 11, t.startsWith('不收集') ? '#FFFF55' : '#E0E0E0'));
   }
   onEsc() { this.game.ui.open(this.parent); }
+}
+
+
+;
+
+/* ===== js/feedbackadmin.js ===== */
+'use strict';
+// ---------------------------------------------------------------------------
+// 反馈管理（管理员）：列表 -> 详情（上下文 + 截图）-> 标记状态 / 回复
+// 后端 feedback 接口已经提供 list / get / mark / reply，这里只做界面：
+//   list  管理员列表（不含截图，带 hasShot）
+//   get   单条（含截图 dataURL）
+//   mark  new / doing / done
+//   reply 回复并自动标为已回复
+// ---------------------------------------------------------------------------
+const FB_TABS = [['', '全部'], ['new', '未处理'], ['doing', '处理中'], ['done', '已处理'], ['replied', '已回复']];
+
+function fbStatusOf(it) { return FB_STATUS[(it && it.status) || 'new'] || FB_STATUS.new; }
+
+// ---- 管理员：反馈列表 ----
+class AdminFeedbackScreen extends MenuScreen {
+  constructor(game, parent) {
+    super(game, '反馈管理');
+    this.parent = parent;
+    this.pauses = game.state === 'play' && !game.net;
+    this.titleY = 12;
+    this.tab = ''; this.page = 0; this.items = null; this.total = 0; this.err = ''; this.busy = false;
+    this.rows = []; this.tabRects = [];
+    this.layout();
+    this.load();
+  }
+  per() { const u = this.game.ui; return Math.max(2, Math.floor((u.h - 142) / 38)); }
+  pages() { return Math.max(1, Math.ceil(this.total / this.per())); }
+  async load() {
+    this.busy = true; this.err = '';
+    try {
+      const body = { action: 'list', offset: this.page * this.per(), limit: this.per() };
+      if (this.tab) body.status = this.tab;
+      const j = await Account.api('/api/feedback', body);
+      this.items = j && Array.isArray(j.items) ? j.items : [];
+      this.total = j && typeof j.total === 'number' ? j.total : this.items.length;
+      if (this.page > 0 && this.page >= this.pages()) { this.page = this.pages() - 1; return this.load(); }
+    } catch (e) {
+      this.items = null;
+      this.err = (e && e.message) || '连不上服务器';
+    }
+    this.busy = false;
+    if (this.game.ui.screen === this) this.layout();
+  }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2;
+    const W = Math.min(440, u.w - 24);
+    this.W = W; this.x0 = Math.round((u.w - W) / 2);
+    const w = [];
+    // 状态筛选：五个小标签，选中项在下面画一条金线（drawExtra 里画）
+    const tw = Math.min(64, Math.floor((W - 16) / 5));
+    this.tabRects = FB_TABS.map((t, i) => ({ x: this.x0 + 8 + i * (tw + 2), y: 34, w: tw, h: 18, key: t[0] }));
+    for (let i = 0; i < FB_TABS.length; i++) {
+      const t = FB_TABS[i], r = this.tabRects[i];
+      w.push({ x: r.x, y: r.y, w: r.w, h: r.h, label: (this.tab === t[0] ? '›' : '') + t[1],
+        onClick: () => { if (this.tab === t[0]) return; this.tab = t[0]; this.page = 0; this.items = null; this.load(); } });
+    }
+    const by = u.h - 42;
+    w.push({ x: cx - 158, y: by, w: 76, h: 20, label: '返回', onClick: () => this.back() });
+    w.push({ x: cx + 82, y: by, w: 76, h: 20, label: () => (this.busy ? '…' : '刷新'), enabled: !this.busy, onClick: () => this.load() });
+    if (this.page > 0) w.push({ x: cx - 80, y: by, w: 76, h: 20, label: '上一页', onClick: () => { this.page--; this.load(); } });
+    if (this.page + 1 < this.pages()) w.push({ x: cx + 2, y: by, w: 76, h: 20, label: '下一页', onClick: () => { this.page++; this.load(); } });
+    this.widgets = w;
+  }
+  back() { this.game.ui.open(this.parent || new TitleScreen(this.game)); }
+  onEsc() { this.back(); }
+  drawExtra(ui) {
+    const c = ui.ctx, cx = ui.w / 2;
+    this.rows = [];
+    for (const r of this.tabRects) if (r.key === this.tab) { c.fillStyle = '#FFAA00'; c.fillRect(r.x + 1, r.y + r.h, r.w - 2, 2); }
+    if (this.err) {
+      Font.center(c, '读取失败：' + this.err, cx, 92, '#FF5555');
+      Font.center(c, '只有管理员账号（xpz）登录后才能看所有人的反馈', cx, 106, '#808080');
+      return;
+    }
+    if (this.items === null) { Font.center(c, this.busy ? '读取中…' : '没有数据', cx, 92, '#A0A0A0'); return; }
+    if (!this.items.length) {
+      Font.center(c, this.tab ? '这一栏暂时没有反馈' : '还没有收到反馈', cx, 92, '#A0A0A0');
+      Font.center(c, '玩家在标题界面、暂停菜单、遥测数据页都能提交', cx, 106, '#707070');
+      return;
+    }
+    let y = 62;
+    for (const it of this.items) { if (y + 38 > ui.h - 50) break; this.drawRow(ui, it, this.x0, y, this.W); y += 38; }
+    Font.center(c, `第 ${this.page + 1} / ${this.pages()} 页，共 ${this.total} 条`, cx, ui.h - 56, '#808080');
+  }
+  drawRow(ui, it, x0, y, W) {
+    const c = ui.ctx, box = { x: x0, y: y - 2, w: W, h: 36 };
+    if (ui.hit(box)) { c.fillStyle = 'rgba(255,255,255,0.10)'; c.fillRect(x0, y - 2, W, 36); }
+    const kind = fbKindName(it.kind), st = fbStatusOf(it), time = fbTime(it.at);
+    Font.draw(c, kind, x0 + 2, y, '#E0E0E0');
+    Font.draw(c, st[0], x0 + 2 + Font.width(kind) + 10, y, st[1]);
+    Font.draw(c, time, x0 + W - Font.width(time) - 2, y, '#808080');
+    Font.draw(c, fbWrap(it.text || '（没有文字）', W - 6, 1)[0] || '', x0 + 2, y + 12, '#FFFFFF');
+    const meta = [it.name || '匿名', it.build || '', it.mode || ''].filter(Boolean).join(' · ');
+    Font.draw(c, meta, x0 + 2, y + 23, '#707070');
+    if (it.hasShot) { const t = '有截图'; Font.draw(c, t, x0 + W - Font.width(t) - 2, y + 23, '#55FFFF'); }
+    if (it.reply) { const t = '已回复'; Font.draw(c, t, x0 + W - Font.width(t) - 2, y, '#55FFFF'); }
+    c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(x0, y + 32, W, 1);
+    this.rows.push(Object.assign({ it }, box));
+  }
+  mouseDown(ui, mx, my, b) {
+    if (b === 0) for (const r of this.rows) if (ui.hit(r, mx, my)) { Sound.click(); this.game.ui.open(new AdminFeedbackDetailScreen(this.game, this, r.it)); return; }
+    super.mouseDown(ui, mx, my, b);
+  }
+}
+
+// ---- 管理员：一条反馈的详情（带上下文与截图） ----
+class AdminFeedbackDetailScreen extends MenuScreen {
+  constructor(game, parent, brief) {
+    super(game, '反馈详情');
+    this.parent = parent;
+    this.pauses = parent && typeof parent.pauses === 'boolean' ? parent.pauses : (game.state === 'play' && !game.net);
+    this.brief = brief || {};
+    this.item = null; this.err = ''; this.busy = true; this.img = null;
+    this.scroll = 0; this.lines = []; this.shotRect = null; this.note = ''; this.noteColor = '#A0A0A0';
+    this.layout();
+    this.load();
+  }
+  async load() {
+    this.busy = true; this.err = '';
+    const id = this.brief.id;
+    if (!id) { this.err = '这条反馈没有 id'; this.busy = false; this.layout(); return; }
+    try {
+      const j = await Account.api('/api/feedback', { action: 'get', id });
+      this.item = (j && j.item) || null;
+      if (!this.item) this.err = '服务器没有返回这条反馈';
+    } catch (e) { this.err = (e && e.message) || '连不上服务器'; }
+    this.busy = false;
+    this.loadShot();
+    if (this.game.ui.screen === this) this.layout();
+  }
+  loadShot() {
+    this.img = null;
+    const src = this.item && this.item.shot;
+    if (!src || typeof src !== 'string' || src.slice(0, 5) !== 'data:') return;
+    const im = new Image();
+    im.onload = () => { if (this.game.ui.screen === this) { this.img = im; this.layout(); } };
+    im.onerror = () => { this.img = null; };
+    im.src = src;
+  }
+  say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#55FF55'; }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2;
+    const W = Math.min(440, u.w - 24);
+    this.W = W; this.x0 = Math.round((u.w - W) / 2);
+    this.top = 44; this.viewH = Math.max(40, u.h - this.top - 76);
+    this.buildLines();
+    const by = u.h - 40;
+    const it = this.item || {}, st = it.status || 'new';
+    const w = [];
+    w.push({ x: cx - 158, y: by, w: 62, h: 20, label: '返回', onClick: () => this.back() });
+    w.push({ x: cx - 92, y: by, w: 62, h: 20, label: '处理中', gold: st !== 'doing', enabled: !!this.item && st !== 'doing',
+      tip: ['标记为「处理中」：玩家在「我的反馈」里能看到进度'], onClick: () => this.mark('doing') });
+    w.push({ x: cx - 26, y: by, w: 62, h: 20, label: '已处理', gold: st !== 'done', enabled: !!this.item && st !== 'done',
+      tip: ['标记为「已处理」'], onClick: () => this.mark('done') });
+    w.push({ x: cx + 40, y: by, w: 62, h: 20, gold: true, enabled: !!this.item,
+      label: it.reply ? '改回复…' : '回复…', tip: ['写一段回复（300 字内），玩家能在「我的反馈」里看到'],
+      onClick: () => this.game.ui.open(new FeedbackReplyScreen(this.game, this, it.reply || '')) });
+    w.push({ x: cx + 108, y: by, w: 50, h: 20, label: '刷新', enabled: !this.busy, onClick: () => this.load() });
+    this.widgets = w;
+  }
+  buildLines() {
+    const W = this.W, it = this.item || this.brief || {};
+    const lines = [];
+    const push = (t, c) => lines.push({ t: String(t), c: c || '#A0A0A0' });
+    const st = fbStatusOf(it);
+    push(fbKindName(it.kind) + ' · ' + st[0], st[1]);
+    push(fbTime(it.at) + (it.name ? ' · ' + it.name : ' · 匿名'), '#808080');
+    const who = [it.build, it.mode === 'room' && it.ctx && it.ctx.room ? '房间 ' + it.ctx.room : it.mode, it.dim].filter(Boolean).join(' · ');
+    if (who) push(who, '#707070');
+    if (it.dev) push('设备 ' + it.dev + (it.uid ? ' · 账号 ' + it.uid : ''), '#606060');
+    push('');
+    // 正文：列表接口截到 500 字，详情接口是全文
+    for (const l of fbWrap(it.text || '（没有文字）', W - 10, 400)) push(l, '#FFFFFF');
+    const ctx = it.ctx || {};
+    if (ctx.settings) {
+      const s = ctx.settings;
+      push('');
+      push('设置：渲染距离 ' + (s.rd ?? '?') + ' · 预设 ' + (s.preset || '?') + ' · 光影 ' + (s.shaders ?? '?') + (s.dyn ? ' · 动态分辨率' : ''), '#909090');
+    }
+    if (Array.isArray(ctx.errors) && ctx.errors.length) {
+      push('');
+      push('最近报错 ' + ctx.errors.length + ' 条（新的在后）：', '#FFAA55');
+      for (const e of ctx.errors.slice(-3)) {
+        const head = (e && (e.message || e.k)) || String(e);
+        const rows = fbWrap('· ' + head, W - 10, 2);
+        for (const l of rows) push(l, '#FF9090');
+      }
+    }
+    if (Array.isArray(ctx.stalls) && ctx.stalls.length) {
+      const last = ctx.stalls[ctx.stalls.length - 1];
+      const ms = last && (last.ms ?? last.t ?? null);
+      push('卡顿记录 ' + ctx.stalls.length + (ms !== null ? ' 次，最近 ' + Math.round(ms) + ' ms' : ' 次'), '#FFAA55');
+    }
+    if (Array.isArray(ctx.perf) && ctx.perf.length) {
+      const last = ctx.perf[ctx.perf.length - 1] || {};
+      const fps = last.fps ?? last.f ?? null;
+      push('性能点 ' + ctx.perf.length + (fps !== null ? ' 个，最近 ' + Math.round(fps) + ' fps' : ' 个'), '#909090');
+    }
+    push('');
+    if (it.reply) {
+      push('我的回复：', '#55FFFF');
+      for (const l of fbWrap(it.reply, W - 10, 40)) push(l, '#A0FFFF');
+    } else push('还没有回复', '#606060');
+    this.lines = lines;
+    this.contentH = lines.length * 11 + (this.img ? this.shotH() : 0) + 8;
+    this.maxScroll = Math.max(0, this.contentH - this.viewH);
+    if (this.scroll > this.maxScroll) this.scroll = this.maxScroll;
+  }
+  shotH() { const im = this.img; if (!im) return 0; const w = Math.min(this.W - 10, im.width); return Math.round(w * im.height / im.width); }
+  back() { this.game.ui.open(this.parent); }
+  onEsc() { this.back(); }
+  wheel(ui, dy) { this.scroll = clamp(this.scroll + Math.sign(dy) * 22, 0, this.maxScroll); }
+  async mark(status) {
+    try {
+      await Account.api('/api/feedback', { action: 'mark', id: this.brief.id, status });
+      if (this.item) this.item.status = status;
+      this.say('已标记为' + (FB_STATUS[status] || FB_STATUS.new)[0]);
+      this.layout();
+    } catch (e) { this.say(e.message || '标记失败', true); }
+  }
+  refreshReply() { this.load(); }
+  drawExtra(ui) {
+    const c = ui.ctx, x0 = this.x0, W = this.W, top = this.top;
+    if (this.err) { Font.center(c, this.err, ui.w / 2, top + 20, '#FF5555'); return; }
+    if (this.busy && !this.item) { Font.center(c, '读取中…', ui.w / 2, top + 20, '#A0A0A0'); return; }
+    c.fillStyle = 'rgba(0,0,0,0.42)';
+    c.fillRect(x0 - 6, top - 4, W + 12, this.viewH + 8);
+    c.save();
+    c.beginPath(); c.rect(x0, top, W, this.viewH); c.clip();
+    let y = top - this.scroll;
+    for (const l of this.lines) {
+      if (y + 11 >= top && y <= top + this.viewH) Font.draw(c, l.t, x0 + 3, y, l.c);
+      y += 11;
+    }
+    this.shotRect = null;
+    if (this.img) {
+      const w = Math.min(W - 10, this.img.width), h = Math.round(w * this.img.height / this.img.width);
+      const ry = y + 4;
+      if (ry + h >= top && ry <= top + this.viewH) {
+        c.imageSmoothingEnabled = true;
+        c.drawImage(this.img, x0 + 4, ry, w, h);
+        this.shotRect = { x: x0 + 4, y: ry, w, h };
+      }
+      y += h + 4;
+    }
+    c.restore();
+    if (this.maxScroll > 0) {
+      // 细滚动条（右侧），位置表示当前看的是哪段
+      const trackH = this.viewH, th = Math.max(18, trackH * this.viewH / this.contentH);
+      const ty = top + (trackH - th) * (this.scroll / this.maxScroll);
+      c.fillStyle = 'rgba(255,255,255,0.10)'; c.fillRect(x0 + W - 3, top, 3, trackH);
+      c.fillStyle = 'rgba(255,255,255,0.45)'; c.fillRect(x0 + W - 3, ty, 3, th);
+      Font.draw(c, '滚轮 / 拖动可查看更多', x0, top + this.viewH + 2, '#606060');
+    }
+    if (this.note) Font.center(c, this.note, ui.w / 2, top + this.viewH + 12, this.noteColor);
+  }
+  // 点一下截图看大图；拖动则是滚动
+  mouseDown(ui, mx, my, b) {
+    if (b === 0 && this.shotRect && ui.hit(this.shotRect, mx, my)) { Sound.click(); this.game.ui.open(new FeedbackShotScreen(this.game, this, this.img)); return; }
+    if (b === 0 && mx >= this.x0 && mx <= this.x0 + this.W && my >= this.top && my <= this.top + this.viewH) { this.dragY = my; this.dragScroll = this.scroll; return; }
+    super.mouseDown(ui, mx, my, b);
+  }
+  mouseMove(ui, mx, my) {
+    if (this.dragY != null && ui.mouse.down) this.scroll = clamp(this.dragScroll - (my - this.dragY), 0, this.maxScroll);
+    else super.mouseMove(ui, mx, my);
+  }
+  mouseUp() { this.dragY = null; super.mouseUp(); }
+}
+
+// ---- 管理员：写回复（300 字） ----
+class FeedbackReplyScreen extends FormScreen {
+  constructor(game, parent, text) {
+    super(game, '回复反馈', parent);
+    this.pauses = parent && typeof parent.pauses === 'boolean' ? parent.pauses : (game.state === 'play' && !game.net);
+    this.reply = text || ''; this.busy = false;
+    this.layout();
+  }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2, W = Math.min(400, u.w - 40);
+    this.fields = {}; this.widgets = [];
+    this.addField('reply', cx - W / 2, 68, W, '回复内容（300 字，玩家能在「我的反馈」里看到）', 300, (v) => v.slice(0, 300));
+    const by = u.h - 42;
+    this.widgets.push({ x: cx - 104, y: by, w: 100, h: 20, label: '取消', onClick: () => this.back() });
+    this.widgets.push({ x: cx + 4, y: by, w: 100, h: 20, gold: true, label: () => (this.busy ? '发送中…' : '发送'), enabled: !this.busy, onClick: () => this.send() });
+  }
+  drawExtra(ui) { this.drawFields(ui); }
+  async send() {
+    const text = String(this.reply || '').trim();
+    if (!text) { this.say('先写点内容', true); return; }
+    this.busy = true; this.layout();
+    try {
+      await Account.api('/api/feedback', { action: 'reply', id: this.parent.brief.id, reply: text });
+      this.busy = false;
+      if (this.parent.item) { this.parent.item.reply = text; this.parent.item.status = 'replied'; }
+      this.parent.say('回复已发送');
+      this.game.ui.open(this.parent);
+      this.parent.layout();
+    } catch (e) {
+      this.busy = false; this.say(e.message || '发送失败', true); this.layout();
+    }
+  }
+}
+
+// ---- 截图大图（管理员看反馈里的截图） ----
+class FeedbackShotScreen extends MenuScreen {
+  constructor(game, parent, img) {
+    super(game, null);
+    this.parent = parent; this.img = img; this.pauses = parent && typeof parent.pauses === 'boolean' ? parent.pauses : false;
+    this.layout();
+  }
+  layout() {
+    const u = this.game.ui;
+    this.widgets = [{ x: u.w / 2 - 50, y: u.h - 30, w: 100, h: 20, label: '返回', onClick: () => this.back() }];
+    const im = this.img; if (!im) return;
+    const maxW = u.w - 20, maxH = u.h - 70;
+    const s = Math.min(maxW / im.width, maxH / im.height);
+    this.rect = { x: Math.round((u.w - im.width * s) / 2), y: Math.round((u.h - 40 - im.height * s) / 2 + 10), w: Math.round(im.width * s), h: Math.round(im.height * s) };
+  }
+  drawExtra(ui) {
+    if (!this.img || !this.rect) { Font.center(ui.ctx, '没有截图', ui.w / 2, 90, '#A0A0A0'); return; }
+    ui.ctx.imageSmoothingEnabled = true;
+    ui.ctx.drawImage(this.img, this.rect.x, this.rect.y, this.rect.w, this.rect.h);
+    ui.ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ui.ctx.lineWidth = 1;
+    ui.ctx.strokeRect(this.rect.x + 0.5, this.rect.y + 0.5, this.rect.w - 1, this.rect.h - 1);
+  }
+  back() { this.game.ui.open(this.parent); }
+  onEsc() { this.back(); }
+  mouseDown(ui, mx, my, b) { if (b === 0 && !ui.hit(this.widgets[0], mx, my)) { this.back(); return; } super.mouseDown(ui, mx, my, b); }
+}
+
+// ---- 玩家：自己一条反馈的详情（正文、状态、回复） ----
+class MyFeedbackDetailScreen extends MenuScreen {
+  constructor(game, parent, item) {
+    super(game, '反馈详情');
+    this.parent = parent; this.item = item || {};
+    this.pauses = parent && typeof parent.pauses === 'boolean' ? parent.pauses : (game.state === 'play' && !game.net);
+    this.scroll = 0; this.lines = [];
+    this.layout();
+  }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2;
+    const W = Math.min(420, u.w - 32);
+    this.W = W; this.x0 = Math.round((u.w - W) / 2);
+    this.top = 44; this.viewH = Math.max(40, u.h - this.top - 52);
+    const it = this.item, st = FB_STATUS[it.status] || FB_STATUS.new, lines = [];
+    const push = (t, c) => lines.push({ t: String(t), c: c || '#A0A0A0' });
+    push(fbKindName(it.kind) + ' · ' + st[0], st[1]);
+    push(fbTime(it.at) + (it.hasShot ? ' · 附截图' : ''), '#808080');
+    push('');
+    for (const l of fbWrap(it.text || '', W - 8, 200)) push(l, '#FFFFFF');
+    push('');
+    if (it.reply) {
+      push('管理员回复：', '#55FFFF');
+      for (const l of fbWrap(it.reply, W - 8, 40)) push(l, '#A0FFFF');
+    } else {
+      push('还没有回复。处理进度：' + (it.statusText || st[0]), '#707070');
+      push('有回复后会显示在这里，也可以在「我的反馈」里刷新', '#606060');
+    }
+    this.lines = lines;
+    this.contentH = lines.length * 11 + 6;
+    this.maxScroll = Math.max(0, this.contentH - this.viewH);
+    this.widgets = [{ x: cx - 50, y: u.h - 38, w: 100, h: 20, label: '返回', onClick: () => this.back() }];
+  }
+  back() { this.game.ui.open(this.parent); }
+  onEsc() { this.back(); }
+  wheel(ui, dy) { this.scroll = clamp(this.scroll + Math.sign(dy) * 22, 0, this.maxScroll); }
+  drawExtra(ui) {
+    const c = ui.ctx, x0 = this.x0, W = this.W, top = this.top;
+    c.save(); c.beginPath(); c.rect(x0, top, W, this.viewH); c.clip();
+    let y = top - this.scroll;
+    for (const l of this.lines) { if (y + 11 >= top && y <= top + this.viewH) Font.draw(c, l.t, x0 + 2, y, l.c); y += 11; }
+    c.restore();
+    if (this.maxScroll > 0) {
+      const trackH = this.viewH, th = Math.max(18, trackH * this.viewH / this.contentH);
+      const ty = top + (trackH - th) * (this.scroll / this.maxScroll);
+      c.fillStyle = 'rgba(255,255,255,0.10)'; c.fillRect(x0 + W - 3, top, 3, trackH);
+      c.fillStyle = 'rgba(255,255,255,0.45)'; c.fillRect(x0 + W - 3, ty, 3, th);
+    }
+  }
+  mouseDown(ui, mx, my, b) {
+    if (b === 0 && mx >= this.x0 && mx <= this.x0 + this.W && my >= this.top && my <= this.top + this.viewH) { this.dragY = my; this.dragScroll = this.scroll; return; }
+    super.mouseDown(ui, mx, my, b);
+  }
+  mouseMove(ui, mx, my) {
+    if (this.dragY != null && ui.mouse.down) this.scroll = clamp(this.dragScroll - (my - this.dragY), 0, this.maxScroll);
+    else super.mouseMove(ui, mx, my);
+  }
+  mouseUp() { this.dragY = null; super.mouseUp(); }
 }
 
 
@@ -28748,6 +29625,10 @@ async function onlineGate(g, then, parent) {
   }
   then();
 }
+
+
+;
+
 /* ===== js/capes.js ===== */
 'use strict';
 // ---------------------------------------------------------------------------

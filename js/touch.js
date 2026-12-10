@@ -148,7 +148,11 @@ class TouchControls {
         if (typeof Telemetry !== 'undefined' && Telemetry.count) { Telemetry.count('fs_try'); Telemetry.flush && Telemetry.flush(false); }
         try {
           const r = req.call(de, { navigationUI: 'hide' });
-          if (r && r.then) r.then(() => { Telemetry.count && Telemetry.count('fs_ok'); if (screen.orientation && screen.orientation.lock) return screen.orientation.lock('landscape'); }).catch(() => { });
+          if (r && r.then) r.then(() => {
+            Telemetry.count && Telemetry.count('fs_ok');
+            // 旧版横屏机制：全屏后能锁方向的浏览器直接锁横屏；不支持的原生 lock 的浏览器仍走 Stage 的 CSS 旋转。
+            try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () { }); } catch (e) { }
+          }).catch(() => { });
         } catch (e) { }
       }
     }

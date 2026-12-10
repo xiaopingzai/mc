@@ -215,6 +215,7 @@ Renderer.prototype.playerPreview = function (game, ui, x, y, w, h, opts) {
 
 window.addEventListener('load', async () => {
   if (window.__NO_WEBGL2__) return; // 早期探测已显示不支持提示页
+  try { await RPack.boot(); } catch (e) { console.warn('材质包加载失败', e); }
   const g = window.game = new Game();
   try { await g.init(); }
   catch (e) {

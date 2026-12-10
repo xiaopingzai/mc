@@ -484,7 +484,7 @@ class MyFeedbackScreen extends MenuScreen {
   constructor(game, parent) {
     super(game, '我的反馈');
     this.parent = parent; this.pauses = game.state === 'play' && !game.net;
-    this.items = null; this.err = ''; this.page = 0; this.per = 4;
+    this.items = null; this.err = ''; this.page = 0; this.per = 4; this.rows = [];
     this.layout(); // 先放一个可用的返回按钮，接口回来后再按条数重排
     this.load();
   }
@@ -520,12 +520,14 @@ class MyFeedbackScreen extends MenuScreen {
       Font.center(ui.ctx, '标题界面、暂停菜单和遥测数据页都能提交', cx, 104, '#808080');
       return;
     }
+    this.rows = [];
     let y = 46;
     for (const it of this.items.slice(this.page * this.per, this.page * this.per + this.per)) y = this.drawItem(ui, it, x0, y, W);
     const pages = Math.max(1, Math.ceil(this.items.length / this.per));
     Font.center(ui.ctx, `第 ${this.page + 1} / ${pages} 页，共 ${this.items.length} 条`, cx, ui.h - 60, '#808080');
   }
   drawItem(ui, it, x0, y, W) {
+    const y0 = y;
     const ctx = ui.ctx, st = FB_STATUS[it.status] || FB_STATUS.new, kind = fbKindName(it.kind);
     Font.draw(ctx, kind, x0, y, '#E0E0E0');
     Font.draw(ctx, st[0], x0 + Font.width(kind) + 12, y, st[1]);
@@ -540,7 +542,13 @@ class MyFeedbackScreen extends MenuScreen {
     } else {
       Font.draw(ctx, '等待处理', x0, y, '#606060'); y += 11;
     }
+    // 整条都能点：进详情看全文和管理员回复
+    this.rows.push({ x: x0, y: y0 - 2, w: W, h: y - y0 + 8, it });
     return y + 10;
+  }
+  mouseDown(ui, mx, my, b) {
+    if (b === 0 && this.rows) for (const r of this.rows) if (ui.hit(r, mx, my)) { Sound.click(); this.game.ui.open(new MyFeedbackDetailScreen(this.game, this, r.it)); return; }
+    super.mouseDown(ui, mx, my, b);
   }
   onEsc() { this.game.ui.open(this.parent); }
 }
@@ -553,10 +561,18 @@ class TelemetryScreen extends MenuScreen {
     const ty = compact ? 34 : u.h - 80;
     this.widgets = [
       { x: cx - 155, y: ty, w: 310, h: 20, label: () => '匿名统计上传（自动）：' + (s.telemetry !== false ? '开' : '关'), onClick: () => { s.telemetry = s.telemetry === false; g.saveSettings(); } },
-      { x: cx - 155, y: u.h - 55, w: 100, h: 20, label: '反馈问题…', onClick: () => g.ui.open(new FeedbackScreen(g, this, null)) },
-      { x: cx - 50, y: u.h - 55, w: 100, h: 20, label: '我的反馈…', onClick: () => g.ui.open(new MyFeedbackScreen(g, this)) },
-      { x: cx + 55, y: u.h - 55, w: 100, h: 20, label: '完成', onClick: () => g.ui.open(this.parent) },
     ];
+    // 管理员多一个「反馈管理」（列表 / 详情 / 回复），四个按钮平分一行
+    const admin = Account.isAdmin, bw = admin ? 75 : 100, gap = 5;
+    const row = [['反馈问题…', false, () => g.ui.open(new FeedbackScreen(g, this, null))],
+      ['我的反馈…', false, () => g.ui.open(new MyFeedbackScreen(g, this))]];
+    if (admin) row.push(['反馈管理…', true, () => g.ui.open(new AdminFeedbackScreen(g, this))]);
+    row.push(['完成', false, () => g.ui.open(this.parent)]);
+    const total = row.length * bw + (row.length - 1) * gap;
+    row.forEach((b, i) => {
+      this.widgets.push({ x: Math.round(cx - total / 2 + i * (bw + gap)), y: u.h - 55, w: bw, h: 20, label: b[0], gold: b[1], onClick: b[2],
+        tip: b[0] === '反馈管理…' ? ['只有管理员（xpz）能看到：全部反馈、上下文和截图，标记状态、回复'] : undefined });
+    });
   }
   drawExtra(ui) {
     if (ui.h < 260) {

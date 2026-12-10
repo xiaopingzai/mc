@@ -1,0 +1,413 @@
+'use strict';
+// ---------------------------------------------------------------------------
+// 数据包（datapack）
+// 原版数据包是一堆 JSON + .mcfunction，放 data/<命名空间>/... 下。网页版支持其中用得最多的两类：
+//   data/<ns>/recipe/*.json        合成（有序/无序）、熔炉、烟熏、营火、切石、锻造台配方
+//   data/<ns>/function/*.mcfunction /function <ns:路径> 逐行执行（# 注释、/execute run、最多递归 32 层）
+//   data/<ns>/tags/item/*.json     物品标签，配方里的 #标签 会先用这里的定义
+// 结构（structure）、战利品表（loot_table）、进度（advancement）、谓词（predicate）等暂不支持：
+// 导入时会把跳过的数量写在包的信息里，界面里也能看到。
+// 包存在 localStorage（存解析后的配方与函数文本，不存 zip 本身），对所有存档生效。
+// ---------------------------------------------------------------------------
+const DP_KEY = 'mcjs:datapacks';
+const DP_MAX_BYTES = 3 * 1024 * 1024;   // localStorage 大约 5 MB：留一半给存档和材质包
+const DP_MAX_FILE = 512 * 1024;         // 单个 json / mcfunction 的上限
+
+function dpStrip(s) { return String(s == null ? '' : s).replace(/^minecraft:/, ''); }
+
+// 物品键 / #标签 / 数组 -> 物品 id 列表
+function dpTag(name) {
+  const key = String(name || '').replace(/^#/, '');
+  const tags = (self.RECIPE_DATA && self.RECIPE_DATA.tags) || {};
+  const arr = tags[key] || tags[dpStrip(key)] || [];
+  return [...new Set(arr.flatMap((v) => itemIds(v)))];
+}
+function dpIng(ing) {
+  if (!ing) return [];
+  if (Array.isArray(ing)) return [...new Set(ing.flatMap(dpIng))];
+  if (typeof ing === 'string') return ing[0] === '#' ? dpTag(ing) : itemIds(dpStrip(ing));
+  const out = [];
+  if (ing.item) out.push(...itemIds(dpStrip(ing.item)));
+  if (ing.tag) out.push(...dpTag(ing.tag));
+  if (Array.isArray(ing.items)) out.push(...dpIng(ing.items));
+  return [...new Set(out)];
+}
+// 配方结果 {id,count} 或 "minecraft:stone"
+function dpResult(r) {
+  if (!r) return null;
+  const key = dpStrip(typeof r === 'string' ? r : (r.id || r.item || ''));
+  if (!key) return null;
+  const id = ITEM_KEY[key];
+  if (id === undefined) return null;
+  return { id, count: Math.max(1, Math.min(64, Number((r && r.count) || 1) | 0)) };
+}
+
+// ---- zip：读出所有 json / mcfunction 的文本（中央目录，deflate 用浏览器的 DecompressionStream，老设备退回纯 JS 解压）
+async function dpUnzip(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder();
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('不是有效的 zip 文件');
+  const n = dv.getUint16(eocd + 10, true);
+  let off = dv.getUint32(eocd + 16, true), total = 0;
+  const out = new Map();
+  for (let i = 0; i < n && off + 46 <= u8.length; i++) {
+    if (dv.getUint32(off, true) !== 0x02014b50) break;
+    const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), usize = dv.getUint32(off + 24, true);
+    const nlen = dv.getUint16(off + 28, true), elen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true);
+    const lho = dv.getUint32(off + 42, true);
+    const name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
+    off += 46 + nlen + elen + clen;
+    if (!/\.(json|mcfunction)$/i.test(name) || usize > DP_MAX_FILE) continue;
+    total += usize; if (total > 8 * 1024 * 1024) break;
+    if (lho + 30 > u8.length) continue;
+    const lnlen = dv.getUint16(lho + 26, true), lelen = dv.getUint16(lho + 28, true);
+    const start = lho + 30 + lnlen + lelen;
+    const raw = u8.subarray(start, start + csize);
+    let data = raw;
+    if (method === 8) {
+      data = null;
+      if (typeof DecompressionStream !== 'undefined') {
+        try { data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); } catch (e) { data = null; }
+      }
+      if (!data && typeof rpInflateRaw === 'function') { try { data = rpInflateRaw(raw); } catch (e) { data = null; } }
+      if (!data) continue;
+    } else if (method !== 0) continue;
+    out.set(name, dec.decode(data));
+  }
+  return out;
+}
+
+// ---- 一条配方 JSON -> 引擎配方（不认识 / 物品缺失 -> null，计入跳过）
+function dpRecipe(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const type = dpStrip(obj.type || '');
+  if (type === 'crafting_shaped') {
+    let pattern = (obj.pattern || []).map((s) => String(s));
+    if (!pattern.length) return null;
+    const w = Math.max(...pattern.map((p) => p.length));
+    pattern = pattern.map((p) => (p + ' '.repeat(w)).slice(0, w));
+    const keys = {};
+    for (const c in (obj.key || {})) {
+      const v = dpIng(obj.key[c]);
+      if (!v.length) return null;   // 用到了本游戏没有的物品：整条跳过（原版也是这个配方不生效）
+      keys[c] = v;
+    }
+    const res = dpResult(obj.result);
+    if (!res) return null;
+    return { cls: 'craft', rec: { type: 'shaped', result: res.id, count: res.count, pattern, keys, w, h: pattern.length } };
+  }
+  if (type === 'crafting_shapeless') {
+    const ing = (obj.ingredients || []).map(dpIng);
+    const res = dpResult(obj.result);
+    if (!res || !ing.length || ing.some((a) => !a.length)) return null;
+    return { cls: 'craft', rec: { type: 'shapeless', result: res.id, count: res.count, ing } };
+  }
+  if (type === 'crafting_transmute') {
+    const res = dpResult(obj.result), ing = dpIng(obj.input);
+    if (!res || !ing.length) return null;
+    const mat = dpIng(obj.material);
+    if (!mat.length) return null;
+    // 染色类：结果保留第一个材料的数据，这里用 keep 的第一格
+    return { cls: 'craft', rec: { type: 'shapeless', result: res.id, count: res.count, ing: [ing, mat], keep: 0 } };
+  }
+  if (type === 'smelting' || type === 'blasting' || type === 'smoking' || type === 'campfire_cooking') {
+    const ing = dpIng(obj.ingredient), res = dpResult(obj.result);
+    if (!ing.length || !res) return null;
+    return { cls: 'cook', kind: type, ing: Array.from(ing), result: res.id, xp: Number(obj.experience) || 0,
+      time: Math.max(1, Number(obj.cookingtime) || (type === 'smelting' ? 200 : type === 'campfire_cooking' ? 600 : 100)) };
+  }
+  if (type === 'stonecutting') {
+    const ing = dpIng(obj.ingredient), res = dpResult(obj.result);
+    if (!ing.length || !res) return null;
+    // 原版把数量写在 result.count 里，有些包写在顶层 count：两边都认
+    const count = Math.max(1, Math.min(64, Number(obj.count || res.count) | 0));
+    return { cls: 'stone', ing: Array.from(ing), result: res.id, count };
+  }
+  if (type === 'smithing_transform' || type === 'smithing_trim') {
+    const base = dpIng(obj.base), add = dpIng(obj.addition), tpl = dpIng(obj.template);
+    if (!base.length || !add.length) return null;
+    if (type === 'smithing_trim') return { cls: 'smith', rec: { trim: true, template: tpl, base: Array.from(base), addition: Array.from(add), result: null, pattern: obj.pattern || null } };
+    const res = dpResult(obj.result);
+    if (!res) return null;
+    return { cls: 'smith', rec: { trim: false, template: tpl, base: Array.from(base), addition: Array.from(add), result: res.id, pattern: null } };
+  }
+  return null;
+}
+
+const DataPacks = {
+  packs: [],      // {name, at, on, items:[...], fns:{'ns:path':[lines]}, tags:{'ns:tag':[vals]}, stats:{...}}
+  base: null,     // 原版配方快照（第一次 apply 时记下，重装数据包时先还原）
+  depth: 0,
+
+  load() {
+    try {
+      const raw = localStorage.getItem(DP_KEY);
+      const j = raw ? JSON.parse(raw) : null;
+      this.packs = j && Array.isArray(j.packs) ? j.packs : [];
+    } catch (e) { this.packs = []; }
+    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
+    return this.packs.length;
+  },
+  save() {
+    const text = JSON.stringify({ v: 1, packs: this.packs });
+    if (text.length > DP_MAX_BYTES) throw new Error('数据包总大小超过 ' + Math.round(DP_MAX_BYTES / 1048576) + ' MB（浏览器本地存储放不下），先删掉一些');
+    try { localStorage.setItem(DP_KEY, text); } catch (e) { throw new Error('本地存储写不进去（空间不足？）：' + (e && e.message)); }
+  },
+  enabled() { return this.packs.filter((p) => p.on !== false); },
+  enabledCount() { return this.enabled().length; },
+  find(name) { return this.packs.find((p) => p.name === name) || null; },
+
+  // 把一个数据包 zip 读进来（解析成配方 / 函数 / 标签），同名包覆盖
+  async addZip(buf, filename) {
+    const files = await dpUnzip(buf);
+    const name = String(filename || '数据包').replace(/\.zip$/i, '').slice(0, 60);
+    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {},
+      stats: { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} } };
+    const bad = (k) => { pack.stats.unsupported[k] = (pack.stats.unsupported[k] || 0) + 1; };
+    for (const [path, text] of files) {
+      const m = path.match(/^data\/([^/]+)\/(.+)$/);
+      if (!m) continue;
+      const ns = m[1], rest = m[2];
+      const recipe = rest.match(/^recipes?\/(.+)\.json$/i);
+      const fn = rest.match(/^functions?\/(.+)\.mcfunction$/i);
+      const tag = rest.match(/^tags\/items?\/(.+)\.json$/i);
+      if (recipe) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const r = dpRecipe(obj);
+        if (r) { pack.items.push(r); pack.stats.recipes++; } else pack.stats.skipped++;
+      } else if (fn) {
+        const lines = String(text).split(/\r?\n/).map((s) => s.trim()).filter((s) => s && s[0] !== '#');
+        if (lines.length) { pack.fns[ns + ':' + fn[1]] = lines; pack.stats.functions++; } else pack.stats.skipped++;
+      } else if (tag) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const vals = (obj && obj.values ? obj.values : []).map((v) => (typeof v === 'string' ? v : (v && v.id) || '')).filter(Boolean);
+        if (vals.length) { pack.tags[ns + ':' + tag[1]] = vals; pack.stats.tags++; } else pack.stats.skipped++;
+      } else if (/^(advancements?|predicates?|loot_tables?|structures?|worldgen|dimensions?|damage_type|enchantments?|tags\/blocks?|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
+        bad(rest.split('/')[0]);
+      }
+    }
+    const i = this.packs.findIndex((p) => p.name === name);
+    if (i >= 0) this.packs[i] = pack; else this.packs.push(pack);
+    this.save();
+    this.apply();
+    return pack;
+  },
+  remove(name) {
+    this.packs = this.packs.filter((p) => p.name !== name);
+    this.save(); this.apply();
+  },
+  setOn(name, on) {
+    const p = this.find(name);
+    if (!p) return;
+    p.on = !!on;
+    this.save(); this.apply();
+  },
+  setAll(on) {
+    for (const p of this.packs) p.on = !!on;
+    this.save(); this.apply();
+  },
+
+  // 还原成原版配方，再按顺序把启用的包装回去（自定义配方排在前面：同名优先）
+  apply() {
+    if (typeof RECIPES === 'undefined') return null;
+    if (!this.base) {
+      this.base = {
+        recipes: RECIPES.slice(),
+        cooking: Object.fromEntries(Object.keys(COOKING).map((k) => [k, Object.assign({}, COOKING[k])])),
+        stone: JSON.parse(JSON.stringify(STONECUTTING)),
+        smith: SMITHING.slice(),
+        tags: Object.assign({}, (self.RECIPE_DATA && self.RECIPE_DATA.tags) || {}),
+      };
+    }
+    const b = this.base;
+    RECIPES.length = 0; for (const r of b.recipes) RECIPES.push(r);
+    for (const k in COOKING) { const m = COOKING[k]; for (const id in m) delete m[id]; Object.assign(m, b.cooking[k] || {}); }
+    for (const id in STONECUTTING) delete STONECUTTING[id];
+    for (const id in b.stone) STONECUTTING[id] = b.stone[id].map((r) => Object.assign({}, r));
+    SMITHING.length = 0; for (const s of b.smith) SMITHING.push(s);
+    const tags = (self.RECIPE_DATA && RECIPE_DATA.tags) || null;
+    if (tags) {
+      for (const t in tags) if (!(t in b.tags)) delete tags[t];
+      for (const t in b.tags) tags[t] = b.tags[t];
+    }
+    const craft = [], smith = [], stone = [], cook = [];
+    for (const p of this.enabled()) {
+      for (const it of p.items) {
+        if (it.cls === 'craft') craft.push(it.rec);
+        else if (it.cls === 'smith') smith.push(it.rec);
+        else if (it.cls === 'stone') stone.push(it);
+        else if (it.cls === 'cook') cook.push(it);
+      }
+    }
+    // 自定义的排在前面（原版同名配方先匹配会盖住自定义的）
+    for (let i = craft.length - 1; i >= 0; i--) RECIPES.unshift(craft[i]);
+    for (let i = smith.length - 1; i >= 0; i--) SMITHING.unshift(smith[i]);
+    for (const s of stone) for (const id of s.ing) (STONECUTTING[id] = STONECUTTING[id] || []).unshift({ result: s.result, count: s.count });
+    for (const c of cook) { const m = COOKING[c.kind] || (COOKING[c.kind] = {}); for (const id of c.ing) m[id] = { result: c.result, xp: c.xp, time: c.time }; }
+    // 标签：先注册带命名空间的键，再给不带命名空间的短名（自定义的盖住同名的原版标签）
+    if (tags) {
+      const shorts = {};
+      for (const p of this.enabled()) {
+        for (const t in p.tags) {
+          tags[t] = p.tags[t].slice();
+          const short = t.slice(t.indexOf(':') + 1);
+          if (!shorts[short] || t.indexOf('minecraft:') === 0) shorts[short] = tags[t];
+        }
+      }
+      for (const s in shorts) tags[s] = shorts[s];
+    }
+    return { recipes: this.enabled().reduce((n, p) => n + p.stats.recipes, 0), functions: this.enabled().reduce((n, p) => n + p.stats.functions, 0) };
+  },
+
+  // /function <命名空间>:<路径>
+  run(g, id, depth) {
+    const key = dpStrip(id);
+    if (!key) return false;
+    const pack = this.enabled().find((p) => p.fns && p.fns[key]);
+    if (!pack) return false;
+    if (this.depth > 32) { g.ui.message('函数调用太深（超过 32 层），已停下', '#FF5555'); return true; }
+    const lines = pack.fns[key];
+    const p = g.player;
+    const src = { pos: [...p.pos], rot: [p.yaw, p.pitch], entity: p, name: '函数', fn: key,
+      say: (m, color, always) => g.ui.message(m, color || '#AAAAAA', always),
+      fail: (m) => g.ui.message(m, '#FF5555') };
+    this.depth++;
+    try {
+      for (const line of lines) {
+        // 每行自己跑一遍（cmdExec 出错时会通过 src.fail 把原因写进聊天框）
+        cmdExec(g, line[0] === '/' ? line : '/' + line, src);
+      }
+    } finally { this.depth--; }
+    return true;
+  },
+  // 命令补全用：所有启用包里的函数名
+  names() { const out = []; for (const p of this.enabled()) for (const k in p.fns) out.push(k); return out; },
+  // 启动时调用（main.js 里 Game 建好前、脚本加载后都可以）
+  boot() { try { this.load(); this.apply(); } catch (e) { console.warn('[数据包] 启动应用失败', e); } },
+};
+
+// ---- 数据包管理界面（创建世界 -> 更多 -> 数据包） ----
+class DataPacksScreen extends MenuScreen {
+  constructor(game, parent) {
+    super(game, '数据包');
+    this.parent = parent;
+    this.pauses = game.state === 'play';
+    this.titleY = 12;
+    this.note = ''; this.noteColor = '#A0A0A0'; this.busy = ''; this.rows = []; this.del = []; this.scroll = 0;
+    this.layout();
+  }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2;
+    const w = [];
+    const bw = 76, gap = 4, n = 4, total = n * bw + (n - 1) * gap;
+    const x0 = Math.round(cx - total / 2), by = u.h - 42;
+    w.push({ x: x0, y: by, w: bw, h: 20, gold: true, label: () => (this.busy || '导入 zip…'), enabled: !this.busy, onClick: () => this.pick() });
+    w.push({ x: x0 + bw + gap, y: by, w: bw, h: 20, label: '全部启用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(true); this.layout(); } });
+    w.push({ x: x0 + 2 * (bw + gap), y: by, w: bw, h: 20, label: '全部停用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(false); this.layout(); } });
+    w.push({ x: x0 + 3 * (bw + gap), y: by, w: bw, h: 20, label: '完成', onClick: () => this.back() });
+    this.widgets = w;
+    this.listTop = 58;
+    this.listBottom = u.h - 52;
+    this.visible = Math.max(1, Math.floor((this.listBottom - this.listTop) / 40));
+  }
+  back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
+  onEsc() { this.back(); }
+  say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#55FF55'; this.layout(); }
+  pick() {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.zip,application/zip'; inp.style.display = 'none';
+    inp.onchange = () => { const f = inp.files && inp.files[0]; if (f) this.importFile(f); inp.remove(); };
+    document.body.appendChild(inp); inp.click();
+  }
+  async importFile(file) {
+    this.busy = '正在解析…'; this.layout(); this.note = '';
+    try {
+      const buf = await file.arrayBuffer();
+      const pack = await DataPacks.addZip(buf, file.name);
+      const st = pack.stats;
+      const skip = Object.keys(st.unsupported || {}).map((k) => k + ' ' + st.unsupported[k]).join('、');
+      this.busy = '';
+      this.say('已导入「' + pack.name + '」：配方 ' + st.recipes + '、函数 ' + st.functions + '、标签 ' + st.tags +
+        (st.skipped ? '，跳过 ' + st.skipped + ' 条认不出的' : '') + (skip ? '；不支持的内容：' + skip : ''));
+      this.game.ui.message('已导入数据包「' + pack.name + '」', '#55FF55');
+    } catch (e) {
+      this.busy = '';
+      this.say('导入失败：' + (e && e.message ? e.message : e), true);
+    }
+  }
+  drawExtra(ui) {
+    const c = ui.ctx, cx = ui.w / 2, W = Math.min(440, ui.w - 24);
+    this.rows = []; this.del = [];
+    const x0 = Math.round((ui.w - W) / 2);
+    const tips = typeof fbWrap === 'function'
+      ? fbWrap('支持：合成 / 熔炉 / 烟熏 / 营火 / 切石 / 锻造 配方、函数（/function）、物品标签', W - 8, 2)
+      : ['支持：配方与函数'];
+    tips.forEach((l, i) => Font.center(c, l, cx, 30 + i * 10, '#A0A0A0'));
+    if (!DataPacks.packs.length) {
+      Font.center(c, '还没有数据包', cx, this.listTop + 24, '#A0A0A0');
+      Font.center(c, '点「导入 zip…」选一个原版或社区数据包', cx, this.listTop + 38, '#707070');
+      Font.center(c, '结构、战利品表、进度暂不支持（其余内容照常生效）', cx, this.listTop + 52, '#606060');
+    } else {
+      let y = this.listTop;
+      const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);
+      if (this.scroll > maxScroll) this.scroll = maxScroll;
+      const shown = DataPacks.packs.slice(this.scroll, this.scroll + this.visible);
+      for (const p of shown) {
+        if (y + 40 > this.listBottom) break;
+        const on = p.on !== false;
+        const box = { x: x0, y, w: W, h: 38 };
+        if (ui.hit(box)) { c.fillStyle = 'rgba(255,255,255,0.08)'; c.fillRect(x0, y, W, 38); }
+        Font.draw(c, on ? '开' : '关', x0 + 3, y + 3, on ? '#55FF55' : '#808080');
+        Font.draw(c, p.name, x0 + 24, y + 3, on ? '#FFFFFF' : '#A0A0A0');
+        const st = p.stats || {};
+        Font.draw(c, '配方 ' + (st.recipes || 0) + ' · 函数 ' + (st.functions || 0) + ' · 标签 ' + (st.tags || 0) + (st.skipped ? ' · 跳过 ' + st.skipped : ''),
+          x0 + 24, y + 15, '#808080');
+        const uns = Object.keys(st.unsupported || {});
+        if (uns.length) Font.draw(c, '不支持：' + uns.map((k) => k + ' ' + st.unsupported[k]).join('、'), x0 + 24, y + 27, '#707070');
+        else Font.draw(c, on ? '点一下停用' : '点一下启用', x0 + 24, y + 27, '#606060');
+        // 右侧的删除
+        const dr = { x: x0 + W - 26, y: y + 10, w: 22, h: 18 };
+        c.fillStyle = 'rgba(255,80,80,0.18)'; c.fillRect(dr.x, dr.y, dr.w, dr.h);
+        Font.center(c, '删', dr.x + dr.w / 2, dr.y + 5, '#FF8888');
+        this.rows.push(Object.assign({ p }, box));
+        this.del.push(Object.assign({ p }, dr));
+        y += 40;
+      }
+      if (y + 20 < this.listBottom) Font.center(c, '共 ' + DataPacks.packs.length + ' 个，启用 ' + DataPacks.enabledCount() + ' 个' + (maxScroll ? '（滚轮翻页）' : ''), cx, y + 6, '#707070');
+    }
+    if (this.busy) Font.center(c, this.busy, cx, this.listBottom + 4, '#FFFF55');
+    else if (this.note) {
+      const lines = typeof fbWrap === 'function' ? fbWrap(this.note, W, 2) : [this.note];
+      lines.forEach((l, i) => Font.center(c, l, cx, this.listBottom + 2 + i * 10, this.noteColor));
+    }
+  }
+  wheel(ui, dy) {
+    const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);
+    this.scroll = clamp((this.scroll || 0) + Math.sign(dy), 0, maxScroll);
+  }
+  mouseDown(ui, mx, my, b) {
+    if (b === 0) {
+      for (const r of this.del) if (ui.hit(r, mx, my)) {
+        Sound.click();
+        const p = r.p;
+        this.game.ui.open(new ConfirmScreen(this.game, '删除数据包', '删除「' + p.name + '」？配方和函数会立刻失效', '删除', (yes) => {
+          if (yes) { DataPacks.remove(p.name); this.say('已删除「' + p.name + '」'); }
+          this.game.ui.open(this);
+        }));
+        return;
+      }
+      for (const r of this.rows) if (ui.hit(r, mx, my)) {
+        Sound.click();
+        DataPacks.setOn(r.p.name, r.p.on === false);
+        this.layout();
+        return;
+      }
+    }
+    super.mouseDown(ui, mx, my, b);
+  }
+}
+
+DataPacks.boot();

@@ -9033,6 +9033,7 @@ class Game {
   applySettings() {
     const s = this.settings;
     this.renderer.renderDist = s.renderDist; this.renderer.gamma = s.gamma; this.renderer.showClouds = s.clouds;
+    SMOOTH_LIGHT = s.smoothLight !== false; // mesher.js: 关掉就是原版「流畅」光照
     Sound.setVolume(s.volume);
     if (typeof Music !== 'undefined') Music.setVolume(s.musicVolume ?? 0.5);
     const rs = s.resScale * DynRes.scale;
@@ -10965,6 +10966,15 @@ class Game {
     if (n <= 0) return;
     h.dmg = (h.dmg || 0) + n;
     if (h.dmg >= ITEMS[h.id].durability) { p.inv.slots[p.inv.sel] = null; Sound.block('break', 'wood', p.pos); this.ui.actionBar = { text: ITEMS[h.id].cn + ' 损坏了', t: performance.now(), color: '#FF5555' }; }
+  }
+  // 把所有已经加载的区块标脏：切换平滑光照这类会影响光照烘焙的设置后要整片重画
+  remeshAll() {
+    const w = this.world;
+    if (!w || !w.chunks) return 0;
+    let n = 0;
+    for (const ch of w.chunks.values()) { ch.dirty = ALL_SECTIONS; n++; }
+    this.flushMesh();
+    return n;
   }
   flushMesh() {
     // remesh dirty sections near the player immediately for responsive edits

@@ -22,13 +22,22 @@ class Game {
     const saved = this.loadSettings();
     this.hadSettings = Object.keys(saved).length > 0;
     this.settings = Object.assign({ fov: 70, renderDist: 8, sens: 0.5, volume: 0.8, musicVolume: 0.5, gamma: 0.5, guiScale: 0, clouds: true, bobbing: true, advTooltips: false, resScale: 1, shaders: 0,
-      maxFps: 0, vsync: true, graphics: 'fancy', dynRes: false,
+      maxFps: 0, vsync: true, graphics: 'fancy', dynRes: false, rotatePortrait: true, rotatePortraitUiVersion: 5,
+      // 语言（简繁字形转换）与聊天显示设置（原版“聊天设置”页）
+      lang: 'zh_cn', chatVisibility: 'full', chatOpacity: 0.5, chatWidth: 1, chatHeight: 10, chatFocusHeight: 20, chatColors: true,
       // 开发者调试菜单（选项 → 开发者调试…）：只改本机显示和操作手感，不改存档里的世界
       devSpeed: 1, devReach: 0, devFly: false, devNoClip: false, devGod: false, devName: '',
       // 内置模组：连锁挖掘 / 矿透视。单机和房主用这两个开关，房客用房间权限
       modChain: false, modOre: false, modChainR: 4, modOreR: 4,
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示
       modAppleSkin: true }, saved); // maxFps 0 + VSync: the display's own rate
+    // 手机默认横屏（旧版行为）：竖着拿手机时把画面转成横屏；玩家仍可在选项里关掉。
+    // 用一个迁移版本号只强制一次，之后保留玩家自己的开关。
+    if (saved.rotatePortraitUiVersion !== 5) {
+      this.settings.rotatePortrait = true;
+      this.settings.rotatePortraitUiVersion = 5;
+      this.saveSettings();
+    }
     // the shader level is 0 - 4 (关 ... 极限); an older version saved it as on / off (true): that is 高 now. Any
     // other value made the shader pack find no settings and every frame failed to draw
     const sv = this.settings.shaders;
@@ -61,7 +70,9 @@ class Game {
     initPresets(this, this.hadSettings);
     setFastLeaves(this.settings.graphics === 'fast');
     this.applySettings();
-    await DB.open();
+    // 数据库慢（尤其手机第一次打开、另一个标签页占着连接）时不再挡住启动：
+    // 标题世界先起来，存档读写自己等 DB.wait()，启动页不会卡在 98%。
+    const dbOpening = DB.open();
     this.resize();
     // (with the phone stage up - mobile.js Stage - its own listener resizes, once a frame; this one made each resize
     // event two, and an on-screen keyboard sends a run of them)
@@ -70,6 +81,7 @@ class Game {
     Sound.loadPack();
     if (typeof Music !== 'undefined') Music.loadManifest();
     this.startTitle();
+    dbOpening.catch(() => { });
     let acc = 0, frames = 0, fpsT = performance.now();
     // frames are started by the pacer (perf.js): the display's refresh, the frame-rate limit or unlimited
     this.pacer = new FramePacer(this, (now, dt) => {
@@ -121,6 +133,7 @@ class Game {
   applySettings() {
     const s = this.settings;
     this.renderer.renderDist = s.renderDist; this.renderer.gamma = s.gamma; this.renderer.showClouds = s.clouds;
+    SMOOTH_LIGHT = s.smoothLight !== false; // mesher.js: 关掉就是原版「流畅」光照
     Sound.setVolume(s.volume);
     if (typeof Music !== 'undefined') Music.setVolume(s.musicVolume ?? 0.5);
     const rs = s.resScale * DynRes.scale;
@@ -215,19 +228,24 @@ class Game {
     const run = (async () => {
     // 世界类型（原版 WorldPresets）：只有纯超平坦沿用旧格式（gen 1），其余都走 1.18+ 生成器（gen 2）
     const wt = opts.worldType || (flat ? 'flat' : 'normal');
-    if (wt === 'debug') mode = 'spectator';
-    const isFlat = wt === 'flat' || wt === 'flat_all';
+    // 隐藏彩蛋「旧版基岩 999」：固定 999 种子 + 旧格式生成器 + 有限世界边界。
+    // 它不接入 1.18 的 worker 生成器，否则种子和旧版地形都会被新生成器覆盖。
+    const legacy = !!opts.legacyBedrock || wt === 'legacy999';
+    const preset = wt === 'legacy999' ? 'normal' : wt;
+    if (preset === 'debug') mode = 'spectator';
+    const isFlat = preset === 'flat' || preset === 'flat_all';
     // 非默认世界类型走本地生成器（gen 1）：完整生成器（gen 2 的 worker）不认世界类型，
     // 之前调试模式、放大化、大型生物群系都被它接管，选了等于没选
-    const gen = wt === 'normal' ? 2 : 1;
+    const gen = preset === 'normal' && !legacy ? 2 : 1;
     let seed;
     if (gen === 2) seed = parseSeed(seedStr);
     else { seed = parseInt(seedStr, 10); if (!seedStr) seed = (Math.random() * 2 ** 31) | 0; else if (isNaN(seed) || String(seed) !== seedStr.trim()) seed = hashStr(seedStr); }
     const id = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    const meta = { id, name: name || '新的世界', seed, gen, mode, flat: isFlat, created: Date.now(), lastPlayed: Date.now(), time: wt === 'debug' ? 6000 : 1000, player: null,
+    const meta = { id, name: name || '新的世界', seed, gen, mode, flat: isFlat, created: Date.now(), lastPlayed: Date.now(), time: preset === 'debug' ? 6000 : 1000, player: null,
       hardcore: !!opts.hardcore, difficulty: opts.difficulty ?? 2, cheats: opts.cheats ?? mode === 'creative', structures: opts.structures !== false, bonus: !!opts.bonus,
-      worldType: wt, flatLayers: opts.flatLayers || null, flatBottom: isFlat ? -64 : null, flatBiome: opts.flatBiome || 'plains', flatOpts: opts.flatOpts || null, bonusChest: !!opts.bonus,
-      biome: opts.biome || 'plains', experiments: opts.experiments || {}, gameRules: opts.gameRules || null };
+      worldType: preset, flatLayers: opts.flatLayers || null, flatBottom: isFlat ? -64 : null, flatBiome: opts.flatBiome || 'plains', flatOpts: opts.flatOpts || null, bonusChest: !!opts.bonus,
+      biome: opts.biome || 'plains', experiments: opts.experiments || {}, gameRules: opts.gameRules || null,
+      legacyBedrock: !!legacy, legacySize: legacy ? (opts.legacySize || 256) : 0 };
     await DB.putWorld(meta);
     return this.loadWorld(id);
     })();
@@ -255,6 +273,9 @@ class Game {
     if (this.ui) { this.ui.chat.length = 0; this.ui.chatOff = 0; this.ui.pinned = null; }
     this.ui.open(new LoadingScreen(this, '正在载入世界…'));
     this.worldMeta = meta;
+    // 旧版基岩彩蛋：±128 的有限世界边界（256×256），进入后把玩家限制在边界内
+    this.legacyBorder = meta.legacyBedrock ? Math.max(32, Math.floor((meta.legacySize || 256) / 2)) : 0;
+    this.legacyBedrock = !!meta.legacyBedrock;
     if (this.world) this.unloadAll();
     this.entities = []; this.particles.list = []; this.sleeping = null; this.portalOverlay = 0;
     this.welcome = true;
@@ -273,6 +294,12 @@ class Game {
     for (const old in ADV_ALIASES) if (this.adv[old] && !this.adv[ADV_ALIASES[old]]) this.adv[ADV_ALIASES[old]] = this.adv[old];
     this.tutorial = meta.tutorial ?? (meta.mode === 'survival' && !['mc', 'vet'].includes(this.settings.playerKind) ? 0 : -1); this.tutStat = { moved: 0 }; // (onboard.js: players who know the game skip it)
     let sp = meta.spawn;
+    if (!sp && meta.legacyBedrock && this.dim === 'overworld') {
+      // 旧版基岩 999 彩蛋：在出生点附近铺两座小村庄（各带铁匠铺），
+      // 让 999 的“开局在两个村庄里”在网页版也能成立。
+      sp = buildLegacy999Villages(this);
+      if (sp) meta.spawn = sp;
+    }
     if (!sp) {
       if (meta.worldType === 'debug') sp = [0, 71, 0]; // 原版调试世界：出生在世界中心、网格上方
       else if (meta.gen === 2) { const [x, z] = await this.genSpawn(); sp = [x, 200, z]; }
@@ -280,6 +307,7 @@ class Game {
     }
     const p = this.player = new Player(this, sp[0] + 0.5, sp[1], sp[2] + 0.5);
     p.spawn = sp;
+    if (meta.legacyBedrock) { p.yaw = 0; p.pitch = -0.08; } // 站在两座村庄之间，朝北看第一座村庄
     if (meta.player) {
       const d = meta.player;
       p.pos = [...d.pos]; p.prev = [...d.pos]; p.yaw = d.yaw; p.pitch = d.pitch;
@@ -295,6 +323,10 @@ class Game {
       p.needsGround = true; // (a new world starts with an empty inventory in every mode, like vanilla)
     }
     this.state = 'loading';
+    if (meta.legacyBedrock) {
+      this.ui.message('999：你正站在两座旧世界村庄之间，前后各有一间铁匠铺。', '#55FF55');
+      this.ui.message('旧世界边界只有 ±128 格；走出边界就会被挡回来。', '#AAAAAA');
+    }
     this.loadStart = performance.now();
   }
   // vanilla spawn_bonus_chest: a chest on the surface near spawn, a torch on each side
@@ -414,7 +446,7 @@ class Game {
     cand.sort((a, b) => a[1] - b[1]);
     // streamed chunks are meshed in the chunk worker (only gathering their blocks happens here); while
     // loading, and for the player's own edits (flushMesh), meshing stays immediate
-    const cw = this.chunkWorker, async = cw && cw.ready && !cw.failed && this.state !== 'loading' && (cw.meshOnly || w.useCW);
+    const cw = this.chunkWorker, async = cw && cw.ready && !cw.failed && this.state !== 'loading' && (cw.meshOnly || w.useCW) && !(window.RPack && RPack.modelActive && RPack.modelActive());
     for (const [ch] of cand) {
       if (async && !ch.syncMesh) {
         if (cw.inflightMeshes() > 64 || !this.workFits(t0, budgetMs, 'gather')) break;
@@ -661,11 +693,20 @@ class Game {
       // 「正在下载地形」。房客不拿 dirty 当门槛（网格随后台流式补），8 秒后只要出生区块已经完成
       // 就先进入世界；15 秒兜底，绝不让手机卡在加载页。
       const guest = this.p2pGuest && this.p2pGuest.state === 'joined';
-      const guestReady = guest && (ready === need || (centerFinal && finalChunks >= need && now - loadT0 > 6000) || (centerFinal && finalChunks >= need - 2 && now - loadT0 > 10000) || (centerFinal && now - loadT0 > 18000));
-      if (ready === need || guestReady) {
+      // 联机房客进入的硬上限：即使房主某一块区块一直没回、出生区块的 final 一直没到，
+      // 12 秒也必须先进世界；否则手机上会永久停在「正在下载地形」。
+      const guestReady = guest && (ready === need || (centerFinal && finalChunks >= need && now - loadT0 > 6000) || (centerFinal && finalChunks >= need - 2 && now - loadT0 > 10000) || (now - loadT0 > 12000));
+      // 单机也会遇到「差一个区块」：某个区块的 dirty 一直清不掉，进度停在 98% / 90%。
+      // 出生区块已经 final 时，12 秒后先进入世界，剩下那块在后台补网格，绝不能永久卡住。
+      const localReady = centerFinal && (now - loadT0 > 12000 && ready >= need - 1 || now - loadT0 > 18000 && ready >= need - 2);
+      if (ready === need || guestReady || localReady) {
         if (this.onDimReady) { const f = this.onDimReady; this.onDimReady = null; f(); this.flushMesh(); }
         if (p.needsGround) {
-          if (this.world && this.world.debugWorld) {
+          // 房客被硬上限放进来时，出生区块可能还没 final；此时先用房主近旁的 Y，
+          // 不要把玩家放到区块尚未生成的 (0,0) 地形里。
+          if (guest && this.world && !this.world.getChunk(pcx, pcz) && this.p2pGuest && this.p2pGuest.meta && Array.isArray(this.p2pGuest.meta.near)) {
+            p.pos[1] = this.p2pGuest.meta.near[1] + 1; p.prev[1] = p.pos[1]; p.needsGround = false;
+          } else if (this.world && this.world.debugWorld) {
             p.pos = [0.5, 71, 0.5]; p.prev = [0.5, 71, 0.5]; p.spawn = [0, 71, 0]; p.needsGround = false;
             this.worldMeta.spawn = p.spawn;
           } else {
@@ -765,6 +806,18 @@ class Game {
     if (this.tickSleep()) { }
     else if (!p.loadedHere()) { p.savePrev(); }
     else { if (p.respawnGround) this.guard('respawn', () => this.respawnSettle()); this.guard('player', () => p.tick(input)); }
+    if (this.legacyBorder) {
+      const b = this.legacyBorder, was = [p.pos[0], p.pos[2]];
+      p.pos[0] = clamp(p.pos[0], -b, b); p.pos[2] = clamp(p.pos[2], -b, b);
+      if (was[0] !== p.pos[0] || was[1] !== p.pos[2]) {
+        p.vel[0] = 0; p.vel[2] = 0;
+        const now = performance.now();
+        if (!this._legacyEdgeAt || now - this._legacyEdgeAt > 8000) {
+          this._legacyEdgeAt = now;
+          try { this.ui.message('旧世界边界：再往外就是旧版基岩版的尽头了', '#AAAAAA'); } catch (e) { }
+        }
+      }
+    }
     this.tickPlayerBody(p);
     if (this.net) { this.guard('interaction', () => this.handleInteraction()); this.guard('net', () => this.netTick()); return; }
     if (this.p2pGuest) { this.guard('interaction', () => this.handleInteraction()); this.guard('p2p', () => this.p2pGuest.tick()); return; } // a local room's guest (p2p.js): the host runs the world // on a server: everything else is the server's (net.js)
@@ -2014,6 +2067,15 @@ class Game {
     h.dmg = (h.dmg || 0) + n;
     if (h.dmg >= ITEMS[h.id].durability) { p.inv.slots[p.inv.sel] = null; Sound.block('break', 'wood', p.pos); this.ui.actionBar = { text: ITEMS[h.id].cn + ' 损坏了', t: performance.now(), color: '#FF5555' }; }
   }
+  // 把所有已经加载的区块标脏：切换平滑光照这类会影响光照烘焙的设置后要整片重画
+  remeshAll() {
+    const w = this.world;
+    if (!w || !w.chunks) return 0;
+    let n = 0;
+    for (const ch of w.chunks.values()) { ch.dirty = ALL_SECTIONS; n++; }
+    this.flushMesh();
+    return n;
+  }
   flushMesh() {
     // remesh dirty sections near the player immediately for responsive edits
     const p = this.player, pcx = Math.floor(p.pos[0]) >> 4, pcz = Math.floor(p.pos[2]) >> 4;
@@ -3113,6 +3175,8 @@ class Game {
   // by the model's tint sources. Only the first layer used to be drawn, untinted (a potion was a grey blob of liquid
   // without its bottle)
   itemLayers(st, def, vim, b) {
+    // 屏障 / 光源 / 结构空位：世界里是透明的，拿在手上和图标用 i_ 开头的平面贴图（不然手里什么都没有）
+    if (b && b.be === 'invisible') return [[T('i_' + def.key), null]];
     if (!(vim && vim.gen && vim.model.layers && vim.model.layers.length)) return [[b ? (def.flat ? T(def.flat) : b.tex[0]) : def.tex, null]];
     const info = VM.data.items[def.key];
     return vim.model.layers.map((l, k) => [T(l), stackTint(this.renderer, info, k, st)]);
@@ -3130,7 +3194,7 @@ class Game {
     if (!def) return; // (an item this game doesn't have - a room's, another version's: nothing to draw instead of an error a frame)
     const b = def.block !== undefined ? BLOCKS[def.block] : null;
     const vim = r.itemModel(id);
-    const flat = vim ? (vim.gen || (!b && !vim.mesh)) : (!b || def.flat || b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door);
+    const flat = (b && b.be === 'invisible') || (vim ? (vim.gen || (!b && !vim.mesh)) : (!b || def.flat || b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door));
     if (flat) {
       const mm = new Float32Array(m);
       if (ctx === 'ground') { M4.scale(mm, 0.5, 0.5, 0.5); M4.translate(mm, -0.5, 0, 0); }
@@ -3184,7 +3248,7 @@ class Game {
       const def = ITEMS[held.id];
       const b = def.block !== undefined ? BLOCKS[def.block] : null;
       const vim = r.itemModel(held.id);
-      const flat = vim ? (vim.gen || (!b && !vim.mesh)) : (!b || def.flat || b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door);
+      const flat = (b && b.be === 'invisible') || (vim ? (vim.gen || (!b && !vim.mesh)) : (!b || def.flat || b.shape === SH_CROSS || b.shape === SH_TORCH || b.ladder || b.door));
       // eating and drinking (potions, milk, honey, ominous bottles) share vanilla's applyEatTransform; the honey
       // bottle takes 40 ticks, the rest 32
       const eating = p.usingItem && (def.food || /^(potion|milk_bucket|honey_bottle|ominous_bottle)$/.test(def.key));

@@ -65,7 +65,7 @@ const Account = {
   get storeLabel() { return this.store === 'local' ? '本站服务器' : '云端服务器'; },
   cloudBase() {
     const cfg = (window.NET_CONFIG && NET_CONFIG.api) || '';
-    return /^https?:/.test(cfg) ? cfg : 'https://mc-xiaopingzai-backend.netlify.app/api';
+    return /^https?:/.test(cfg) ? cfg : 'https://mc-xiaopingzai.netlify.app/api';
   },
   apiBase() { return this.store === 'local' ? 'api' : this.cloudBase(); },
   // 旧前端路径 → 本站 PHP 端点；返回 null 表示该接口本地降级为空成功

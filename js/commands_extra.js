@@ -285,14 +285,22 @@ CMD_RUN.schedule = function (ctx, a) {
   ctx.say('已计划在 ' + ticks + ' tick 后执行：/' + text); return;
 };
 
-// ---- /function：执行一个已注册的命令函数（用 /function <名字>；内置几个常用例子） ----
+// ---- /function：执行数据包里的函数（datapack.js），没有就找游戏里注册的旧函数表 ----
 CMD_RUN.function = function (ctx, a) {
-  const g = this, n = stripNs(a[0]); const f = g.functions && g.functions[n];
-  if (!f) cmdFail('未知函数：' + n); for (const c of (Array.isArray(f) ? f : [f])) cmdExec(g, '/' + c); ctx.say('已执行函数 ' + n); return;
+  const g = this, raw = String(a[0] === undefined ? '' : a[0]).replace(/^minecraft:/, '');
+  if (!raw) cmdFail('用法：/function <命名空间>:<路径>');
+  if (typeof DataPacks !== 'undefined' && DataPacks.run(g, raw, 0)) return;
+  const n = stripNs(raw), f = g.functions && g.functions[n];
+  if (!f) cmdFail('找不到函数「' + raw + '」（数据包里没有，或者不是启用状态）');
+  for (const c of (Array.isArray(f) ? f : [f])) cmdExec(g, '/' + c);
+  ctx.say('已执行函数 ' + n); return;
 };
 // ---- /save、/reload、/spreadplayers、/fillbiome、/kick、/op、/deop：补上原版常用但本版之前没有入口的命令 ----
 CMD_RUN.save = function (ctx) { this.saveWorld(true).then(() => ctx.say('世界已保存'), () => ctx.say('保存失败', '#FF5555')); };
-CMD_RUN.reload = function (ctx) { ctx.say('已重新加载（本版没有数据包，方块与配方保持内置）'); };
+CMD_RUN.reload = function (ctx) {
+  if (typeof DataPacks !== 'undefined') { DataPacks.load(); DataPacks.apply(); ctx.say('已重新加载数据包：' + DataPacks.enabledCount() + ' 个启用'); return; }
+  ctx.say('已重新加载（方块与配方保持内置）');
+};
 CMD_RUN.stop = function (ctx) { ctx.say('正在停止世界'); this.quitToTitle(); };
 CMD_RUN.op = function (ctx, a) { const n = a[0] || (this.playerName || '玩家'); (this.ops = this.ops || new Set()).add(n); ctx.say(n + ' 已被设为管理员（本地房间内有效）'); };
 CMD_RUN.deop = function (ctx, a) { const n = a[0] || (this.playerName || '玩家'); this.ops && this.ops.delete(n); ctx.say(n + ' 已取消管理员'); };
@@ -324,7 +332,8 @@ if (typeof CMDS_LOCAL !== 'undefined') CMDS_LOCAL.push(
   ['bossbar', '/bossbar add|remove|list|set|get …', 'Boss 条', [['add', 'remove', 'list', 'set', 'get']]],
   ['trigger', '/trigger <计分项> [add|set] [值]', '触发计分项', [['add', 'set']]],
   ['schedule', '/schedule function <命令> <时间>', '计划执行', [['function', 'clear']]],
-  ['function', '/function <名字>', '执行已注册函数', []],
+  ['function', '/function <命名空间>:<路径>', '执行数据包里的函数（创建世界 -> 更多 -> 数据包）', [() => (typeof DataPacks !== 'undefined' ? DataPacks.names() : [])]],
+  ['datapack', '/datapack list|enable|disable <名字>', '查看或开关数据包（创建世界 -> 更多 -> 数据包 导入）', [['list', 'enable', 'disable'], () => (typeof DataPacks !== 'undefined' ? DataPacks.packs.map((p) => p.name) : [])]],
   ['save', '/save', '立即保存世界', []],
   ['reload', '/reload', '重新加载内置数据', []],
   ['spreadplayers', '/spreadplayers <x> <z> <距离> <最大> [目标]', '把实体分散到区域内', [CMD_SEL]],

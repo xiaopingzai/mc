@@ -38,7 +38,11 @@ const Stage = {
   },
   want() {
     const g = typeof game !== 'undefined' && game;
-    return !!g && TouchDevice.kind === 'phone' && g.settings.rotatePortrait !== false && innerHeight > innerWidth * 1.05;
+    // 旧版横屏机制：只要是触屏设备、竖着拿且玩家没关，就把画面转 90°。
+    // 不再只认 UA 判定成 phone 的浏览器（部分安卓浏览器 / 桌面模式会被判成 touchpc 或 pc）。
+    const touch = (typeof TouchDevice !== 'undefined' && (TouchDevice.kind === 'phone' || TouchDevice.kind === 'tablet' || TouchDevice.kind === 'touchpc' || TouchDevice.touch)) || (navigator.maxTouchPoints || 0) > 0;
+    const portrait = innerHeight > innerWidth * 1.05 || !!(window.matchMedia && matchMedia('(orientation: portrait)').matches);
+    return !!g && touch && g.settings.rotatePortrait !== false && portrait;
   },
   update() {
     if (!this.el) return;
@@ -73,7 +77,7 @@ UI.prototype.safe = function () {
 })();
 // the renderer and the interface size themselves from the stage
 Renderer.prototype.resize = function () {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = screenPixelRatio(this.resScale);
   let w = Math.floor(Stage.w() * dpr * this.resScale), h = Math.floor(Stage.h() * dpr * this.resScale);
   if (this.forceSize) [w, h] = this.forceSize; // panorama capture
   w = Math.max(1, w); h = Math.max(1, h);
@@ -88,7 +92,7 @@ Renderer.prototype.resize = function () {
   if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
 };
 UI.prototype.resize = function () {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = screenPixelRatio(1);
   // (only a new size is set: setting the same one still made the canvas over - a resize event that changed nothing)
   const cw = Math.floor(Stage.w() * dpr), ch = Math.floor(Stage.h() * dpr);
   if (this.canvas.width !== cw) this.canvas.width = cw;
@@ -96,7 +100,10 @@ UI.prototype.resize = function () {
   const auto = Math.max(1, Math.min(Math.floor(this.canvas.width / 320), Math.floor(this.canvas.height / 240)));
   const pref = this.game.settings.guiScale;
   this.scale = pref ? Math.min(pref * dpr, auto) : Math.min(auto, Math.round(3 * dpr));
-  this.scale = Math.max(1, Math.floor(this.scale));
+  // Keep the interface's logical size stable when the backing buffer is capped (a 1080×2340 phone, devicePixelRatio
+  // 2, used to ask for a 4680-px-wide canvas): do not floor a fractional scale, or the title/loading layout suddenly
+  // becomes much larger and its buttons can leave the safe area.
+  this.scale = Math.max(1, this.scale);
   this.w = Math.ceil(this.canvas.width / this.scale); this.h = Math.ceil(this.canvas.height / this.scale);
   this.dpr = dpr;
   if (this.screen && this.screen.layout) this.screen.layout();
@@ -522,7 +529,7 @@ const FpsChoice = {
       bt('编辑按钮布局…', () => g.ui.open(new TouchLayoutScreen(g, this))),
       Object.assign(bt(() => '帧率上限：' + FpsChoice.label(g, s.maxFps), () => FpsChoice.next(g)),
         { tip: ['越高越流畅，但更耗电、手机更热', '自动：90 / 120 Hz 的屏幕上是 60 帧', '手机热到跟不上时会自动降回 60 帧'] }),
-      bt(() => '竖着拿手机时旋转画面：' + (s.rotatePortrait === false ? '关' : '开'), () => { s.rotatePortrait = s.rotatePortrait === false; Stage.update(); }),
+      bt(() => '竖着拿手机时旋转画面（默认横屏）：' + (s.rotatePortrait !== false ? '开' : '关'), () => { s.rotatePortrait = s.rotatePortrait === false; s.rotatePortraitUiVersion = 5; Stage.update(); }),
     ];
   };
 })();

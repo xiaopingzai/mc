@@ -57,7 +57,8 @@ class LoadingScreen extends MenuScreen {
   // vanilla 26.3 LevelLoadingScreen: the nether-portal texture fills the screen, a small chunk
   // status grid sits in the middle, "正在下载地形" above it and a 200x2 green progress bar under the text
   constructor(game, text) {
-    super(game, null); this.text = '正在下载地形'; this.blurBg = false; this.bgDirt = false; this.bgDim = 0; this.pauses = false; this.queue = null;
+    super(game, null); this.text = text || '正在下载地形'; this.blurBg = false; this.bgDirt = false; this.bgDim = 0; this.pauses = false; this.queue = null;
+    this.t0 = performance.now();
     this.MAP_R = 7; // Minecraft.doWorldLoad: max(5,3) + ChunkLevel.RADIUS_AROUND_FULL_CHUNK + 1, 15 x 15 chunks
   }
   setQueue(q) {
@@ -71,7 +72,15 @@ class LoadingScreen extends MenuScreen {
       { x: cx - 100, y: u.h / 2 + 60, w: 200, h: 20, label: '去公开房间（加入正在玩的）', onClick: () => { g.leaveServer(); onlineGate(g, () => g.ui.open(new MultiplayerScreen(g, null)), null); } },
       { x: cx - 100, y: u.h / 2 + 84, w: 200, h: 20, label: '取消排队', onClick: () => { g.leaveServer(); } },
     ];
+    // Every load gets a way out: before this a guest stuck on “正在下载地形” had no button at all.
+    this.widgets.push({ x: cx - 100, y: u.h - 24, w: 200, h: 20, label: '取消加载，返回主菜单', onClick: () => this.cancel() });
   }
+  cancel() {
+    const g = this.game;
+    try { if (g.leaveServer) g.leaveServer(); } catch (e) { }
+    try { g.startTitle(); } catch (e) { }
+  }
+  onEsc() { this.cancel(); }
   chunkColor(ch, isSpawn) {
     // 26.3 ChunkStatus colors (ChunkLoadStatusView). The browser generator runs several
     // stages synchronously, so the finest distinctions it can expose are: terrain arrays
@@ -107,12 +116,15 @@ class LoadingScreen extends MenuScreen {
       // vanilla Reason.OTHER draws panorama + blurred panorama + the 25%-alpha black menu veil over it.
       // use tile() instead of menuBackground(): the latter asks for a whole-canvas CSS blur, which
       // would also blur the chunk map and text drawn later in this screen
-      ui.tile('menu_bg', 0, 0, ui.w, ui.h);
-    } else { ui.tile('menu_bg', 0, 0, ui.w, ui.h); ui.dim(0.35); }
+      try { ui.tile('menu_bg', 0, 0, ui.w, ui.h); } catch (e) { ui.dim(0.30); }
+    } else { try { ui.tile('menu_bg', 0, 0, ui.w, ui.h); } catch (e) { } ui.dim(0.35); }
   }
   drawExtra(ui) {
     const c = ui.ctx, g = this.game, q = this.queue;
-    this.loadingBg(ui);
+    try { this.loadingBg(ui); } catch (e) {
+      try { this.game.reportError && this.game.reportError('加载背景', e, true); } catch (_) { }
+      ui.ctx.fillStyle = '#1b2633'; ui.ctx.fillRect(0, 0, ui.w, ui.h);
+    }
     if (q) {
       Font.center(c, '服务器上的房间已经满了，正在排队', ui.w / 2, ui.h / 2 - 30, '#FFFFFF');
       Font.center(c, `你的房间排在第 ${q.pos} 位（一共 ${q.of} 个在等），有位置时会自动启动`, ui.w / 2, ui.h / 2 - 14, '#A0A0A0');
@@ -124,20 +136,32 @@ class LoadingScreen extends MenuScreen {
     const R = this.MAP_R, N = R * 2 + 1, cell = 2, total = cell * N;
     const cx = Math.floor(ui.w / 2), cy = Math.floor(ui.h / 2);
     const x0 = cx - Math.floor(total / 2), y0 = cy - Math.floor(total / 2);
-    const p = g.player;
-    const pcx = Math.floor((p ? p.pos[0] : 0) / 16), pcz = Math.floor((p ? p.pos[2] : 0) / 16);
-    for (let dz = 0; dz < N; dz++) for (let dx = 0; dx < N; dx++) {
-      const ch = g.world ? g.world.getChunk(pcx + dx - R, pcz + dz - R) : null;
-      c.fillStyle = this.chunkColor(ch, dx === R && dz === R);
-      c.fillRect(x0 + dx * cell, y0 + dz * cell, cell, cell);
+    try {
+      const p = g.player;
+      const pcx = Math.floor((p ? p.pos[0] : 0) / 16), pcz = Math.floor((p ? p.pos[2] : 0) / 16);
+      for (let dz = 0; dz < N; dz++) for (let dx = 0; dx < N; dx++) {
+        const ch = g.world ? g.world.getChunk(pcx + dx - R, pcz + dz - R) : null;
+        c.fillStyle = this.chunkColor(ch, dx === R && dz === R);
+        c.fillRect(x0 + dx * cell, y0 + dz * cell, cell, cell);
+      }
+    } catch (e) {
+      try { this.game.reportError && this.game.reportError('加载地图', e, true); } catch (_) { }
     }
-    // vanilla: centered "正在下载地形" above the map, progress bar just below the text
+    // vanilla: centered status above the map, progress bar just below the text. The text is the actual stage
+    // (connecting room / downloading terrain), not a hardcoded line that made every hang look identical.
     const textTop = cy - R * 2 - 27; // yCenter - statusView.radius()*2 - 9*3
-    Font.center(c, '正在下载地形', cx, textTop, '#FFFFFF');
+    let msg = this.text || '正在下载地形';
+    if (g.p2pGuest && !g.p2pGuest.joined && !g.p2pGuest.meta) msg = '正在连接房主…';
+    else if (g.p2pGuest && !g.p2pGuest.ready) msg = '正在下载地形…';
+    Font.center(c, msg, cx, textTop, '#FFFFFF');
     const bw = Math.min(200, ui.w - 16), bh = 2, bx = Math.floor(cx - bw / 2), by = textTop + 12;
     const pct = Math.max(0, Math.min(1, g.loadProgress || 0));
     c.fillStyle = '#000000'; c.fillRect(bx, by, bw, bh);
     c.fillStyle = '#00FF00'; c.fillRect(bx, by, Math.round(bw * pct), bh);
+    if (performance.now() - this.t0 > 8000) {
+      const secs = Math.floor((performance.now() - this.t0) / 1000);
+      Font.center(c, '已等待 ' + secs + ' 秒 · 网络较慢时可点下方返回主菜单', cx, by + 12, '#FFFF55');
+    }
   }
 }
 
@@ -161,6 +185,7 @@ class TitleScreen extends MenuScreen {
       { x: cx + 36, y: l + b, w: 64, h: 20, label: '反馈', tip: ['遇到 bug、卡顿，或者有建议，发给我们'], onClick: () => g.ui.open(new FeedbackScreen(g, this, null)) },
       { x: cx - 152, y: l + c, w: 48, h: 20, label: '说明', tip: ['游戏操作与玩法说明'], onClick: () => g.ui.open(new HelpScreen(g, this)) },
       { x: cx - 100, y: l + c, w: 98, h: 20, label: '选项…', onClick: () => g.ui.open(new OptionsScreen(g, this)) },
+      { x: cx + 4, y: l + c, w: 96, h: 20, label: '材质包', gold: true, tip: ['搜索、导入材质包（资源包），像启动器的下载页', '启用后重新打开游戏生效'], onClick: () => g.ui.open(new PacksScreen(g, this)) },
       { x: cx + 2, y: l + c, w: 98, h: 20, label: '退出游戏', onClick: () => quitGame(g) },
       // (no 全屏 where the page can't go full screen: iPhones - see toggleFullscreen)
       fsSupported() ? { x: cx + 104, y: l + c, w: 20, h: 20, icon: 'icon_accessibility', tip: ['全屏'], onClick: () => toggleFullscreen() } : null,
@@ -169,6 +194,8 @@ class TitleScreen extends MenuScreen {
     if (Account.loggedIn) this.widgets.push({ x: 4, y: 4, w: Math.min(120, Font.width(Account.name) + 30), h: 18, label: fitText(Account.name, 110), tip: ['账号：游戏名、识别码、退出登录'], onClick: () => g.ui.open(new AccountScreen(g, this)) });
     else this.widgets.push({ x: 4, y: 4, w: 60, h: 18, gold: true, label: '登录', tip: ['登录后可以联机、云存档、换皮肤和披风'], onClick: () => g.ui.open(new LoginScreen(g, () => g.ui.open(new TitleScreen(g)))) });
     if (Account.loggedIn && !Account.allUnlocked() && !short) this.widgets.push({ x: u.w - 112, y: 4, w: 108, h: 18, gold: true, label: '解锁披风和联机', onClick: () => g.ui.open(new UnlockScreen(g, this)) });
+    // 隐藏彩蛋的点击区：标题 Logo（连点 9 下，或键盘连按 9 三下）
+    this.logoBox = short ? { x: cx - 100, y: 10, w: 200, h: 34 } : { x: cx - 128, y: 30, w: 256, h: 44 };
   }
   drawExtra(ui) {
     const c = ui.ctx, w = ui.w, lg = ui.img.logo, ed = ui.img.edition;
@@ -185,8 +212,9 @@ class TitleScreen extends MenuScreen {
     const short = !!this.short, lw = short ? 200 : 256, lh = short ? 34 : 44, ly = short ? 10 : 30;
     const lx = short ? Math.floor(w / 2 - lw / 2) : Math.floor(w / 2 - 128);
     c.imageSmoothingEnabled = true;
-    c.drawImage(lg, 0, 0, lg.width, lg.height * 44 / 64, lx, ly, lw, lh);
-    if (!short) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, lx + 64, ly + 37, 128, 14);
+    if (lg && lg.width) c.drawImage(lg, 0, 0, lg.width, lg.height * 44 / 64, lx, ly, lw, lh);
+    else Font.center(c, 'OpusMC', w / 2, ly + 8, '#FFFFFF');
+    if (!short && ed && ed.width) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, lx + 64, ly + 37, 128, 14);
     c.imageSmoothingEnabled = false;
     // SplashRenderer (the small screens have no room between the logo and the buttons)
     if (!short) {
@@ -210,6 +238,105 @@ class TitleScreen extends MenuScreen {
     Font.draw(c, t, ui.w - Font.width(t) - 2, ui.h - 10, '#FFFFFF');
   }
 }
+
+// 隐藏彩蛋：旧版 MC 基岩版 0.14.3 的 999 种子
+// 标题 Logo 连点 9 下，或键盘连按三下 9 打开。进入后固定种子 999、旧格式生成器、±128 有限世界。
+class LegacyBedrock999Screen extends MenuScreen {
+  constructor(game) {
+    super(game, null); this.blurBg = false; this.bgDirt = true; this.bgDim = 0; this.error = ''; this.busy = false;
+  }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2;
+    this.widgets = [
+      { x: cx - 104, y: u.h - 66, w: 208, h: 24, label: '进入 999 旧世界', gold: true, onClick: () => this.enter() },
+      { x: cx - 104, y: u.h - 34, w: 208, h: 20, label: '回到现在的版本', onClick: () => this.game.ui.open(new TitleScreen(this.game)) },
+    ];
+  }
+  enter() {
+    if (this.busy) return;
+    this.busy = true; this.error = '';
+    const g = this.game;
+    g.ui.hideInput();
+    // 0.14.3 的「旧世界」是有限世界；这里用旧格式生成器 + ±128 边界近似，
+    // 999 种子和旧版地形不会经过 1.18 的新生成器。
+    g.createWorld('999 · 旧版基岩', '999', 'survival', false, {
+      worldType: 'legacy999', legacyBedrock: true, legacySize: 256,
+      difficulty: 2, cheats: false, structures: true,
+    }).then(() => { this.busy = false; }, (e) => {
+      this.busy = false;
+      console.error(e);
+      this.error = '旧世界创建失败：' + String(e && e.message || e);
+      this.layout();
+    });
+  }
+  drawExtra(ui) {
+    const c = ui.ctx, w = ui.w, h = ui.h;
+    const pw = Math.min(330, w - 22), ph = Math.min(230, h - 120);
+    const px = Math.floor((w - pw) / 2), py = Math.max(24, Math.floor((h - ph) / 2) - 24);
+    c.fillStyle = 'rgba(0,0,0,0.72)'; c.fillRect(px, py, pw, ph);
+    c.strokeStyle = '#55FF55'; c.lineWidth = 2; c.strokeRect(px + 2, py + 2, pw - 4, ph - 4);
+    c.textAlign = 'center';
+    c.fillStyle = '#FFFFFF'; c.font = 'bold 28px monospace';
+    c.fillText('MINECRAFT', w / 2, py + 40);
+    c.fillStyle = '#FFFF55'; c.font = '12px monospace';
+    c.fillText('POCKET EDITION 0.14.3', w / 2, py + 58);
+    c.fillStyle = '#A0A0A0'; c.font = '11px monospace';
+    c.fillText('旧版基岩版 · 隐藏彩蛋', w / 2, py + 76);
+    c.fillStyle = '#FFFFFF'; c.font = 'bold 16px monospace';
+    c.fillText('种子 999', w / 2, py + 102);
+    c.fillStyle = '#AAAAAA'; c.font = '11px monospace';
+    c.fillText('旧世界类型 · 有限边界 · 两座村庄', w / 2, py + 120);
+    c.fillText('那是很多人第一次遇见村庄的种子', w / 2, py + 138);
+    if (this.error) { c.fillStyle = '#FF5555'; c.font = '11px monospace'; c.fillText(this.error.slice(0, 46), w / 2, py + 158); }
+    c.fillStyle = '#777777'; c.font = '10px monospace';
+    c.fillText('0.14.3 旧世界氛围 · 999 种子纪念彩蛋', w / 2, py + ph - 12);
+    c.textAlign = 'left';
+  }
+  onEsc() { this.game.ui.open(new TitleScreen(this.game)); }
+}
+
+// 标题页：连点 Logo 9 下，或键盘连按 9 三下，打开旧版基岩 999 彩蛋
+(() => {
+  const titleDown = TitleScreen.prototype.mouseDown;
+  TitleScreen.prototype.mouseDown = function (ui, mx, my, b) {
+    if (b === 0 && this.logoBox) {
+      const L = this.logoBox;
+      if (mx >= L.x && mx <= L.x + L.w && my >= L.y && my <= L.y + L.h) {
+        const now = performance.now();
+        if (!this.logoTapsAt || now - this.logoTapsAt > 1600) this.logoTaps = 0;
+        this.logoTapsAt = now;
+        this.logoTaps = (this.logoTaps || 0) + 1;
+        if (this.logoTaps >= 9) {
+          this.logoTaps = 0;
+          try { Sound.init(); Sound.click(); } catch (e) { }
+          this.game.ui.open(new LegacyBedrock999Screen(this.game));
+          return;
+        }
+        return;
+      }
+      this.logoTaps = 0;
+    }
+    return titleDown.call(this, ui, mx, my, b);
+  };
+  const titleKey = TitleScreen.prototype.key || MenuScreen.prototype.key;
+  TitleScreen.prototype.key = function (ui, ev) {
+    if (ev.key === '9') {
+      const now = performance.now();
+      if (!this.nineAt || now - this.nineAt > 900) this.nineCount = 0;
+      this.nineAt = now;
+      this.nineCount = (this.nineCount || 0) + 1;
+      if (this.nineCount >= 3) {
+        this.nineCount = 0;
+        try { Sound.init(); Sound.click(); } catch (e) { }
+        this.game.ui.open(new LegacyBedrock999Screen(this.game));
+        return true;
+      }
+      return true;
+    }
+    this.nineCount = 0;
+    return titleKey.call(this, ui, ev);
+  };
+})();
 
 // vanilla SelectWorldScreen + WorldSelectionList
 class WorldListScreen extends MenuScreen {
@@ -456,7 +583,10 @@ class CreateWorldScreen extends MenuScreen {
         tip: ['红石实验、交易重平衡、矿车改进，以及新增的末影龙增强'], onClick: () => this.game.ui.open(new ExperimentsScreen(this.game, this)) });
       W.push({ x: cw, y: y + rH + rowGap, w: 210, h: rH, label: () => '游戏规则' + (Object.keys(this.gameRules).length ? '（已改 ' + Object.keys(this.gameRules).length + ' 项）' : ''),
         tip: ['控制死亡不掉落、生物生成、随机刻、伤害与命令反馈等'], onClick: () => this.game.ui.open(new GameRulesScreen(this.game, this)) });
-      W.push({ x: cw, y: y + 2 * (rH + rowGap), w: 210, h: rH, label: '数据包', enabled: false, tip: ['数据包需要服务器资源包，本网页版暂不支持'] });
+      W.push({ x: cw, y: y + 2 * (rH + rowGap), w: 210, h: rH,
+        label: () => '数据包' + (typeof DataPacks !== 'undefined' && DataPacks.enabledCount() ? '（启用 ' + DataPacks.enabledCount() + '）' : ''),
+        tip: ['导入 zip 数据包：合成 / 熔炉 / 切石 / 锻造配方、函数（/function）、物品标签', '结构、战利品表、进度暂不支持'],
+        onClick: () => this.game.ui.open(new DataPacksScreen(this.game, this)) });
     }
     W.push({ x: cx - 154, y: footY, w: 150, h: footH, label: this.editMode ? '保存修改' : '创建新的世界', onClick: () => this.create() });
     W.push({ x: cx + 4, y: footY, w: 150, h: footH, label: '取消', onClick: () => this.back() });
@@ -1003,6 +1133,41 @@ class GameRulesScreen extends MenuScreen {
   onEsc() { this.cancel(); }
 }
 
+// 语言：简繁两套完整界面（字形即时转换，物品名/聊天/菜单一起变）
+class LanguageScreen extends MenuScreen {
+  constructor(game, parent) { super(game, '语言'); this.parent = parent; this.pauses = game.state === 'play'; this.titleY = 12; this.sel = game.settings.lang === 'zh_tw' ? 1 : 0; }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2, top = Math.max(40, Math.floor((u.h - 60) / 2) - 14);
+    this.rows = [
+      { x: cx - 150, y: top, w: 300, h: 20, label: '简体中文（中国）', i: 0 },
+      { x: cx - 150, y: top + 24, w: 300, h: 20, label: '繁體中文（台灣）', i: 1 },
+    ];
+    this.widgets = [{ x: cx - 100, y: u.h - 27, w: 200, h: 20, label: '完成', onClick: () => this.done() }];
+  }
+  choose(i) {
+    const g = this.game; g.settings.lang = i ? 'zh_tw' : 'zh_cn'; g.saveSettings();
+    this.sel = i; Font.cache.clear(); this.layout();
+    g.ui.message(i ? '已切换为繁體中文' : '已切换为简体中文', '#55FF55');
+  }
+  mouseDown(ui, mx, my, b) {
+    if (b === 0) for (const r of this.rows || []) if (ui.hit(r, mx, my)) { Sound.click(); this.choose(r.i); return; }
+    super.mouseDown(ui, mx, my, b);
+  }
+  done() { this.game.saveSettings(); this.game.ui.open(this.parent); }
+  onEsc() { this.done(); }
+  drawExtra(ui) {
+    const c = ui.ctx;
+    Font.center(c, '选择界面语言（切换后立即生效）', ui.w / 2, 27, '#A0A0A0');
+    for (const r of this.rows || []) {
+      const on = this.sel === r.i;
+      c.fillStyle = on ? 'rgba(255,235,120,0.20)' : 'rgba(0,0,0,0.45)'; c.fillRect(r.x, r.y, r.w, r.h);
+      if (on) { c.fillStyle = '#FFE45C'; c.fillRect(r.x, r.y, 2, r.h); }
+      Font.draw(c, r.label, r.x + 8, r.y + 5, on ? '#FFFFA0' : '#FFFFFF');
+      if (on) Font.draw(c, '✓', r.x + r.w - 14, r.y + 5, '#55FF55');
+    }
+  }
+}
+
 // vanilla OptionsScreen: header (title + FOV / difficulty), 2-column grid of sub-menus, 完成
 class OptionsScreen extends MenuScreen {
   constructor(game, parent) { super(game, '选项'); this.parent = parent; this.pauses = game.state === 'play'; this.titleY = 12; }
@@ -1023,9 +1188,10 @@ class OptionsScreen extends MenuScreen {
       sub(1, '声音…', () => new OptionsListScreen(g, this, '声音选项', 'sound')),
       sub(2, '视频设置…', () => new OptionsListScreen(g, this, '视频设置', 'video')),
       sub(3, '控制…', () => new OptionsListScreen(g, this, '按键控制', 'controls')),
-      sub(4, '语言…', null),
-      sub(5, '聊天设置…', null),
+      sub(4, '语言…', () => new LanguageScreen(g, this)),
+      sub(5, '聊天设置…', () => new OptionsListScreen(g, this, '聊天设置', 'chat')),
       sub(6, '模组（高级）…', () => new ModsScreen(g, this)),
+      sub(11, '材质包（资源包）…', () => new PacksScreen(g, this)),
       sub(7, '辅助功能设置…', () => new OptionsListScreen(g, this, '辅助功能设置', 'access')),
       sub(8, '遥测数据…', () => new TelemetryScreen(g, this)),
       sub(9, '制作人员名单与致谢…', () => creditsRoll(g, this)),
@@ -1075,6 +1241,18 @@ class OptionsListScreen extends MenuScreen {
         bt('恢复内置动画', () => M.useBuiltin().then(() => { g.ui.message('已恢复内置动画', '#55FF55'); if (g.ui.screen && g.ui.screen.layout) g.ui.screen.layout(); }), { wide: true }),
       ];
     }
+    // 聊天设置（原版 ChatOptionsScreen）：聊天可见性、背景不透明度、宽度、未聚焦/聚焦高度、颜色
+    if (this.page === 'chat') {
+      const vis = s.chatVisibility || 'full', VL = { full: '显示', commands: '仅命令', hidden: '隐藏' };
+      return [
+        bt(() => '聊天：' + (VL[vis] || '显示'), () => { s.chatVisibility = vis === 'full' ? 'commands' : vis === 'commands' ? 'hidden' : 'full'; }, { wide: true, tip: ['显示：玩家聊天和系统消息都显示', '仅命令：只显示系统消息，隐藏 <玩家名> 聊天', '隐藏：聊天栏完全不显示'] }),
+        sl(() => '聊天背景不透明度：' + Math.round((s.chatOpacity == null ? 0.5 : s.chatOpacity) * 100) + '%', s.chatOpacity == null ? 0.5 : s.chatOpacity, v => s.chatOpacity = Math.max(0.1, Math.min(1, v)), true),
+        sl(() => '聊天宽度：' + Math.round((s.chatWidth == null ? 1 : s.chatWidth) * 100) + '%', ((s.chatWidth == null ? 1 : s.chatWidth) - 0.4) / 0.6, v => s.chatWidth = 0.4 + v * 0.6, true),
+        sl(() => '未聚焦高度：' + Math.round(s.chatHeight == null ? 10 : s.chatHeight) + ' 行', (s.chatHeight == null ? 10 : s.chatHeight) / 10, v => s.chatHeight = Math.max(1, Math.round(v * 10)), true),
+        sl(() => '聚焦高度：' + Math.round(s.chatFocusHeight == null ? 20 : s.chatFocusHeight) + ' 行', (s.chatFocusHeight == null ? 20 : s.chatFocusHeight) / 20, v => s.chatFocusHeight = Math.max(5, Math.round(v * 20)), true),
+        bt(() => '聊天颜色：' + (s.chatColors === false ? '关' : '开'), () => s.chatColors = s.chatColors === false, { wide: true, tip: ['关：所有聊天文字统一白色，方便阅读'] }),
+      ];
+    }
     // vanilla accessibility: how much flying, sprinting and drawing a bow change the field of view
     if (this.page === 'access') return [
       sl(() => '视场角效果：' + ((s.fovEffects ?? 1) > 0 ? Math.round((s.fovEffects ?? 1) * 100) + '%' : '关'), s.fovEffects ?? 1, v => s.fovEffects = Math.round(v * 20) / 20, true),
@@ -1108,7 +1286,15 @@ class OptionsListScreen extends MenuScreen {
       bt(() => '界面尺寸：' + (s.guiScale || '自动'), () => { s.guiScale = (s.guiScale + 1) % 5; setTimeout(() => g.ui.resize(), 0); }),
       fsSupported() ? bt(() => '全屏：' + onoff(!!fsElement()), () => toggleFullscreen()) : bt('全屏：不支持', () => { }, { enabled: false, tip: ['这个浏览器不支持网页全屏'] }),
       bt(() => '视角摇晃：' + onoff(s.bobbing), () => s.bobbing = !s.bobbing),
-      bt('平滑光照：开', () => { }, { enabled: false }),
+      bt(() => '平滑光照：' + onoff(s.smoothLight !== false), () => {
+        s.smoothLight = s.smoothLight === false;
+        SMOOTH_LIGHT = s.smoothLight !== false;
+        g.saveSettings();
+        // 光照烘焙在网格里：改完要把已经加载的区块重画一遍才看得出差别
+        const n = g.remeshAll();
+        if (this.note !== undefined) this.note = '已' + (s.smoothLight !== false ? '打开' : '关闭') + '平滑光照，重建了 ' + n + ' 个区块';
+        g.ui.message((s.smoothLight !== false ? '平滑光照：开' : '平滑光照：关（更省性能）') + (n ? '（重建 ' + n + ' 个区块）' : ''), '#FFFF55');
+      }, { tip: ['开：原版的平滑光照（角落变暗、方块间过渡自然）', '关：每个面只用面中心一点的光照，没有阴影过渡，省性能'] }),
       bt('复制性能报告', () => copyText(PerfMon.report(g, null, 0)).then(ok => g.ui.message(ok ? '性能报告已复制到剪贴板' : '无法写入剪贴板，报告已输出到浏览器控制台', '#FFFF55')),
         { tip: ['复制最近 240 帧的帧时间、内存和设备信息', '游戏中按 F3 + L 记录 10 秒的完整报告'] }),
     ];

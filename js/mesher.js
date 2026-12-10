@@ -4,6 +4,9 @@
 //  0 pos f32x3 | 12 uv f32x2 | 20 layer u16, overlay u16 | 24 rgb+shade u8x4 | 28 sky u8, block u8, anim u8, pad
 // ---------------------------------------------------------------------------
 const VSTRIDE = 32;
+// 平滑光照开关（视频设置里能关）：关掉后每个面只用面中心那一点的光照、不做 AO 插值，
+// 和原版「流畅」光照一样；低端设备/软渲染时能少算很多采样
+var SMOOTH_LIGHT = true;
 const FACE_SHADE = [0.6, 0.6, 0.5, 1.0, 0.8, 0.8];
 // vanilla: the nether has "constant ambient light", so tops and bottoms are both 0.9
 function setFaceShade(dim) { const n = dim === 'nether'; FACE_SHADE[2] = n ? 0.9 : 0.5; FACE_SHADE[3] = n ? 0.9 : 1.0; }
@@ -32,6 +35,7 @@ for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) {
 }
 const AO_V = new Float64Array(4), AO_SK = new Float64Array(4), AO_BK = new Float64Array(4);
 const VM_HAS = new Uint8Array(MAX_BLOCKS); // 0 not looked up yet, 1 no vanilla model, 2 one (Mesher.block)
+window.vmResetCache = function () { VM_HAS.fill(0); };
 // 图形品质 流畅 (vanilla's fast leaves): leaves are drawn solid (the overlay field's top bit tells the shaders
 // to skip the alpha test) and the faces between two leaf blocks are left out - inside a canopy most of them
 const LEAF_BLOCK = new Uint8Array(MAX_BLOCKS), SOLID_LEAF = 0x8000;
@@ -364,18 +368,24 @@ const Mesher = {
     // vanilla AO: each corner averages four "shade brightness" samples (1.0 open, 0.2 for a
     // full-collision cube): the block in front of the face, the two edge blocks and the corner block.
     // A face buried inside leaves therefore gets as dark as 0.2, which gives canopies their depth.
-    const front = single ? 0 : AOCUBE[ids[p0]];
-    for (let k = 0; k < 4; k++) {
-      // the corner's two edge neighbours and the one diagonal to it, in the layer in front of the face
-      const d2 = AO_D2[f * 4 + k], p1 = p0 + AO_D1[f * 4 + k], p2 = p0 + d2, p3 = p1 + d2;
-      const i1 = ids[p1], i2 = ids[p2], o1 = SOLIDCUBE[i1], o2 = SOLIDCUBE[i2], o3 = SOLIDCUBE[ids[p3]];
-      const a1 = AOCUBE[i1], a2 = AOCUBE[i2], a3 = (a1 && a2) ? 1 : AOCUBE[ids[p3]];
-      ao[k] = single ? 1 : (4 - (front + a1 + a2 + a3) * 0.8) / 4;
-      let ls = l0 >> 4, lb = l0 & 15, cnt = 1;
-      if (!o1) { ls += lights[p1] >> 4; lb += lights[p1] & 15; cnt++; }
-      if (!o2) { ls += lights[p2] >> 4; lb += lights[p2] & 15; cnt++; }
-      if (!o3 && !(o1 && o2)) { ls += lights[p3] >> 4; lb += lights[p3] & 15; cnt++; }
-      sk[k] = ls / cnt; bk[k] = lb / cnt;
+    if (!SMOOTH_LIGHT) {
+      // 平滑光照关：四个角都用同一份光照、没有 AO
+      const s0 = l0 >> 4, b0 = l0 & 15;
+      for (let k = 0; k < 4; k++) { ao[k] = 1; sk[k] = s0; bk[k] = b0; }
+    } else {
+      const front = single ? 0 : AOCUBE[ids[p0]];
+      for (let k = 0; k < 4; k++) {
+        // the corner's two edge neighbours and the one diagonal to it, in the layer in front of the face
+        const d2 = AO_D2[f * 4 + k], p1 = p0 + AO_D1[f * 4 + k], p2 = p0 + d2, p3 = p1 + d2;
+        const i1 = ids[p1], i2 = ids[p2], o1 = SOLIDCUBE[i1], o2 = SOLIDCUBE[i2], o3 = SOLIDCUBE[ids[p3]];
+        const a1 = AOCUBE[i1], a2 = AOCUBE[i2], a3 = (a1 && a2) ? 1 : AOCUBE[ids[p3]];
+        ao[k] = single ? 1 : (4 - (front + a1 + a2 + a3) * 0.8) / 4;
+        let ls = l0 >> 4, lb = l0 & 15, cnt = 1;
+        if (!o1) { ls += lights[p1] >> 4; lb += lights[p1] & 15; cnt++; }
+        if (!o2) { ls += lights[p2] >> 4; lb += lights[p2] & 15; cnt++; }
+        if (!o3 && !(o1 && o2)) { ls += lights[p3] >> 4; lb += lights[p3] & 15; cnt++; }
+        sk[k] = ls / cnt; bk[k] = lb / cnt;
+      }
     }
     const shade = FACE_SHADE[f], uvs = rot ? FACE_UVR : FACE_UV;
     // start at corner 1 (the other diagonal) when that one is the brighter pair
