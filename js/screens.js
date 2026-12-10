@@ -1184,7 +1184,7 @@ class OptionsScreen extends MenuScreen {
       g.state === 'play'
         ? { x: cx + 5, y: sliderY, w: 150, h: rowH, label: () => '难度：' + (g.hardcore ? '极限' : DIFF[g.difficulty]), enabled: !g.hardcore, onClick: () => { g.difficulty = (g.difficulty + 1) % 4; } }
         : { x: cx + 5, y: sliderY, w: 150, h: rowH, label: '联机…', enabled: false },
-      sub(0, '皮肤自定义…', null),
+      sub(0, '皮肤自定义…', () => new WardrobeScreen(g, this)),
       sub(1, '声音…', () => new OptionsListScreen(g, this, '声音选项', 'sound')),
       sub(2, '视频设置…', () => new OptionsListScreen(g, this, '视频设置', 'video')),
       sub(3, '控制…', () => new OptionsListScreen(g, this, '按键控制', 'controls')),
