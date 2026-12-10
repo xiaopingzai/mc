@@ -669,7 +669,8 @@ class Game {
       return;
     }
     if (this.state === 'loading') {
-      this.updateChunks(30);
+      // 加载页是静态进度条：多给一些生成/建网格的时间，进世界更快；掉帧在这时看不出来
+      this.updateChunks(58);
       const p = this.player, pcx = Math.floor(p.pos[0]) >> 4, pcz = Math.floor(p.pos[2]) >> 4;
       // (the ring waited for stays inside the view: at a view distance of 2 the 5 x 5's corners never got their
       // neighbours to be meshed and a new world stayed at「区块: 37」for good - players' feedback 2026-10-31)
@@ -677,7 +678,9 @@ class Game {
       // 桌面仍等 5×5；手机只等 3×3（9 个区块）就进世界，外圈继续在后台流式补齐。
       // 手机上 5×5 要等 7 秒左右，3×3 通常 3-4 秒就能看到画面，且出生点脚下一定是完整的。
       const mobileLoad = typeof TouchDevice !== 'undefined' && (TouchDevice.kind === 'phone' || TouchDevice.kind === 'tablet');
-      const R = Math.max(0, Math.min(mobileLoad ? 1 : 2, (this.settings.renderDist | 0) - 1));
+      // 进世界只等 3×3（脚下这块一定是完整的）：桌面以前等 5×5，二十五个区块的网格在主线程上做主线程
+      // 同步建，进世界要多等一倍多；外圈进世界后照常流式补齐，看不出来（手机早就是这样）。
+      const R = Math.max(0, Math.min(1, (this.settings.renderDist | 0) - 1));
       const loadT0 = this._loadT0 || (this._loadT0 = now);
       let centerFinal = false;
       for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {

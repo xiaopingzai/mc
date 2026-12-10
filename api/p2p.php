@@ -48,6 +48,35 @@ $now = time();
 
 switch ($action) {
 
+    // 公开房间列表：扫一遍 rooms 目录，只回还没超时的 public 房
+    case 'public': {
+        $out = [];
+        $files = glob(ROOMS_DIR . '/*.json');
+        if (!is_array($files)) $files = [];
+        foreach ($files as $fp) {
+            $r = json_read($fp, null);
+            if (!is_array($r) || empty($r['public'])) continue;
+            $hostAt = (int)($r['host']['at'] ?? 0);
+            if ($hostAt <= 0) $hostAt = (int)($r['created'] ?? 0);
+            if ($now - $hostAt > $TIMEOUT) continue;
+            $players = 1 + (is_array($r['peers'] ?? null) ? count($r['peers']) : 0);
+            $code = (string)($r['code'] ?? '');
+            if ($code === '') continue;
+            $out[] = [
+                'code' => $code,
+                'name' => (string)($r['title'] ?? '') !== '' ? (string)$r['title'] : ('房间 ' . $code),
+                'owner' => (string)($r['host']['name'] ?? '房主'),
+                'players' => $players,
+                'max' => (int)($r['max'] ?? 4),
+                'gamemode' => (string)($r['mode'] ?? 'survival'),
+                'flat' => !empty($r['flat']),
+            ];
+        }
+        usort($out, function ($a, $b) { return $b['players'] - $a['players']; });
+        json_out(['rooms' => array_slice($out, 0, 30)]);
+        break;
+    }
+
     // 房主开房
     case 'host': {
         $name = trim((string)($in['name'] ?? '房主'));
@@ -61,6 +90,12 @@ switch ($action) {
             'host' => ['id' => $pid, 'name' => $name, 'at' => $now, 'inbox' => []],
             'peers' => [],
             'created' => $now,
+            // 公开房间：列表（action=public）只列这些；邀请房不写 public，不会出现在列表里
+            'public' => !empty($in['public']),
+            'title' => mb_substr(trim((string)($in['title'] ?? '')), 0, 24),
+            'mode' => (string)($in['mode'] ?? 'survival'),
+            'max' => max(2, min(10, (int)($in['max'] ?? 4))),
+            'flat' => !empty($in['flat']),
         ];
         room_save($room);
         json_out(['t' => 'hosted', 'code' => $code, 'peerId' => $pid, 'ice' => $ICE]);

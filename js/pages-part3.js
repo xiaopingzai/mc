@@ -35654,7 +35654,7 @@ const p2pApi = (action, body) => fetch(Account.apiBase() + '/p2p.php?action=' + 
   body: JSON.stringify(Object.assign({ _t: Account.token || undefined }, body || {})),
 }).then(async (r) => {
   const j = await r.json().catch(() => ({ error: '服务器没有回应（HTTP ' + r.status + '）' }));
-  if (!r.ok || j.error) throw new Error(j.error || 'HTTP ' + r.status);
+  if (!r.ok || j.error) { const e = new Error(j.error || 'HTTP ' + r.status); e.status = r.status; e.fromServer = true; throw e; }
   return j;
 });
 const p2pPollEvery = 1500;
@@ -36807,6 +36807,10 @@ class RoomSettingsScreen extends FormScreen {
         const j = await p2pApi('public', {});
         return { rooms: j.rooms || [], capacity: j.capacity || null };
       } catch (e) {
+        // 服务器答复了但没有这个接口（纯静态托管 / 旧版 PHP / 后端没有房间路由）：这不是网络问题，
+        // 别报成“连不上”，只说清这里没有列表，邀请码和本地开房照样能用
+        // （PHP 站点从 20261210b 起有 action=public，会正常返回）
+        if (e && e.fromServer) return { rooms: [], capacity: null, noList: true };
         throw new Error('公开房间列表暂时连不上');
       }
     },
@@ -36824,9 +36828,10 @@ class RoomSettingsScreen extends FormScreen {
   }
   MultiplayerScreen.prototype.load = async function () {
     this.loading = true;
-    try { const r = await PublicRooms.list(); this.list = r.rooms; this.cap = r.capacity; this.loadErr = null; }
+    try { const r = await PublicRooms.list(); this.list = r.rooms; this.cap = r.capacity; this.noList = !!r.noList; this.loadErr = null; }
     catch (e) {
       this.list = [];
+      this.noList = false;
       this.loadErr = location.protocol === 'file:'
         ? '公开房间列表暂时连不上；请从网站地址打开，或用邀请码加入'
         : '公开房间列表暂时连不上；点“刷新列表”再试，或用邀请码加入';
@@ -36886,6 +36891,7 @@ class RoomSettingsScreen extends FormScreen {
     Font.draw(c, '公开房间' + (list.length ? `（${list.length}）` : ''), cx - 152, 70, '#FFFFFF');
     if (this.loading) Font.center(c, '正在读取公开房间…', cx, 100, '#A0A0A0');
     else if (this.loadErr) Font.center(c, fitText(this.loadErr, ui.w - 8), cx, 100, '#FF8080');
+    else if (this.noList) Font.center(c, '这个站点没有公开房间列表：用邀请码加入，或在下面自己开一间', cx, 100, '#A0A0A0');
     else if (!list.length) Font.center(c, '现在还没有公开房间，创建一个吧', cx, 100, '#A0A0A0');
     list.slice(this.page * n, this.page * n + n).forEach((r, i) => {
       const y = 84 + i * 24, full = r.players >= r.max;
