@@ -261,6 +261,37 @@ const CMD_RUN = {
     cmdFail('用法：/datapack list|enable|disable <名字>');
   },
   seed(ctx) { ctx.say('种子：[' + (this.worldMeta ? this.worldMeta.seed : this.world.seed) + ']', '#FFFFFF', true); },
+  // /locate structure <结构> —— 找最近的结构（村庄、前哨站、要塞、古城、试炼密室…）
+  locate(ctx, a) {
+    const g = this, p = g.player;
+    let what = String(a[0] || '');
+    if (what === 'structure' || what === 'poi') what = String(a[1] || '');
+    what = what.replace(/^minecraft:/, '');
+    if (!what) { cmdFail('用法：/locate structure <结构>，例如 /locate structure pillager_outpost'); return; }
+    const dist = (x, z) => Math.round(Math.hypot(x - p.pos[0], z - p.pos[2]));
+    if (what.includes('stronghold')) {
+      const s = g.nearestStronghold();
+      if (!s) { cmdFail('该维度没有要塞'); return; }
+      ctx.say(`最近的要塞位于 [${s.x}, ~, ${s.z}]（距离 ${dist(s.x, s.z)} 格）`, '#55FF55', true);
+      g.lastLocate = { name: 'stronghold', x: s.x, z: s.z, d: dist(s.x, s.z) };
+      return;
+    }
+    if (what.includes('fortress')) {
+      if (g.dim !== 'nether') { cmdFail('下界要塞只存在于下界'); return; }
+      const f = g.world.nearestFortress(p.pos[0], p.pos[2]);
+      if (!f) { cmdFail('附近没有下界要塞'); return; }
+      ctx.say(`最近的下界要塞位于 [${f.x}, ${f.y}, ${f.z}]（距离 ${dist(f.x, f.z)} 格）`, '#55FF55', true);
+      g.lastLocate = { name: 'fortress', x: f.x, y: f.y, z: f.z, d: dist(f.x, f.z) };
+      return;
+    }
+    if (!g.world.gen2 || !g.genPool) { cmdFail('这个存档使用旧生成器，只能查找要塞和下界要塞；' + what + ' 请在默认生成的世界里查找'); return; }
+    ctx.say('正在查找 ' + what + ' ...', '#AAAAAA', true);
+    g.genPool.request({ type: 'locate', name: what, cx: Math.floor(p.pos[0]) >> 4, cz: Math.floor(p.pos[2]) >> 4, dim: g.dim }, (m) => {
+      if (!m.r) { ctx.say('附近找不到 ' + what, '#FF5555', true); return; }
+      g.lastLocate = m.r;
+      ctx.say(`最近的 ${m.r.name} 位于 [${m.r.x}, ~, ${m.r.z}]（距离 ${Math.round(m.r.d)} 格）`, '#55FF55', true);
+    });
+  },
   list(ctx) { ctx.say(`当前共有 1 名玩家在线（最大玩家数为 1）：${this.playerName || '玩家'}`, '#FFFFFF', true); },
   gamemode(ctx, a) {
     if (!a[0]) cmdFail('用法：/gamemode <模式> [目标]');

@@ -57,6 +57,7 @@ const CMDS_LOCAL = [
   ['random', '/random value|roll <范围>', '随机数，如 /random roll 1..6', [['value', 'roll'], ['1..6', '1..100']]],
   ['list', '/list', '在线玩家', []],
   ['seed', '/seed', '显示世界种子', []],
+  ['locate', '/locate structure <结构>', '查找最近的结构：村庄、前哨站、要塞、古城、试炼密室等', [['structure'], CMD_STRUCTS]],
   ['help', '/help', '打开这个命令列表', []],
 ];
 // on a server: vanilla's commands (what this player may use is up to the server)

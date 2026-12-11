@@ -372,13 +372,15 @@ class DataPacksScreen extends MenuScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2;
     const w = [];
-    const bw = 68, gap = 4, n = 5, total = n * bw + (n - 1) * gap;
-    const x0 = Math.round(cx - total / 2), by = u.h - 42;
-    w.push({ x: x0, y: by, w: bw, h: 20, gold: true, label: () => (this.busy || '导入 zip…'), enabled: !this.busy, onClick: () => this.pick() });
-    w.push({ x: x0 + bw + gap, y: by, w: bw, h: 20, label: '全部启用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(true); this.layout(); } });
-    w.push({ x: x0 + 2 * (bw + gap), y: by, w: bw, h: 20, label: '全部停用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(false); this.layout(); } });
-    w.push({ x: x0 + 3 * (bw + gap), y: by, w: bw, h: 20, label: '示例包', tip: ['生成一个能直接用的示例数据包', '含配方、函数、方块标签、战利品表、进度，可照着改'], onClick: () => this.sample() });
-    w.push({ x: x0 + 4 * (bw + gap), y: by, w: bw, h: 20, label: '完成', onClick: () => this.back() });
+    const bw = 80, gap = 4, n = 4, total = n * bw + (n - 1) * gap;
+    const x0 = Math.round(cx - total / 2), by = u.h - 42, by2 = by - 24;
+    w.push({ x: x0, y: by2, w: bw, h: 20, gold: true, label: () => (this.busy || '导入 zip…'), enabled: !this.busy, onClick: () => this.pick() });
+    w.push({ x: x0 + bw + gap, y: by2, w: bw, h: 20, label: '开发数据包', tip: ['不用写代码：点格子做合成配方、勾方块做标签、拼命令做函数', '做完一键保存启用，也能导出 zip 分享'], onClick: () => { if (typeof DataPackDevScreen === 'function') this.game.ui.open(new DataPackDevScreen(this.game, this)); } });
+    w.push({ x: x0 + 2 * (bw + gap), y: by2, w: bw, h: 20, label: '示例包', tip: ['生成一个能直接用的示例数据包', '含配方、函数、方块标签、战利品表、进度，可照着改'], onClick: () => this.sample() });
+    w.push({ x: x0 + 3 * (bw + gap), y: by2, w: bw, h: 20, label: '完成', onClick: () => this.back() });
+    const half = Math.floor((total - gap) / 2);
+    w.push({ x: x0, y: by, w: half, h: 20, label: '全部启用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(true); this.layout(); } });
+    w.push({ x: x0 + half + gap, y: by, w: half, h: 20, label: '全部停用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(false); this.layout(); } });
     this.widgets = w;
     this.listTop = 58;
     this.listBottom = u.h - 52;
