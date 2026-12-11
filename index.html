@@ -646,11 +646,11 @@ else{W.addEventListener("load",arm,false);}
   // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
   // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
   (function () {
-    var VERSION = '20261210b';
+    var VERSION = '20261211a';
     var FILES = [
-      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261210b.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261210b.js?v=' + VERSION, local: 'js/min/pages-part1-20261210b.js?v=' + VERSION, size: 4210111, net: 1923609 },
-      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261210b.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261210b.js?v=' + VERSION, local: 'js/min/pages-part2-20261210b.js?v=' + VERSION, size: 8316342, net: 1800016 },
-      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261210b.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261210b.js?v=' + VERSION, local: 'js/min/pages-part3-20261210b.js?v=' + VERSION, size: 8101194, net: 2454667 }
+      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261211a.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261211a.js?v=' + VERSION, local: 'js/min/pages-part1-20261211a.js?v=' + VERSION, size: 4210254, net: 1926384 },
+      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261211a.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261211a.js?v=' + VERSION, local: 'js/min/pages-part2-20261211a.js?v=' + VERSION, size: 8316412, net: 1804029 },
+      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261211a.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261211a.js?v=' + VERSION, local: 'js/min/pages-part3-20261211a.js?v=' + VERSION, size: 8115750, net: 2466091 }
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
     var BYPASS_CACHE = /(?:^|[?&])nocache=1(?:&|$)/.test(location.search);

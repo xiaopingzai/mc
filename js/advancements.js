@@ -208,6 +208,9 @@ const ADV_FROGLIGHTS = ['ochre_froglight', 'verdant_froglight', 'pearlescent_fro
 // 每条进度可自动检查的完成条件。false 表示只能由命令/特殊事件授予。
 function advRuleDone(g, id) {
   const s = advStat(g), p = g.player;
+  // 数据包进度：自己带判定函数
+  const dp = ADVANCEMENTS[id];
+  if (dp && typeof dp.test === 'function') return !!dp.test(g);
   switch (id) {
     case 'story/root': return advHasKey(g, 'crafting_table');
     case 'story/mine_stone': return advHasAny(g, ['cobblestone', 'blackstone', 'cobbled_deepslate']);

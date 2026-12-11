@@ -271,6 +271,7 @@ function sfReadNbt(buf) {
     return sfStateId(v.Name ? v.Name.value : 'air', props);
   });
   const blocks = new Array(w * h * d).fill(null).map(() => [0, 0]);
+  const loot = [];
   let missing = 0;
   const bl = root.blocks && root.blocks.value || [];
   for (const e of bl) {
@@ -283,8 +284,12 @@ function sfReadNbt(buf) {
     const cell = map[si];
     if (!cell) { missing++; continue; }
     blocks[(y * d + z) * w + x] = cell;
+    // 结构里的箱子记了 LootTable：留着给数据包的战利品表用
+    const nb = v.nbt && v.nbt.value;
+    const lt = nb && nb.LootTable && nb.LootTable.value;
+    if (lt) loot.push([x, y, z, String(lt)]);
   }
-  return { w, h, d, blocks, missing };
+  return { w, h, d, blocks, missing, loot };
 }
 function sfReadJson(obj) {
   if (!obj || !obj.w || !obj.h || !obj.d || !Array.isArray(obj.blocks)) throw new Error('结构 JSON 格式错误');

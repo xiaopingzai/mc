@@ -18,7 +18,7 @@ SEP = '\n\n;\n\n'
 
 # 新模块：插在锚点之后（锚点 -> 新模块）
 INSERTS = {
-    3: [('respack.js', 'datapack.js'), ('telemetry.js', 'feedbackadmin.js')],
+    3: [('respack.js', 'datapack.js'), ('datapack.js', 'dpstruct.js'), ('dpstruct.js', 'dploot.js'), ('dploot.js', 'dpadv.js'), ('telemetry.js', 'feedbackadmin.js')],
 }
 EXTRA = {1: [], 2: [], 3: []}
 for g, pairs in INSERTS.items():

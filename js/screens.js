@@ -1384,9 +1384,11 @@ class AdvancementsScreen extends MenuScreen {
     if (!this.sel || ADVANCEMENTS[this.sel].cat !== this.cat) this.sel = list[0] || null;
     // 分类页签：原版五类；空间紧，页签只放图标和名称，数量放进选中类的摘要
     const tabY = 20, tabH = 17, gap = 2;
-    const tabW = Math.floor((W - 8 - gap * 4) / 5), tabX0 = 4;
+    const cats = Object.keys(ADV_CATS);
+    // 分类数不固定（数据包会多一页），宽度按数量均分，别写死 5
+    const tabW = Math.max(28, Math.floor((W - 8 - gap * (cats.length - 1)) / cats.length)), tabX0 = 4;
     this.tabs = [];
-    Object.keys(ADV_CATS).forEach((cat, i) => {
+    cats.forEach((cat, i) => {
       const x = tabX0 + i * (tabW + gap), y = tabY, on = cat === this.cat;
       c.fillStyle = on ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.5)';
       c.fillRect(x, y, tabW, tabH);

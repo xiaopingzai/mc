@@ -334,6 +334,7 @@ if (typeof CMDS_LOCAL !== 'undefined') CMDS_LOCAL.push(
   ['schedule', '/schedule function <命令> <时间>', '计划执行', [['function', 'clear']]],
   ['function', '/function <命名空间>:<路径>', '执行数据包里的函数（创建世界 -> 更多 -> 数据包）', [() => (typeof DataPacks !== 'undefined' ? DataPacks.names() : [])]],
   ['datapack', '/datapack list|enable|disable <名字>', '查看或开关数据包（创建世界 -> 更多 -> 数据包 导入）', [['list', 'enable', 'disable'], () => (typeof DataPacks !== 'undefined' ? DataPacks.packs.map((p) => p.name) : [])]],
+  ['place', '/place structure <结构> [x y z] [旋转]', '把数据包里的结构贴到世界（创建世界 -> 更多 -> 数据包 导入）', [['structure', 'template'], () => (typeof DPStruct !== 'undefined' ? [...DPStruct.cache.keys()] : [])]],
   ['save', '/save', '立即保存世界', []],
   ['reload', '/reload', '重新加载内置数据', []],
   ['spreadplayers', '/spreadplayers <x> <z> <距离> <最大> [目标]', '把实体分散到区域内', [CMD_SEL]],

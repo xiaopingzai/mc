@@ -2441,8 +2441,11 @@ for (const k of ['seagrass', 'tall_seagrass', 'kelp', 'kelp_plant', 'sea_pickle'
 const ITEM_ID_OF = {};
 for (const d of (self.ITEM_DATA || [])) if (d.id !== undefined) ITEM_ID_OF[d.key] = d.id;
 let nextItem = 256;
+// 预分配 id 从 256 排到 3510：新物品要从这些 id 之后再分，否则会把木棍之类老物品整条覆盖
+for (const d of (self.ITEM_DATA || [])) if (d.id !== undefined && d.id >= nextItem) nextItem = d.id + 1;
 function defItem(key, cn, o = {}) {
-  const id = ITEM_ID_OF[key] ?? nextItem++;
+  let id = ITEM_ID_OF[key];
+  if (id === undefined) { id = nextItem; while (ITEMS[id] || BLOCKS[id]) id++; nextItem = id + 1; }
   const it = Object.assign({ id, key, cn, stack: 64, tex: o.tex !== undefined ? o.tex : T('i_' + (o.texKey || key)) }, o);
   ITEMS[id] = it; ITEM_KEY[key] = id;
   return it;

@@ -1,17 +1,23 @@
 'use strict';
 // ---------------------------------------------------------------------------
 // 数据包（datapack）
-// 原版数据包是一堆 JSON + .mcfunction，放 data/<命名空间>/... 下。网页版支持其中用得最多的两类：
-//   data/<ns>/recipe/*.json        合成（有序/无序）、熔炉、烟熏、营火、切石、锻造台配方
+// 原版数据包是一堆 JSON + .mcfunction + .nbt，放 data/<命名空间>/... 下。网页版支持：
+//   data/<ns>/recipe/*.json        合成（有序/无序/传递）、熔炉、烟熏、营火、切石、锻造台配方
 //   data/<ns>/function/*.mcfunction /function <ns:路径> 逐行执行（# 注释、/execute run、最多递归 32 层）
 //   data/<ns>/tags/item/*.json     物品标签，配方里的 #标签 会先用这里的定义
-// 结构（structure）、战利品表（loot_table）、进度（advancement）、谓词（predicate）等暂不支持：
-// 导入时会把跳过的数量写在包的信息里，界面里也能看到。
-// 包存在 localStorage（存解析后的配方与函数文本，不存 zip 本身），对所有存档生效。
+//   data/<ns>/structure/*.nbt      结构：/place structure <ns:路径> 直接贴到世界里（结构方块也能读到）
+//   data/<ns>/loot_table/*.json    战利品表：/loot give|spawn|insert … loot <ns:路径>，结构里的箱子按表填充
+//   data/<ns>/predicate/*.json     谓词：战利品表与进度里的条件引用
+//   data/<ns>/advancement/*.json   进度：显示在「进度 → 数据包」里，按条件自动判定
+// 世界生成（worldgen：维度、生物群系、噪声、特征）仍不支持：网页版的生成器不认这些设置。
+// 包存在 localStorage（配方/函数/战利品表/进度/谓词），结构二进制存在 IndexedDB（localStorage 放不下）。
+// 对所有存档生效。
 // ---------------------------------------------------------------------------
 const DP_KEY = 'mcjs:datapacks';
 const DP_MAX_BYTES = 3 * 1024 * 1024;   // localStorage 大约 5 MB：留一半给存档和材质包
 const DP_MAX_FILE = 512 * 1024;         // 单个 json / mcfunction 的上限
+const DP_MAX_STRUCT = 1536 * 1024;      // 单个结构 .nbt 的上限（解压后）
+const DP_MAX_TOTAL = 12 * 1024 * 1024;  // 一次导入解压后的总量上限
 
 function dpStrip(s) { return String(s == null ? '' : s).replace(/^minecraft:/, ''); }
 
@@ -58,8 +64,9 @@ async function dpUnzip(buf) {
     const lho = dv.getUint32(off + 42, true);
     const name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
     off += 46 + nlen + elen + clen;
-    if (!/\.(json|mcfunction)$/i.test(name) || usize > DP_MAX_FILE) continue;
-    total += usize; if (total > 8 * 1024 * 1024) break;
+    const isStruct = /\.nbt$/i.test(name);
+    if (!/\.(json|mcfunction|nbt)$/i.test(name) || usize > (isStruct ? DP_MAX_STRUCT : DP_MAX_FILE)) continue;
+    total += usize; if (total > DP_MAX_TOTAL) break;
     if (lho + 30 > u8.length) continue;
     const lnlen = dv.getUint16(lho + 26, true), lelen = dv.getUint16(lho + 28, true);
     const start = lho + 30 + lnlen + lelen;
@@ -73,7 +80,7 @@ async function dpUnzip(buf) {
       if (!data && typeof rpInflateRaw === 'function') { try { data = rpInflateRaw(raw); } catch (e) { data = null; } }
       if (!data) continue;
     } else if (method !== 0) continue;
-    out.set(name, dec.decode(data));
+    out.set(name, isStruct ? { bin: data } : { text: dec.decode(data) });
   }
   return out;
 }
@@ -146,7 +153,7 @@ const DataPacks = {
       const j = raw ? JSON.parse(raw) : null;
       this.packs = j && Array.isArray(j.packs) ? j.packs : [];
     } catch (e) { this.packs = []; }
-    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
+    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
     return this.packs.length;
   },
   save() {
@@ -162,16 +169,22 @@ const DataPacks = {
   async addZip(buf, filename) {
     const files = await dpUnzip(buf);
     const name = String(filename || '数据包').replace(/\.zip$/i, '').slice(0, 60);
-    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {},
-      stats: { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} } };
+    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, loot: {}, pred: {}, adv: {}, structIds: [],
+      stats: { recipes: 0, functions: 0, tags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, skipped: 0, unsupported: {} } };
     const bad = (k) => { pack.stats.unsupported[k] = (pack.stats.unsupported[k] || 0) + 1; };
-    for (const [path, text] of files) {
+    const bins = []
+    for (const [path, ent] of files) {
       const m = path.match(/^data\/([^/]+)\/(.+)$/);
       if (!m) continue;
       const ns = m[1], rest = m[2];
       const recipe = rest.match(/^recipes?\/(.+)\.json$/i);
       const fn = rest.match(/^functions?\/(.+)\.mcfunction$/i);
       const tag = rest.match(/^tags\/items?\/(.+)\.json$/i);
+      const struct = rest.match(/^structures?\/(.+)\.nbt$/i);
+      const loot = rest.match(/^loot_tables?\/(.+)\.json$/i);
+      const pred = rest.match(/^predicates?\/(.+)\.json$/i);
+      const adv = rest.match(/^advancements?\/(.+)\.json$/i);
+      const text = ent && ent.text;
       if (recipe) {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
@@ -185,18 +198,58 @@ const DataPacks = {
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
         const vals = (obj && obj.values ? obj.values : []).map((v) => (typeof v === 'string' ? v : (v && v.id) || '')).filter(Boolean);
         if (vals.length) { pack.tags[ns + ':' + tag[1]] = vals; pack.stats.tags++; } else pack.stats.skipped++;
-      } else if (/^(advancements?|predicates?|loot_tables?|structures?|worldgen|dimensions?|damage_type|enchantments?|tags\/blocks?|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
+      } else if (struct) {
+        // 结构：gzip 的 NBT 先解压，再读 palette/blocks；尺寸限制 48（更大的结构一格一格贴会卡死手机）
+        const bin = ent && ent.bin;
+        if (!bin || !bin.length) { pack.stats.skipped++; continue; }
+        try {
+          let data = bin;
+          if (bin.length > 2 && bin[0] === 0x1f && bin[1] === 0x8b) {
+            if (typeof sfGunzip !== 'function') throw new Error('这个浏览器不支持 gzip');
+            data = new Uint8Array(await sfGunzip(bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength)));
+          }
+          const st = sfReadNbt(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+          if (st.w > 48 || st.h > 48 || st.d > 48) { bad('结构（超过 48 格）'); continue; }
+          const skey = ns + ':' + struct[1];
+          bins.push({ id: skey, w: st.w, h: st.h, d: st.d, cells: st.blocks, loot: st.loot || [] });
+          pack.structIds.push(skey);
+          pack.stats.structures++;
+        } catch (e) { pack.stats.skipped++; }
+      } else if (loot) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        if (obj && (Array.isArray(obj.pools) || obj.type)) { pack.loot[ns + ':' + loot[1]] = obj; pack.stats.loot++; }
+        else { bad('战利品表（没有 pools）'); }
+      } else if (pred) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        if (obj && typeof obj === 'object') { pack.pred[ns + ':' + pred[1]] = obj; pack.stats.predicates++; } else pack.stats.skipped++;
+      } else if (adv) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        if (obj && (obj.criteria || obj.display)) { pack.adv[ns + ':' + adv[1]] = obj; pack.stats.advancements++; } else pack.stats.skipped++;
+      } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|damage_type|enchantments?|tags\/blocks?|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
         bad(rest.split('/')[0]);
       }
     }
-    const i = this.packs.findIndex((p) => p.name === name);
+    // 结构二进制放 IndexedDB：localStorage 只有 5 MB，一个 48³ 的结构就放不下
+    if (bins.length) {
+      if (typeof DPStruct === 'undefined') { pack.structIds = []; pack.stats.structures = 0; bad('结构（这个版本没有结构存储）'); }
+      else {
+        try { await DPStruct.putPack(name, bins); }
+        catch (e) { pack.structIds = []; pack.stats.structures = 0; bad('结构（写入失败：' + ((e && e.message) || e) + '）'); }
+      }
+    }
+    const i = this.packs.findIndex((p) => p.name === name), prev = i >= 0 ? this.packs[i] : null;
     if (i >= 0) this.packs[i] = pack; else this.packs.push(pack);
-    this.save();
+    try { this.save(); }
+    catch (e) { if (prev) this.packs[i] = prev; else this.packs.pop(); this.apply(); throw e; }
     this.apply();
     return pack;
   },
   remove(name) {
     this.packs = this.packs.filter((p) => p.name !== name);
+    if (typeof DPStruct !== 'undefined') DPStruct.delPack(name);
     this.save(); this.apply();
   },
   setOn(name, on) {
@@ -259,7 +312,12 @@ const DataPacks = {
       }
       for (const s in shorts) tags[s] = shorts[s];
     }
-    return { recipes: this.enabled().reduce((n, p) => n + p.stats.recipes, 0), functions: this.enabled().reduce((n, p) => n + p.stats.functions, 0) };
+    // 战利品表 / 进度 / 谓词：由各自的模块按启用包重建（停用的包立刻失效）
+    if (typeof DPStruct !== 'undefined') DPStruct.warm(this);
+    if (typeof DPLoot !== 'undefined') { try { DPLoot.apply(this); } catch (e) { console.warn('[数据包] 战利品表', e); } }
+    if (typeof DPAdv !== 'undefined') { try { DPAdv.apply(this); } catch (e) { console.warn('[数据包] 进度', e); } }
+    const sum = (k) => this.enabled().reduce((n, p) => n + ((p.stats && p.stats[k]) || 0), 0);
+    return { recipes: sum('recipes'), functions: sum('functions'), structures: sum('structures'), loot: sum('loot'), advancements: sum('advancements'), predicates: sum('predicates') };
   },
 
   // /function <命名空间>:<路径>
@@ -343,13 +401,13 @@ class DataPacksScreen extends MenuScreen {
     this.rows = []; this.del = [];
     const x0 = Math.round((ui.w - W) / 2);
     const tips = typeof fbWrap === 'function'
-      ? fbWrap('支持：合成 / 熔炉 / 烟熏 / 营火 / 切石 / 锻造 配方、函数（/function）、物品标签', W - 8, 2)
+      ? fbWrap('支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品标签、结构、战利品表、进度、谓词', W - 8, 2)
       : ['支持：配方与函数'];
     tips.forEach((l, i) => Font.center(c, l, cx, 30 + i * 10, '#A0A0A0'));
     if (!DataPacks.packs.length) {
       Font.center(c, '还没有数据包', cx, this.listTop + 24, '#A0A0A0');
       Font.center(c, '点「导入 zip…」选一个原版或社区数据包', cx, this.listTop + 38, '#707070');
-      Font.center(c, '结构、战利品表、进度暂不支持（其余内容照常生效）', cx, this.listTop + 52, '#606060');
+      Font.center(c, '世界生成（维度 / 生物群系 / 噪声）不支持', cx, this.listTop + 52, '#606060');
     } else {
       let y = this.listTop;
       const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);
@@ -363,8 +421,10 @@ class DataPacksScreen extends MenuScreen {
         Font.draw(c, on ? '开' : '关', x0 + 3, y + 3, on ? '#55FF55' : '#808080');
         Font.draw(c, p.name, x0 + 24, y + 3, on ? '#FFFFFF' : '#A0A0A0');
         const st = p.stats || {};
-        Font.draw(c, '配方 ' + (st.recipes || 0) + ' · 函数 ' + (st.functions || 0) + ' · 标签 ' + (st.tags || 0) + (st.skipped ? ' · 跳过 ' + st.skipped : ''),
-          x0 + 24, y + 15, '#808080');
+        const bits = [];
+        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+        if (st.skipped) bits.push('跳过 ' + st.skipped);
+        Font.draw(c, bits.length ? bits.join(' · ') : '没有可用的内容', x0 + 24, y + 15, '#808080');
         const uns = Object.keys(st.unsupported || {});
         if (uns.length) Font.draw(c, '不支持：' + uns.map((k) => k + ' ' + st.unsupported[k]).join('、'), x0 + 24, y + 27, '#707070');
         else Font.draw(c, on ? '点一下停用' : '点一下启用', x0 + 24, y + 27, '#606060');

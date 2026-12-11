@@ -27,7 +27,17 @@ const Loot = (function () {
     }
     return true;
   });
-  const itemId = (k) => { k = strip(k); return ITEM_KEY[k] !== undefined ? ITEM_KEY[k] : BID[k] !== undefined && ITEMS[BID[k]] ? BID[k] : null; };
+  // 物品标签（数据包里的 tags/item 与内置标签）：取其中一个成员
+  const tagIds = (k) => {
+    if (typeof dpTag !== 'function') return [];
+    const a = dpTag(strip(String(k || '').replace(/^#/, '')));
+    return Array.isArray(a) ? a : [];
+  };
+  const itemId = (k) => {
+    if (typeof k === 'string' && k[0] === '#') { const a = tagIds(k); return a.length ? a[0] : null; }
+    k = strip(k);
+    return ITEM_KEY[k] !== undefined ? ITEM_KEY[k] : BID[k] !== undefined && ITEMS[BID[k]] ? BID[k] : null;
+  };
   function applyFns(stack, fns, r, ctx) {
     for (const f of fns || []) {
       if (!condOk(f.conditions, r, ctx)) continue;
@@ -55,6 +65,14 @@ const Loot = (function () {
         return true;
       }
       case 'empty': return true;
+      case 'tag': {
+        const a = tagIds(entry.name);
+        if (!a.length) return false;
+        const id = a[Math.floor(r() * a.length)];
+        const s = applyFns({ id, count: 1, dmg: 0 }, entry.functions, r, ctx);
+        if (s.count > 0) out.push(s);
+        return true;
+      }
       case 'loot_table': { const v = typeof entry.value === 'string' ? strip(entry.value) : null; if (v) out.push(...roll(v, r, ctx)); return true; }
       case 'alternatives': for (const c of entry.children || []) if (expand(c, r, out, ctx)) return true; return false;
       case 'group': for (const c of entry.children || []) expand(c, r, out, ctx); return true;
