@@ -28,7 +28,7 @@ class Game {
       // 开发者调试菜单（选项 → 开发者调试…）：只改本机显示和操作手感，不改存档里的世界
       devSpeed: 1, devReach: 0, devFly: false, devNoClip: false, devGod: false, devName: '',
       // 内置模组：连锁挖掘 / 矿透视。单机和房主用这两个开关，房客用房间权限
-      modChain: false, modOre: false, modChainR: 4, modOreR: 4,
+      modChain: false, modOre: false, modChainR: 4, modOreR: 4, modChainMode: 0, modChainMax: 0, modChainSneak: true,
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示
       modAppleSkin: true }, saved); // maxFps 0 + VSync: the display's own rate
     // 手机默认横屏（旧版行为）：竖着拿手机时把画面转成横屏；玩家仍可在选项里关掉。

@@ -141,7 +141,10 @@ function modelBoxes(b, meta) {
   if (typeof VM === 'undefined' || !VM.ready) return null;
   const st = vanillaState(b, meta, null);
   const lo = [1, 1, 1], hi = [0, 0, 0];
-  for (const qs of VM.select(st.key, st.p, 0)) for (const q of qs) for (const p of q.p) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], p[i]); hi[i] = Math.max(hi[i], p[i]); }
+  let sel = null;
+  try { sel = VM.select(st.key, st.p, 0); } catch (e) { sel = null; }
+  if (!sel) { _modelBoxCache.set(k, [[0, 0, 0, 16, 16, 16]]); return _modelBoxCache.get(k); }
+  for (const qs of sel) for (const q of qs) for (const p of q.p) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], p[i]); hi[i] = Math.max(hi[i], p[i]); }
   r = hi[0] > lo[0] ? [[lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]].map(v => Math.round(v * 16))] : [[0, 0, 0, 16, 16, 16]];
   _modelBoxCache.set(k, r);
   return r;

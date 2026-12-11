@@ -79,13 +79,68 @@ function sendNetModPerm(g, name, key, on) {
   };
 
   // ---- 连锁挖掘 ----
+  // 模式：0 矿石与原木（默认，和旧版一致） 1 同族方块 2 同标签 3 全部相连
   const CHAIN_RE = /(^|_)(log|wood|stem|hyphae)$/;
+  const CHAIN_MODES = ['矿石与原木', '同族方块', '同标签', '全部相连'];
+  // 一个方块属于哪个"族"：矿石认 diamond / iron 这些，原木认树种（去皮也算同族）
+  function chainFamily(key) {
+    let m = /^(deepslate_|nether_|gilded_)?(.+?)_ore$/.exec(key);
+    if (m) return 'ore:' + m[2];
+    m = /^(?:stripped_)?([a-z_]+?)_(?:log|wood|stem|hyphae)$/.exec(key);
+    if (m) return 'log:' + m[1];
+    if (/_planks$/.test(key)) return 'planks';
+    if (/_leaves$/.test(key)) return 'leaves';
+    if (/_wool$/.test(key)) return 'wool';
+    if (/_carpet$/.test(key)) return 'carpet';
+    if (/_terracotta$/.test(key)) return 'terracotta';
+    if (/_concrete(_powder)?$/.test(key)) return 'concrete' + (/concrete_powder$/.test(key) ? '_powder' : '');
+    if (/_glass(_pane)?$/.test(key)) return 'glass';
+    if (/_bricks?$/.test(key)) return 'brick:' + key;
+    return null;
+  }
+  // 方块标签：原版的物品标签（logs / planks / wool …）按同名 key 直接当方块标签用，外加数据包的 tags/block
+  function chainTagsOf(key) {
+    const S = typeof self !== 'undefined' ? self : globalThis;
+    if (!S.__chainTagCache || S.__chainTagDirty) {
+      const map = new Map();
+      const add = (t, k) => { let a = map.get(k); if (!a) map.set(k, (a = new Set())); a.add(t); };
+      const tags = (S.RECIPE_DATA && S.RECIPE_DATA.tags) || {};
+      for (const t in tags) {
+        const list = tags[t];
+        if (!list || !list.length) continue;
+        for (let i = 0; i < list.length; i++) { const it = ITEMS[list[i]]; if (it && it.key) add(t, it.key); }
+      }
+      const dp = (S.DataPacks && S.DataPacks.blockTags) || {};
+      for (const t in dp) for (const k of dp[t]) add('dp:' + t, k);
+      S.__chainTagCache = map; S.__chainTagDirty = false;
+    }
+    return S.__chainTagCache.get(key) || null;
+  }
+  function chainCap(s) {
+    const v = Math.round(Number(s.modChainMax) || 0);
+    if (v >= 8) return clamp(v, 8, 512);
+    return typeof TouchDevice !== 'undefined' && TouchDevice.kind === 'phone' ? 32 : 64;
+  }
   Game.prototype.modChainAfter = function (x, y, z, id, b) {
     if (!this.modUse('chain') || this._chainGuard || !b) return;
-    const key = String(b.key || '');
-    if (!key.endsWith('_ore') && !CHAIN_RE.test(key) && key !== 'ancient_debris') return;
-    const w = this.world, R = clamp(Math.round(Number(this.settings.modChainR) || 4), 1, 8);
-    const cap = typeof TouchDevice !== 'undefined' && TouchDevice.kind === 'phone' ? 32 : 64;
+    const s = this.settings, key = String(b.key || '');
+    // 潜行时不连锁：默认开，想单挖一格时按住潜行就行
+    if (s.modChainSneak !== false && this.player && this.player.sneaking) return;
+    const mode = clamp(Math.round(Number(s.modChainMode) || 0), 0, 3);
+    if (mode === 0 && !key.endsWith('_ore') && !CHAIN_RE.test(key) && key !== 'ancient_debris') return;
+    const fam = chainFamily(key);
+    const tags = chainTagsOf(key);
+    if (mode === 2 && !tags) return;   // 这个方块不在任何标签里，没什么可连锁的
+    const w = this.world, R = clamp(Math.round(Number(s.modChainR) || 4), 1, 8);
+    const cap = chainCap(s), held = this.player.inv.held;
+    const wild = mode === 3;
+    const same = (nid, nk) => {
+      if (nid === id && !wild) return true;            // 同一种方块永远算
+      if (mode === 0) return nid === id;
+      if (mode === 1) return fam ? chainFamily(nk) === fam : false;
+      if (mode === 2) { const t = chainTagsOf(nk); if (!t) return false; for (const v of tags) if (t.has(v)) return true; return false; }
+      return true;
+    };
     const q = [[x, y, z]], seen = new Set([x + ',' + y + ',' + z]), out = [];
     this._chainGuard = true; this._chainFast = true;
     try {
@@ -97,7 +152,11 @@ function sendNetModPerm(g, name, key, on) {
           if (Math.max(Math.abs(nx - x), Math.abs(ny - y), Math.abs(nz - z)) > R) continue;
           const k = nx + ',' + ny + ',' + nz;
           if (seen.has(k)) continue; seen.add(k);
-          if (w.getBlock(nx, ny, nz) !== id) continue;
+          const nid = w.getBlock(nx, ny, nz);
+          if (!nid || nid !== id && !(nid in BLOCKS)) continue;
+          if (!same(nid, String((BLOCKS[nid] || {}).key || ''))) continue;
+          // 手里工具挖不动的方块不要带掉，免得把矿石挖没了却不掉东西
+          if (nid !== id && this.mode !== 'creative' && !this.canHarvest(nid, held)) continue;
           q.push([nx, ny, nz]); out.push([nx, ny, nz]);
         }
       }
@@ -109,6 +168,7 @@ function sendNetModPerm(g, name, key, on) {
     } finally { this._chainGuard = false; this._chainFast = false; }
     if (out.length) this.flushMesh();
   };
+  Game.prototype.modChainModeName = function () { return CHAIN_MODES[clamp(Math.round(Number(this.settings.modChainMode) || 0), 0, 3)]; };
 
   // ---- 矿透视：只扫描玩家附近已加载的区块，按矿石类型画隔墙线框 ----
   const ORE_COLORS = {
@@ -250,9 +310,12 @@ function sendNetModPerm(g, name, key, on) {
         bt(() => '无敌：' + onoff(s.devGod), () => s.devGod = !s.devGod, { tip: ['玩家自己不受伤害（包括掉落、岩浆和溺水）', '联机客人默认没有这个开关'] }),
         bt(() => '时间：' + ({ 1000: '白天', 6000: '正午', 13000: '傍晚', 18000: '夜晚' }[g.worldTime] || '自定义'), () => { g.worldTime = ({ 1000: 6000, 6000: 13000, 13000: 18000, 18000: 1000 }[g.worldTime] || 1000); }, { tip: ['房主改时间会同步给同一房间的客人'] }),
         bt(() => '玩家名字：' + (g.playerName || '玩家') + '…', () => g.ui.open(new DevNameScreen(g, this)), { wide: true, tip: ['聊天、命令和头顶名牌都会用这个名字'] }),
-        bt(() => modLabel('chain', '连锁挖掘'), () => g.modSet('chain', !g.modUse('chain')), { enabled: canMod, tip: canMod ? ['挖矿石或原木时，把附近相连的同类方块一起挖掉', '手机默认最多 32 个，电脑最多 64 个'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
+        bt(() => modLabel('chain', '连锁挖掘'), () => g.modSet('chain', !g.modUse('chain')), { enabled: canMod, tip: canMod ? ['挖矿石或原木时，把附近相连的同类方块一起挖掉', '模式、范围、上限和潜行开关在下面几行'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
+        bt(() => '连锁模式：' + g.modChainModeName(), () => { s.modChainMode = (clamp(Math.round(Number(s.modChainMode) || 0), 0, 3) + 1) % 4; g.saveSettings(); }, { enabled: canMod, tip: ['矿石与原木：只连锁矿物和原木（旧版默认）', '同族：深板岩矿、去皮木头、各色羊毛陶瓦也算同一族', '同标签：按原版方块标签和 data/<命名空间>/tags/block 里的自定义标签连锁', '全部相连：碰到什么挖什么，适合清场地，小心使用'] }),
         bt(() => modLabel('ore', '矿透视'), () => g.modSet('ore', !g.modUse('ore')), { enabled: canMod, tip: canMod ? ['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
         { slider: true, wide: true, value: (clamp(Number(s.modChainR) || 4, 1, 8) - 1) / 7, label: () => '连锁范围：' + clamp(Math.round(Number(s.modChainR) || 4), 1, 8) + ' 格', enabled: canMod, onChange: (v) => { s.modChainR = Math.round(1 + v * 7); g.saveSettings(); }, tip: ['以挖掉的方块为中心，最多向外找这么多格'] },
+        { slider: true, wide: true, value: (clamp(chainCap(s), 8, 512) - 8) / 504, label: () => '连锁上限：' + chainCap(s) + ' 个', enabled: canMod, onChange: (v) => { s.modChainMax = Math.round((8 + v * 504) / 8) * 8; g.saveSettings(); }, tip: ['一次最多带掉多少个方块', '手机上建议 32～64，电脑 64～128；512 会比较卡'] },
+        bt(() => '潜行时不连锁：' + onoff(s.modChainSneak !== false), () => { s.modChainSneak = s.modChainSneak === false; g.saveSettings(); }, { enabled: canMod, wide: true, tip: ['按住潜行挖一格时只掉这一格，方便在原木墙里只开一个口'] }),
         { slider: true, wide: true, value: (clamp(Number(s.modOreR) || 4, 2, 8) - 2) / 6, label: () => '矿透范围：' + clamp(Math.round(Number(s.modOreR) || 4), 2, 8) + ' 个区块', enabled: canMod, onChange: (v) => { s.modOreR = Math.round(2 + v * 6); g.saveSettings(); g._oreCache = null; }, tip: ['范围越大扫描越慢；手机上建议 3~4 个区块'] },
         bt(() => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), () => s.modAppleSkin = s.modAppleSkin === false, { wide: true, tip: ['食物提示里显示饥饿值、饱和度和食用效果概率', '饥饿条上用金色覆盖显示当前饱和度；纯客户端显示'] }),
         bt('恢复调试默认值', () => {
@@ -285,7 +348,9 @@ function sendNetModPerm(g, name, key, on) {
       const tip = (text) => solo ? text : ['联机房间里模组由房主控制', '请房主在 暂停 → 房间 → 模组权限 里打开'];
       return [
         { label: () => '连锁挖掘：' + onoff(g.modUse('chain')), onClick: () => g.modSet('chain', !g.modUse('chain')), wide: true, enabled: solo,
-          tip: tip(['挖矿石或原木时，把附近相连的同类方块一起挖掉', '手机默认最多 32 个，电脑最多 64 个']) },
+          tip: tip(['挖矿石或原木时，把附近相连的同类方块一起挖掉', '模式、范围、上限在下面几行调整']) },
+        { label: () => '连锁模式：' + g.modChainModeName(), onClick: () => { s.modChainMode = (clamp(Math.round(Number(s.modChainMode) || 0), 0, 3) + 1) % 4; g.saveSettings(); }, wide: true, enabled: solo,
+          tip: tip(['矿石与原木：只连锁矿物和原木', '同族：深板岩矿、去皮木头、各色羊毛陶瓦算同一族', '同标签：原版方块标签 + 数据包 tags/block', '全部相连：碰到什么挖什么，清场地用']) },
         { label: () => '矿透视：' + onoff(g.modUse('ore')), onClick: () => g.modSet('ore', !g.modUse('ore')), wide: true, enabled: solo,
           tip: tip(['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿']) },
         { label: () => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), onClick: () => { s.modAppleSkin = s.modAppleSkin === false; g.saveSettings(); }, wide: true,
@@ -294,12 +359,19 @@ function sendNetModPerm(g, name, key, on) {
           label: () => '连锁范围：' + clamp(Math.round(Number(s.modChainR) || 4), 1, 8) + ' 格',
           onChange: (v) => { s.modChainR = Math.round(1 + v * 7); g.saveSettings(); },
           tip: ['以挖掉的方块为中心，最多向外找这么多格；范围越大越耗性能'] },
+        { slider: true, wide: true, enabled: solo, value: (clamp(chainCap(s), 8, 512) - 8) / 504,
+          label: () => '连锁上限：' + chainCap(s) + ' 个',
+          onChange: (v) => { s.modChainMax = Math.round((8 + v * 504) / 8) * 8; g.saveSettings(); },
+          tip: ['一次最多带掉多少个方块；手机上建议 32～64，电脑 64～128'] },
+        { label: () => '潜行时不连锁：' + onoff(s.modChainSneak !== false), onClick: () => { s.modChainSneak = s.modChainSneak === false; g.saveSettings(); }, wide: true, enabled: solo,
+          tip: ['开启后按住潜行挖一格只掉这一格', '关闭后潜行也照样连锁'] },
         { slider: true, wide: true, enabled: solo, value: (clamp(Number(s.modOreR) || 4, 2, 8) - 2) / 6,
           label: () => '矿透范围：' + clamp(Math.round(Number(s.modOreR) || 4), 2, 8) + ' 个区块',
           onChange: (v) => { s.modOreR = Math.round(2 + v * 6); g.saveSettings(); g._oreCache = null; },
           tip: ['范围越大扫描越慢；手机上建议 3~4 个区块'] },
         { label: '恢复默认', onClick: () => {
           s.modChain = false; s.modOre = false; s.modChainR = 4; s.modOreR = 4; s.modAppleSkin = true;
+          s.modChainMode = 0; s.modChainMax = 0; s.modChainSneak = true;
           g.saveSettings(); g._oreCache = null; this.layout();
           g.ui.message('模组已恢复默认：连锁挖掘/矿透视关闭，苹果皮开启', '#FFFF55');
         }, wide: true, enabled: solo, tip: ['只恢复模组设置，不影响开发者调试里的其他选项'] },

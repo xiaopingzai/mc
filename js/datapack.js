@@ -5,6 +5,7 @@
 //   data/<ns>/recipe/*.json        合成（有序/无序/传递）、熔炉、烟熏、营火、切石、锻造台配方
 //   data/<ns>/function/*.mcfunction /function <ns:路径> 逐行执行（# 注释、/execute run、最多递归 32 层）
 //   data/<ns>/tags/item/*.json     物品标签，配方里的 #标签 会先用这里的定义
+//   data/<ns>/tags/block/*.json    方块标签，连锁挖掘的「同标签」模式会用到
 //   data/<ns>/structure/*.nbt      结构：/place structure <ns:路径> 直接贴到世界里（结构方块也能读到）
 //   data/<ns>/loot_table/*.json    战利品表：/loot give|spawn|insert … loot <ns:路径>，结构里的箱子按表填充
 //   data/<ns>/predicate/*.json     谓词：战利品表与进度里的条件引用
@@ -153,7 +154,7 @@ const DataPacks = {
       const j = raw ? JSON.parse(raw) : null;
       this.packs = j && Array.isArray(j.packs) ? j.packs : [];
     } catch (e) { this.packs = []; }
-    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
+    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.blockTags) p.blockTags = {}; if (!p.raw) p.raw = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
     return this.packs.length;
   },
   save() {
@@ -169,8 +170,8 @@ const DataPacks = {
   async addZip(buf, filename) {
     const files = await dpUnzip(buf);
     const name = String(filename || '数据包').replace(/\.zip$/i, '').slice(0, 60);
-    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, loot: {}, pred: {}, adv: {}, structIds: [],
-      stats: { recipes: 0, functions: 0, tags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, skipped: 0, unsupported: {} } };
+    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [],
+      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, skipped: 0, unsupported: {} } };
     const bad = (k) => { pack.stats.unsupported[k] = (pack.stats.unsupported[k] || 0) + 1; };
     const bins = []
     for (const [path, ent] of files) {
@@ -180,6 +181,7 @@ const DataPacks = {
       const recipe = rest.match(/^recipes?\/(.+)\.json$/i);
       const fn = rest.match(/^functions?\/(.+)\.mcfunction$/i);
       const tag = rest.match(/^tags\/items?\/(.+)\.json$/i);
+      const btag = rest.match(/^tags\/blocks?\/(.+)\.json$/i);
       const struct = rest.match(/^structures?\/(.+)\.nbt$/i);
       const loot = rest.match(/^loot_tables?\/(.+)\.json$/i);
       const pred = rest.match(/^predicates?\/(.+)\.json$/i);
@@ -189,15 +191,21 @@ const DataPacks = {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
         const r = dpRecipe(obj);
-        if (r) { pack.items.push(r); pack.stats.recipes++; } else pack.stats.skipped++;
+        if (r) { pack.items.push(r); pack.stats.recipes++; pack.raw['data/' + ns + '/recipe/' + recipe[1] + '.json'] = text; } else pack.stats.skipped++;
       } else if (fn) {
         const lines = String(text).split(/\r?\n/).map((s) => s.trim()).filter((s) => s && s[0] !== '#');
-        if (lines.length) { pack.fns[ns + ':' + fn[1]] = lines; pack.stats.functions++; } else pack.stats.skipped++;
+        if (lines.length) { pack.fns[ns + ':' + fn[1]] = lines; pack.stats.functions++; pack.raw['data/' + ns + '/function/' + fn[1] + '.mcfunction'] = text; } else pack.stats.skipped++;
+      } else if (btag) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const vals = (obj && obj.values ? obj.values : []).map((v) => (typeof v === 'string' ? v : (v && v.id) || '')).filter(Boolean);
+        if (vals.length) { pack.blockTags[ns + ':' + btag[1]] = vals; pack.stats.blockTags++; pack.raw['data/' + ns + '/tags/block/' + btag[1] + '.json'] = text; }
+        else pack.stats.skipped++;
       } else if (tag) {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
         const vals = (obj && obj.values ? obj.values : []).map((v) => (typeof v === 'string' ? v : (v && v.id) || '')).filter(Boolean);
-        if (vals.length) { pack.tags[ns + ':' + tag[1]] = vals; pack.stats.tags++; } else pack.stats.skipped++;
+        if (vals.length) { pack.tags[ns + ':' + tag[1]] = vals; pack.stats.tags++; pack.raw['data/' + ns + '/tags/item/' + tag[1] + '.json'] = text; } else pack.stats.skipped++;
       } else if (struct) {
         // 结构：gzip 的 NBT 先解压，再读 palette/blocks；尺寸限制 48（更大的结构一格一格贴会卡死手机）
         const bin = ent && ent.bin;
@@ -218,17 +226,17 @@ const DataPacks = {
       } else if (loot) {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
-        if (obj && (Array.isArray(obj.pools) || obj.type)) { pack.loot[ns + ':' + loot[1]] = obj; pack.stats.loot++; }
+        if (obj && (Array.isArray(obj.pools) || obj.type)) { pack.loot[ns + ':' + loot[1]] = obj; pack.stats.loot++; pack.raw['data/' + ns + '/loot_table/' + loot[1] + '.json'] = text; }
         else { bad('战利品表（没有 pools）'); }
       } else if (pred) {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
-        if (obj && typeof obj === 'object') { pack.pred[ns + ':' + pred[1]] = obj; pack.stats.predicates++; } else pack.stats.skipped++;
+        if (obj && typeof obj === 'object') { pack.pred[ns + ':' + pred[1]] = obj; pack.stats.predicates++; pack.raw['data/' + ns + '/predicate/' + pred[1] + '.json'] = text; } else pack.stats.skipped++;
       } else if (adv) {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
-        if (obj && (obj.criteria || obj.display)) { pack.adv[ns + ':' + adv[1]] = obj; pack.stats.advancements++; } else pack.stats.skipped++;
-      } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|damage_type|enchantments?|tags\/blocks?|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
+        if (obj && (obj.criteria || obj.display)) { pack.adv[ns + ':' + adv[1]] = obj; pack.stats.advancements++; pack.raw['data/' + ns + '/advancement/' + adv[1] + '.json'] = text; } else pack.stats.skipped++;
+      } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|damage_type|enchantments?|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
         bad(rest.split('/')[0]);
       }
     }
@@ -312,10 +320,14 @@ const DataPacks = {
       }
       for (const s in shorts) tags[s] = shorts[s];
     }
+    // 方块标签：连锁挖掘的「同标签」模式直接读这张表
+    this.blockTags = {};
+    for (const p of this.enabled()) for (const t in p.blockTags) this.blockTags[t] = p.blockTags[t].slice();
+    if (typeof self !== 'undefined') self.__chainTagDirty = true;
     // 战利品表 / 进度 / 谓词：由各自的模块按启用包重建（停用的包立刻失效）
-    if (typeof DPStruct !== 'undefined') DPStruct.warm(this);
-    if (typeof DPLoot !== 'undefined') { try { DPLoot.apply(this); } catch (e) { console.warn('[数据包] 战利品表', e); } }
-    if (typeof DPAdv !== 'undefined') { try { DPAdv.apply(this); } catch (e) { console.warn('[数据包] 进度', e); } }
+    try { if (typeof DPStruct !== 'undefined') DPStruct.warm(this); } catch (e) { /* dpstruct.js not loaded yet */ }
+    try { if (typeof DPLoot !== 'undefined') DPLoot.apply(this); } catch (e) { if (!e || !/before initialization/.test(String(e.message))) console.warn('[数据包] 战利品表', e); }
+    try { if (typeof DPAdv !== 'undefined') DPAdv.apply(this); } catch (e) { if (!e || !/before initialization/.test(String(e.message))) console.warn('[数据包] 进度', e); }
     const sum = (k) => this.enabled().reduce((n, p) => n + ((p.stats && p.stats[k]) || 0), 0);
     return { recipes: sum('recipes'), functions: sum('functions'), structures: sum('structures'), loot: sum('loot'), advancements: sum('advancements'), predicates: sum('predicates') };
   },
@@ -360,12 +372,13 @@ class DataPacksScreen extends MenuScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2;
     const w = [];
-    const bw = 76, gap = 4, n = 4, total = n * bw + (n - 1) * gap;
+    const bw = 68, gap = 4, n = 5, total = n * bw + (n - 1) * gap;
     const x0 = Math.round(cx - total / 2), by = u.h - 42;
     w.push({ x: x0, y: by, w: bw, h: 20, gold: true, label: () => (this.busy || '导入 zip…'), enabled: !this.busy, onClick: () => this.pick() });
     w.push({ x: x0 + bw + gap, y: by, w: bw, h: 20, label: '全部启用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(true); this.layout(); } });
     w.push({ x: x0 + 2 * (bw + gap), y: by, w: bw, h: 20, label: '全部停用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(false); this.layout(); } });
-    w.push({ x: x0 + 3 * (bw + gap), y: by, w: bw, h: 20, label: '完成', onClick: () => this.back() });
+    w.push({ x: x0 + 3 * (bw + gap), y: by, w: bw, h: 20, label: '示例包', tip: ['生成一个能直接用的示例数据包', '含配方、函数、方块标签、战利品表、进度，可照着改'], onClick: () => this.sample() });
+    w.push({ x: x0 + 4 * (bw + gap), y: by, w: bw, h: 20, label: '完成', onClick: () => this.back() });
     this.widgets = w;
     this.listTop = 58;
     this.listBottom = u.h - 52;
@@ -388,7 +401,7 @@ class DataPacksScreen extends MenuScreen {
       const st = pack.stats;
       const skip = Object.keys(st.unsupported || {}).map((k) => k + ' ' + st.unsupported[k]).join('、');
       this.busy = '';
-      this.say('已导入「' + pack.name + '」：配方 ' + st.recipes + '、函数 ' + st.functions + '、标签 ' + st.tags +
+      this.say('已导入「' + pack.name + '」：配方 ' + st.recipes + '、函数 ' + st.functions + '、物品标签 ' + st.tags + '、方块标签 ' + (st.blockTags || 0) +
         (st.skipped ? '，跳过 ' + st.skipped + ' 条认不出的' : '') + (skip ? '；不支持的内容：' + skip : ''));
       this.game.ui.message('已导入数据包「' + pack.name + '」', '#55FF55');
     } catch (e) {
@@ -396,12 +409,35 @@ class DataPacksScreen extends MenuScreen {
       this.say('导入失败：' + (e && e.message ? e.message : e), true);
     }
   }
+  async sample() {
+    if (this.busy) return;
+    this.busy = '正在生成示例…'; this.layout();
+    try {
+      const enc = new TextEncoder();
+      const add = (f, o) => files.push({ name: f, data: enc.encode(typeof o === 'string' ? o : JSON.stringify(o, null, 2)) });
+      const files = [];
+      add('pack.mcmeta', { pack: { pack_format: 48, description: 'OpusMC 示例数据包：照着改就能做出自己的包' } });
+      add('data/opusmc/recipe/diamond_from_coal.json', { type: 'minecraft:crafting_shaped', pattern: ['CCC', 'CCC', 'CCC'], key: { C: { item: 'minecraft:coal' } }, result: { id: 'minecraft:diamond', count: 1 } });
+      add('data/opusmc/function/hello.mcfunction', 'say 你好，这是数据包里的函数\ngive @p apple 2\n# 以 # 开头的是注释，不会执行');
+      add('data/opusmc/tags/block/good_logs.json', { values: ['minecraft:oak_log', 'minecraft:spruce_log', 'minecraft:birch_log', 'minecraft:jungle_log', 'minecraft:acacia_log', 'minecraft:dark_oak_log', 'minecraft:mangrove_log', 'minecraft:cherry_log'] });
+      add('data/opusmc/loot_table/gift.json', { type: 'minecraft:chest', pools: [{ rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:diamond', functions: [{ function: 'minecraft:set_count', count: { min: 1, max: 3 } }] }, { type: 'minecraft:item', name: 'minecraft:bread', weight: 2, functions: [{ function: 'minecraft:set_count', count: 5 }] }] }] });
+      add('data/opusmc/advancement/root.json', { display: { icon: { id: 'minecraft:command_block' }, title: '示例包已生效', description: '看到这条说明数据包导入成功', frame: 'task' }, criteria: { tick: { trigger: 'minecraft:tick' } } });
+      const zip = dpZip(files);
+      const pack = await DataPacks.addZip(zip.buffer, '示例数据包');
+      this.busy = '';
+      this.say('已生成「' + pack.name + '」：试试 9 个煤炭合成钻石、/function opusmc:hello、/loot give @p loot opusmc:gift');
+      this.game.ui.message('示例数据包已导入，进度里能看到「示例包已生效」', '#55FF55');
+    } catch (e) {
+      this.busy = '';
+      this.say('生成失败：' + ((e && e.message) || e), true);
+    }
+  }
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, W = Math.min(440, ui.w - 24);
     this.rows = []; this.del = [];
     const x0 = Math.round((ui.w - W) / 2);
     const tips = typeof fbWrap === 'function'
-      ? fbWrap('支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品标签、结构、战利品表、进度、谓词', W - 8, 2)
+      ? fbWrap('支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词；点包名看内容、导出 zip', W - 8, 2)
       : ['支持：配方与函数'];
     tips.forEach((l, i) => Font.center(c, l, cx, 30 + i * 10, '#A0A0A0'));
     if (!DataPacks.packs.length) {
@@ -422,7 +458,7 @@ class DataPacksScreen extends MenuScreen {
         Font.draw(c, p.name, x0 + 24, y + 3, on ? '#FFFFFF' : '#A0A0A0');
         const st = p.stats || {};
         const bits = [];
-        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
         if (st.skipped) bits.push('跳过 ' + st.skipped);
         Font.draw(c, bits.length ? bits.join(' · ') : '没有可用的内容', x0 + 24, y + 15, '#808080');
         const uns = Object.keys(st.unsupported || {});
@@ -461,12 +497,160 @@ class DataPacksScreen extends MenuScreen {
       }
       for (const r of this.rows) if (ui.hit(r, mx, my)) {
         Sound.click();
+        // 点右侧名字区域看详情，点左侧开关区域切换启停
+        if (mx > r.x + 60) { this.game.ui.open(new PackDetailScreen(this.game, this, r.p)); return; }
         DataPacks.setOn(r.p.name, r.p.on === false);
         this.layout();
         return;
       }
     }
     super.mouseDown(ui, mx, my, b);
+  }
+}
+
+// ---- 导出：把包里的内容和结构重新打成一个标准 zip（store，不压缩；结构是 gzip NBT） ----
+const DP_CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } return t; })();
+function dpCrc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = DP_CRC_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function dpZip(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = f.data, crc = dpCrc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0, true);
+    lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
+    lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(new Uint8Array(lh.buffer), name, data);
+    const cd = new DataView(new ArrayBuffer(46));
+    cd.setUint32(0, 0x02014b50, true); cd.setUint16(4, 20, true); cd.setUint16(6, 20, true);
+    cd.setUint16(8, 0, true); cd.setUint16(10, 0, true); cd.setUint16(12, 0, true); cd.setUint16(14, 0x21, true);
+    cd.setUint32(16, crc, true); cd.setUint32(20, data.length, true); cd.setUint32(24, data.length, true);
+    cd.setUint16(28, name.length, true); cd.setUint16(30, 0, true); cd.setUint16(32, 0, true);
+    cd.setUint16(34, 0, true); cd.setUint16(36, 0, true); cd.setUint32(38, 0, true); cd.setUint32(42, off, true);
+    central.push(new Uint8Array(cd.buffer), name);
+    off += 30 + name.length + data.length;
+  }
+  let csize = 0; for (const c of central) csize += c.length;
+  const eo = new DataView(new ArrayBuffer(22));
+  eo.setUint32(0, 0x06054b50, true); eo.setUint16(4, 0, true); eo.setUint16(6, 0, true);
+  eo.setUint16(8, files.length, true); eo.setUint16(10, files.length, true);
+  eo.setUint32(12, csize, true); eo.setUint32(16, off, true); eo.setUint16(20, 0, true);
+  const out = new Uint8Array(off + csize + 22);
+  let p = 0;
+  for (const x of parts) { out.set(x, p); p += x.length; }
+  for (const x of central) { out.set(x, p); p += x.length; }
+  out.set(new Uint8Array(eo.buffer), p);
+  return out;
+}
+DataPacks.exportPack = async function (name) {
+  const p = this.find(name);
+  if (!p) return 0;
+  const enc = new TextEncoder(), files = [];
+  const mcmeta = { pack: { pack_format: 48, description: '由 OpusMC 导出的数据包：' + p.name } };
+  files.push({ name: 'pack.mcmeta', data: enc.encode(JSON.stringify(mcmeta, null, 2)) });
+  for (const path in p.raw || {}) files.push({ name: path, data: enc.encode(p.raw[path]) });
+  if (typeof DPStruct !== 'undefined' && p.structIds && p.structIds.length) {
+    for (const id of p.structIds) {
+      try {
+        const rec = await DPStruct.get(id);
+        if (!rec || !rec.ids) continue;
+        const n = (rec.w | 0) * (rec.h | 0) * (rec.d | 0), cells = new Array(n);
+        for (let i = 0; i < n; i++) cells[i] = [rec.ids[i], rec.metas[i]];
+        if (typeof sfMakeNbt !== 'function') continue;
+        let bytes = new Uint8Array(sfMakeNbt({ w: rec.w | 0, h: rec.h | 0, d: rec.d | 0, blocks: cells }));
+        if (typeof sfGzip === 'function') bytes = new Uint8Array(await sfGzip(bytes));
+        const at = id.indexOf(':');
+        files.push({ name: 'data/' + id.slice(0, at) + '/structure/' + id.slice(at + 1) + '.nbt', data: bytes });
+      } catch (e) { console.warn('[数据包] 结构导出失败', id, e); }
+    }
+  }
+  if (files.length <= 1) return 0;
+  const zip = dpZip(files);
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }));
+  a.href = url; a.download = (p.name || 'datapack') + '.zip';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return files.length;
+};
+
+// ---- 包详情：逐项列出包里的东西，底下一键导出 ----
+class PackDetailScreen extends MenuScreen {
+  constructor(game, parent, pack) {
+    super(game, pack.name);
+    this.parent = parent; this.pack = pack;
+    this.scroll = 0; this.note = ''; this.noteColor = '#A0A0A0'; this.list = [];
+    this.pauses = game.state === 'play'; this.titleY = 12;
+    this.layout();
+  }
+  back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
+  onEsc() { this.back(); }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2;
+    const bw = 100, gap = 6, total = bw * 2 + gap, x0 = Math.round(cx - total / 2), by = u.h - 38;
+    this.widgets = [
+      { x: x0, y: by, w: bw, h: 20, gold: true, label: '导出 zip', onClick: () => this.doExport() },
+      { x: x0 + bw + gap, y: by, w: bw, h: 20, label: '关闭', onClick: () => this.back() },
+    ];
+    this.listTop = 50; this.listBottom = u.h - 46; this.rowH = 17;
+    this.visible = Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
+    this.list = this.collect();
+  }
+  collect() {
+    const p = this.pack, out = [];
+    const push = (tag, text, color) => out.push({ tag, text, color });
+    for (const it of p.items || []) {
+      const t = it.cls === 'craft' ? '合成' : it.cls === 'cook' ? '熔炼' : it.cls === 'stone' ? '切石' : '锻造';
+      const rid = it.rec ? it.rec.result : it.result;
+      const nm = rid !== null && rid !== undefined && ITEMS[rid] ? ITEMS[rid].cn : '';
+      const cnt = it.rec ? it.rec.count : it.count;
+      push(t, (nm || '（未知物品）') + (cnt > 1 ? ' ×' + cnt : ''));
+    }
+    for (const k in p.fns) push('函数', k + ' · ' + p.fns[k].length + ' 行');
+    for (const k in p.tags) push('物品标签', k + ' · ' + p.tags[k].length + ' 项');
+    for (const k in p.blockTags) push('方块标签', k + ' · ' + p.blockTags[k].length + ' 项');
+    for (const id of p.structIds || []) push('结构', id);
+    for (const k in p.loot) push('战利品', k);
+    for (const k in p.adv) push('进度', k);
+    for (const k in p.pred) push('谓词', k);
+    return out;
+  }
+  doExport() {
+    if (this.busy) return;
+    this.busy = true; this.note = '正在打包…'; this.noteColor = '#FFFF55'; this.layout();
+    DataPacks.exportPack(this.pack.name).then((n) => {
+      this.busy = false;
+      this.note = n ? ('已导出 ' + n + ' 个文件，看浏览器的下载') : '这个包没有可导出的内容';
+      this.noteColor = n ? '#55FF55' : '#FF6060';
+      this.layout();
+    }).catch((e) => {
+      this.busy = false;
+      this.note = '导出失败：' + ((e && e.message) || e); this.noteColor = '#FF6060'; this.layout();
+    });
+  }
+  drawExtra(ui) {
+    const c = ui.ctx, cx = ui.w / 2, W = Math.min(440, ui.w - 24), x0 = Math.round((ui.w - W) / 2);
+    const st = this.pack.stats || {};
+    const bits = [];
+    for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+    Font.center(c, bits.join(' · ') || '这个包没有导入到内容', cx, 26, '#A0A0A0');
+    let y = this.listTop;
+    const maxScroll = Math.max(0, this.list.length - this.visible);
+    if (this.scroll > maxScroll) this.scroll = maxScroll;
+    for (let i = this.scroll; i < this.list.length && y + this.rowH <= this.listBottom; i++, y += this.rowH) {
+      const it = this.list[i];
+      c.fillStyle = (i & 1) ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.07)';
+      c.fillRect(x0, y, W, this.rowH - 1);
+      Font.draw(c, '[' + it.tag + ']', x0 + 4, y + 3, '#8AB4F8');
+      Font.draw(c, it.text, x0 + 62, y + 3, '#FFFFFF');
+    }
+    if (!this.list.length) Font.center(c, '包里没有认得出的内容', cx, this.listTop + 14, '#808080');
+    Font.center(c, '共 ' + this.list.length + ' 项' + (maxScroll ? '（滚轮翻页）' : ''), cx, this.listBottom + 2, '#707070');
+    if (this.note) Font.center(c, this.note, cx, this.listBottom + 12, this.noteColor);
+  }
+  wheel(ui, dy) {
+    const maxScroll = Math.max(0, this.list.length - this.visible);
+    this.scroll = clamp((this.scroll || 0) + Math.sign(dy), 0, maxScroll);
   }
 }
 

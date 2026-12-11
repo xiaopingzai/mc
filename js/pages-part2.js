@@ -8931,7 +8931,7 @@ class Game {
       // 开发者调试菜单（选项 → 开发者调试…）：只改本机显示和操作手感，不改存档里的世界
       devSpeed: 1, devReach: 0, devFly: false, devNoClip: false, devGod: false, devName: '',
       // 内置模组：连锁挖掘 / 矿透视。单机和房主用这两个开关，房客用房间权限
-      modChain: false, modOre: false, modChainR: 4, modOreR: 4,
+      modChain: false, modOre: false, modChainR: 4, modOreR: 4, modChainMode: 0, modChainMax: 0, modChainSneak: true,
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示
       modAppleSkin: true }, saved); // maxFps 0 + VSync: the display's own rate
     // 手机默认横屏（旧版行为）：竖着拿手机时把画面转成横屏；玩家仍可在选项里关掉。
@@ -14708,6 +14708,48 @@ const Features = (() => {
     for (let s = 0; s < steps; s++) ORDER.push(out.filter(n => n.step === s).map(n => n.f));
     ORDERS[dim] = { order: ORDER, feats: BIOME_FEATS };
   }
+  // ---- 26.4 Deep Freeze: Ice Caves -----------------------------------------------------------------
+  // The ice caves are a 3-D underground biome, and the placed-feature system only ever sees the surface, so
+  // the ceilings' icicles and the floors' ice crystals are placed straight onto the carved air pockets the
+  // same way 26.3's Dappled Forest does its own trees.
+  function iceCaves(ctx, ch, rand) {
+    const R = ctx.R, x0 = ch.cx * 16, z0 = ch.cz * 16;
+    const CRY = BID.ice_crystal, ICI = BID.icicle, BRI = BID.brittle_ice;
+    if (CRY === undefined || ICI === undefined) return;
+    const ICE = new Set();
+    for (const k in BID) if (/^(packed_ice|calcite|snow_block|ice)$/.test(k)) ICE.add(BID[k]);
+    let budget = 140;
+    for (let lx = 0; lx < 16; lx++) for (let lz = 0; lz < 16; lz++) {
+      if (budget <= 0) return;
+      const x = x0 + lx, z = z0 + lz;
+      let y = R.minY + 2;
+      while (y < R.maxY - 2 && budget > 0) {
+        if (R.id(x, y, z) !== 0) { y++; continue; }
+        const a = y;
+        while (y < R.maxY - 2 && R.id(x, y, z) === 0) y++;
+        const b = y - 1, floor = a - 1, ceil = b + 1;
+        if (b - a > 26 || b - a < 1) continue;                 // a cave pocket, not the sky or a big cavern
+        if (ctx.biomeAt(x, (a + b) >> 1, z) !== 'ice_caves') continue;
+        budget--;
+        // floor: ice crystals and the odd patch of brittle ice
+        if (ICE.has(R.id(x, floor, z))) {
+          if (R.isAir(x, floor + 1, z) && rand.nextInt(100) < 9) R.set(x, floor + 1, z, CRY, 0);
+          if (R.id(x, floor, z) === BID.packed_ice && rand.nextInt(100) < 7) R.set(x, floor, z, BRI, 0);
+        }
+        // ceiling: an icicle hanging down from the stone (base under the ceiling, tip above the air)
+        if (R.isAir(x, ceil - 1, z) && (ICE.has(R.id(x, ceil, z)) || BLOCKS[R.id(x, ceil, z)]) && rand.nextInt(100) < 11) {
+          const len = 1 + rand.nextInt(4);
+          for (let i = 0; i < len; i++) {
+            const yy = ceil - 1 - i;
+            if (!R.isAir(x, yy, z)) break;
+            const m = i === 0 ? 3 : (i === len - 1 ? 0 : (i === 1 ? 2 : 1));
+            R.set(x, yy, z, ICI, m);
+          }
+        }
+      }
+    }
+  }
+
   // ---- 26.3 Dappled Forest: poplars, fallen logs, red shrubs and shelf mushrooms -----------------
   // The official 26.3 worldgen places standing poplars through the abandoned-camp templates and the
   // biome itself carries fallen logs, leaf litter and shrubs.  This compact generator gives the same
@@ -14845,6 +14887,11 @@ const Features = (() => {
     if (present.has('dappled_forest')) {
       rand.setSeed(decoSeed + 0x263263n);
       try { dappledForest(ctx, ch, rand); } catch (e) { if (!decorate.dappledWarned) { decorate.dappledWarned = true; console.warn('dappled forest', e); } }
+    }
+    // 26.4 Deep Freeze: icicles on the ceilings and ice crystals on the floors of the ice caves
+    if (present.has('ice_caves')) {
+      rand.setSeed(decoSeed + 0x264264n);
+      try { iceCaves(ctx, ch, rand); } catch (e) { if (!decorate.iceWarned) { decorate.iceWarned = true; console.warn('ice caves', e); } }
     }
   }
   const api = { decorate, WRand, Region, stateOf, provider, predicate, intProvider, placePF, placeCF: (ctx, cf, r, p) => { if (!LEAVES) initTags(); return placeCF(ctx, cf, r, p); }, FEATURE, canSurvive, tagSet, withProp, msin, mcos, propOf };

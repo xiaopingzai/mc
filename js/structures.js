@@ -49,6 +49,20 @@ const Loot = (function () {
         stack.name = typeof n === 'string' ? n : (n && (n.translate || n.text)) || stack.name;
       } else if (t === 'exploration_map') stack.exploration = { decoration: strip(f.decoration), destination: f.destination };
       else if (t === 'discard') stack.count = 0;
+      // 随机附魔（战利品箱里的附魔书/附魔装备）：借附魔台的可用附魔表
+      else if (t === 'enchant_randomly' || t === 'enchant_with_levels') {
+        if (typeof ENCH !== 'undefined' && typeof availableEnchants === 'function') {
+          const lv = t === 'enchant_with_levels' ? Math.max(1, Math.round(num(f.levels, r))) : 30;
+          const list = availableEnchants(lv, stack.id, true) || [];
+          if (list.length) {
+            const n = t === 'enchant_randomly' ? 1 : (1 + Math.floor(r() * 2));
+            stack.e = [];
+            for (let i = 0; i < n && list.length; i++) stack.e.push(list.splice(Math.floor(r() * list.length), 1)[0]);
+          }
+        }
+      }
+      else if (t === 'set_potion') stack.pot = strip(f.id);
+      else if (t === 'explosion_decay') { if (r() < 0.2) stack.count = 0; }
       // filtered only drops the item when a vanilla map id is absent; the map is
       // made after this function runs, so it must not discard it here.
       else if (t === 'filtered') { /* handled after exploration_map below */ }

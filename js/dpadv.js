@@ -3,7 +3,9 @@
 // 数据包进度（data/<ns>/advancement/*.json）
 //  - 注册进 ADVANCEMENTS，出现在「进度 → 数据包」标签页（没有数据包进度时这个标签不存在）
 //  - 每条按自己的 criteria 自动判定：inventory_changed / consume_item / player_killed_entity /
-//    location / change_dimension / tick / brewed_potion / enchanted_item / construct_beacon / levitation
+//    location / change_dimension / tick / brewed_potion / enchanted_item / construct_beacon / levitation /
+//    placed_block / enter_block / item_used_on_block / effects_changed / villager_trade / bred_animals /
+//    tame_animal / fish / slept_in_bed / recipe_unlocked / player_hurt_entity / used_ender_eye / fall_from_height
 //  - 其余触发器按「未达成」处理，可用 /advancement grant 手动授予
 // ---------------------------------------------------------------------------
 function dpInRange(v, r) {
@@ -86,6 +88,42 @@ function dpAdvCond(g, c) {
     case 'enchanted_item': return (s.enchant || 0) > 0;
     case 'construct_beacon': return (s.beacon || 0) > 0;
     case 'levitation': return (s.levitate || 0) > 0;
+    // 方块相关：借助 place / use 的方块统计（放下去、踩上去）
+    case 'placed_block': {
+      const ids = dpIng({ items: cond.item || cond.items || (cond.block ? [cond.block] : []), block: true });
+      const keys = ids.map((id) => ITEMS[id] && ITEMS[id].key).filter(Boolean);
+      if (!keys.length) return Object.values(s.place || {}).some((n) => n > 0);
+      return keys.some((k) => (s.place || {})[k] > 0);
+    }
+    case 'item_used_on_block': {
+      const ids = dpIng({ items: cond.item ? [cond.item] : (cond.items || []) });
+      return ids.some((id) => { const k = ITEMS[id] && ITEMS[id].key; return !!(k && s.place && s.place[k]); });
+    }
+    case 'enter_block': {
+      const b = g.world && g.player ? g.world.getBlock(Math.floor(g.player.pos[0]), Math.floor(g.player.pos[1] + 0.1), Math.floor(g.player.pos[2])) : 0;
+      const keys = dpIng({ items: cond.block ? [cond.block] : (cond.blocks || []) }).map((id) => ITEMS[id] && ITEMS[id].key).filter(Boolean);
+      if (!keys.length) return b !== 0;
+      return keys.includes(String((BLOCKS[b] || {}).key || ''));
+    }
+    // 统计类：交易 / 繁殖 / 驯服 / 钓鱼 / 睡觉 / 合成过东西 / 打怪
+    case 'villager_trade': return (s.trade || 0) > 0;
+    case 'bred_animals': {
+      const t = cond.child && cond.child.type ? dpStrip(cond.child.type) : '';
+      if (!t) return Object.values(s.breed || {}).some((n) => n > 0);
+      return ((s.breed || {})[t] || 0) > 0;
+    }
+    case 'tame_animal': {
+      const t = cond.entity && (cond.entity.type || cond.entity.id) ? dpStrip(cond.entity.type || cond.entity.id) : '';
+      if (!t) return Object.values(s.tame || {}).some((n) => n > 0);
+      return ((s.tame || {})[t] || 0) > 0;
+    }
+    case 'fish': return (s.fish || 0) > 0;
+    case 'slept_in_bed': return (s.sleep || 0) > 0;
+    case 'recipe_unlocked': case 'recipe_crafted': return Object.values(s.craft || {}).some((n) => n > 0);
+    case 'player_hurt_entity': return Object.values(s.kill || {}).some((n) => n > 0);
+    case 'effects_changed': return Object.keys(s.effects || {}).length > 0 || (s.brew || 0) > 0;
+    case 'fall_from_height': return (s.fall || 0) > 0;
+
   }
   return false;
 }
@@ -136,3 +174,7 @@ const DPAdv = {
     return n;
   },
 };
+
+// 三个数据包模块（datapack / dpstruct / dploot / dpadv）都加载完之后，再把启用中的包应用一遍：
+// 启动时的 dataPack.boot() 早于本文件与 dpstruct.js，那一遍只能装配方和标签，结构与战利品要在这里补上。
+try { if (self.DataPacks && DataPacks.apply) DataPacks.apply(); } catch (e) { console.warn('[数据包] 启动应用', e); }

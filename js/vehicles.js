@@ -451,6 +451,8 @@ Player.prototype.mount = function (v) {
 Player.prototype.dismount = function () {
   const v = this.vehicle; if (!v) return;
   this.vehicle = null; v.rider = null; this.rideInput = null;
+  // seats that know where their rider should land (the 26.3 cushions: stand on the cushion, not in the air beside it)
+  if (v.exitPos) { this.pos = [v.exitPos[0], v.exitPos[1], v.exitPos[2]]; this.vel = [0, 0, 0]; this.fallDist = 0; this.onGround = true; this.savePrev(); return; }
   // stand beside it (or on top when there is no room)
   const w = this.world;
   for (const [dx, dz] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]]) {

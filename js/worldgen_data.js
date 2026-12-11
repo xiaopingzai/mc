@@ -4,3 +4,75 @@ self.WG_DATA = {"noise_settings":{"overworld":{"noise":{"height":384,"min_y":-64
 /* 26.3 Dappled Forest: official biome data, appended after the 26.2 table so old biome indexes stay valid */
 (function(){var D=self.WG_DATA;if(!D||!D.biome||D.biome.dappled_forest)return;D.biome.dappled_forest={"temperature":0.6,"downfall":0.6,"has_precipitation":true,"effects":{"dry_foliage_color":"#8c3a04","foliage_color":"#e68e30","grass_color":"#df6827","water_color":"#375154"},"attributes":{"minecraft:audio/background_music":{"default":{"max_delay":24000,"min_delay":12000,"sound":"minecraft:music.overworld.forest"}},"minecraft:gameplay/natural_mob_spawns":{"argument":{"spawn_costs":{},"spawns_by_category":{"ambient":[{"type":"minecraft:bat","count":8,"weight":10}],"creature":[{"type":"minecraft:sheep","count":4,"weight":12},{"type":"minecraft:pig","count":4,"weight":10},{"type":"minecraft:chicken","count":4,"weight":10},{"type":"minecraft:cow","count":4,"weight":8},{"type":"minecraft:rabbit","count":{"type":"minecraft:uniform","max_inclusive":4,"min_inclusive":2},"weight":4},{"type":"minecraft:fox","count":{"type":"minecraft:uniform","max_inclusive":4,"min_inclusive":2},"weight":4}],"monster":[{"type":"minecraft:spider","count":4,"weight":100},{"type":"minecraft:zombie","count":4,"weight":95},{"type":"minecraft:zombie_villager","count":1,"weight":5},{"type":"minecraft:skeleton","count":4,"weight":100},{"type":"minecraft:creeper","count":4,"weight":100},{"type":"minecraft:slime","count":4,"weight":100},{"type":"minecraft:enderman","count":{"type":"minecraft:uniform","max_inclusive":4,"min_inclusive":1},"weight":10},{"type":"minecraft:witch","count":1,"weight":5}],"underground_water_creature":[{"type":"minecraft:glow_squid","count":{"type":"minecraft:uniform","max_inclusive":6,"min_inclusive":4},"weight":10}]}},"modifier":"overlay"},"minecraft:visual/fog_color":"#ccd8e2","minecraft:visual/sky_color":"#7ca3ff","minecraft:visual/water_fog_color":"#375154"},"features":[[],[],[],[],[],[],[],[],[],[],[]],"carvers":["minecraft:cave","minecraft:cave_extra_underground","minecraft:canyon"],"spawners":{"ambient":[],"axolotls":[],"creature":[],"misc":[],"monster":[],"underground_water_creature":[],"water_creature":[],"water_ambient":[]},"spawn_costs":{}};
 D.biome_order.push("dappled_forest");D.biome_cn.dappled_forest="斑驳森林";})();
+
+
+// ===== 26.4 Deep Freeze: the Ice Caves biome (data only: it must exist before the worldgen reads it) =====
+(function () {
+  const D = self.WG_DATA;
+  if (!D || !D.biome || D.biome.ice_caves) return;
+  // ---- the Ice Caves biome ---------------------------------------------------------------------------------------------
+  {
+  D.biome.ice_caves = {
+    temperature: -0.7, downfall: 0.5, has_precipitation: true,
+    effects: { water_color: '#3f76e4', fog_color: '#cfe6ff' },
+    attributes: {
+      'minecraft:visual/fog_color': '#cfe6ff',
+      'minecraft:visual/sky_color': '#8fb4ff',
+      'minecraft:visual/ambient_light_color': '#bfd8ff',
+      'minecraft:audio/background_music': { default: { max_delay: 24000, min_delay: 12000, sound: 'minecraft:music.overworld.ice_caves' } },
+      'minecraft:gameplay/increased_fire_burnout': true,
+      'minecraft:gameplay/snow_golem_melts': false,
+    },
+    // no vanilla feature list: the ice caves are decorated by js/features.js (iceCaves) instead, like 26.3's
+    // Dappled Forest, so that icicles and crystals can hang from ceilings the placed features never see
+    features: [[], [], [], [], [], [], [], [], [], []],
+    carvers: ['minecraft:cave', 'minecraft:cave_extra_underground', 'minecraft:canyon'],
+    spawners: {
+      monster: [{ type: 'minecraft:stray', weight: 80, minCount: 1, maxCount: 2 }, { type: 'minecraft:frostbite', weight: 20, minCount: 1, maxCount: 2 }],
+      ambient: [{ type: 'minecraft:bat', weight: 10, minCount: 8, maxCount: 8 }],
+      creature: [],
+    },
+    spawn_costs: {},
+    player_spawn_friendly: false,
+    creature_spawn_probability: 0.1,
+  };
+  D.biome_order.push('ice_caves');
+  D.biome_cn.ice_caves = '冰洞';
+
+  // surface rules: ice caves turn the stone they cut into calcite and packed ice, with snow on the floors
+  const mcBlock = (k) => ({ type: 'minecraft:block', result_state: { Name: 'minecraft:' + k } });
+  const cond = (c, then) => ({ type: 'minecraft:condition', if_true: c, then_run: then });
+  const seq = (l) => ({ type: 'minecraft:sequence', sequence: l });
+  const noise = (n, a, b) => ({ type: 'minecraft:noise_threshold', noise: 'minecraft:' + n, min_threshold: a, max_threshold: b });
+  const gran = (t, off) => ({ type: 'minecraft:stone_depth', surface_type: t, offset: off, add_surface_depth: true, secondary_depth_range: 0 });
+  const iceRule = cond({ type: 'minecraft:biome', biome_is: 'minecraft:ice_caves' }, seq([
+    cond(gran('ceiling', 0), seq([
+      cond(noise('surface', -0.2, 0.2), mcBlock('packed_ice')),
+      mcBlock('calcite'),
+    ])),
+    cond(gran('floor', 0), seq([
+      cond(noise('surface', -0.15, 0.15), mcBlock('packed_ice')),
+      cond(noise('surface_secondary', 0.1, 1), mcBlock('snow_block')),
+      mcBlock('calcite'),
+    ])),
+    mcBlock('calcite'),
+  ]));
+  // insert right after the dripstone caves rule (the sibling spot of every cave surface rule)
+  const root = D.noise_settings && D.noise_settings.overworld && D.noise_settings.overworld.surface_rule;
+  let placed = false;
+  const walk = (n) => {
+    if (!n || typeof n !== 'object' || placed) return;
+    if (n.type === 'minecraft:sequence' && Array.isArray(n.sequence)) {
+      for (let i = 0; i < n.sequence.length; i++) {
+        const c = n.sequence[i];
+        if (c && c.type === 'minecraft:condition' && c.if_true && c.if_true.type === 'minecraft:biome' && /dripstone_caves/.test(String(c.if_true.biome_is))) {
+          n.sequence.splice(i + 1, 0, iceRule); placed = true; return;
+        }
+      }
+    }
+    for (const k in n) if (n[k] && typeof n[k] === 'object') walk(n[k]);
+  };
+  if (root) walk(root);
+  if (!placed) console.warn('26.4: no dripstone caves surface rule found, ice caves get plain stone');
+  }
+})();

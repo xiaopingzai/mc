@@ -1912,6 +1912,20 @@ const Loot = (function () {
         stack.name = typeof n === 'string' ? n : (n && (n.translate || n.text)) || stack.name;
       } else if (t === 'exploration_map') stack.exploration = { decoration: strip(f.decoration), destination: f.destination };
       else if (t === 'discard') stack.count = 0;
+      // 随机附魔（战利品箱里的附魔书/附魔装备）：借附魔台的可用附魔表
+      else if (t === 'enchant_randomly' || t === 'enchant_with_levels') {
+        if (typeof ENCH !== 'undefined' && typeof availableEnchants === 'function') {
+          const lv = t === 'enchant_with_levels' ? Math.max(1, Math.round(num(f.levels, r))) : 30;
+          const list = availableEnchants(lv, stack.id, true) || [];
+          if (list.length) {
+            const n = t === 'enchant_randomly' ? 1 : (1 + Math.floor(r() * 2));
+            stack.e = [];
+            for (let i = 0; i < n && list.length; i++) stack.e.push(list.splice(Math.floor(r() * list.length), 1)[0]);
+          }
+        }
+      }
+      else if (t === 'set_potion') stack.pot = strip(f.id);
+      else if (t === 'explosion_decay') { if (r() < 0.2) stack.count = 0; }
       // filtered only drops the item when a vanilla map id is absent; the map is
       // made after this function runs, so it must not discard it here.
       else if (t === 'filtered') { /* handled after exploration_map below */ }
@@ -10025,6 +10039,8 @@ Player.prototype.mount = function (v) {
 Player.prototype.dismount = function () {
   const v = this.vehicle; if (!v) return;
   this.vehicle = null; v.rider = null; this.rideInput = null;
+  // seats that know where their rider should land (the 26.3 cushions: stand on the cushion, not in the air beside it)
+  if (v.exitPos) { this.pos = [v.exitPos[0], v.exitPos[1], v.exitPos[2]]; this.vel = [0, 0, 0]; this.fallDist = 0; this.onGround = true; this.savePrev(); return; }
   // stand beside it (or on top when there is no room)
   const w = this.world;
   for (const [dx, dz] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]]) {
@@ -16591,6 +16607,390 @@ function checkWitherBuild(g, x, y, z) {
 
 ;
 
+/* ===== js/experimental264.js ===== */
+'use strict';
+// ---------------------------------------------------------------------------
+// Minecraft 26.4 "Deep Freeze" (2026-12-08) - the whole release, ported on top of 26.3:
+//   blocks   soulshale / chiseled soulshale, ice crystals, icicles, brittle ice, packed ice bricks
+//            (+ slab / stairs / wall / chiseled), snow bricks (+ slab / stairs / wall), calcite set
+//            (slab / stairs / wall / chiseled)
+//   world    Ice Caves biome (underground, under cold surfaces), its surface rules and its decoration
+//   mobs     Frostbite (zombie that froze solid), Freezing effect, thrown Ice Ball
+//   extras   jukebox playlists, "Improved Fog" video setting, stray in the frozen oceans/peaks,
+//            leather armour stops the husk/stray conversion, pig / strider lure 7..35 s, sulfur
+//            caves under pre-1.18 chunks
+// Everything here is plain additions: nothing in the 26.3 code is rewritten.
+// ---------------------------------------------------------------------------
+(function () {
+  if (typeof defBlock !== 'function' || typeof BID === 'undefined' || typeof ITEMS === 'undefined') return;
+  const has = (k) => BID[k] !== undefined;
+
+  // ---- blocks ---------------------------------------------------------------------------------------------------------
+  // walls / panes: own selection boxes so that a 26.4 block never asks the vanilla model table for a model it
+  // does not have (VM.select throws on unknown blocks)
+  const wallBox264 = (m) => {
+    const b = [[4, 0, 4, 12, 16, 12]];
+    if (m & 1) b.push([0, 0, 5, 4, 16, 11]);
+    if (m & 2) b.push([12, 0, 5, 16, 16, 11]);
+    if (m & 4) b.push([5, 0, 0, 11, 16, 4]);
+    if (m & 8) b.push([5, 0, 12, 11, 16, 16]);
+    return b;
+  };
+  // soulshale: the dark stone of the soul sand valleys and the ancient cities (26.2 block, added here so that the
+  // 26.4 chiseled variant has something to be chiseled from)
+  if (!has('soulshale')) {
+    defBlock(3200, 'soulshale', '灵魂页岩', { tex: 'deepslate', tintRGB: [126, 116, 132], hardness: 1.5, tool: 'pickaxe', needsTool: true, sound: 'deepslate', drops: (m, s) => [[BID.soulshale, 1]] });
+    defBlock(3201, 'chiseled_soulshale', '雕纹灵魂页岩', { tex: 'deepslate', tintRGB: [104, 96, 122], hardness: 1.5, tool: 'pickaxe', needsTool: true, sound: 'deepslate', drops: (m, s) => [[BID.chiseled_soulshale, 1]] });
+  }
+
+  // ice crystals: a cluster of pale blue shards on the floor / walls of the ice caves
+  if (!has('ice_crystal')) {
+    defBlock(3210, 'ice_crystal', '冰晶', {
+      shape: SH_CROSS, tex: 'ice', render: 'cutout', opaque: false, opacity: 1, solid: false, hardness: 0.2,
+      tool: 'pickaxe', sound: 'glass', needsSupport: true, light: 3, drops: (m, s) => [[BID.ice_crystal, 1]],
+      tintRGB: [186, 226, 255],
+    });
+  }
+
+  // icicles: the hanging cones under the ice caves' ceilings (four thicknesses, like pointed dripstone)
+  if (!has('icicle')) {
+    const ICE_BOX = (m) => {
+      const w = [2, 3, 5, 7][m & 3];
+      return [[8 - w, 0, 8 - w, 8 + w, 16, 8 + w]];
+    };
+    defBlock(3211, 'icicle', '冰柱', {
+      shape: SH_BOXES, boxes: ICE_BOX, tex: 'ice', render: 'translucent', opaque: false, opacity: 1,
+      solid: true, collide: () => [], hardness: 0.3, tool: 'pickaxe', sound: 'glass', light: 4,
+      states: [{ thickness: 'tip' }, { thickness: 'frustum' }, { thickness: 'middle' }, { thickness: 'base' }],
+      drops: (m, s) => [[BID.icicle, 1]],
+      tintRGB: [196, 232, 255],
+    });
+  }
+
+  // brittle ice: cracks under a player's feet and falls apart (three crack stages, then gone)
+  if (!has('brittle_ice')) {
+    defBlock(3212, 'brittle_ice', '脆冰', {
+      tex: 'ice', render: 'translucent', opaque: false, opacity: 1, hardness: 0.3, tool: 'pickaxe',
+      sound: 'glass', drops: (m, s) => ((s && s.silk) ? [[BID.brittle_ice, 1]] : []), tintRGB: [188, 220, 244],
+    });
+  }
+
+  // packed ice bricks (+ slab, stairs, wall, chiseled)
+  if (!has('packed_ice_bricks')) {
+    const PIB = { hardness: 0.8, tool: 'pickaxe', needsTool: true, sound: 'glass', tintRGB: [186, 222, 255] };
+    defBlock(3220, 'packed_ice_bricks', '浮冰砖', Object.assign({ tex: 'packed_ice' }, PIB));
+    defBlock(3221, 'chiseled_packed_ice', '雕纹浮冰', Object.assign({ tex: 'packed_ice', tintRGB: [160, 205, 250] }, PIB));
+    defBlock(3222, 'packed_ice_brick_slab', '浮冰砖台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, tex: 'packed_ice', drops: slabDrop('packed_ice_brick_slab') }, PIB));
+    defBlock(3223, 'packed_ice_brick_stairs', '浮冰砖楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true, tex: 'packed_ice' }, PIB));
+    defBlock(3224, 'packed_ice_brick_wall', '浮冰砖墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true, tex: 'packed_ice' }, PIB));
+  }
+
+  // snow bricks (+ slab, stairs, wall): only a shovel takes them
+  if (!has('snow_bricks')) {
+    const SB = { hardness: 0.3, tool: 'shovel', needsTool: true, sound: 'snow' };
+    defBlock(3230, 'snow_bricks', '雪砖', Object.assign({ tex: 'snow' }, SB));
+    defBlock(3231, 'snow_brick_slab', '雪砖台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, tex: 'snow', drops: slabDrop('snow_brick_slab') }, SB));
+    defBlock(3232, 'snow_brick_stairs', '雪砖楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true, tex: 'snow' }, SB));
+    defBlock(3233, 'snow_brick_wall', '雪砖墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true, tex: 'snow' }, SB));
+  }
+
+  // calcite set (slab, stairs, wall, chiseled)
+  if (!has('calcite_slab')) {
+    const CA = { hardness: 0.75, tool: 'pickaxe', needsTool: true, sound: 'stone', tex: 'calcite' };
+    defBlock(3240, 'calcite_slab', '方解石台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, drops: slabDrop('calcite_slab') }, CA));
+    defBlock(3241, 'calcite_stairs', '方解石楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true }, CA));
+    defBlock(3242, 'calcite_wall', '方解石墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true }, CA));
+    defBlock(3243, 'chiseled_calcite', '雕纹方解石', Object.assign({ tintRGB: [232, 234, 228] }, CA));
+  }
+
+  // ---- items + creative tabs ------------------------------------------------------------------------------------------
+  const PUSH = (key, tab, cn, extra) => { if (!ITEM_DATA.some((e) => e.key === key)) ITEM_DATA.push(Object.assign({ key, tab, cn }, extra || {})); };
+  const TAB_B = 'building_blocks', TAB_N = 'natural_blocks';
+  PUSH('soulshale', TAB_N, '灵魂页岩'); PUSH('chiseled_soulshale', TAB_B, '雕纹灵魂页岩');
+  PUSH('ice_crystal', TAB_N, '冰晶'); PUSH('icicle', TAB_N, '冰柱'); PUSH('brittle_ice', TAB_N, '脆冰');
+  ['packed_ice_bricks', 'chiseled_packed_ice', 'packed_ice_brick_slab', 'packed_ice_brick_stairs', 'packed_ice_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
+  ['snow_bricks', 'snow_brick_slab', 'snow_brick_stairs', 'snow_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
+  ['calcite_slab', 'calcite_stairs', 'calcite_wall', 'chiseled_calcite'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
+  // items that are not blocks go through defItem (it resolves the texture through the atlas and hands out an id)
+  const MK = (key, cn, o) => { if (typeof defItem === 'function' && ITEM_KEY[key] === undefined) defItem(key, cn, o); PUSH(key, o.tab, cn); };
+  MK('ice_ball', '冰球', { tab: 'misc', stack: 16, texKey: 'snowball' });
+  MK('music_disc_flurry', '音乐唱片', { tab: 'tools', stack: 1, texKey: 'music_disc_bounce' });
+
+  const K = (k) => BID[k];
+  // ---- recipes --------------------------------------------------------------------------------------------------------
+  try {
+    const R = [];
+    const sh = (out, n, pat, keys) => R.push({ type: 'shaped', out, count: n, pattern: pat, keys });
+    const sl = (out, n, input) => sh(out, n, ['###'], { '#': [input] });
+    const st = (out, n, input) => sh(out, n, ['#  ', '## ', '###'], { '#': [input] });
+    const wl = (out, n, input) => sh(out, n, ['###', '###'], { '#': [input] });
+    sh('packed_ice_bricks', 4, ['##', '##'], { '#': [K('packed_ice')] });
+    sh('snow_bricks', 4, ['##', '##'], { '#': [K('snow_block')] });
+    sh('chiseled_packed_ice', 1, ['#', '#'], { '#': [K('packed_ice_brick_slab')] });
+    sh('chiseled_soulshale', 1, ['#', '#'], { '#': [K('soulshale')] });
+    sh('chiseled_calcite', 1, ['#', '#'], { '#': [K('calcite_slab')] });
+    sl('packed_ice_brick_slab', 6, 'packed_ice_bricks'); st('packed_ice_brick_stairs', 4, 'packed_ice_bricks'); wl('packed_ice_brick_wall', 6, 'packed_ice_bricks');
+    sl('snow_brick_slab', 6, 'snow_bricks'); st('snow_brick_stairs', 4, 'snow_bricks'); wl('snow_brick_wall', 6, 'snow_bricks');
+    sl('calcite_slab', 6, 'calcite'); st('calcite_stairs', 4, 'calcite'); wl('calcite_wall', 6, 'calcite');
+    for (const r of R) if (!RECIPES.some((x) => x.type === 'shaped' && x.out === r.out && x.count === r.count)) RECIPES.push(r);
+  } catch (e) { console.warn('26.4 recipes', e); }
+  // stonecutter: the packed ice bricks and the calcite set can be cut, the snow bricks cannot
+  try {
+    if (typeof STONECUTTING === 'object' && STONECUTTING) {
+      const add = (input, out, n) => { const k = String(K(input)); (STONECUTTING[k] = STONECUTTING[k] || []).push({ result: out, count: n }); };
+      add('packed_ice', 'packed_ice_brick_slab', 2); add('packed_ice', 'packed_ice_brick_stairs', 1); add('packed_ice', 'packed_ice_brick_wall', 1);
+      add('packed_ice_bricks', 'packed_ice_brick_slab', 2); add('packed_ice_bricks', 'packed_ice_brick_stairs', 1); add('packed_ice_bricks', 'packed_ice_brick_wall', 1); add('packed_ice_bricks', 'chiseled_packed_ice', 1);
+      add('calcite', 'calcite_slab', 2); add('calcite', 'calcite_stairs', 1); add('calcite', 'calcite_wall', 1); add('calcite', 'chiseled_calcite', 1);
+      add('calcite_slab', 'chiseled_calcite', 1);
+      add('soulshale', 'chiseled_soulshale', 1);
+    }
+  } catch (e) { console.warn('26.4 stonecutter', e); }
+
+})();
+
+// =====================================================================================================================
+// 26.4 Deep Freeze, part two: the Freezing effect, the Frostbite, thrown ice balls, jukebox playlists and the
+// stray's new spawning grounds. Loaded after effects / mobs / itemuse, so everything it needs exists.
+// =====================================================================================================================
+(function () {
+  if (typeof EFFECTS === 'undefined' || typeof EFFECT_LIST === 'undefined') return;
+
+  // ---- Freezing: a new bad effect, slower feet and a little damage while it lasts --------------------------------
+  if (!EFFECTS.freezing) {
+    EFFECT_LIST.push(['freezing', '冰冻', -1, 0x9BD8FF]);
+    EFFECTS.freezing = { key: 'freezing', id: EFFECT_LIST.length - 1, cn: '冰冻', kind: -1, color: 0x9BD8FF, freeze: true };
+  }
+  if (typeof effectSpeedFactor === 'function' && !effectSpeedFactor.__frz) {
+    const base = effectSpeedFactor;
+    effectSpeedFactor = function (p) {
+      const f = base(p);
+      if (!p || !p.effectAmp) return f;
+      const a = p.effectAmp('freezing');
+      return a < 0 ? f : f * Math.max(0.2, 1 - 0.2 * (a + 1));
+    };
+    effectSpeedFactor.__frz = true;
+  }
+
+  // ---- per-tick: freezing damage, and brittle ice cracking under the player's feet ------------------------------
+  function freezeAndBrittle(p) {
+    const g = p.game; if (!g) return;
+    if (p.effectAmp && p.effectAmp('freezing') >= 0 && !p.dead) {
+      p._frzT = (p._frzT || 0) + 1;
+      if (p._frzT % 40 === 0 && typeof p.damage === 'function') p.damage(1, { freeze: true });
+    } else p._frzT = 0;
+    const w = g.world; if (!w || BID.brittle_ice === undefined) return;
+    if (!p.onGround || p.dead || p.inWater) { g._brk = null; return; }
+    const minY = w.minY || 0;
+    const x = Math.floor(p.pos[0]), z = Math.floor(p.pos[2]), iy = Math.floor(p.pos[1] - 0.08) - minY;
+    if (iy < 0) return;
+    if (w.getBlock(x, iy, z) !== BID.brittle_ice) { g._brk = null; return; }
+    const k = x + ',' + iy + ',' + z;
+    if (!g._brk || g._brk.k !== k) g._brk = { k, t: 0 };
+    g._brk.t++;
+    const t = g._brk.t;
+    if (t === 14) { if (w.setMeta) w.setMeta(x, iy, z, 1); Sound.ev('block.glass.hit', p.pos, 0.6, 0.6); }
+    else if (t === 30) {
+      w.setBlock(x, iy, z, 0); g._brk = null;
+      if (g.flushMesh) g.flushMesh();
+      Sound.ev('block.glass.break', p.pos, 1, 0.55);
+      for (let i = 0; i < 10; i++) g.particles.spawn('block', x + 0.5, iy + minY + 0.2, z + 0.5, (Math.random() - 0.5) * 0.3, Math.random() * 0.25, (Math.random() - 0.5) * 0.3, { id: BID.brittle_ice });
+    }
+  }
+  if (typeof Player !== 'undefined' && Player.prototype.tick && !Player.prototype.tick.__frz264) {
+    const pt = Player.prototype.tick;
+    Player.prototype.tick = function (input) {
+      pt.call(this, input);
+      try { freezeAndBrittle(this); } catch (e) { if (!this.__frzWarn) { this.__frzWarn = true; console.warn('26.4 freeze tick', e); } }
+    };
+    Player.prototype.tick.__frz264 = true;
+  }
+
+  // ---- Frostbite: the zombie that froze solid ------------------------------------------------------------------
+  if (typeof ZombieKind === 'function' && typeof defVMob === 'function' && !MOB_TYPES.frostbite) {
+    class FrostbiteKind extends ZombieKind {
+      wantsPlayer() { return this.game.difficulty > 0 && (!this.game.isDay() || this.game.player.inWater); }
+      melee(t) {
+        super.melee(t);
+        if (t && t.addEffect) t.addEffect('freezing', 0, 200 + 100 * this.game.difficulty);
+      }
+      moveBy(c) {
+        // walks over powder snow without sinking (the pack's powder snow has no sink, this is for the record)
+        super.moveBy(c);
+      }
+      tick() {
+        super.tick();
+        // in water a Frostbite thaws back into an ordinary zombie (vanilla)
+        if (!this.dead && this.inWater && (this.age || 0) % 20 === 0 && this.game && this.game.addEntity) {
+          const g = this.game, z = createMob(g, 'zombie', this.pos[0], this.pos[1], this.pos[2]);
+          z.yaw = this.yaw; g.addEntity(z); this.dead = true; return;
+        }
+        // an icy shimmer so that it reads as frozen even with the husk body
+        if (this.game && this.game.particles && (this.age || 0) % 9 === 0) {
+          this.game.particles.spawn('effect', this.pos[0], this.pos[1] + this.h * 0.7, this.pos[2], (Math.random() - 0.5) * 0.2, Math.random() * 0.1, (Math.random() - 0.5) * 0.2, { col: [150, 210, 255] });
+        }
+      }
+    }
+    defVMob('frostbite', {
+      cls: FrostbiteKind, zombieArms: true, burns: true, xp: 6, shadowR: 0.4,
+      tex2: 'entity/zombie/husk', outer: 'entity/zombie/drowned_outer_layer',
+      T: { cn: '霜咬', hostile: true, attack: 3, hp: 20, cat: 'monster' },
+    });
+  }
+
+  // ---- Ice Ball: a thrown projectile that freezes what it hits -------------------------------------------------
+  if (typeof Thrown === 'function' && ITEM_KEY && ITEM_KEY.ice_ball !== undefined) {
+    const burst = Thrown.prototype.burst;
+    Thrown.prototype.burst = function () {
+      if (this.kind !== 'ice_ball') return burst.call(this);
+      if (this.burst_) return; this.burst_ = true; this.dead = true;
+      const g = this.game, [x, y, z] = this.pos;
+      Sound.ev('entity.snowball.throw', this.pos, 0.8, 0.7);
+      for (let i = 0; i < 10; i++) g.particles.spawn('effect', x, y, z, (Math.random() - 0.5) * 0.35, (Math.random() - 0.3) * 0.3, (Math.random() - 0.5) * 0.35, { col: [150, 210, 255] });
+      for (const e of [g.player, ...g.entities]) {
+        if (!e || e.dead || !e.addEffect || e === this.shooter) continue;
+        const d = Math.hypot(e.pos[0] + 0.5 - x, e.pos[1] + (e.h || 1) / 2 - y, e.pos[2] + 0.5 - z);
+        if (d < 1.6) e.addEffect('freezing', 0, 160);
+      }
+      // mob projectiles knock decorations off (26.4): icicles, decorated pots and chorus flowers
+      const w = g.world, minY = (w && w.minY) || 0, bx = Math.floor(x), by = Math.floor(y) - minY, bz = Math.floor(z);
+      if (w && by >= 0) {
+        const id = w.getBlock(bx, by, bz);
+        if (id === BID.icicle || (BID.decorated_pot !== undefined && id === BID.decorated_pot) || (BID.chorus_flower !== undefined && id === BID.chorus_flower)) {
+          w.setBlock(bx, by, bz, 0); if (g.flushMesh) g.flushMesh();
+        }
+      }
+    };
+    const useEq = Game.prototype.useEquipment;
+    Game.prototype.useEquipment = function (held, def) {
+      if (held && def && def.key === 'ice_ball') {
+        const p = this.player, d = this.lookDir();
+        const a = new Thrown(this, p.pos[0], p.pos[1] + p.eye() - 0.1, p.pos[2], d.map((v) => v * 1.5), p, 'ice_ball');
+        a.baseDmg = 1; this.entities.push(a);
+        Sound.ev('entity.snowball.throw', p.pos, 0.5, 0.7);
+        if (this.mode !== 'creative') { held.count--; if (!held.count) p.inv.slots[p.inv.sel] = null; }
+        p.swing();
+        return true;
+      }
+      return useEq.call(this, held, def);
+    };
+  }
+
+  // ---- Jukebox playlists ---------------------------------------------------------------------------------------
+  const DISC_RE = /^music_disc_/;
+  const isDisc = (st) => !!(st && ITEMS[st.id] && DISC_RE.test(ITEMS[st.id].key || ''));
+  if (BID.jukebox !== undefined && BLOCKS[BID.jukebox]) {
+    const use = BLOCKS[BID.jukebox].onUse;
+    BLOCKS[BID.jukebox].onUse = (g, x, y, z) => {
+      const be = g.getBlockEntity(x, y, z, 'jukebox');
+      const held = g.player.inv.slots[g.player.inv.sel];
+      if (g.player.sneaking && isDisc(held)) {          // sneak + disc: put it on the playlist
+        (be.playlist = be.playlist || []).push({ id: held.id });
+        if (be.playlist.length > 12) be.playlist.length = 12;
+        if (g.mode !== 'creative') { held.count--; if (!held.count) g.player.inv.slots[g.player.inv.sel] = null; }
+        g.ui.message('已加入播放列表（' + be.playlist.length + '/12）：' + ITEMS[held.id].cn, '#55FF55');
+        Sound.click(); return true;
+      }
+      if (g.player.sneaking && !isDisc(held)) {         // sneak empty-handed: the playlist screen
+        g.ui.open(new JukeboxPlaylistScreen(g, x, y, z));
+        return true;
+      }
+      if (isDisc(held) && !be.disc) {                   // a disc into the slot also starts the playlist
+        be.disc = held; g.player.inv.slots[g.player.inv.sel] = null;
+        be.plIdx = -1; be.discT = 0; be.playing = true;
+        g.ui.message('正在播放：' + ITEMS[held.id].cn, '#55FF55'); Sound.click(); return true;
+      }
+      return use ? use(g, x, y, z) : true;
+    };
+    // the playlist advances by itself: each disc "plays" 60 s, then the next one is taken from the list
+    const tick = Game.prototype.tick;
+    Game.prototype.tick = function (dt) {
+      const r = tick.call(this, dt);
+      try {
+        if (this.entities && this.blockEntities && !this.__plTick) this.__plTick = 0;
+        if ((this.__plTick = (this.__plTick || 0) + 1) % 20 !== 0) return r;
+        const list = this.blockEntities;
+        for (const key in list) {
+          const be = list[key]; if (!be || be.type !== 'jukebox' || !be.playing) continue;
+          be.discT = (be.discT || 0) + 20;
+          if (be.discT < 1200) continue;
+          be.discT = 0;
+          const pl = be.playlist || [];
+          if (!pl.length) { be.playing = false; be.disc = null; continue; }
+          be.plIdx = ((be.plIdx | 0) + 1) % pl.length;
+          be.disc = { id: pl[be.plIdx].id, count: 1, dmg: 0 };
+          try { this.ui.message('正在播放：' + ITEMS[be.disc.id].cn, '#AAAAAA'); } catch (e) {}
+        }
+      } catch (e) { if (!this.__plWarn) { this.__plWarn = true; console.warn('26.4 playlist', e); } }
+      return r;
+    };
+  }
+
+  // the playlist screen: the discs queued in this jukebox, click one to take it out
+  if (typeof MenuScreen === 'function') {
+    self.JukeboxPlaylistScreen = class JukeboxPlaylistScreen extends MenuScreen {
+      constructor(game, x, y, z) {
+        super(game, '唱片机播放列表');
+        this.x = x; this.y = y; this.z = z; this.be = game.getBlockEntity(x, y, z, 'jukebox');
+        this.pauses = game.state === 'play';
+        this.layout();
+      }
+      back() { this.game.ui.open(null); }
+      onEsc() { this.back(); }
+      layout() {
+        const u = this.game.ui, cx = u.w / 2;
+        const bw = 120, x0 = Math.round(cx - bw / 2), by = u.h - 38;
+        this.widgets = [{ x: x0, y: by, w: bw, h: 20, label: '关闭', onClick: () => this.back() }];
+        this.rowH = 18; this.top = 46;
+      }
+      drawExtra(ui) {
+        const c = ui.ctx, W = Math.min(380, ui.w - 30), x0 = Math.round((ui.w - W) / 2);
+        const pl = this.be.playlist || [];
+        c.font = ui.font(13);
+        c.textAlign = 'left';
+        c.fillStyle = '#A0A0A0';
+        c.fillText(pl.length ? '点击一张唱片把它取下来；播放中每 60 秒自动换下一张' : '播放列表是空的：潜行 + 手里拿唱片右键把它加进来', x0, 38);
+        for (let i = 0; i < pl.length; i++) {
+          const y = this.top + i * this.rowH;
+          const cur = this.be.disc && this.be.disc.id === pl[i].id && i === (this.be.plIdx | 0);
+          c.fillStyle = cur ? '#55FF55' : '#FFFFFF';
+          c.fillText((i + 1) + '. ' + (ITEMS[pl[i].id] ? ITEMS[pl[i].id].cn : '唱片') + (cur ? '（播放中）' : ''), x0 + 6, y);
+        }
+      }
+      mouseDown(mx, my, btn) {
+        if (super.mouseDown && super.mouseDown(mx, my, btn)) return true;
+        const ui = this.game.ui, W = Math.min(380, ui.w - 30), x0 = Math.round((ui.w - W) / 2);
+        const pl = this.be.playlist || [];
+        for (let i = 0; i < pl.length; i++) {
+          const y = this.top + i * this.rowH - 12;
+          if (mx >= x0 && mx <= x0 + W && my >= y && my <= y + this.rowH) {
+            const [d] = pl.splice(i, 1);
+            if (this.game.dropItem) this.game.dropItem(this.x + 0.5, this.y + 1, this.z + 0.5, d.id, 1);
+            if (this.be.plIdx >= pl.length) this.be.plIdx = pl.length - 1;
+            Sound.click(); return true;
+          }
+        }
+        return false;
+      }
+    };
+  }
+
+  // ---- Strays in the frozen oceans, peaks, rivers and slopes (26.4 changed their spawning grounds) ---------------
+  try {
+    const D = self.WG_DATA;
+    const add = (name, e) => {
+      const b = D && D.biome && D.biome[name]; if (!b) return;
+      b.spawners = b.spawners || {};
+      const list = b.spawners.monster = b.spawners.monster || [];
+      if (!list.some((s) => String(s.type).includes('stray'))) list.push(e);
+    };
+    const entry = { type: 'minecraft:stray', weight: 80, minCount: 1, maxCount: 2 };
+    ['frozen_ocean', 'deep_frozen_ocean', 'frozen_peaks', 'frozen_river', 'jagged_peaks', 'snowy_slopes'].forEach((n) => add(n, Object.assign({}, entry)));
+  } catch (e) { console.warn('26.4 stray spawns', e); }
+})();
+
+
+;
+
 /* ===== js/camp263.js ===== */
 'use strict';
 // ---------------------------------------------------------------------------
@@ -16648,17 +17048,36 @@ function checkWitherBuild(g, x, y, z) {
       const P = H.scattered(x - Math.floor(W / 2), 64, z - Math.floor(Dp / 2), 0, W, 14, Dp);
       const dy = H.avgGround(gen, P.box) - P.box[1];
       P.box[1] += dy; P.box[4] += dy;
+      const occ = new Set(), fires = [];
       const put = (B, t, ox, oz) => {
         const b = t.b, p = t.p;
         for (let i = 0; i < b.length; i += 4) {
           const st = self.CAMP263_STATES[p[b[i + 3]]];
-          if (st && st !== AIR) B.set(b[i] + ox, b[i + 1], b[i + 2] + oz, st);
+          if (st && st !== AIR) {
+            B.set(b[i] + ox, b[i + 1], b[i + 2] + oz, st);
+            occ.add((b[i] + ox) + ',' + b[i + 1] + ',' + (b[i + 2] + oz));
+            if (/campfire/.test(st)) fires.push([b[i] + ox, b[i + 1], b[i + 2] + oz]);
+          }
         }
         for (let i = 0; i < t.l.length; i += 5) B.chest(t.l[i] + ox, t.l[i + 1], t.l[i + 2] + oz, t.l[i + 3], t.l[i + 4]);
       };
       return H.start(name, def, [H.codePiece(P, (B) => {
         put(B, tent, 0, 0);
         put(B, camp, -cw, -1);
+        // 原版营地：坐垫就在篝火一两格内，颜色随机
+        const CH = self.CUSHION_KEYS || [];
+        for (const [fx, fy, fz] of fires) {
+          if (!CH.length) break;
+          let placed = 0;
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+            if (placed >= 2) break;
+            const k = (fx + dx) + ',' + fy + ',' + (fz + dz);
+            if (occ.has(k)) continue;
+            if (r.nextInt(3) === 0) continue;
+            B.set(fx + dx, fy, fz + dz, 'minecraft:' + CH[r.nextInt(CH.length)]);
+            occ.add(k); placed++;
+          }
+        }
         // the tent's corner posts reach down to the ground (the vanilla structure's
         // terrain adaptation would otherwise leave them hanging over a slope)
         for (const [lx, lz] of [[0, 0], [tent.s[0] - 1, 0], [0, tent.s[2] - 1], [tent.s[0] - 1, tent.s[2] - 1]]) B.down(lx, -1, lz, 'dirt');
@@ -16676,28 +17095,44 @@ function checkWitherBuild(g, x, y, z) {
   for (let i = 0; i < COLS.length; i++) {
     const c = COLS[i], key = c + '_cushion';
     const b = defBlock(3100 + i, key, CN[c] + '坐垫', {
-      shape: SH_BOXES, boxes: () => [[1, 0, 1, 15, 3, 15]], tex: c + '_wool',
-      render: 'opaque', hardness: 0.4, sound: 'wool', flammable: true, onUse: 'cushion', stack: 1,
+      // 26.3 的坐垫：薄薄一层、没有碰撞、不挡光，能和其他装饰叠在一起；
+      // 支撑方块没了就掉下来，任何击打都能拿走
+      shape: SH_BOXES, boxes: () => [[0, 0, 0, 16, 3, 16]], tex: c + '_wool',
+      render: 'opaque', opaque: false, opacity: 0, solid: false, collide: () => [],
+      hardness: 0.1, sound: 'wool', flammable: true, onUse: 'cushion', stack: 16, needsSupport: true,
     });
     CUSHION_KEYS.push(key);
     if (ITEM_DATA) ITEM_DATA.push({ key, tab: 'building_blocks', exp: 'c263_test', id: 3100 + i, cn: CN[c] + '坐垫' });
     if (typeof shaped === 'function') shaped(key, 1, ['###'], { '#': c + '_wool_slab' });
   }
   self.CUSHION_KEYS = CUSHION_KEYS;
+  // 营地结构数据里没有坐垫，这里把 16 个坐垫状态补进结构状态表，生成器才能写进去
+  for (const key of CUSHION_KEYS) {
+    const st = 'minecraft:' + key;
+    if (!stateIndex.has(st)) {
+      const i = D.states.length;
+      D.states.push(st); stateIndex.set(st, i);
+      D.rot.push([i, i, i, i]); D.mir.push([i, i]);
+    }
+  }
 
   // a small invisible seat entity, so the existing riding animation and the
   // sneak-to-leave behaviour are reused instead of inventing a second pose
   class CushionSeat extends Vehicle {
-    constructor(g, x, y, z, blockId) {
+    constructor(g, x, y, z, blockId, blockY) {
+      // x, y, z are world positions (the player's frame); blockY is the block's internal y
       super(g, x + 0.5, y, z + 0.5, 0.6, 0.2);
       this.isVehicle = false; this.hittable = false; this.keepSaved = false;
-      this.cushionId = blockId; this.cushionKey = x + ',' + y + ',' + z;
+      this.cushionId = blockId; this.blockY = blockY;
+      this.cushionKey = x + ',' + blockY + ',' + z;
       this.seatY = y + 0.20;
+      this.exitPos = [x + 0.5, y + 0.19, z + 0.5];
     }
     seat() { return [this.pos[0], this.seatY, this.pos[2]]; }
     tick() {
       if (!this.rider) { this.dead = true; return; }
-      const w = this.game.world, bx = Math.floor(this.pos[0]), by = Math.floor(this.seatY - 0.2), bz = Math.floor(this.pos[2]);
+      const w = this.game.world, bx = Math.floor(this.pos[0]), bz = Math.floor(this.pos[2]);
+      const by = this.blockY !== undefined ? this.blockY : Math.floor(this.seatY - 0.2) - ((w && w.minY) || 0);
       if (w.getBlock(bx, by, bz) !== this.cushionId) { this.rider.dismount(); this.dead = true; }
     }
     drawSelf() { /* invisible */ }
@@ -16707,7 +17142,8 @@ function checkWitherBuild(g, x, y, z) {
   Game.prototype.sitCushion = function (x, y, z, id) {
     const p = this.player, key = x + ',' + y + ',' + z;
     if (p.vehicle && p.vehicle.cushionKey === key) { p.dismount(); return true; }
-    const seat = new CushionSeat(this, x, y, z, id);
+    const minY = (this.world && this.world.minY) || 0;
+    const seat = new CushionSeat(this, x, y + minY, z, id, y);
     this.entities.push(seat); p.mount(seat); return true;
   };
 
@@ -22801,6 +23237,7 @@ const Tr = {
 //   data/<ns>/recipe/*.json        合成（有序/无序/传递）、熔炉、烟熏、营火、切石、锻造台配方
 //   data/<ns>/function/*.mcfunction /function <ns:路径> 逐行执行（# 注释、/execute run、最多递归 32 层）
 //   data/<ns>/tags/item/*.json     物品标签，配方里的 #标签 会先用这里的定义
+//   data/<ns>/tags/block/*.json    方块标签，连锁挖掘的「同标签」模式会用到
 //   data/<ns>/structure/*.nbt      结构：/place structure <ns:路径> 直接贴到世界里（结构方块也能读到）
 //   data/<ns>/loot_table/*.json    战利品表：/loot give|spawn|insert … loot <ns:路径>，结构里的箱子按表填充
 //   data/<ns>/predicate/*.json     谓词：战利品表与进度里的条件引用
@@ -22949,7 +23386,7 @@ const DataPacks = {
       const j = raw ? JSON.parse(raw) : null;
       this.packs = j && Array.isArray(j.packs) ? j.packs : [];
     } catch (e) { this.packs = []; }
-    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
+    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.blockTags) p.blockTags = {}; if (!p.raw) p.raw = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
     return this.packs.length;
   },
   save() {
@@ -22965,8 +23402,8 @@ const DataPacks = {
   async addZip(buf, filename) {
     const files = await dpUnzip(buf);
     const name = String(filename || '数据包').replace(/\.zip$/i, '').slice(0, 60);
-    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, loot: {}, pred: {}, adv: {}, structIds: [],
-      stats: { recipes: 0, functions: 0, tags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, skipped: 0, unsupported: {} } };
+    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [],
+      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, skipped: 0, unsupported: {} } };
     const bad = (k) => { pack.stats.unsupported[k] = (pack.stats.unsupported[k] || 0) + 1; };
     const bins = []
     for (const [path, ent] of files) {
@@ -22976,6 +23413,7 @@ const DataPacks = {
       const recipe = rest.match(/^recipes?\/(.+)\.json$/i);
       const fn = rest.match(/^functions?\/(.+)\.mcfunction$/i);
       const tag = rest.match(/^tags\/items?\/(.+)\.json$/i);
+      const btag = rest.match(/^tags\/blocks?\/(.+)\.json$/i);
       const struct = rest.match(/^structures?\/(.+)\.nbt$/i);
       const loot = rest.match(/^loot_tables?\/(.+)\.json$/i);
       const pred = rest.match(/^predicates?\/(.+)\.json$/i);
@@ -22985,15 +23423,21 @@ const DataPacks = {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
         const r = dpRecipe(obj);
-        if (r) { pack.items.push(r); pack.stats.recipes++; } else pack.stats.skipped++;
+        if (r) { pack.items.push(r); pack.stats.recipes++; pack.raw['data/' + ns + '/recipe/' + recipe[1] + '.json'] = text; } else pack.stats.skipped++;
       } else if (fn) {
         const lines = String(text).split(/\r?\n/).map((s) => s.trim()).filter((s) => s && s[0] !== '#');
-        if (lines.length) { pack.fns[ns + ':' + fn[1]] = lines; pack.stats.functions++; } else pack.stats.skipped++;
+        if (lines.length) { pack.fns[ns + ':' + fn[1]] = lines; pack.stats.functions++; pack.raw['data/' + ns + '/function/' + fn[1] + '.mcfunction'] = text; } else pack.stats.skipped++;
+      } else if (btag) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const vals = (obj && obj.values ? obj.values : []).map((v) => (typeof v === 'string' ? v : (v && v.id) || '')).filter(Boolean);
+        if (vals.length) { pack.blockTags[ns + ':' + btag[1]] = vals; pack.stats.blockTags++; pack.raw['data/' + ns + '/tags/block/' + btag[1] + '.json'] = text; }
+        else pack.stats.skipped++;
       } else if (tag) {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
         const vals = (obj && obj.values ? obj.values : []).map((v) => (typeof v === 'string' ? v : (v && v.id) || '')).filter(Boolean);
-        if (vals.length) { pack.tags[ns + ':' + tag[1]] = vals; pack.stats.tags++; } else pack.stats.skipped++;
+        if (vals.length) { pack.tags[ns + ':' + tag[1]] = vals; pack.stats.tags++; pack.raw['data/' + ns + '/tags/item/' + tag[1] + '.json'] = text; } else pack.stats.skipped++;
       } else if (struct) {
         // 结构：gzip 的 NBT 先解压，再读 palette/blocks；尺寸限制 48（更大的结构一格一格贴会卡死手机）
         const bin = ent && ent.bin;
@@ -23014,17 +23458,17 @@ const DataPacks = {
       } else if (loot) {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
-        if (obj && (Array.isArray(obj.pools) || obj.type)) { pack.loot[ns + ':' + loot[1]] = obj; pack.stats.loot++; }
+        if (obj && (Array.isArray(obj.pools) || obj.type)) { pack.loot[ns + ':' + loot[1]] = obj; pack.stats.loot++; pack.raw['data/' + ns + '/loot_table/' + loot[1] + '.json'] = text; }
         else { bad('战利品表（没有 pools）'); }
       } else if (pred) {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
-        if (obj && typeof obj === 'object') { pack.pred[ns + ':' + pred[1]] = obj; pack.stats.predicates++; } else pack.stats.skipped++;
+        if (obj && typeof obj === 'object') { pack.pred[ns + ':' + pred[1]] = obj; pack.stats.predicates++; pack.raw['data/' + ns + '/predicate/' + pred[1] + '.json'] = text; } else pack.stats.skipped++;
       } else if (adv) {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
-        if (obj && (obj.criteria || obj.display)) { pack.adv[ns + ':' + adv[1]] = obj; pack.stats.advancements++; } else pack.stats.skipped++;
-      } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|damage_type|enchantments?|tags\/blocks?|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
+        if (obj && (obj.criteria || obj.display)) { pack.adv[ns + ':' + adv[1]] = obj; pack.stats.advancements++; pack.raw['data/' + ns + '/advancement/' + adv[1] + '.json'] = text; } else pack.stats.skipped++;
+      } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|damage_type|enchantments?|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
         bad(rest.split('/')[0]);
       }
     }
@@ -23108,10 +23552,14 @@ const DataPacks = {
       }
       for (const s in shorts) tags[s] = shorts[s];
     }
+    // 方块标签：连锁挖掘的「同标签」模式直接读这张表
+    this.blockTags = {};
+    for (const p of this.enabled()) for (const t in p.blockTags) this.blockTags[t] = p.blockTags[t].slice();
+    if (typeof self !== 'undefined') self.__chainTagDirty = true;
     // 战利品表 / 进度 / 谓词：由各自的模块按启用包重建（停用的包立刻失效）
-    if (typeof DPStruct !== 'undefined') DPStruct.warm(this);
-    if (typeof DPLoot !== 'undefined') { try { DPLoot.apply(this); } catch (e) { console.warn('[数据包] 战利品表', e); } }
-    if (typeof DPAdv !== 'undefined') { try { DPAdv.apply(this); } catch (e) { console.warn('[数据包] 进度', e); } }
+    try { if (typeof DPStruct !== 'undefined') DPStruct.warm(this); } catch (e) { /* dpstruct.js not loaded yet */ }
+    try { if (typeof DPLoot !== 'undefined') DPLoot.apply(this); } catch (e) { if (!e || !/before initialization/.test(String(e.message))) console.warn('[数据包] 战利品表', e); }
+    try { if (typeof DPAdv !== 'undefined') DPAdv.apply(this); } catch (e) { if (!e || !/before initialization/.test(String(e.message))) console.warn('[数据包] 进度', e); }
     const sum = (k) => this.enabled().reduce((n, p) => n + ((p.stats && p.stats[k]) || 0), 0);
     return { recipes: sum('recipes'), functions: sum('functions'), structures: sum('structures'), loot: sum('loot'), advancements: sum('advancements'), predicates: sum('predicates') };
   },
@@ -23156,12 +23604,13 @@ class DataPacksScreen extends MenuScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2;
     const w = [];
-    const bw = 76, gap = 4, n = 4, total = n * bw + (n - 1) * gap;
+    const bw = 68, gap = 4, n = 5, total = n * bw + (n - 1) * gap;
     const x0 = Math.round(cx - total / 2), by = u.h - 42;
     w.push({ x: x0, y: by, w: bw, h: 20, gold: true, label: () => (this.busy || '导入 zip…'), enabled: !this.busy, onClick: () => this.pick() });
     w.push({ x: x0 + bw + gap, y: by, w: bw, h: 20, label: '全部启用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(true); this.layout(); } });
     w.push({ x: x0 + 2 * (bw + gap), y: by, w: bw, h: 20, label: '全部停用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(false); this.layout(); } });
-    w.push({ x: x0 + 3 * (bw + gap), y: by, w: bw, h: 20, label: '完成', onClick: () => this.back() });
+    w.push({ x: x0 + 3 * (bw + gap), y: by, w: bw, h: 20, label: '示例包', tip: ['生成一个能直接用的示例数据包', '含配方、函数、方块标签、战利品表、进度，可照着改'], onClick: () => this.sample() });
+    w.push({ x: x0 + 4 * (bw + gap), y: by, w: bw, h: 20, label: '完成', onClick: () => this.back() });
     this.widgets = w;
     this.listTop = 58;
     this.listBottom = u.h - 52;
@@ -23184,7 +23633,7 @@ class DataPacksScreen extends MenuScreen {
       const st = pack.stats;
       const skip = Object.keys(st.unsupported || {}).map((k) => k + ' ' + st.unsupported[k]).join('、');
       this.busy = '';
-      this.say('已导入「' + pack.name + '」：配方 ' + st.recipes + '、函数 ' + st.functions + '、标签 ' + st.tags +
+      this.say('已导入「' + pack.name + '」：配方 ' + st.recipes + '、函数 ' + st.functions + '、物品标签 ' + st.tags + '、方块标签 ' + (st.blockTags || 0) +
         (st.skipped ? '，跳过 ' + st.skipped + ' 条认不出的' : '') + (skip ? '；不支持的内容：' + skip : ''));
       this.game.ui.message('已导入数据包「' + pack.name + '」', '#55FF55');
     } catch (e) {
@@ -23192,12 +23641,35 @@ class DataPacksScreen extends MenuScreen {
       this.say('导入失败：' + (e && e.message ? e.message : e), true);
     }
   }
+  async sample() {
+    if (this.busy) return;
+    this.busy = '正在生成示例…'; this.layout();
+    try {
+      const enc = new TextEncoder();
+      const add = (f, o) => files.push({ name: f, data: enc.encode(typeof o === 'string' ? o : JSON.stringify(o, null, 2)) });
+      const files = [];
+      add('pack.mcmeta', { pack: { pack_format: 48, description: 'OpusMC 示例数据包：照着改就能做出自己的包' } });
+      add('data/opusmc/recipe/diamond_from_coal.json', { type: 'minecraft:crafting_shaped', pattern: ['CCC', 'CCC', 'CCC'], key: { C: { item: 'minecraft:coal' } }, result: { id: 'minecraft:diamond', count: 1 } });
+      add('data/opusmc/function/hello.mcfunction', 'say 你好，这是数据包里的函数\ngive @p apple 2\n# 以 # 开头的是注释，不会执行');
+      add('data/opusmc/tags/block/good_logs.json', { values: ['minecraft:oak_log', 'minecraft:spruce_log', 'minecraft:birch_log', 'minecraft:jungle_log', 'minecraft:acacia_log', 'minecraft:dark_oak_log', 'minecraft:mangrove_log', 'minecraft:cherry_log'] });
+      add('data/opusmc/loot_table/gift.json', { type: 'minecraft:chest', pools: [{ rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:diamond', functions: [{ function: 'minecraft:set_count', count: { min: 1, max: 3 } }] }, { type: 'minecraft:item', name: 'minecraft:bread', weight: 2, functions: [{ function: 'minecraft:set_count', count: 5 }] }] }] });
+      add('data/opusmc/advancement/root.json', { display: { icon: { id: 'minecraft:command_block' }, title: '示例包已生效', description: '看到这条说明数据包导入成功', frame: 'task' }, criteria: { tick: { trigger: 'minecraft:tick' } } });
+      const zip = dpZip(files);
+      const pack = await DataPacks.addZip(zip.buffer, '示例数据包');
+      this.busy = '';
+      this.say('已生成「' + pack.name + '」：试试 9 个煤炭合成钻石、/function opusmc:hello、/loot give @p loot opusmc:gift');
+      this.game.ui.message('示例数据包已导入，进度里能看到「示例包已生效」', '#55FF55');
+    } catch (e) {
+      this.busy = '';
+      this.say('生成失败：' + ((e && e.message) || e), true);
+    }
+  }
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, W = Math.min(440, ui.w - 24);
     this.rows = []; this.del = [];
     const x0 = Math.round((ui.w - W) / 2);
     const tips = typeof fbWrap === 'function'
-      ? fbWrap('支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品标签、结构、战利品表、进度、谓词', W - 8, 2)
+      ? fbWrap('支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词；点包名看内容、导出 zip', W - 8, 2)
       : ['支持：配方与函数'];
     tips.forEach((l, i) => Font.center(c, l, cx, 30 + i * 10, '#A0A0A0'));
     if (!DataPacks.packs.length) {
@@ -23218,7 +23690,7 @@ class DataPacksScreen extends MenuScreen {
         Font.draw(c, p.name, x0 + 24, y + 3, on ? '#FFFFFF' : '#A0A0A0');
         const st = p.stats || {};
         const bits = [];
-        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
         if (st.skipped) bits.push('跳过 ' + st.skipped);
         Font.draw(c, bits.length ? bits.join(' · ') : '没有可用的内容', x0 + 24, y + 15, '#808080');
         const uns = Object.keys(st.unsupported || {});
@@ -23257,12 +23729,160 @@ class DataPacksScreen extends MenuScreen {
       }
       for (const r of this.rows) if (ui.hit(r, mx, my)) {
         Sound.click();
+        // 点右侧名字区域看详情，点左侧开关区域切换启停
+        if (mx > r.x + 60) { this.game.ui.open(new PackDetailScreen(this.game, this, r.p)); return; }
         DataPacks.setOn(r.p.name, r.p.on === false);
         this.layout();
         return;
       }
     }
     super.mouseDown(ui, mx, my, b);
+  }
+}
+
+// ---- 导出：把包里的内容和结构重新打成一个标准 zip（store，不压缩；结构是 gzip NBT） ----
+const DP_CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } return t; })();
+function dpCrc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = DP_CRC_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function dpZip(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = f.data, crc = dpCrc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0, true);
+    lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
+    lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(new Uint8Array(lh.buffer), name, data);
+    const cd = new DataView(new ArrayBuffer(46));
+    cd.setUint32(0, 0x02014b50, true); cd.setUint16(4, 20, true); cd.setUint16(6, 20, true);
+    cd.setUint16(8, 0, true); cd.setUint16(10, 0, true); cd.setUint16(12, 0, true); cd.setUint16(14, 0x21, true);
+    cd.setUint32(16, crc, true); cd.setUint32(20, data.length, true); cd.setUint32(24, data.length, true);
+    cd.setUint16(28, name.length, true); cd.setUint16(30, 0, true); cd.setUint16(32, 0, true);
+    cd.setUint16(34, 0, true); cd.setUint16(36, 0, true); cd.setUint32(38, 0, true); cd.setUint32(42, off, true);
+    central.push(new Uint8Array(cd.buffer), name);
+    off += 30 + name.length + data.length;
+  }
+  let csize = 0; for (const c of central) csize += c.length;
+  const eo = new DataView(new ArrayBuffer(22));
+  eo.setUint32(0, 0x06054b50, true); eo.setUint16(4, 0, true); eo.setUint16(6, 0, true);
+  eo.setUint16(8, files.length, true); eo.setUint16(10, files.length, true);
+  eo.setUint32(12, csize, true); eo.setUint32(16, off, true); eo.setUint16(20, 0, true);
+  const out = new Uint8Array(off + csize + 22);
+  let p = 0;
+  for (const x of parts) { out.set(x, p); p += x.length; }
+  for (const x of central) { out.set(x, p); p += x.length; }
+  out.set(new Uint8Array(eo.buffer), p);
+  return out;
+}
+DataPacks.exportPack = async function (name) {
+  const p = this.find(name);
+  if (!p) return 0;
+  const enc = new TextEncoder(), files = [];
+  const mcmeta = { pack: { pack_format: 48, description: '由 OpusMC 导出的数据包：' + p.name } };
+  files.push({ name: 'pack.mcmeta', data: enc.encode(JSON.stringify(mcmeta, null, 2)) });
+  for (const path in p.raw || {}) files.push({ name: path, data: enc.encode(p.raw[path]) });
+  if (typeof DPStruct !== 'undefined' && p.structIds && p.structIds.length) {
+    for (const id of p.structIds) {
+      try {
+        const rec = await DPStruct.get(id);
+        if (!rec || !rec.ids) continue;
+        const n = (rec.w | 0) * (rec.h | 0) * (rec.d | 0), cells = new Array(n);
+        for (let i = 0; i < n; i++) cells[i] = [rec.ids[i], rec.metas[i]];
+        if (typeof sfMakeNbt !== 'function') continue;
+        let bytes = new Uint8Array(sfMakeNbt({ w: rec.w | 0, h: rec.h | 0, d: rec.d | 0, blocks: cells }));
+        if (typeof sfGzip === 'function') bytes = new Uint8Array(await sfGzip(bytes));
+        const at = id.indexOf(':');
+        files.push({ name: 'data/' + id.slice(0, at) + '/structure/' + id.slice(at + 1) + '.nbt', data: bytes });
+      } catch (e) { console.warn('[数据包] 结构导出失败', id, e); }
+    }
+  }
+  if (files.length <= 1) return 0;
+  const zip = dpZip(files);
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }));
+  a.href = url; a.download = (p.name || 'datapack') + '.zip';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return files.length;
+};
+
+// ---- 包详情：逐项列出包里的东西，底下一键导出 ----
+class PackDetailScreen extends MenuScreen {
+  constructor(game, parent, pack) {
+    super(game, pack.name);
+    this.parent = parent; this.pack = pack;
+    this.scroll = 0; this.note = ''; this.noteColor = '#A0A0A0'; this.list = [];
+    this.pauses = game.state === 'play'; this.titleY = 12;
+    this.layout();
+  }
+  back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
+  onEsc() { this.back(); }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2;
+    const bw = 100, gap = 6, total = bw * 2 + gap, x0 = Math.round(cx - total / 2), by = u.h - 38;
+    this.widgets = [
+      { x: x0, y: by, w: bw, h: 20, gold: true, label: '导出 zip', onClick: () => this.doExport() },
+      { x: x0 + bw + gap, y: by, w: bw, h: 20, label: '关闭', onClick: () => this.back() },
+    ];
+    this.listTop = 50; this.listBottom = u.h - 46; this.rowH = 17;
+    this.visible = Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
+    this.list = this.collect();
+  }
+  collect() {
+    const p = this.pack, out = [];
+    const push = (tag, text, color) => out.push({ tag, text, color });
+    for (const it of p.items || []) {
+      const t = it.cls === 'craft' ? '合成' : it.cls === 'cook' ? '熔炼' : it.cls === 'stone' ? '切石' : '锻造';
+      const rid = it.rec ? it.rec.result : it.result;
+      const nm = rid !== null && rid !== undefined && ITEMS[rid] ? ITEMS[rid].cn : '';
+      const cnt = it.rec ? it.rec.count : it.count;
+      push(t, (nm || '（未知物品）') + (cnt > 1 ? ' ×' + cnt : ''));
+    }
+    for (const k in p.fns) push('函数', k + ' · ' + p.fns[k].length + ' 行');
+    for (const k in p.tags) push('物品标签', k + ' · ' + p.tags[k].length + ' 项');
+    for (const k in p.blockTags) push('方块标签', k + ' · ' + p.blockTags[k].length + ' 项');
+    for (const id of p.structIds || []) push('结构', id);
+    for (const k in p.loot) push('战利品', k);
+    for (const k in p.adv) push('进度', k);
+    for (const k in p.pred) push('谓词', k);
+    return out;
+  }
+  doExport() {
+    if (this.busy) return;
+    this.busy = true; this.note = '正在打包…'; this.noteColor = '#FFFF55'; this.layout();
+    DataPacks.exportPack(this.pack.name).then((n) => {
+      this.busy = false;
+      this.note = n ? ('已导出 ' + n + ' 个文件，看浏览器的下载') : '这个包没有可导出的内容';
+      this.noteColor = n ? '#55FF55' : '#FF6060';
+      this.layout();
+    }).catch((e) => {
+      this.busy = false;
+      this.note = '导出失败：' + ((e && e.message) || e); this.noteColor = '#FF6060'; this.layout();
+    });
+  }
+  drawExtra(ui) {
+    const c = ui.ctx, cx = ui.w / 2, W = Math.min(440, ui.w - 24), x0 = Math.round((ui.w - W) / 2);
+    const st = this.pack.stats || {};
+    const bits = [];
+    for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+    Font.center(c, bits.join(' · ') || '这个包没有导入到内容', cx, 26, '#A0A0A0');
+    let y = this.listTop;
+    const maxScroll = Math.max(0, this.list.length - this.visible);
+    if (this.scroll > maxScroll) this.scroll = maxScroll;
+    for (let i = this.scroll; i < this.list.length && y + this.rowH <= this.listBottom; i++, y += this.rowH) {
+      const it = this.list[i];
+      c.fillStyle = (i & 1) ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.07)';
+      c.fillRect(x0, y, W, this.rowH - 1);
+      Font.draw(c, '[' + it.tag + ']', x0 + 4, y + 3, '#8AB4F8');
+      Font.draw(c, it.text, x0 + 62, y + 3, '#FFFFFF');
+    }
+    if (!this.list.length) Font.center(c, '包里没有认得出的内容', cx, this.listTop + 14, '#808080');
+    Font.center(c, '共 ' + this.list.length + ' 项' + (maxScroll ? '（滚轮翻页）' : ''), cx, this.listBottom + 2, '#707070');
+    if (this.note) Font.center(c, this.note, cx, this.listBottom + 12, this.noteColor);
+  }
+  wheel(ui, dy) {
+    const maxScroll = Math.max(0, this.list.length - this.visible);
+    this.scroll = clamp((this.scroll || 0) + Math.sign(dy), 0, maxScroll);
   }
 }
 
@@ -23561,7 +24181,9 @@ CMD_RUN.loot = function (ctx, a) {
 // 数据包进度（data/<ns>/advancement/*.json）
 //  - 注册进 ADVANCEMENTS，出现在「进度 → 数据包」标签页（没有数据包进度时这个标签不存在）
 //  - 每条按自己的 criteria 自动判定：inventory_changed / consume_item / player_killed_entity /
-//    location / change_dimension / tick / brewed_potion / enchanted_item / construct_beacon / levitation
+//    location / change_dimension / tick / brewed_potion / enchanted_item / construct_beacon / levitation /
+//    placed_block / enter_block / item_used_on_block / effects_changed / villager_trade / bred_animals /
+//    tame_animal / fish / slept_in_bed / recipe_unlocked / player_hurt_entity / used_ender_eye / fall_from_height
 //  - 其余触发器按「未达成」处理，可用 /advancement grant 手动授予
 // ---------------------------------------------------------------------------
 function dpInRange(v, r) {
@@ -23644,6 +24266,42 @@ function dpAdvCond(g, c) {
     case 'enchanted_item': return (s.enchant || 0) > 0;
     case 'construct_beacon': return (s.beacon || 0) > 0;
     case 'levitation': return (s.levitate || 0) > 0;
+    // 方块相关：借助 place / use 的方块统计（放下去、踩上去）
+    case 'placed_block': {
+      const ids = dpIng({ items: cond.item || cond.items || (cond.block ? [cond.block] : []), block: true });
+      const keys = ids.map((id) => ITEMS[id] && ITEMS[id].key).filter(Boolean);
+      if (!keys.length) return Object.values(s.place || {}).some((n) => n > 0);
+      return keys.some((k) => (s.place || {})[k] > 0);
+    }
+    case 'item_used_on_block': {
+      const ids = dpIng({ items: cond.item ? [cond.item] : (cond.items || []) });
+      return ids.some((id) => { const k = ITEMS[id] && ITEMS[id].key; return !!(k && s.place && s.place[k]); });
+    }
+    case 'enter_block': {
+      const b = g.world && g.player ? g.world.getBlock(Math.floor(g.player.pos[0]), Math.floor(g.player.pos[1] + 0.1), Math.floor(g.player.pos[2])) : 0;
+      const keys = dpIng({ items: cond.block ? [cond.block] : (cond.blocks || []) }).map((id) => ITEMS[id] && ITEMS[id].key).filter(Boolean);
+      if (!keys.length) return b !== 0;
+      return keys.includes(String((BLOCKS[b] || {}).key || ''));
+    }
+    // 统计类：交易 / 繁殖 / 驯服 / 钓鱼 / 睡觉 / 合成过东西 / 打怪
+    case 'villager_trade': return (s.trade || 0) > 0;
+    case 'bred_animals': {
+      const t = cond.child && cond.child.type ? dpStrip(cond.child.type) : '';
+      if (!t) return Object.values(s.breed || {}).some((n) => n > 0);
+      return ((s.breed || {})[t] || 0) > 0;
+    }
+    case 'tame_animal': {
+      const t = cond.entity && (cond.entity.type || cond.entity.id) ? dpStrip(cond.entity.type || cond.entity.id) : '';
+      if (!t) return Object.values(s.tame || {}).some((n) => n > 0);
+      return ((s.tame || {})[t] || 0) > 0;
+    }
+    case 'fish': return (s.fish || 0) > 0;
+    case 'slept_in_bed': return (s.sleep || 0) > 0;
+    case 'recipe_unlocked': case 'recipe_crafted': return Object.values(s.craft || {}).some((n) => n > 0);
+    case 'player_hurt_entity': return Object.values(s.kill || {}).some((n) => n > 0);
+    case 'effects_changed': return Object.keys(s.effects || {}).length > 0 || (s.brew || 0) > 0;
+    case 'fall_from_height': return (s.fall || 0) > 0;
+
   }
   return false;
 }
@@ -23694,6 +24352,10 @@ const DPAdv = {
     return n;
   },
 };
+
+// 三个数据包模块（datapack / dpstruct / dploot / dpadv）都加载完之后，再把启用中的包应用一遍：
+// 启动时的 dataPack.boot() 早于本文件与 dpstruct.js，那一遍只能装配方和标签，结构与战利品要在这里补上。
+try { if (self.DataPacks && DataPacks.apply) DataPacks.apply(); } catch (e) { console.warn('[数据包] 启动应用', e); }
 
 
 ;
@@ -37776,13 +38438,68 @@ function sendNetModPerm(g, name, key, on) {
   };
 
   // ---- 连锁挖掘 ----
+  // 模式：0 矿石与原木（默认，和旧版一致） 1 同族方块 2 同标签 3 全部相连
   const CHAIN_RE = /(^|_)(log|wood|stem|hyphae)$/;
+  const CHAIN_MODES = ['矿石与原木', '同族方块', '同标签', '全部相连'];
+  // 一个方块属于哪个"族"：矿石认 diamond / iron 这些，原木认树种（去皮也算同族）
+  function chainFamily(key) {
+    let m = /^(deepslate_|nether_|gilded_)?(.+?)_ore$/.exec(key);
+    if (m) return 'ore:' + m[2];
+    m = /^(?:stripped_)?([a-z_]+?)_(?:log|wood|stem|hyphae)$/.exec(key);
+    if (m) return 'log:' + m[1];
+    if (/_planks$/.test(key)) return 'planks';
+    if (/_leaves$/.test(key)) return 'leaves';
+    if (/_wool$/.test(key)) return 'wool';
+    if (/_carpet$/.test(key)) return 'carpet';
+    if (/_terracotta$/.test(key)) return 'terracotta';
+    if (/_concrete(_powder)?$/.test(key)) return 'concrete' + (/concrete_powder$/.test(key) ? '_powder' : '');
+    if (/_glass(_pane)?$/.test(key)) return 'glass';
+    if (/_bricks?$/.test(key)) return 'brick:' + key;
+    return null;
+  }
+  // 方块标签：原版的物品标签（logs / planks / wool …）按同名 key 直接当方块标签用，外加数据包的 tags/block
+  function chainTagsOf(key) {
+    const S = typeof self !== 'undefined' ? self : globalThis;
+    if (!S.__chainTagCache || S.__chainTagDirty) {
+      const map = new Map();
+      const add = (t, k) => { let a = map.get(k); if (!a) map.set(k, (a = new Set())); a.add(t); };
+      const tags = (S.RECIPE_DATA && S.RECIPE_DATA.tags) || {};
+      for (const t in tags) {
+        const list = tags[t];
+        if (!list || !list.length) continue;
+        for (let i = 0; i < list.length; i++) { const it = ITEMS[list[i]]; if (it && it.key) add(t, it.key); }
+      }
+      const dp = (S.DataPacks && S.DataPacks.blockTags) || {};
+      for (const t in dp) for (const k of dp[t]) add('dp:' + t, k);
+      S.__chainTagCache = map; S.__chainTagDirty = false;
+    }
+    return S.__chainTagCache.get(key) || null;
+  }
+  function chainCap(s) {
+    const v = Math.round(Number(s.modChainMax) || 0);
+    if (v >= 8) return clamp(v, 8, 512);
+    return typeof TouchDevice !== 'undefined' && TouchDevice.kind === 'phone' ? 32 : 64;
+  }
   Game.prototype.modChainAfter = function (x, y, z, id, b) {
     if (!this.modUse('chain') || this._chainGuard || !b) return;
-    const key = String(b.key || '');
-    if (!key.endsWith('_ore') && !CHAIN_RE.test(key) && key !== 'ancient_debris') return;
-    const w = this.world, R = clamp(Math.round(Number(this.settings.modChainR) || 4), 1, 8);
-    const cap = typeof TouchDevice !== 'undefined' && TouchDevice.kind === 'phone' ? 32 : 64;
+    const s = this.settings, key = String(b.key || '');
+    // 潜行时不连锁：默认开，想单挖一格时按住潜行就行
+    if (s.modChainSneak !== false && this.player && this.player.sneaking) return;
+    const mode = clamp(Math.round(Number(s.modChainMode) || 0), 0, 3);
+    if (mode === 0 && !key.endsWith('_ore') && !CHAIN_RE.test(key) && key !== 'ancient_debris') return;
+    const fam = chainFamily(key);
+    const tags = chainTagsOf(key);
+    if (mode === 2 && !tags) return;   // 这个方块不在任何标签里，没什么可连锁的
+    const w = this.world, R = clamp(Math.round(Number(s.modChainR) || 4), 1, 8);
+    const cap = chainCap(s), held = this.player.inv.held;
+    const wild = mode === 3;
+    const same = (nid, nk) => {
+      if (nid === id && !wild) return true;            // 同一种方块永远算
+      if (mode === 0) return nid === id;
+      if (mode === 1) return fam ? chainFamily(nk) === fam : false;
+      if (mode === 2) { const t = chainTagsOf(nk); if (!t) return false; for (const v of tags) if (t.has(v)) return true; return false; }
+      return true;
+    };
     const q = [[x, y, z]], seen = new Set([x + ',' + y + ',' + z]), out = [];
     this._chainGuard = true; this._chainFast = true;
     try {
@@ -37794,7 +38511,11 @@ function sendNetModPerm(g, name, key, on) {
           if (Math.max(Math.abs(nx - x), Math.abs(ny - y), Math.abs(nz - z)) > R) continue;
           const k = nx + ',' + ny + ',' + nz;
           if (seen.has(k)) continue; seen.add(k);
-          if (w.getBlock(nx, ny, nz) !== id) continue;
+          const nid = w.getBlock(nx, ny, nz);
+          if (!nid || nid !== id && !(nid in BLOCKS)) continue;
+          if (!same(nid, String((BLOCKS[nid] || {}).key || ''))) continue;
+          // 手里工具挖不动的方块不要带掉，免得把矿石挖没了却不掉东西
+          if (nid !== id && this.mode !== 'creative' && !this.canHarvest(nid, held)) continue;
           q.push([nx, ny, nz]); out.push([nx, ny, nz]);
         }
       }
@@ -37806,6 +38527,7 @@ function sendNetModPerm(g, name, key, on) {
     } finally { this._chainGuard = false; this._chainFast = false; }
     if (out.length) this.flushMesh();
   };
+  Game.prototype.modChainModeName = function () { return CHAIN_MODES[clamp(Math.round(Number(this.settings.modChainMode) || 0), 0, 3)]; };
 
   // ---- 矿透视：只扫描玩家附近已加载的区块，按矿石类型画隔墙线框 ----
   const ORE_COLORS = {
@@ -37947,9 +38669,12 @@ function sendNetModPerm(g, name, key, on) {
         bt(() => '无敌：' + onoff(s.devGod), () => s.devGod = !s.devGod, { tip: ['玩家自己不受伤害（包括掉落、岩浆和溺水）', '联机客人默认没有这个开关'] }),
         bt(() => '时间：' + ({ 1000: '白天', 6000: '正午', 13000: '傍晚', 18000: '夜晚' }[g.worldTime] || '自定义'), () => { g.worldTime = ({ 1000: 6000, 6000: 13000, 13000: 18000, 18000: 1000 }[g.worldTime] || 1000); }, { tip: ['房主改时间会同步给同一房间的客人'] }),
         bt(() => '玩家名字：' + (g.playerName || '玩家') + '…', () => g.ui.open(new DevNameScreen(g, this)), { wide: true, tip: ['聊天、命令和头顶名牌都会用这个名字'] }),
-        bt(() => modLabel('chain', '连锁挖掘'), () => g.modSet('chain', !g.modUse('chain')), { enabled: canMod, tip: canMod ? ['挖矿石或原木时，把附近相连的同类方块一起挖掉', '手机默认最多 32 个，电脑最多 64 个'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
+        bt(() => modLabel('chain', '连锁挖掘'), () => g.modSet('chain', !g.modUse('chain')), { enabled: canMod, tip: canMod ? ['挖矿石或原木时，把附近相连的同类方块一起挖掉', '模式、范围、上限和潜行开关在下面几行'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
+        bt(() => '连锁模式：' + g.modChainModeName(), () => { s.modChainMode = (clamp(Math.round(Number(s.modChainMode) || 0), 0, 3) + 1) % 4; g.saveSettings(); }, { enabled: canMod, tip: ['矿石与原木：只连锁矿物和原木（旧版默认）', '同族：深板岩矿、去皮木头、各色羊毛陶瓦也算同一族', '同标签：按原版方块标签和 data/<命名空间>/tags/block 里的自定义标签连锁', '全部相连：碰到什么挖什么，适合清场地，小心使用'] }),
         bt(() => modLabel('ore', '矿透视'), () => g.modSet('ore', !g.modUse('ore')), { enabled: canMod, tip: canMod ? ['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
         { slider: true, wide: true, value: (clamp(Number(s.modChainR) || 4, 1, 8) - 1) / 7, label: () => '连锁范围：' + clamp(Math.round(Number(s.modChainR) || 4), 1, 8) + ' 格', enabled: canMod, onChange: (v) => { s.modChainR = Math.round(1 + v * 7); g.saveSettings(); }, tip: ['以挖掉的方块为中心，最多向外找这么多格'] },
+        { slider: true, wide: true, value: (clamp(chainCap(s), 8, 512) - 8) / 504, label: () => '连锁上限：' + chainCap(s) + ' 个', enabled: canMod, onChange: (v) => { s.modChainMax = Math.round((8 + v * 504) / 8) * 8; g.saveSettings(); }, tip: ['一次最多带掉多少个方块', '手机上建议 32～64，电脑 64～128；512 会比较卡'] },
+        bt(() => '潜行时不连锁：' + onoff(s.modChainSneak !== false), () => { s.modChainSneak = s.modChainSneak === false; g.saveSettings(); }, { enabled: canMod, wide: true, tip: ['按住潜行挖一格时只掉这一格，方便在原木墙里只开一个口'] }),
         { slider: true, wide: true, value: (clamp(Number(s.modOreR) || 4, 2, 8) - 2) / 6, label: () => '矿透范围：' + clamp(Math.round(Number(s.modOreR) || 4), 2, 8) + ' 个区块', enabled: canMod, onChange: (v) => { s.modOreR = Math.round(2 + v * 6); g.saveSettings(); g._oreCache = null; }, tip: ['范围越大扫描越慢；手机上建议 3~4 个区块'] },
         bt(() => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), () => s.modAppleSkin = s.modAppleSkin === false, { wide: true, tip: ['食物提示里显示饥饿值、饱和度和食用效果概率', '饥饿条上用金色覆盖显示当前饱和度；纯客户端显示'] }),
         bt('恢复调试默认值', () => {
@@ -37982,7 +38707,9 @@ function sendNetModPerm(g, name, key, on) {
       const tip = (text) => solo ? text : ['联机房间里模组由房主控制', '请房主在 暂停 → 房间 → 模组权限 里打开'];
       return [
         { label: () => '连锁挖掘：' + onoff(g.modUse('chain')), onClick: () => g.modSet('chain', !g.modUse('chain')), wide: true, enabled: solo,
-          tip: tip(['挖矿石或原木时，把附近相连的同类方块一起挖掉', '手机默认最多 32 个，电脑最多 64 个']) },
+          tip: tip(['挖矿石或原木时，把附近相连的同类方块一起挖掉', '模式、范围、上限在下面几行调整']) },
+        { label: () => '连锁模式：' + g.modChainModeName(), onClick: () => { s.modChainMode = (clamp(Math.round(Number(s.modChainMode) || 0), 0, 3) + 1) % 4; g.saveSettings(); }, wide: true, enabled: solo,
+          tip: tip(['矿石与原木：只连锁矿物和原木', '同族：深板岩矿、去皮木头、各色羊毛陶瓦算同一族', '同标签：原版方块标签 + 数据包 tags/block', '全部相连：碰到什么挖什么，清场地用']) },
         { label: () => '矿透视：' + onoff(g.modUse('ore')), onClick: () => g.modSet('ore', !g.modUse('ore')), wide: true, enabled: solo,
           tip: tip(['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿']) },
         { label: () => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), onClick: () => { s.modAppleSkin = s.modAppleSkin === false; g.saveSettings(); }, wide: true,
@@ -37991,12 +38718,19 @@ function sendNetModPerm(g, name, key, on) {
           label: () => '连锁范围：' + clamp(Math.round(Number(s.modChainR) || 4), 1, 8) + ' 格',
           onChange: (v) => { s.modChainR = Math.round(1 + v * 7); g.saveSettings(); },
           tip: ['以挖掉的方块为中心，最多向外找这么多格；范围越大越耗性能'] },
+        { slider: true, wide: true, enabled: solo, value: (clamp(chainCap(s), 8, 512) - 8) / 504,
+          label: () => '连锁上限：' + chainCap(s) + ' 个',
+          onChange: (v) => { s.modChainMax = Math.round((8 + v * 504) / 8) * 8; g.saveSettings(); },
+          tip: ['一次最多带掉多少个方块；手机上建议 32～64，电脑 64～128'] },
+        { label: () => '潜行时不连锁：' + onoff(s.modChainSneak !== false), onClick: () => { s.modChainSneak = s.modChainSneak === false; g.saveSettings(); }, wide: true, enabled: solo,
+          tip: ['开启后按住潜行挖一格只掉这一格', '关闭后潜行也照样连锁'] },
         { slider: true, wide: true, enabled: solo, value: (clamp(Number(s.modOreR) || 4, 2, 8) - 2) / 6,
           label: () => '矿透范围：' + clamp(Math.round(Number(s.modOreR) || 4), 2, 8) + ' 个区块',
           onChange: (v) => { s.modOreR = Math.round(2 + v * 6); g.saveSettings(); g._oreCache = null; },
           tip: ['范围越大扫描越慢；手机上建议 3~4 个区块'] },
         { label: '恢复默认', onClick: () => {
           s.modChain = false; s.modOre = false; s.modChainR = 4; s.modOreR = 4; s.modAppleSkin = true;
+          s.modChainMode = 0; s.modChainMax = 0; s.modChainSneak = true;
           g.saveSettings(); g._oreCache = null; this.layout();
           g.ui.message('模组已恢复默认：连锁挖掘/矿透视关闭，苹果皮开启', '#FFFF55');
         }, wide: true, enabled: solo, tip: ['只恢复模组设置，不影响开发者调试里的其他选项'] },

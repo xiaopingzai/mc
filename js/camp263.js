@@ -54,17 +54,36 @@
       const P = H.scattered(x - Math.floor(W / 2), 64, z - Math.floor(Dp / 2), 0, W, 14, Dp);
       const dy = H.avgGround(gen, P.box) - P.box[1];
       P.box[1] += dy; P.box[4] += dy;
+      const occ = new Set(), fires = [];
       const put = (B, t, ox, oz) => {
         const b = t.b, p = t.p;
         for (let i = 0; i < b.length; i += 4) {
           const st = self.CAMP263_STATES[p[b[i + 3]]];
-          if (st && st !== AIR) B.set(b[i] + ox, b[i + 1], b[i + 2] + oz, st);
+          if (st && st !== AIR) {
+            B.set(b[i] + ox, b[i + 1], b[i + 2] + oz, st);
+            occ.add((b[i] + ox) + ',' + b[i + 1] + ',' + (b[i + 2] + oz));
+            if (/campfire/.test(st)) fires.push([b[i] + ox, b[i + 1], b[i + 2] + oz]);
+          }
         }
         for (let i = 0; i < t.l.length; i += 5) B.chest(t.l[i] + ox, t.l[i + 1], t.l[i + 2] + oz, t.l[i + 3], t.l[i + 4]);
       };
       return H.start(name, def, [H.codePiece(P, (B) => {
         put(B, tent, 0, 0);
         put(B, camp, -cw, -1);
+        // 原版营地：坐垫就在篝火一两格内，颜色随机
+        const CH = self.CUSHION_KEYS || [];
+        for (const [fx, fy, fz] of fires) {
+          if (!CH.length) break;
+          let placed = 0;
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+            if (placed >= 2) break;
+            const k = (fx + dx) + ',' + fy + ',' + (fz + dz);
+            if (occ.has(k)) continue;
+            if (r.nextInt(3) === 0) continue;
+            B.set(fx + dx, fy, fz + dz, 'minecraft:' + CH[r.nextInt(CH.length)]);
+            occ.add(k); placed++;
+          }
+        }
         // the tent's corner posts reach down to the ground (the vanilla structure's
         // terrain adaptation would otherwise leave them hanging over a slope)
         for (const [lx, lz] of [[0, 0], [tent.s[0] - 1, 0], [0, tent.s[2] - 1], [tent.s[0] - 1, tent.s[2] - 1]]) B.down(lx, -1, lz, 'dirt');
@@ -82,28 +101,44 @@
   for (let i = 0; i < COLS.length; i++) {
     const c = COLS[i], key = c + '_cushion';
     const b = defBlock(3100 + i, key, CN[c] + '坐垫', {
-      shape: SH_BOXES, boxes: () => [[1, 0, 1, 15, 3, 15]], tex: c + '_wool',
-      render: 'opaque', hardness: 0.4, sound: 'wool', flammable: true, onUse: 'cushion', stack: 1,
+      // 26.3 的坐垫：薄薄一层、没有碰撞、不挡光，能和其他装饰叠在一起；
+      // 支撑方块没了就掉下来，任何击打都能拿走
+      shape: SH_BOXES, boxes: () => [[0, 0, 0, 16, 3, 16]], tex: c + '_wool',
+      render: 'opaque', opaque: false, opacity: 0, solid: false, collide: () => [],
+      hardness: 0.1, sound: 'wool', flammable: true, onUse: 'cushion', stack: 16, needsSupport: true,
     });
     CUSHION_KEYS.push(key);
     if (ITEM_DATA) ITEM_DATA.push({ key, tab: 'building_blocks', exp: 'c263_test', id: 3100 + i, cn: CN[c] + '坐垫' });
     if (typeof shaped === 'function') shaped(key, 1, ['###'], { '#': c + '_wool_slab' });
   }
   self.CUSHION_KEYS = CUSHION_KEYS;
+  // 营地结构数据里没有坐垫，这里把 16 个坐垫状态补进结构状态表，生成器才能写进去
+  for (const key of CUSHION_KEYS) {
+    const st = 'minecraft:' + key;
+    if (!stateIndex.has(st)) {
+      const i = D.states.length;
+      D.states.push(st); stateIndex.set(st, i);
+      D.rot.push([i, i, i, i]); D.mir.push([i, i]);
+    }
+  }
 
   // a small invisible seat entity, so the existing riding animation and the
   // sneak-to-leave behaviour are reused instead of inventing a second pose
   class CushionSeat extends Vehicle {
-    constructor(g, x, y, z, blockId) {
+    constructor(g, x, y, z, blockId, blockY) {
+      // x, y, z are world positions (the player's frame); blockY is the block's internal y
       super(g, x + 0.5, y, z + 0.5, 0.6, 0.2);
       this.isVehicle = false; this.hittable = false; this.keepSaved = false;
-      this.cushionId = blockId; this.cushionKey = x + ',' + y + ',' + z;
+      this.cushionId = blockId; this.blockY = blockY;
+      this.cushionKey = x + ',' + blockY + ',' + z;
       this.seatY = y + 0.20;
+      this.exitPos = [x + 0.5, y + 0.19, z + 0.5];
     }
     seat() { return [this.pos[0], this.seatY, this.pos[2]]; }
     tick() {
       if (!this.rider) { this.dead = true; return; }
-      const w = this.game.world, bx = Math.floor(this.pos[0]), by = Math.floor(this.seatY - 0.2), bz = Math.floor(this.pos[2]);
+      const w = this.game.world, bx = Math.floor(this.pos[0]), bz = Math.floor(this.pos[2]);
+      const by = this.blockY !== undefined ? this.blockY : Math.floor(this.seatY - 0.2) - ((w && w.minY) || 0);
       if (w.getBlock(bx, by, bz) !== this.cushionId) { this.rider.dismount(); this.dead = true; }
     }
     drawSelf() { /* invisible */ }
@@ -113,7 +148,8 @@
   Game.prototype.sitCushion = function (x, y, z, id) {
     const p = this.player, key = x + ',' + y + ',' + z;
     if (p.vehicle && p.vehicle.cushionKey === key) { p.dismount(); return true; }
-    const seat = new CushionSeat(this, x, y, z, id);
+    const minY = (this.world && this.world.minY) || 0;
+    const seat = new CushionSeat(this, x, y + minY, z, id, y);
     this.entities.push(seat); p.mount(seat); return true;
   };
 

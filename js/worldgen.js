@@ -894,6 +894,8 @@ const WG = {};
     mid(span(-0.4, -0.26666668)); low(span(-0.26666668, -0.05)); valleys(span(-0.05, 0.05)); low(span(0.05, 0.26666668));
     mid(span(0.26666668, 0.4)); high(span(0.4, 0.56666666)); peaks(span(0.56666666, 0.7666667)); high(span(0.7666667, 0.93333334)); mid(span(0.93333334, 1));
     // underground
+    // 26.4 ice caves: under the cold inland surfaces, ahead of the dripstone caves in that corner
+    under(span(-1, -0.45), FULL, span(0.8, 1), FULL, FULL, 0, 'ice_caves');
     under(FULL, FULL, span(0.8, 1), FULL, FULL, 0, 'dripstone_caves');
     under(FULL, span(0.7, 1), FULL, FULL, FULL, 0, 'lush_caves');
     // 26.2 sulfur caves: vanilla places them at lush-cave depth where the weirdness noise is very low
