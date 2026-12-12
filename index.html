@@ -646,11 +646,11 @@ else{W.addEventListener("load",arm,false);}
   // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
   // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
   (function () {
-    var VERSION = '20261212c';
+    var VERSION = '20261212d';
     var FILES = [
-      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261212c.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261212c.js?v=' + VERSION, local: 'js/min/pages-part1-20261212c.js?v=' + VERSION, size: 4212679, net: 1927070 },
-      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261212c.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261212c.js?v=' + VERSION, local: 'js/min/pages-part2-20261212c.js?v=' + VERSION, size: 8318697, net: 1804509 },
-      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261212c.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261212c.js?v=' + VERSION, local: 'js/min/pages-part3-20261212c.js?v=' + VERSION, size: 8178917, net: 2486853 }
+      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261212d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261212d.js?v=' + VERSION, local: 'js/min/pages-part1-20261212d.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1-20261212d.js?v=' + VERSION, size: 4212679, net: 1927070 },
+      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261212d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261212d.js?v=' + VERSION, local: 'js/min/pages-part2-20261212d.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2-20261212d.js?v=' + VERSION, size: 8318697, net: 1804509 },
+      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261212d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261212d.js?v=' + VERSION, local: 'js/min/pages-part3-20261212d.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3-20261212d.js?v=' + VERSION, size: 8178917, net: 2486853 },
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
     var BYPASS_CACHE = /(?:^|[?&])nocache=1(?:&|$)/.test(location.search);
@@ -794,7 +794,9 @@ else{W.addEventListener("load",arm,false);}
     // does not leave the boot page at 0% (China Mobile networks hit each of them differently).
     function fileUrls(file) {
       var out = [], seen = {};
-      [file.local, file.cdn, file.alt].forEach(function (u) {
+      var order = [file.local, file.cdn, file.cdn2, file.alt];
+      if (/\.github\.io$/.test(location.hostname)) order = [file.cdn, file.cdn2, file.alt, file.local];
+      order.forEach(function (u) {
         if (!u) return;
         try {
           var x = new URL(u, location.href).href;
