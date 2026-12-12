@@ -891,16 +891,41 @@ class UI {
         // canvas usable and let the DOM safety menu (index.html) take over if the interface stays blank.
         window.__uiError = String(e && e.message || e);
         try { this.game.reportError && this.game.reportError('界面绘制', e, true); } catch (_) { }
+        // 原来只会每帧画一张“界面正在恢复…”，界面本身坏了就永远停在那儿，玩家只能刷新。
+        // 现在数帧：连续 45 帧还不到一层可用界面，就把坏的界面关掉、退回上一层（或暂停菜单），并弹提示。
+        const bnm = this.screen && this.screen.constructor ? (this.screen.constructor.screenName || this.screen.constructor.name) : '';
+        this.drawErrN = (this.drawErrN || 0) + 1;
+        if (this.drawErrN === 1) this.drawErrName = bnm;
+        if (this.drawErrN >= 45) {
+          this.drawErrN = 0;
+          const bad = this.drawErrName || bnm || '?';
+          window.__uiBroken = bad;
+          try { this.hideInput(); } catch (_) { }
+          try {
+            this.drawErrEscapes = (this.drawErrEscapes || 0) + 1;
+            const par = this.screen && this.screen.parent;
+            if (this.drawErrEscapes <= 2 && par) this.open(par);
+            else if (this.drawErrEscapes <= 2 && g.state === 'play' && !this.game.paused) {
+              this.open(new PauseScreen(this.game, null));
+            } else if (this.drawErrEscapes <= 2 && g.state === 'title' && typeof TitleScreen !== 'undefined') this.open(new TitleScreen(this.game));
+            else { this.screen = null; if (g.state === 'play') this.game.paused = false; }
+            this.toast('界面已自动恢复', bad ? '“' + bad + '”绘制出错，已退出这个界面' : '出错的界面已退出');
+          } catch (_) { this.screen = null; }
+          window.__uiDrawnAt = performance.now();
+          return;
+        }
         try {
           c.setTransform(1, 0, 0, 1, 0, 0);
           c.fillStyle = '#1b2633'; c.fillRect(0, 0, this.canvas.width, this.canvas.height);
           c.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-          Font.center(c, '界面正在恢复…', this.w / 2, this.h / 2, '#FFFFFF');
+          Font.center(c, this.drawErrN > 12 ? '界面出错，正在退出…' : '界面正在恢复…', this.w / 2, this.h / 2, '#FFFFFF');
+          if (this.drawErrName) Font.center(c, this.drawErrName, this.w / 2, this.h / 2 + 14, '#6E7B8A');
         } catch (_) { }
         return;
       }
     }
     window.__uiDrawnAt = performance.now();
+    this.drawErrN = 0; this.drawErrName = ''; this.drawErrEscapes = 0;
     if (typeof UnlockSparks !== 'undefined') UnlockSparks.draw(this); // (account.js: something just unlocked)
     if (this.wantBlur !== !!this.blurOn) {
       this.blurOn = this.wantBlur;

@@ -334,16 +334,12 @@
       }
       drawExtra(ui) {
         const c = ui.ctx, W = Math.min(380, ui.w - 30), x0 = Math.round((ui.w - W) / 2);
-        const pl = this.be.playlist || [];
-        c.font = ui.font(13);
-        c.textAlign = 'left';
-        c.fillStyle = '#A0A0A0';
-        c.fillText(pl.length ? '点击一张唱片把它取下来；播放中每 60 秒自动换下一张' : '播放列表是空的：潜行 + 手里拿唱片右键把它加进来', x0, 38);
+        const pl = (this.be && this.be.playlist) || [];
+        Font.draw(c, pl.length ? '点击一张唱片把它取下来；播放中每 60 秒自动换下一张' : '播放列表是空的：潜行 + 手里拿唱片右键把它加进来', x0, 38, '#A0A0A0');
         for (let i = 0; i < pl.length; i++) {
           const y = this.top + i * this.rowH;
-          const cur = this.be.disc && this.be.disc.id === pl[i].id && i === (this.be.plIdx | 0);
-          c.fillStyle = cur ? '#55FF55' : '#FFFFFF';
-          c.fillText((i + 1) + '. ' + (ITEMS[pl[i].id] ? ITEMS[pl[i].id].cn : '唱片') + (cur ? '（播放中）' : ''), x0 + 6, y);
+          const cur = this.be && this.be.disc && pl[i] && this.be.disc.id === pl[i].id && i === (this.be.plIdx | 0);
+          Font.draw(c, (i + 1) + '. ' + (ITEMS[pl[i].id] ? ITEMS[pl[i].id].cn : '唱片') + (cur ? '（播放中）' : ''), x0 + 6, y, cur ? '#55FF55' : '#FFFFFF');
         }
       }
       mouseDown(mx, my, btn) {

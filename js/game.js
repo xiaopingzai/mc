@@ -670,7 +670,8 @@ class Game {
     }
     if (this.state === 'loading') {
       // 加载页是静态进度条：多给一些生成/建网格的时间，进世界更快；掉帧在这时看不出来
-      this.updateChunks(58);
+      // （页面只有一张进度条，主线程多让出一点，单区块 20~30 ms 的装饰就快一倍）
+      this.updateChunks(110);
       const p = this.player, pcx = Math.floor(p.pos[0]) >> 4, pcz = Math.floor(p.pos[2]) >> 4;
       // (the ring waited for stays inside the view: at a view distance of 2 the 5 x 5's corners never got their
       // neighbours to be meshed and a new world stayed at「区块: 37」for good - players' feedback 2026-10-31)

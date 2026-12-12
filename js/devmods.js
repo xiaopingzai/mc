@@ -283,6 +283,66 @@ function sendNetModPerm(g, name, key, on) {
     onEsc() { this.back(); }
   }
 
+  // 坐标传送（开发者菜单里那一条）
+  class DevTpScreen extends FormScreen {
+    constructor(game, parent) {
+      super(game, '传送坐标', parent);
+      this.titleY = 18; this.note = '';
+      const p = game.player;
+      this.x = String(Math.floor(p.pos[0]));
+      this.y = String(Math.floor(p.pos[1] + (game.world.minY || 0)));
+      this.z = String(Math.floor(p.pos[2]));
+    }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2;
+      this.fields = {};
+      this.addField('x', cx - 150, 50, 94, 'X', 10);
+      this.addField('y', cx - 48, 50, 94, 'Y（世界高度）', 12);
+      this.addField('z', cx + 54, 50, 94, 'Z', 10);
+      this.widgets = [
+        { x: cx - 100, y: u.h - 52, w: 200, h: 20, gold: true, label: '传送', onClick: () => this.go() },
+        { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.back() },
+      ];
+      this.focus('x');
+    }
+    drawExtra(ui) {
+      this.drawFields(ui);
+      Font.center(ui.ctx, this.note || 'Y 是世界高度（超平坦从 -60 起）；Y 留空就放到地表', ui.w / 2, 92, this.note ? '#FF8888' : '#A0A0A0');
+    }
+    go() {
+      const g = this.game, p = g.player, minY = g.world.minY || 0;
+      const x = Number(this.x), z = Number(this.z);
+      let y = String(this.y || '').trim() === '' ? null : Number(this.y);
+      if (!Number.isFinite(x) || !Number.isFinite(z)) { this.note = 'X 和 Z 要填数字'; this.layout(); return; }
+      if (y === null || !Number.isFinite(y)) y = g.world.surfaceY(Math.floor(x), Math.floor(z)) + 1;
+      else y = y - minY;
+      p.pos = [x + 0.5, y, z + 0.5]; p.prev = p.pos.slice(); p.vel = [0, 0, 0]; p.needsGround = false;
+      g.ui.hideInput();
+      g.ui.message('已传送到 ' + Math.floor(x) + ' / ' + (Math.floor(y) + minY) + ' / ' + Math.floor(z), '#55FF55');
+      g.ui.open(this.parent);
+    }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
+    onEsc() { this.back(); }
+  }
+
+  // 开发者菜单的小工具：召唤轮换、结构定位轮换
+  const DevTools = {
+    summonKind: 'zombie',
+    locateList: [['village_plains', '村庄'], ['pillager_outpost', '前哨站'], ['stronghold', '要塞'], ['ancient_city', '远古城市'], ['trial_chambers', '试炼密室']],
+    locateIdx: 0,
+    locateName() { return this.locateList[this.locateIdx][1]; },
+    locateNext(g) {
+      const [key, cn] = this.locateList[this.locateIdx];
+      this.locateIdx = (this.locateIdx + 1) % this.locateList.length;
+      const was = g.cheats; g.cheats = true;
+      try { if (typeof cmdExec === 'function') cmdExec(g, '/locate structure ' + key); }
+      catch (e) { g.ui.message('定位失败：' + (e && e.message), '#FF5555'); }
+      g.cheats = was;
+      g.ui.message('正在找最近的' + cn + '，坐标会出现在聊天栏', '#FFFF55');
+    },
+  };
+  self.DevTools = DevTools;
+
   class DeveloperScreen extends OptionsListScreen {
     constructor(game, parent) { super(game, parent, '开发者调试', 'dev'); this.titleY = 12; }
     // 调试菜单只给管理员（账号网的 xpz）打开；普通玩家的选项里不显示入口
@@ -310,6 +370,63 @@ function sendNetModPerm(g, name, key, on) {
         bt(() => '无敌：' + onoff(s.devGod), () => s.devGod = !s.devGod, { tip: ['玩家自己不受伤害（包括掉落、岩浆和溺水）', '联机客人默认没有这个开关'] }),
         bt(() => '时间：' + ({ 1000: '白天', 6000: '正午', 13000: '傍晚', 18000: '夜晚' }[g.worldTime] || '自定义'), () => { g.worldTime = ({ 1000: 6000, 6000: 13000, 13000: 18000, 18000: 1000 }[g.worldTime] || 1000); }, { tip: ['房主改时间会同步给同一房间的客人'] }),
         bt(() => '玩家名字：' + (g.playerName || '玩家') + '…', () => g.ui.open(new DevNameScreen(g, this)), { wide: true, tip: ['聊天、命令和头顶名牌都会用这个名字'] }),
+        // ---- 下面这些是后来补的：世界 / 传送 / 实体 / 快捷检查 ----
+        bt(() => '游戏模式：' + ({ survival: '生存', creative: '创造', adventure: '冒险', spectator: '旁观' }[g.mode] || g.mode), () => {
+          const order = ['survival', 'creative', 'adventure', 'spectator'];
+          g.setMode(order[(order.indexOf(g.mode) + 1) % order.length]);
+          g.saveSettings();
+        }, { wide: true, tip: ['点一下切到下一个模式：生存 → 创造 → 冒险 → 旁观', '旁观会同时打开飞行和穿墙，退出旁观要手动关'] }),
+        bt(() => '天气：' + (g.thunder ? '雷暴' : g.rainTarget ? '下雨' : '晴朗'), () => {
+          if (g.thunder) { g.thunder = false; g.rainTarget = 0; g.weather = 0; }
+          else if (g.rainTarget) { g.rainTarget = 1; g.weather = 1; g.thunder = true; }
+          else { g.rainTarget = 1; g.weather = 1; g.weatherTimer = 6000; }
+          g.ui.message('天气：' + (g.thunder ? '雷暴' : g.rainTarget ? '下雨' : '晴朗'), '#55AAFF');
+        }, { wide: true, tip: ['晴朗 → 下雨 → 雷暴 → 晴朗 循环', '只对主世界生效，下界和末地没有天气'] }),
+        bt('传送到地面', () => {
+          const p = g.player, x = Math.floor(p.pos[0]), z = Math.floor(p.pos[2]);
+          let y = g.world.surfaceY(x, z) + 1;
+          p.pos = [x + 0.5, y, z + 0.5]; p.prev = p.pos.slice(); p.vel = [0, 0, 0]; p.needsGround = false;
+          g.ui.message('已传送到地面：' + x + ' / ' + (Math.floor(y) + (g.world.minY || 0)) + ' / ' + z, '#55FF55');
+        }, { wide: true, tip: ['从当前坐标垂直落到地表', '卡在方块里、掉到基岩下面时用这一条'] }),
+        bt('传送坐标…', () => g.ui.open(new DevTpScreen(g, this)), { wide: true, tip: ['手动填 X Y Z 传送；Y 是世界高度，超平坦从 -60 起'] }),
+        bt('回满生命和饱食', () => {
+          const p = g.player;
+          p.health = p.maxHealth; p.food = 20; p.saturation = 5; p.exhaustion = 0;
+          g.ui.message('生命和饱食已回满', '#55FF55');
+        }, { wide: true, tip: ['不掉血但饥饿格空着、跑不动时用'] }),
+        bt('清除附近怪物', () => {
+          const p = g.player, box = 64 * 64;
+          let n = 0;
+          g.entities = g.entities.filter((e) => {
+            if (!e || e === p) return true;
+            const t = e.T || (typeof MOB_TYPES !== 'undefined' && MOB_TYPES[e.type]);
+            if (!t || !t.hostile) return true;
+            const dx = e.pos[0] - p.pos[0], dz = e.pos[2] - p.pos[2];
+            if (dx * dx + dz * dz > box) return true;
+            n++; return false;
+          });
+          g.ui.message(n ? ('已清除 ' + n + ' 只怪物') : '附近 64 格没有敌对生物', '#55FF55');
+        }, { wide: true, tip: ['只删敌对生物，附近的动物和掉落物都不动'] }),
+        bt(() => '召唤测试生物：' + ({ zombie: '僵尸', skeleton: '骷髅', creeper: '苦力怕', spider: '蜘蛛' }[DevTools.summonKind] || '僵尸'), () => {
+          const p = g.player, k = DevTools.summonKind || 'zombie';
+          const x = p.pos[0] + (Math.random() - 0.5) * 4, z = p.pos[2] + (Math.random() - 0.5) * 4;
+          const y = g.world.surfaceY(Math.floor(x), Math.floor(z)) + 1;
+          try { const m = createMob(g, k, x, y, z); m.persistent = true; g.entities.push(m); g.ui.message('已召唤：' + k, '#55FF55'); }
+          catch (e) { g.ui.message('召唤失败：' + (e && e.message), '#FF5555'); }
+          DevTools.summonKind = ({ zombie: 'skeleton', skeleton: 'creeper', creeper: 'spider', spider: 'zombie' })[k] || 'zombie';
+        }, { wide: true, tip: ['在身边召唤一只测试生物，每点一次换一种', '用来测刷怪、掉落和战斗，别在正常存档里乱放'] }),
+        bt(() => '结构定位：' + DevTools.locateName(), () => DevTools.locateNext(g), { wide: true, tip: ['村庄 → 前哨站 → 要塞 → 远古城市 → 试炼密室 循环', '找到后聊天栏会给出坐标，走过去就行'] }),
+        bt(() => 'F3 调试信息：' + (g.ui.debug ? '开' : '关'), () => { g.ui.debug = !g.ui.debug; }, { wide: true, tip: ['屏幕左上角显示帧率、坐标、区块、光照、种子', '和键盘 F3 是同一个开关'] }),
+        bt('给一套调试物品', () => {
+          const set = ['diamond_pickaxe', 'diamond_axe', 'diamond_shovel', 'diamond_sword', 'torch', 'cobblestone', 'oak_planks', 'water_bucket', 'bread', 'crafting_table'];
+          let n = 0;
+          for (const id of set) { try { if (g.give && g.give(id, 64)) n++; } catch (e) { } }
+          g.ui.message(n ? ('已放入 ' + n + ' 样调试物品') : '这个版本没有直接给物品的接口', n ? '#55FF55' : '#FF5555');
+        }, { wide: true, tip: ['工具、火把、方块、水和食物各一组，方便搭测试场地'] }),
+        bt('清空物品栏', () => {
+          const p = g.player; if (p.inv && p.inv.slots) p.inv.slots.fill(null);
+          g.ui.message('物品栏已清空（清不回来，慎用）', '#FFAA00');
+        }, { wide: true, tip: ['把背包所有格子清掉，用来重新开始测试'] }),
         bt(() => modLabel('chain', '连锁挖掘'), () => g.modSet('chain', !g.modUse('chain')), { enabled: canMod, tip: canMod ? ['挖矿石或原木时，把附近相连的同类方块一起挖掉', '模式、范围、上限和潜行开关在下面几行'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
         bt(() => '连锁模式：' + g.modChainModeName(), () => { s.modChainMode = (clamp(Math.round(Number(s.modChainMode) || 0), 0, 3) + 1) % 4; g.saveSettings(); }, { enabled: canMod, tip: ['矿石与原木：只连锁矿物和原木（旧版默认）', '同族：深板岩矿、去皮木头、各色羊毛陶瓦也算同一族', '同标签：按原版方块标签和 data/<命名空间>/tags/block 里的自定义标签连锁', '全部相连：碰到什么挖什么，适合清场地，小心使用'] }),
         bt(() => modLabel('ore', '矿透视'), () => g.modSet('ore', !g.modUse('ore')), { enabled: canMod, tip: canMod ? ['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
@@ -488,4 +605,5 @@ function sendNetModPerm(g, name, key, on) {
   window.ModsScreen = ModsScreen;
   window.ModPermScreen = ModPermScreen;
   window.DevNameScreen = DevNameScreen;
+  window.DevTpScreen = DevTpScreen;
 })();

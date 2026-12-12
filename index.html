@@ -646,11 +646,11 @@ else{W.addEventListener("load",arm,false);}
   // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
   // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
   (function () {
-    var VERSION = '20261211d';
+    var VERSION = '20261211e';
     var FILES = [
-      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261211d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261211d.js?v=' + VERSION, local: 'js/min/pages-part1-20261211d.js?v=' + VERSION, size: 4212679, net: 1927070 },
-      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261211d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261211d.js?v=' + VERSION, local: 'js/min/pages-part2-20261211d.js?v=' + VERSION, size: 8317520, net: 1804345 },
-      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261211d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261211d.js?v=' + VERSION, local: 'js/min/pages-part3-20261211d.js?v=' + VERSION, size: 8172266, net: 2484461 }
+      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261211e.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261211e.js?v=' + VERSION, local: 'js/min/pages-part1-20261211e.js?v=' + VERSION, size: 4212679, net: 1927070 },
+      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261211e.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261211e.js?v=' + VERSION, local: 'js/min/pages-part2-20261211e.js?v=' + VERSION, size: 8318697, net: 1804509 },
+      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261211e.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261211e.js?v=' + VERSION, local: 'js/min/pages-part3-20261211e.js?v=' + VERSION, size: 8178294, net: 2486631 }
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
     var BYPASS_CACHE = /(?:^|[?&])nocache=1(?:&|$)/.test(location.search);
@@ -888,10 +888,16 @@ else{W.addEventListener("load",arm,false);}
 </script>
 <script>
   // GitHub Pages 是纯静态托管，不能处理 POST；账号/云存档/联机接口改走仍在运行的 Netlify 后端。
-  // 主站仍然用同源 /api，不经过这里。
-  if (location.hostname === "xiaopingzai.github.io" && window.NET_CONFIG) {
-    NET_CONFIG.api = "https://mc-xiaopingzai-backend.netlify.app/api";
-  }
+  // 主站如果也是纯静态部署（没有 netlify/functions），同样要指到后端站；本机调试（localhost / 局域网）不动。
+  (function () {
+    if (!window.NET_CONFIG) return;
+    var h = String(location.hostname || '');
+    var local = !h || /^(localhost|127\.|0\.0\.0\.0|\[::1\]|::1)$/.test(h) || /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./.test(h)
+      || /\.local$/.test(h) || location.protocol === 'file:';
+    if (local) return;
+    if (NET_CONFIG.api && NET_CONFIG.api !== 'api') return;
+    NET_CONFIG.api = 'https://mc-xiaopingzai-backend.netlify.app/api';
+  })();
 </script>
 <script>
   // 去掉 Netlify 免费版右下角的 "Powered by Netlify" 注入层（它由 /.netlify/scripts/hud 动态建 iframe），

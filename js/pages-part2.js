@@ -7450,16 +7450,41 @@ class UI {
         // canvas usable and let the DOM safety menu (index.html) take over if the interface stays blank.
         window.__uiError = String(e && e.message || e);
         try { this.game.reportError && this.game.reportError('界面绘制', e, true); } catch (_) { }
+        // 原来只会每帧画一张“界面正在恢复…”，界面本身坏了就永远停在那儿，玩家只能刷新。
+        // 现在数帧：连续 45 帧还不到一层可用界面，就把坏的界面关掉、退回上一层（或暂停菜单），并弹提示。
+        const bnm = this.screen && this.screen.constructor ? (this.screen.constructor.screenName || this.screen.constructor.name) : '';
+        this.drawErrN = (this.drawErrN || 0) + 1;
+        if (this.drawErrN === 1) this.drawErrName = bnm;
+        if (this.drawErrN >= 45) {
+          this.drawErrN = 0;
+          const bad = this.drawErrName || bnm || '?';
+          window.__uiBroken = bad;
+          try { this.hideInput(); } catch (_) { }
+          try {
+            this.drawErrEscapes = (this.drawErrEscapes || 0) + 1;
+            const par = this.screen && this.screen.parent;
+            if (this.drawErrEscapes <= 2 && par) this.open(par);
+            else if (this.drawErrEscapes <= 2 && g.state === 'play' && !this.game.paused) {
+              this.open(new PauseScreen(this.game, null));
+            } else if (this.drawErrEscapes <= 2 && g.state === 'title' && typeof TitleScreen !== 'undefined') this.open(new TitleScreen(this.game));
+            else { this.screen = null; if (g.state === 'play') this.game.paused = false; }
+            this.toast('界面已自动恢复', bad ? '“' + bad + '”绘制出错，已退出这个界面' : '出错的界面已退出');
+          } catch (_) { this.screen = null; }
+          window.__uiDrawnAt = performance.now();
+          return;
+        }
         try {
           c.setTransform(1, 0, 0, 1, 0, 0);
           c.fillStyle = '#1b2633'; c.fillRect(0, 0, this.canvas.width, this.canvas.height);
           c.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-          Font.center(c, '界面正在恢复…', this.w / 2, this.h / 2, '#FFFFFF');
+          Font.center(c, this.drawErrN > 12 ? '界面出错，正在退出…' : '界面正在恢复…', this.w / 2, this.h / 2, '#FFFFFF');
+          if (this.drawErrName) Font.center(c, this.drawErrName, this.w / 2, this.h / 2 + 14, '#6E7B8A');
         } catch (_) { }
         return;
       }
     }
     window.__uiDrawnAt = performance.now();
+    this.drawErrN = 0; this.drawErrName = ''; this.drawErrEscapes = 0;
     if (typeof UnlockSparks !== 'undefined') UnlockSparks.draw(this); // (account.js: something just unlocked)
     if (this.wantBlur !== !!this.blurOn) {
       this.blurOn = this.wantBlur;
@@ -9573,7 +9598,8 @@ class Game {
     }
     if (this.state === 'loading') {
       // 加载页是静态进度条：多给一些生成/建网格的时间，进世界更快；掉帧在这时看不出来
-      this.updateChunks(58);
+      // （页面只有一张进度条，主线程多让出一点，单区块 20~30 ms 的装饰就快一倍）
+      this.updateChunks(110);
       const p = this.player, pcx = Math.floor(p.pos[0]) >> 4, pcz = Math.floor(p.pos[2]) >> 4;
       // (the ring waited for stays inside the view: at a view distance of 2 the 5 x 5's corners never got their
       // neighbours to be meshed and a new world stayed at「区块: 37」for good - players' feedback 2026-10-31)
@@ -13022,8 +13048,13 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
   // (not a chunk whose job is still waiting in the pool, whatever genPending says, nor one that just failed: genAnswer)
   // 房客只等 3×3 进世界，本地生成到 R+2（7×7）就够铺满 5×5 的网格邻区；R+4 会白生成
   // 一大圈，手机在房里要等更久。桌面/单机仍保留 R+4（远处预生成、飞行不卡）。
-  const GR = R + (this.p2pGuest && this.p2pGuest.state === 'joined' ? 2 : 4), now = performance.now(), fails = w.genFails;
-  if (pool.inflight() < pool.workers.length * 4) {
+  // 加载页只需要中心 3×3——但 worker 之前一次性排队 R+4 圈（视距 8 时 25×25 ≈ 600 个），
+  // 单 worker 一秒二十几个，排在后面的近处区块要等前面整圈做完，“加载世界太长”。
+  // 加载时只请求中心 7×7，进世界后再按原半径预生成；手机上本来就更小。
+  const GR = this.state === 'loading' || this.state === 'switching' ? Math.min(R + 4, 4)
+    : R + (this.p2pGuest && this.p2pGuest.state === 'joined' ? 2 : 4);
+  const now = performance.now(), fails = w.genFails;
+  if (pool.inflight() < pool.workers.length * 6) {
     const want = [];
     for (let dx = -GR; dx <= GR; dx++) for (let dz = -GR; dz <= GR; dz++) {
       const d2 = dx * dx + dz * dz;
@@ -13035,7 +13066,7 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
     }
     want.sort((a, b) => a[2] - b[2]);
     const epoch = this.genEpoch;
-    for (const [cx, cz] of want.slice(0, pool.workers.length * 4 - pool.inflight())) {
+    for (const [cx, cz] of want.slice(0, pool.workers.length * 6 - pool.inflight())) {
       const k = ckey(cx, cz);
       pending.add(k);
       this.savedReady(w, k); // start reading its saved data, if any, while it generates
@@ -13071,18 +13102,14 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
   // (a chunk the chunk worker hung on - ChunkWorker.poison - isn't built here either: it would freeze the page. Hung
   // decorating it goes on undecorated, hung finishing it becomes an empty chunk)
   const poison = cw ? cw.poisonFor(w) : null;
+  // 先 finalise：装饰完的区块只是“原料”，只有 finalise 过的才是能看见、能站人的区块。
+  // 原来的顺序是先 decorate（27~30 ms 一块，一帧两块就吃满预算），finalise 永远排不上，
+  // 于是“区块生成很慢”——加载页一直停在 10%，其实 proto 已经攒了几百个。
+  let fin = 0;
   for (const [ch, d2] of cand) {
-    if (!this.workFits(t0, budget * 0.6, 'decorate')) break;
-    // (a chunk whose decoration fails goes on without it; one that can't be finished becomes empty - either
-    // way the nearest chunk isn't stuck failing every frame with everything behind it waiting)
-    if (ch.stage === 1 && around(ch, () => true)) {
-      if (!(poison && poison.get(ckey(ch.cx, ch.cz)) === 1)) this.timedWork('decorate', () => this.guard('decorate ' + ch.cx + ',' + ch.cz, () => this.decorateChunk(ch)));
-      ch.stage = 2;
-    }
-  }
-  for (const [ch, d2] of cand) {
-    if (!this.workFits(t0, budget * 0.8, 'finalise')) break;
-    if (ch.stage === 2 && d2 <= (R + 1.5) * (R + 1.5) && around(ch, (n) => n.stage === 2) && this.savedReady(w, ckey(ch.cx, ch.cz))) this.timedWork('finalise', () => {
+    if (fin && !this.workFits(t0, budget * 0.92, 'finalise')) break;
+    if (ch.stage !== 2 || d2 > (R + 1.5) * (R + 1.5) || !around(ch, (n) => n.stage === 2) || !this.savedReady(w, ckey(ch.cx, ch.cz))) continue;
+    this.timedWork('finalise', () => {
       const k = ckey(ch.cx, ch.cz);
       if (poison && poison.get(k) === 2) { proto.delete(k); if (!w.chunks.has(k)) this.finishStub(w, ch.cx, ch.cz); return; }
       try { this.finaliseChunk(ch); }
@@ -13093,6 +13120,16 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
         if (!w.chunks.has(k)) this.finishChunk(new Chunk(ch.cx, ch.cz), false);
       }
     });
+    fin++;
+  }
+  for (const [ch, d2] of cand) {
+    if (!this.workFits(t0, budget, 'decorate')) break;
+    // (a chunk whose decoration fails goes on without it; one that can't be finished becomes empty - either
+    // way the nearest chunk isn't stuck failing every frame with everything behind it waiting)
+    if (ch.stage === 1 && around(ch, () => true)) {
+      if (!(poison && poison.get(ckey(ch.cx, ch.cz)) === 1)) this.timedWork('decorate', () => this.guard('decorate ' + ch.cx + ',' + ch.cz, () => this.decorateChunk(ch)));
+      ch.stage = 2;
+    }
   }
   // 4) forget proto chunks that drifted far away
   if (this.tickCount % 40 === 0) for (const ch of [...proto.values()]) {

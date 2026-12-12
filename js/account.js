@@ -103,26 +103,35 @@ const Account = {
     const r = this.route(path);
     if (!r) return {}; // 不支持的旧接口（B站/管理员/中心化房间等）本地空成功
     const b = Object.assign({ _t: this.token }, body || {});
-    let resp;
-    try {
-      resp = await fetch(this.apiBase() + '/' + r.url, r.method === 'GET'
-        ? undefined
-        : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
-    } catch (e) {
+    // 主站如果是纯静态部署，/api/* 会回一张 404 的 HTML（不是 JSON）：这时自动换到还在跑的后端站再试，
+    // 否则“反馈点了没反应”、登录一直转圈。
+    const BACKUP = 'https://mc-xiaopingzai-backend.netlify.app/api';
+    const bases = [this.apiBase()];
+    if (this.store !== 'local' && bases[0] !== BACKUP) bases.push(BACKUP);
+    let resp = null, notJson = 0, threw = null;
+    for (let i = 0; i < bases.length; i++) {
+      try {
+        resp = await fetch(bases[i] + '/' + r.url, r.method === 'GET'
+          ? undefined
+          : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+      } catch (e) { threw = e; resp = null; continue; }
+      const ct = String(resp.headers.get('content-type') || '');
+      let j = null;
+      if (ct.indexOf('json') >= 0) j = await resp.json().catch(() => null);
+      if (j) {
+        if (!resp.ok || j.error) throw Object.assign(new Error(j.error || 'HTTP ' + resp.status), { gate: !!j.gate });
+        return j;
+      }
+      notJson = resp.status;
+    }
+    if (threw) {
       throw new Error(this.store === 'local'
         ? '连不上本站后端（检查 api/ 是否上传、PHP 有没有开）'
         : '连不上云端服务器（可以点上面的「本站服务器」再试）');
     }
-    const ct = String(resp.headers.get('content-type') || '');
-    let j = null;
-    if (ct.indexOf('json') >= 0) j = await resp.json().catch(() => null);
-    if (!j) {
-      throw new Error(this.store === 'local'
-        ? '本站没有装账号后端：把 api/ 目录上传到游戏根目录，或切回「云端服务器」'
-        : '云端接口返回的不是账号数据（HTTP ' + resp.status + '）');
-    }
-    if (!resp.ok || (j && j.error)) throw Object.assign(new Error((j && j.error) || 'HTTP ' + resp.status), { gate: !!(j && j.gate) });
-    return j;
+    throw new Error(this.store === 'local'
+      ? '本站没有装账号后端：把 api/ 目录上传到游戏根目录，或切回「云端服务器」'
+      : '云端接口返回的不是账号数据（HTTP ' + (notJson || 0) + '）');
   },
   took(j) { if (j && j.token) this.token = j.token; if (j && j.account) { const a = j.account; if (!a.skin || typeof a.skin !== 'object' || Array.isArray(a.skin)) a.skin = {}; if (!a.settings || typeof a.settings !== 'object' || Array.isArray(a.settings)) a.settings = {}; this.data = a; } this.offline = false; this.codeText = undefined; this.save(); this.applySettings(); return j; },
   // 本站账号密码登录 / 注册（register=true 时新建账号）
