@@ -39453,7 +39453,6 @@ function sendNetModPerm(g, name, key, on) {
         return name + '：' + onoff(key === 'chain' ? s.modChain : s.modOre);
       };
       return [
-        { text: '调试选项只影响本机，不改存档世界', x: this.game.ui.w / 2, y: 21, color: '#FFFF80' },
         sl(() => '移动速度：' + Number((Number(s.devSpeed) || 1).toFixed(2)) + '×', ((Number(s.devSpeed) || 1) - 0.25) / 4.75, (v) => s.devSpeed = Math.round((0.25 + v * 4.75) * 100) / 100, ['0.25×～5×；1× 是原版速度；走路、疾跑和飞行都会变', '只在本机生效，联机时别人看到的速度不会变']),
         sl(() => '额外交互距离：+' + (Number(s.devReach) || 0) + ' 格', (Number(s.devReach) || 0) / 8, (v) => s.devReach = Math.round(v * 8), ['创造模式默认 5 格、其余 4.5 格；只影响本机的挖放和点击']),
         bt(() => '飞行：' + onoff(s.devFly) + (g.mode === 'spectator' ? '（旁观自动）' : ''), () => { s.devFly = !s.devFly; g.applyDevState(); }, { tip: ['生存 / 创造里也能飞；关掉后落地会恢复重力', '联机时请只在测试时用，不要影响别人的正常游戏'] }),
@@ -39536,6 +39535,11 @@ function sendNetModPerm(g, name, key, on) {
     }
     layout() {
       super.layout();
+    }
+    // 顶部提示改成居中画（原来那条 text 项按左边界画，超宽时左边被裁掉）
+    drawExtra(ui) {
+      ui.listBackground(this.top, this.bottom);
+      Font.center(ui.ctx, '仅本机生效 · 不改存档世界', ui.w / 2, 21, '#FFFF80');
     }
     // OptionsListScreen.place() 会在滚动后重建按钮；上下箭头必须在重建之后补回，否则点一次就消失
     place() {
