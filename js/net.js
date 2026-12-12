@@ -1411,7 +1411,12 @@ function netAddrCandidates(input) {
   if (!host) return [];
   const proto = secured ? 'wss' : 'ws';
   const out = [];
-  const add = (pt) => { const u = proto + '://' + host + (pt ? ':' + pt : '') + path; if (out.indexOf(u) < 0) out.push(u); };
+  // https 页面先试 wss；自家/内网的服务器多半是 ws（回环地址允许），所以同一个地址再补一个 ws
+  const add = (pt) => {
+    const a = proto + '://' + host + (pt ? ':' + pt : '') + path;
+    if (out.indexOf(a) < 0) out.push(a);
+    if (secured) { const b = 'ws://' + host + (pt ? ':' + pt : '') + path; if (out.indexOf(b) < 0) out.push(b); }
+  };
   if (port) add(port);
   else {
     // 只填了 IP：先试这台服务器上次用过的端口，再看网页自己是不是就在这台机器上，
