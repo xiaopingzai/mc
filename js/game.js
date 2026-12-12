@@ -792,6 +792,7 @@ class Game {
     if (this.state !== 'play') return;
     if (this.ui.screen && this.ui.screen.pauses) return;
     this.tickCount++;
+    if (this.outpostTick) this.outpostTick();
     this.tickFov();
     this.world.time++;
     if (this.world && this.world.debugWorld) this.worldTime = 6000; // 调试世界固定为正午（时间不流动）

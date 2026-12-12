@@ -289,6 +289,12 @@ const CMD_RUN = {
     g.genPool.request({ type: 'locate', name: what, cx: Math.floor(p.pos[0]) >> 4, cz: Math.floor(p.pos[2]) >> 4, dim: g.dim }, (m) => {
       if (!m.r) { ctx.say('附近找不到 ' + what, '#FF5555', true); return; }
       g.lastLocate = m.r;
+      // 把找到的结构登记到世界（老存档的区块不会再生成，靠这条记录让前哨站守卫能补上掠夺者）
+      try {
+        const b = [m.r.x - 24, m.r.y, m.r.z - 24, m.r.x + 24, m.r.y + 40, m.r.z + 24];
+        const refs = g.world.structRefs || (g.world.structRefs = new Map());
+        refs.set(m.r.name + ':' + b[0] + ',' + b[2], { name: m.r.name, box: b });
+      } catch (e) {}
       ctx.say(`最近的 ${m.r.name} 位于 [${m.r.x}, ~, ${m.r.z}]（距离 ${Math.round(m.r.d)} 格）`, '#55FF55', true);
     });
   },

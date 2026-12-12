@@ -9695,6 +9695,7 @@ class Game {
     if (this.state !== 'play') return;
     if (this.ui.screen && this.ui.screen.pauses) return;
     this.tickCount++;
+    if (this.outpostTick) this.outpostTick();
     this.tickFov();
     this.world.time++;
     if (this.world && this.world.debugWorld) this.worldTime = 6000; // 调试世界固定为正午（时间不流动）
@@ -13141,6 +13142,8 @@ Game.prototype.genReceive = function (m) {
   ch.qb = m.qb; ch.hm = m.hm;
   if (m.sx) {
     ch.sx = m.sx;
+    // 工作线程 SG.place 的 loot/ent 用世界 y；标记后由 structureExtras 换算（超平坦等内部坐标的 sx 不带此标记）
+    ch.sx.worldY = true;
     if (m.sx.wl && m.sx.wl.length) ch.wl = new Set(m.sx.wl); // structure blocks holding water
     const refs = w.structRefs || (w.structRefs = new Map());
     for (const [name, box, f] of m.sx.refs) refs.set(name + ':' + box[0] + ',' + box[2], { name, box, f });

@@ -3,3 +3,7 @@ data/
 node_modules/
 netlify_static_*
 fullsite*
+
+# Local Netlify folder
+.netlify
+deploy_d.zip
