@@ -27649,8 +27649,8 @@ class MultiplayerScreen extends FormScreen {
       { x: cx - 50, y: u.h - 52, w: 98, h: 20, label: '我的房间', onClick: () => this.go(MyRoomsScreen) },
       { x: cx + 52, y: u.h - 52, w: 100, h: 20, label: this.loading ? '正在刷新…' : '刷新列表', onClick: () => { this.list = null; this.layout(); this.load(); } },
       { x: cx - 152, y: u.h - 28, w: 150, h: 20, label: '返回', onClick: () => this.back() },
+      { x: cx + 2, y: u.h - 28, w: 150, h: 20, gold: true, label: 'Java 服务器', tip: ['连装了自己服务器的插件（OpusBridge）的 Paper / Spigot 服务器', '填 服务器IP:25566，端口在插件的 config.yml 改'], onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new DirectConnectScreen(this.game, this)); } },
     );
-    if (location.protocol === 'http:') this.widgets.push({ x: cx + 2, y: u.h - 28, w: 150, h: 20, label: '直接连接（局域网）', onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new DirectConnectScreen(this.game, this)); } });
     if (this.field) this.focus(this.field);
   }
   okName() {
@@ -27830,9 +27830,9 @@ class MyRoomsScreen extends FormScreen {
 // Only on pages opened over http (local / LAN); the published (https) game has rooms only.
 class DirectConnectScreen extends MenuScreen {
   constructor(game, parent) {
-    super(game, '直接连接'); this.parent = parent; this.titleY = 20;
+    super(game, 'Java 服务器'); this.parent = parent; this.titleY = 20;
     const s = game.settings;
-    this.url = s.netUrl || ('ws://' + (location.hostname || 'localhost') + ':8780');
+    this.url = s.netUrl && /^wss?:/.test(s.netUrl) ? s.netUrl : '';
     this.name = s.netName || ('Web' + Math.floor(Math.random() * 9000 + 1000));
     this.field = 'name';
   }
@@ -27840,7 +27840,7 @@ class DirectConnectScreen extends MenuScreen {
     const u = this.game.ui, cx = u.w / 2;
     this.boxes = { name: { x: cx - 100, y: 60, w: 200, h: 20 }, url: { x: cx - 100, y: 106, w: 200, h: 20 } };
     this.widgets = [
-      { x: cx - 100, y: 140, w: 200, h: 20, label: '加入服务器', onClick: () => this.join() },
+      { x: cx - 100, y: 140, w: 200, h: 20, gold: true, label: '加入服务器', onClick: () => this.join() },
       { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.onEsc() },
     ];
     this.focus(this.field);
@@ -27853,6 +27853,7 @@ class DirectConnectScreen extends MenuScreen {
   join() {
     const g = this.game, name = this.name.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
     if (!name) return;
+    if (!/^wss?:\/\//.test((this.url || '').trim())) { this.url = 'ws://' + (this.url || '').trim().replace(/^\/+/, ''); }
     g.settings.netUrl = this.url.trim(); g.settings.netName = name; g.saveSettings();
     g.ui.hideInput();
     g.joinServer(this.url.trim(), name);
@@ -27864,14 +27865,15 @@ class DirectConnectScreen extends MenuScreen {
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2;
     Font.draw(c, '玩家名（英文字母、数字、下划线）', this.boxes.name.x, this.boxes.name.y - 11, '#A0A0A0');
-    Font.draw(c, '联机中转地址（multiplayer/proxy）', this.boxes.url.x, this.boxes.url.y - 11, '#A0A0A0');
+    Font.draw(c, '服务器地址（Java 服务器 IP:端口）', this.boxes.url.x, this.boxes.url.y - 11, '#A0A0A0');
     for (const f of ['name', 'url']) {
       const r = this.boxes[f];
       ui.nine(this.field === f ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
-      if (this.field !== f) Font.draw(c, this[f], r.x + 4, r.y + 6, '#E0E0E0');
+      if (this.field !== f) Font.draw(c, this[f] || (f === 'url' ? 'ws://服务器IP:25566' : ''), r.x + 4, r.y + 6, this[f] ? '#E0E0E0' : '#707070');
     }
-    Font.center(c, '先启动 multiplayer/proxy 的联机中转（node src/proxy.js），它会连到 Minecraft 服务器', cx, 170, '#808080');
-    Font.center(c, '目前可以：走动、挖掘、放置、战斗、聊天，用箱子、工作台、熔炉，和村民交易', cx, 182, '#808080');
+    Font.center(c, '服务器那边装 OpusBridge 插件（Paper 26.2 / 26.3），开服后填 服务器IP:25566', cx, 170, '#808080');
+    Font.center(c, '现在能：看地形、走动、挖掘、放置、聊天、看到别的玩家', cx, 182, '#808080');
+    Font.center(c, '手机浏览器也能连；局域网填 ws://192.168.x.x:25566', cx, 194, '#707070');
   }
   onEsc() { this.game.ui.hideInput(); this.game.ui.open(this.parent || new TitleScreen(this.game)); }
 }
@@ -38779,7 +38781,10 @@ class RoomSettingsScreen extends FormScreen {
       } },
       { x: bx + (bw + 4) * 2, y: u.h - 52, w: bw, h: 18, label: this.loading ? '刷新中…' : '刷新列表', onClick: () => { this.list = null; this.loadErr = null; this.layout(); this.load(); } },
       { x: bx + (bw + 4) * 3, y: u.h - 52, w: bw, h: 18, label: '开邀请房', onClick: () => { const n = this.okName(); if (n) this.game.ui.open(new LocalRoomScreen(this.game, this)); } },
-      { x: cx - 100, y: u.h - 28, w: 200, h: 18, label: '返回', onClick: () => this.back() },
+      { x: cx - 100, y: u.h - 28, w: 96, h: 18, label: '返回', onClick: () => this.back() },
+      { x: cx + 4, y: u.h - 28, w: 96, h: 18, gold: true, label: 'Java 服务器',
+        tip: ['连装了 OpusBridge 插件的 Paper / Spigot 服务器', '填 服务器IP:25566，端口在插件 config.yml 里改'],
+        onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new DirectConnectScreen(this.game, this)); } },
     );
     // 桌面端自动把光标放到名字/邀请码，手机端由 showInput 统一挡住自动键盘
     if (this.field) this.focus(this.field);

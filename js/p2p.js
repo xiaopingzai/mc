@@ -1237,7 +1237,10 @@ class RoomSettingsScreen extends FormScreen {
       } },
       { x: bx + (bw + 4) * 2, y: u.h - 52, w: bw, h: 18, label: this.loading ? '刷新中…' : '刷新列表', onClick: () => { this.list = null; this.loadErr = null; this.layout(); this.load(); } },
       { x: bx + (bw + 4) * 3, y: u.h - 52, w: bw, h: 18, label: '开邀请房', onClick: () => { const n = this.okName(); if (n) this.game.ui.open(new LocalRoomScreen(this.game, this)); } },
-      { x: cx - 100, y: u.h - 28, w: 200, h: 18, label: '返回', onClick: () => this.back() },
+      { x: cx - 100, y: u.h - 28, w: 96, h: 18, label: '返回', onClick: () => this.back() },
+      { x: cx + 4, y: u.h - 28, w: 96, h: 18, gold: true, label: 'Java 服务器',
+        tip: ['连装了 OpusBridge 插件的 Paper / Spigot 服务器', '填 服务器IP:25566，端口在插件 config.yml 里改'],
+        onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new DirectConnectScreen(this.game, this)); } },
     );
     // 桌面端自动把光标放到名字/邀请码，手机端由 showInput 统一挡住自动键盘
     if (this.field) this.focus(this.field);
