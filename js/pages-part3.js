@@ -27844,9 +27844,57 @@ class MyRoomsScreen extends FormScreen {
 
 // 直接连接: a proxy's address (multiplayer/proxy on this computer, the LAN or Radmin: 开服给朋友.bat), not the room service.
 // Only on pages opened over http (local / LAN); the published (https) game has rooms only.
+// 服务器地址：IP、IP:端口、域名、ws://…、https://… 都行；没写端口就按下面顺序去找
+function netAddrCandidates(input) {
+  let s = String(input || '').trim();
+  if (!s) return [];
+  s = s.replace(/^minecraft:\/\//i, '').replace(/\/+$/, '');
+  let secured = location.protocol === 'https:';
+  const m = /^(wss?|https?):\/\//i.exec(s);
+  if (m) { secured = /^wss|^https/i.test(m[0]); s = s.slice(m[0].length); }
+  let path = '';
+  const slash = s.indexOf('/');
+  if (slash >= 0) { path = s.slice(slash); s = s.slice(0, slash); }
+  let host = s, port = '';
+  const v6 = /^\[([0-9a-fA-F:]+)\](?::(\d+))?$/.exec(s);
+  if (v6) { host = '[' + v6[1] + ']'; port = v6[2] || ''; }
+  else { const p = /^([^:]+):(\d+)$/.exec(s); if (p) { host = p[1]; port = p[2]; } }
+  if (!host) return [];
+  const proto = secured ? 'wss' : 'ws';
+  const out = [];
+  const add = (pt) => { const u = proto + '://' + host + (pt ? ':' + pt : '') + path; if (out.indexOf(u) < 0) out.push(u); };
+  if (port) add(port);
+  else {
+    // 只填了 IP：先试这台服务器上次用过的端口，再看网页自己是不是就在这台机器上，
+    // 最后按原版默认 25565（面板服第一次填 IP:端口 连上之后，这里就记住了）
+    const key = host.replace(/^\[|\]$/g, '').toLowerCase();
+    try {
+      const m = JSON.parse(localStorage.getItem('mcjs-java-ports') || '{}');
+      if (m[key]) add(String(m[key]));
+    } catch (e) { }
+    try { const last = localStorage.getItem('mcjs-java-port'); if (last) add(last); } catch (e) { }
+    if (location.port && location.hostname === key) add(location.port);
+    add('25565');
+    add('');
+  }
+  return out;
+}
+
+// 只握手不登录：连上就算这个端口对（不会在服务器上留下玩家）
+function netProbe(url, ms) {
+  return new Promise((res) => {
+    let done = false; const ws = new WebSocket(url);
+    const fin = (ok) => { if (done) return; done = true; try { ws.close(); } catch (e) { } res(ok); };
+    const t = setTimeout(() => fin(false), ms || 4000);
+    ws.onopen = () => { clearTimeout(t); fin(true); };
+    ws.onerror = () => { clearTimeout(t); fin(false); };
+    ws.onclose = () => { clearTimeout(t); fin(false); };
+  });
+}
+
 class DirectConnectScreen extends MenuScreen {
   constructor(game, parent) {
-    super(game, 'Java 服务器'); this.parent = parent; this.titleY = 20;
+    super(game, 'Java 服务器'); this.parent = parent; this.titleY = 20; this.note = ''; this.busy = false;
     const s = game.settings;
     this.url = s.netUrl && /^wss?:/.test(s.netUrl) ? s.netUrl : '';
     this.name = s.netName || ('Web' + Math.floor(Math.random() * 9000 + 1000));
@@ -27856,7 +27904,7 @@ class DirectConnectScreen extends MenuScreen {
     const u = this.game.ui, cx = u.w / 2;
     this.boxes = { name: { x: cx - 100, y: 60, w: 200, h: 20 }, url: { x: cx - 100, y: 106, w: 200, h: 20 } };
     this.widgets = [
-      { x: cx - 100, y: 140, w: 200, h: 20, gold: true, label: '加入服务器', onClick: () => this.join() },
+      { x: cx - 100, y: 140, w: 200, h: 20, gold: true, label: this.busy ? '正在连接…' : '加入服务器', onClick: () => this.join() },
       { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.onEsc() },
     ];
     this.focus(this.field);
@@ -27868,11 +27916,33 @@ class DirectConnectScreen extends MenuScreen {
   }
   join() {
     const g = this.game, name = this.name.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
-    if (!name) return;
-    if (!/^wss?:\/\//.test((this.url || '').trim())) { this.url = 'ws://' + (this.url || '').trim().replace(/^\/+/, ''); }
-    g.settings.netUrl = this.url.trim(); g.settings.netName = name; g.saveSettings();
-    g.ui.hideInput();
-    g.joinServer(this.url.trim(), name);
+    if (!name || this.busy) return;
+    const list = netAddrCandidates(this.url);
+    if (!list.length) { this.note = '服务器地址没填对'; return; }
+    // 只填了 IP 时，端口按「网页端口 → 上次用过的 → 25565 → 默认端口」挨个试一遍
+    this.busy = true; this.note = '正在连接 ' + list[0].replace(/^wss?:\/\//, '') + ' …'; this.layout();
+    (async () => {
+      let hit = '';
+      for (const u of list) { if (await netProbe(u, u === list[0] ? 3500 : 3000)) { hit = u; break; } }
+      this.busy = false;
+      if (!hit) {
+        this.note = '连不上：试过 ' + list.map((u) => u.replace(/^wss?:\/\//, '')).join('、') + '。服务器要装 OpusBridge 插件，端口和玩家进服的那个一样。';
+        this.layout();
+        return;
+      }
+      try {
+        const mm = /:(\d+)(\/|$)/.exec(hit.replace(/^wss?:\/\//, ''));
+        if (mm) {
+          localStorage.setItem('mcjs-java-port', mm[1]);
+          const hk = hit.replace(/^wss?:\/\//, '').replace(/:\d+(\/|$)/, '').toLowerCase();
+          const map = JSON.parse(localStorage.getItem('mcjs-java-ports') || '{}');
+          map[hk] = mm[1]; localStorage.setItem('mcjs-java-ports', JSON.stringify(map));
+        }
+      } catch (e) { }
+      g.settings.netUrl = hit; g.settings.netName = name; g.saveSettings();
+      g.ui.hideInput();
+      g.joinServer(hit, name);
+    })();
   }
   mouseDown(ui, mx, my, b) {
     for (const f of ['name', 'url']) { const r = this.boxes[f]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(f); return; } }
@@ -27881,15 +27951,15 @@ class DirectConnectScreen extends MenuScreen {
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2;
     Font.draw(c, '玩家名（英文字母、数字、下划线）', this.boxes.name.x, this.boxes.name.y - 11, '#A0A0A0');
-    Font.draw(c, '服务器地址（Java 服务器 IP:端口）', this.boxes.url.x, this.boxes.url.y - 11, '#A0A0A0');
+    Font.draw(c, '服务器地址（服务器 IP，端口可留空）', this.boxes.url.x, this.boxes.url.y - 11, '#A0A0A0');
     for (const f of ['name', 'url']) {
       const r = this.boxes[f];
       ui.nine(this.field === f ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
-      if (this.field !== f) Font.draw(c, this[f] || (f === 'url' ? 'ws://服务器IP:25565' : ''), r.x + 4, r.y + 6, this[f] ? '#E0E0E0' : '#707070');
+      if (this.field !== f) Font.draw(c, this[f] || (f === 'url' ? '例如 123.45.67.89 或 mc.example.com:30000' : ''), r.x + 4, r.y + 6, this[f] ? '#E0E0E0' : '#707070');
     }
-    Font.center(c, '服务器那边装 OpusBridge 插件（Paper 26.2 / 26.3）：和玩家同一个端口，直接填 服务器IP:25565', cx, 170, '#808080');
-    Font.center(c, '现在能：看地形、走动、挖掘、放置、聊天、看到别的玩家', cx, 182, '#808080');
-    Font.center(c, '手机浏览器也能连；局域网填 ws://192.168.x.x:25565', cx, 194, '#707070');
+    Font.center(c, '服务器装 OpusBridge 插件后，直接填服务器 IP 就能连', cx, 170, '#808080');
+    Font.center(c, '面板服端口不是 25565：填一次 IP:端口，之后只填 IP 也记得', cx, 182, '#808080');
+    Font.center(c, '端口留空时依次试：上次用过的 → 网页端口 → 25565', cx, 194, '#707070');
   }
   onEsc() { this.game.ui.hideInput(); this.game.ui.open(this.parent || new TitleScreen(this.game)); }
 }
