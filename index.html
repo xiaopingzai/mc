@@ -646,11 +646,11 @@ else{W.addEventListener("load",arm,false);}
   // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
   // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
   (function () {
-    var VERSION = '20261212d';
+    var VERSION = '20261212f';
     var FILES = [
-      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261212d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261212d.js?v=' + VERSION, local: 'js/min/pages-part1-20261212d.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1-20261212d.js?v=' + VERSION, size: 4212679, net: 1927070 },
-      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261212d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261212d.js?v=' + VERSION, local: 'js/min/pages-part2-20261212d.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2-20261212d.js?v=' + VERSION, size: 8318697, net: 1804509 },
-      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261212d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261212d.js?v=' + VERSION, local: 'js/min/pages-part3-20261212d.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3-20261212d.js?v=' + VERSION, size: 8178917, net: 2486853 },
+      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261212f.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261212f.js?v=' + VERSION, local: 'js/min/pages-part1-20261212f.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1-20261212f.js?v=' + VERSION, size: 4212679, net: 1927070 },
+      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261212f.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261212f.js?v=' + VERSION, local: 'js/min/pages-part2-20261212f.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2-20261212f.js?v=' + VERSION, size: 8318697, net: 1804509 },
+      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261212f.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261212f.js?v=' + VERSION, local: 'js/min/pages-part3-20261212f.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3-20261212f.js?v=' + VERSION, size: 8182283, net: 2487891 },
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
     var BYPASS_CACHE = /(?:^|[?&])nocache=1(?:&|$)/.test(location.search);
@@ -873,7 +873,10 @@ else{W.addEventListener("load",arm,false);}
         // 游戏脚本执行后 NET_CONFIG 才存在；GitHub Pages 的 POST 会 405，必须在账号请求前改到 Netlify 后端。
         if (location.hostname === 'xiaopingzai.github.io') {
           window.NET_CONFIG = window.NET_CONFIG || {};
-          window.NET_CONFIG.api = 'https://mc-xiaopingzai-backend.netlify.app/api';
+          // 自己的联机服务器（OpusBridge 插件同端口的 /api）优先；没设置才用云端后端
+          var ownApi = '';
+          try { ownApi = localStorage.getItem('mcjs-api') || ''; } catch (e) { }
+          window.NET_CONFIG.api = ownApi || 'https://mc-xiaopingzai-backend.netlify.app/api';
         }
         window.addEventListener = realAddEventListener;
         window.__scriptReplayDone = true;
@@ -898,7 +901,9 @@ else{W.addEventListener("load",arm,false);}
       || /\.local$/.test(h) || location.protocol === 'file:';
     if (local) return;
     if (NET_CONFIG.api && NET_CONFIG.api !== 'api') return;
-    NET_CONFIG.api = 'https://mc-xiaopingzai-backend.netlify.app/api';
+    var ownApi2 = '';
+    try { ownApi2 = localStorage.getItem('mcjs-api') || ''; } catch (e) { }
+    NET_CONFIG.api = ownApi2 || 'https://mc-xiaopingzai-backend.netlify.app/api';
   })();
 </script>
 <script>

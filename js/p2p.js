@@ -1237,9 +1237,12 @@ class RoomSettingsScreen extends FormScreen {
       } },
       { x: bx + (bw + 4) * 2, y: u.h - 52, w: bw, h: 18, label: this.loading ? '刷新中…' : '刷新列表', onClick: () => { this.list = null; this.loadErr = null; this.layout(); this.load(); } },
       { x: bx + (bw + 4) * 3, y: u.h - 52, w: bw, h: 18, label: '开邀请房', onClick: () => { const n = this.okName(); if (n) this.game.ui.open(new LocalRoomScreen(this.game, this)); } },
-      { x: cx - 100, y: u.h - 28, w: 96, h: 18, label: '返回', onClick: () => this.back() },
-      { x: cx + 4, y: u.h - 28, w: 96, h: 18, gold: true, label: 'Java 服务器',
-        tip: ['连装了 OpusBridge 插件的 Paper / Spigot 服务器', '填 服务器IP:25566，端口在插件 config.yml 里改'],
+      { x: cx - 148, y: u.h - 28, w: 96, h: 18, label: '返回', onClick: () => this.back() },
+      { x: cx - 48, y: u.h - 28, w: 96, h: 18, label: '联机服务',
+        tip: ['房间列表/账号/云存档的服务器地址', '填 http://服务器IP:25565/api（OpusBridge 插件自带）', '留空 = 用云端后端'],
+        onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new ApiServerScreen(this.game, this)); } },
+      { x: cx + 52, y: u.h - 28, w: 96, h: 18, gold: true, label: 'Java 服务器',
+        tip: ['连装了 OpusBridge 插件的 Paper / Spigot 服务器', '单端口：和玩家共用一个端口，填 服务器IP:25565'],
         onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new DirectConnectScreen(this.game, this)); } },
     );
     // 桌面端自动把光标放到名字/邀请码，手机端由 showInput 统一挡住自动键盘
@@ -1269,6 +1272,74 @@ class RoomSettingsScreen extends FormScreen {
     });
     if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, ui.h - 60, this.noteColor);
   };
+  // 联机服务地址（房间列表 / 账号 / 云存档）：自己的 Paper 服务器装了 OpusBridge 就有 http://IP:25565/api
+  class ApiServerScreen extends MenuScreen {
+    constructor(game, parent) {
+      super(game, '联机服务器'); this.parent = parent; this.titleY = 20;
+      let saved = ''; try { saved = localStorage.getItem('mcjs-api') || ''; } catch (e) { }
+      this.url = saved; this.field = 'url'; this.state = ''; this.stateColor = '#A0A0A0';
+    }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2;
+      this.boxes = { url: { x: cx - 150, y: 66, w: 300, h: 20 } };
+      this.widgets = [
+        { x: cx - 150, y: 100, w: 146, h: 20, gold: true, label: '保存并测试', onClick: () => this.test() },
+        { x: cx + 4, y: 100, w: 146, h: 20, label: '恢复默认', onClick: () => this.reset() },
+        { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.onEsc() },
+      ];
+      this.focus('url');
+    }
+    focus(f) {
+      const u = this.game.ui, b = this.boxes[f];
+      this.field = f;
+      u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[f], () => this.test(), { onInput: (v) => { this[f] = v; }, onEsc: () => this.onEsc(), max: 120 });
+    }
+    async test() {
+      let v = String(this.url || '').trim().replace(/\/+$/, '');
+      if (v && !/^https?:\/\//.test(v)) v = 'http://' + v;
+      if (v && !/\/api$/.test(v)) v += '/api';
+      this.url = v;
+      if (!v) { this.reset(); return; }
+      this.state = '正在连接 ' + v + ' …'; this.stateColor = '#A0A0A0'; this.layout();
+      try {
+        const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 6000);
+        const r = await fetch(v + '/health', { signal: ctl.signal, cache: 'no-store' }); clearTimeout(t);
+        const j = await r.json();
+        if (!j || !j.ok) throw new Error('不是联机服务');
+        try { localStorage.setItem('mcjs-api', v); } catch (e) { }
+        if (window.NET_CONFIG) NET_CONFIG.api = v;
+        this.state = '已保存：房间列表、账号、云存档都走这台服务器';
+        this.stateColor = '#80FF80';
+      } catch (e) {
+        this.state = '连不上 ' + v + '（服务器要开着，25565 端口要放行）';
+        this.stateColor = '#FF7070';
+      }
+      this.layout();
+    }
+    reset() {
+      try { localStorage.removeItem('mcjs-api'); } catch (e) { }
+      this.url = '';
+      if (window.NET_CONFIG) NET_CONFIG.api = 'https://mc-xiaopingzai-backend.netlify.app/api';
+      this.state = '已恢复默认（云端后端）'; this.stateColor = '#A0A0A0';
+      this.layout();
+    }
+    mouseDown(ui, mx, my, b) {
+      const r = this.boxes.url;
+      if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus('url'); return; }
+      super.mouseDown(ui, mx, my, b);
+    }
+    drawExtra(ui) {
+      const c = ui.ctx, cx = ui.w / 2, r = this.boxes.url;
+      Font.draw(c, '联机服务地址（房间列表 / 账号 / 云存档）', r.x, r.y - 11, '#A0A0A0');
+      ui.nine(this.field === 'url' ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
+      Font.draw(c, this.url || 'http://服务器IP:25565/api', r.x + 4, r.y + 6, this.url ? '#E0E0E0' : '#707070');
+      Font.center(c, '自己的 Paper 服务器装 OpusBridge 插件后，同一个端口就带这个接口', cx, 132, '#808080');
+      Font.center(c, '填 http://127.0.0.1:25565/api 本机就是服务器；恢复默认 = 云端', cx, 144, '#808080');
+      Font.center(c, '页面是 https 时连 http:// 会被浏览器拦：用 http 打开站点，或前面加 https 反代', cx, 156, '#707070');
+      if (this.state) Font.center(c, fitText(this.state, ui.w - 8), cx, 180, this.stateColor);
+    }
+    onEsc() { this.game.ui.hideInput(); this.game.ui.open(this.parent || new TitleScreen(this.game)); }
+  }
   // 创建公开房间：世界来源 = 新世界 / 当前世界 / 现有存档；公开房间会出现在上面的列表里
   class PublicRoomCreateScreen extends FormScreen {
     constructor(game, parent) {
