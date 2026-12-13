@@ -776,8 +776,10 @@ class UI {
     // Java 服务器 /bossbar 的条：颜色是原版那七种，按名字染色；notched 样式叠上缺口层
     if (g.net && g.net.hud && g.net.hud.b) for (const b of g.net.hud.b) bars.push({ name: b.n || '', progress: b.p, color: b.c || 'pink', style: b.s, net: true });
     const BCOL = { pink: '#FF00FF', blue: '#00A8F5', red: '#FF0000', green: '#00F000', yellow: '#FFFF00', purple: '#B000FF', white: '#FFFFFF' };
+    // 手机上顶栏和“玩家”按钮占着上半屏，Boss 条整组下沉，避免压住触屏按钮
+    const barTop = 12 + (touchOn(g) && this.touch ? this.touch.topInset() : 0);
     bars.forEach((b, i) => {
-      const bx = Math.floor(W / 2 - 91), by = 12 + i * 19, red = b.color === 'red', bg = red ? 'boss_red_bg' : 'boss_bg', fg = red ? 'boss_red_fg' : 'boss_fg';
+      const bx = Math.floor(W / 2 - 91), by = barTop + i * 19, red = b.color === 'red', bg = red ? 'boss_red_bg' : 'boss_bg', fg = red ? 'boss_red_fg' : 'boss_fg';
       Font.fmtDraw(c, b.name, Math.round(W / 2 - Font.fmtWidth(b.name) / 2), by - 9, '#FFFFFF');
       this.sprite(bg, bx, by);
       const notch = b.style === 'notched_10' || b.notch === 10;
@@ -899,16 +901,19 @@ class UI {
   drawToasts() {
     const c = this.ctx, now = performance.now();
     const g = this.game;
+    // 提示条排在 Boss 条下面（手机顶栏也占位），否则和“玩家”按钮、Boss 条互相压
+    const nb = g.net && g.net.hud && g.net.hud.b ? g.net.hud.b.length : 0;
+    const toastTop = this.touch ? this.touch.topInset() + 30 + nb * 19 + 4 : 0;
     if (g.state === 'play' && g.tutorial >= 0 && g.mode === 'survival' && !this.toasts.length && !this.debug) {
       // with touch controls the toast sits below the pause / chat buttons
-      const st = TUTORIAL[g.tutorial], x = this.w - 160, ty = this.touch ? this.touch.topInset() : 0, touch = touchOn(g);
+      const st = TUTORIAL[g.tutorial], x = this.w - 160, ty = toastTop, touch = touchOn(g);
       this.sprite('toast', x, ty);
       this.drawItem({ id: item(st.icon), count: 1 }, x + 8, ty + 8);
       Font.draw(c, st.title, x + 30, ty + 7, '#55FFFF', false);
       Font.draw(c, touch && st.touch || st.text, x + 30, ty + 18, '#FFFFFF', false);
     }
     this.toasts = this.toasts.filter(t => now - t.t < 5500);
-    let y = this.touch ? this.touch.topInset() : 0;
+    let y = toastTop;
     for (const t of this.toasts) {
       const age = now - t.t;
       if (age > 5000 && !t.out) { t.out = true; Sound.ev('ui.toast.out', null, 1, 1); }

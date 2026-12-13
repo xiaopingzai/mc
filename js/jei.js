@@ -297,7 +297,8 @@ class JEIScreen extends MenuScreen {
     }
     const it = ITEMS[this.sel];
     this.drawItem(ui, this.sel, d.x + 2, d.y + 2);
-    Font.draw(c, fitText(it.cn || it.key, d.w - 28), d.x + 23, d.y + 6, '#FFFFFF');
+    const tw = Math.max(40, this.setBtn.x - 6 - (d.x + 23));
+    Font.draw(c, fitText(it.cn || it.key, tw), d.x + 23, d.y + 6, '#FFFFFF');
     const bits = ['#' + (it.key || '')];
     if (this.cfg.tips) {
       if (it.stack) bits.push('堆叠 ' + it.stack);
@@ -305,7 +306,7 @@ class JEIScreen extends MenuScreen {
       const bl = BLOCKS[this.sel];
       if (bl && bl.hardness >= 0) bits.push('硬度 ' + bl.hardness);
     }
-    Font.draw(c, fitText(bits.join(' · '), d.w - 28), d.x + 23, d.y + 16, '#707070');
+    Font.draw(c, fitText(bits.join(' · '), tw), d.x + 23, d.y + 16, '#707070');
     if (this.cheatOn()) {
       this.btn(c, this.pickBtn, '拿一组', ui.hit(this.pickBtn));
     }
@@ -328,7 +329,7 @@ class JEIScreen extends MenuScreen {
     ui.dim(0.78);
     c.fillStyle = 'rgba(14,14,14,0.96)'; c.fillRect(p.x, p.y, p.w, p.h);
     c.strokeStyle = '#707070'; c.strokeRect(p.x + .5, p.y + .5, p.w - 1, p.h - 1);
-    Font.draw(c, 'JEI 物品配方查询', p.x + 5, p.y + 5, '#FFFFFF');
+    Font.draw(c, 'JEI 物品配方查询', Math.max(4, p.x + 5), Math.max(4, p.y + 5), '#FFFFFF');
     this.btn(c, this.setBtn, '设置', ui.hit(this.setBtn));
     this.btn(c, this.closeBtn, '关闭', ui.hit(this.closeBtn));
     // search
