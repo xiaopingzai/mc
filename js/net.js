@@ -195,7 +195,7 @@ class NetClient {
       case 'abilities': p.flying = !!(m.flags & 2); p.canFly = !!(m.flags & 4); break;
       case 'mode': g.setMode(m.mode === 'adventure' ? 'survival' : m.mode, true); break;
       case 'time': g.worldTime = m.day; g.timeRate = m.rate ?? 1; if (w) w.time = m.day; break;
-      case 'hud': this.hud = { b: m.b || [], s: m.s || null, tab: m.tab || [] }; break;
+      case 'hud': this.hud = { b: m.b || [], s: m.s || null, tab: m.tab || [], th: m.th || '', tf: m.tf || '' }; break;
       case 'rain': if (m.on !== undefined) g.rainTarget = m.on ? 1 : 0; if (m.level !== undefined) { g.rainTarget = m.level; g.weather = m.level; } break;
       // (a message of several lines - a command's error and where it is - is several chat lines, in its colour)
       case 'chat': if (typeof applyModPermChat === 'function' && applyModPermChat(g, m.text, m.name)) break; if (m.bar) g.ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; else for (const l of String(m.text).split('\n')) g.ui.message(l, m.color); break;
@@ -249,6 +249,17 @@ class NetClient {
       }
       case 'wslot': if (m.id === 0 || (this.win && this.win.id === m.id)) { this.slotSet(m.id, m.i, this.stackIn(m.item)); this.applyInv(); } break;
       case 'cursor': if (g.ui.screen && g.ui.screen.net === this) g.ui.cursor = this.stackIn(m.item); break;
+      case 'hudtitle': {
+        const ui = g.ui; if (!ui) break;
+        if (m.kind === 'actionbar') { ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; break; }
+        const T = ui.titleState || (ui.titleState = { fadeIn: 10, stay: 70, fadeOut: 20 });
+        if (m.kind === 'title') { T.title = m.text; T.start = g.tickCount; if (T.sub === undefined) T.sub = ''; }
+        else if (m.kind === 'subtitle') T.sub = m.text;
+        else if (m.kind === 'times') { T.fadeIn = m.fadeIn | 0; T.stay = m.stay | 0; T.fadeOut = m.fadeOut | 0; }
+        else if (m.kind === 'clear') T.title = null;
+        else if (m.kind === 'reset') ui.titleState = { fadeIn: 10, stay: 70, fadeOut: 20 };
+        break;
+      }
       case 'wclose': {
         const sc = this.screenFor(m.id);
         if (sc) { sc.serverClosed = true; g.ui.close(); }
@@ -777,6 +788,8 @@ class NetClient {
       if (!(e instanceof NetPlayer) || e.dead || e.invisible) continue;
       const h = e.netSwim || e.gliding ? 0.6 : e.sneaking ? 1.5 : e.h;
       g.drawNameTag(e, e.ipos(a), e.tagName || e.name, { color: (this.colors && this.colors.get(e.name)) || '#FFFFFF', max: 64, h, through: !e.sneaking, faded: e.sneaking });
+      const row = this.hud && this.hud.tab && this.hud.tab.find((t) => t.n === e.name);
+      if (row && row.bn !== null && row.bn !== undefined) g.drawNameTag(e, e.ipos(a), String(row.bn), { color: '#FF5555', max: 64, h, dy: -0.32, through: true });
     }
   }
 }

@@ -266,19 +266,24 @@ Extras.drawPlayerList = function (ui) {
       title = R ? `${R.name}（${names.length}/${R.max}）` : '在线玩家';
     }
   }
-  const c = ui.ctx, w = Math.min(230, ui.w - 12), rh = 12, h = rows.length * rh + 17;
+  const c = ui.ctx, w = Math.min(230, ui.w - 12), rh = 12;
+  const hl = (n && n.hud && n.hud.th ? String(n.hud.th).split('\n') : []).filter((l) => l.trim()).slice(0, 4);
+  const fl = (n && n.hud && n.hud.tf ? String(n.hud.tf).split('\n') : []).filter((l) => l.trim()).slice(0, 4);
+  const hh = hl.length * 9, fh = fl.length * 9, h = rows.length * rh + 17 + hh + fh;
   const extra = ui.touch && ui.touch.L && ui.touch.L.players ? 76 : 0;
-  const x = Math.floor(ui.w / 2 - w / 2), y = (ui.touch && ui.touch.on() ? ui.touch.topInset() + extra : 0) + 18;
+  const x = Math.floor(ui.w / 2 - w / 2), y = (ui.touch && ui.touch.on() ? ui.touch.topInset() + extra : 0) + 18 + (n && n.hud && n.hud.b ? n.hud.b.length * 14 : 0);
   c.fillStyle = 'rgba(0,0,0,0.68)'; c.fillRect(x, y, w, h);
   c.strokeStyle = 'rgba(255,255,255,0.25)'; c.strokeRect(x + .5, y + .5, w - 1, h - 1);
-  Font.center(c, title, ui.w / 2, y + 3, '#FFFF55');
+  hl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 3 + i * 9, '#FFFFFF'); });
+  Font.center(c, title, ui.w / 2, y + 3 + hh, '#FFFF55');
   rows.slice(0, 12).forEach((p, i) => {
-    const yy = y + 15 + i * rh, tag = (p.host ? '（房主）' : '') + (p.self ? '（你）' : '');
+    const yy = y + 15 + hh + i * rh, tag = (p.host ? '（房主）' : '') + (p.self ? '（你）' : '');
     if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 48), x + 4, yy, '#FFFFFF');
     else Font.draw(c, fitText(p.name + tag, w - 48), x + 4, yy, '#FFFFFF');
     const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
     Font.draw(c, txt, x + w - 4 - Font.width(txt), yy, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
   });
+  fl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 15 + hh + rows.slice(0, 12).length * rh + i * 9, '#FFFFFF'); });
 };
 
 // ---- sorting an inventory (a button on the window; not on a server's windows) ----

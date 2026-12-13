@@ -171,7 +171,7 @@ Game.prototype.drawNameTag = function (e, ip, name, o = {}) {
     if (r.nameTex.size > 200) { const k = r.nameTex.keys().next().value, old = r.nameTex.get(k); for (const t of [old.tex, old.faint, old.text]) gl.deleteTexture(t); r.nameTex.delete(k); }
   }
   const T2 = r.progTex, cam = r.camPos;
-  const y = ip[1] + (o.h ?? e.h * (e.renderScale ? e.renderScale(1) / (e.D && e.D.scale || 1) : 1)) + 0.5;
+  const y = ip[1] + (o.h ?? e.h * (e.renderScale ? e.renderScale(1) / (e.D && e.D.scale || 1) : 1)) + 0.5 + (o.dy || 0);
   const dx = cam[0] - ip[0], dz = cam[2] - ip[2], yaw = Math.atan2(dx, dz), dy = cam[1] - y, pitch = Math.atan2(dy, Math.hypot(dx, dz));
   const s = 0.025, m = M4.create(); M4.translate(m, ip[0], y, ip[2]); M4.rotY(m, yaw); M4.rotX(m, -pitch); M4.rotX(m, Math.PI / 2); M4.scale(m, nt.w * s / 2, 1, nt.h * s / 2);
   gl.useProgram(T2.p);
