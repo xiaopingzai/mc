@@ -92,7 +92,7 @@ async function sfDelete(name) {
 }
 
 // ---- NBT (big-endian, Java edition) ---------------------------------------
-const NBT_END = 0, NBT_BYTE = 1, NBT_SHORT = 2, NBT_INT = 3, NBT_LONG = 4, NBT_FLOAT = 5, NBT_DOUBLE = 6, NBT_BYTE_ARRAY = 7, NBT_STRING = 8, NBT_LIST = 9, NBT_COMPOUND = 10;
+const NBT_END = 0, NBT_BYTE = 1, NBT_SHORT = 2, NBT_INT = 3, NBT_LONG = 4, NBT_FLOAT = 5, NBT_DOUBLE = 6, NBT_BYTE_ARRAY = 7, NBT_STRING = 8, NBT_LIST = 9, NBT_COMPOUND = 10, NBT_INT_ARRAY = 11, NBT_LONG_ARRAY = 12;
 const nbtTag = (type, value) => ({ type, value });
 const nbtString = (s) => nbtTag(NBT_STRING, String(s));
 const nbtInt = (n) => nbtTag(NBT_INT, n | 0);
@@ -151,6 +151,8 @@ function nbtParse(buf) {
         return a;
       }
       case NBT_BYTE_ARRAY: { const n = i32(); const a = []; for (let i = 0; i < n; i++) { a.push(view.getInt8(off)); off++; } return a; }
+      case NBT_INT_ARRAY: { const n = i32(); const a = []; for (let i = 0; i < n; i++) { a.push(i32()); } return a; }
+      case NBT_LONG_ARRAY: { const n = i32(); const a = []; for (let i = 0; i < n; i++) { a.push(view.getBigInt64(off, false)); off += 8; } return a; }
       default: throw new Error('不支持的 NBT 类型 ' + type);
     }
   };
@@ -190,8 +192,16 @@ function sfStateName(id, meta) {
   for (const k in props) if (props[k] !== undefined) p[k] = String(props[k]);
   return { name: 'minecraft:' + b.key, props: p };
 }
+// 1.13–1.17 的结构里还留着改名前的方块：只在当前表里找不到时才换新名字
+const SF_ALIAS = {
+  grass_path: 'dirt_path', stone_slab: 'smooth_stone_slab', stone_stairs: 'cobblestone_stairs',
+  sign: 'oak_sign', wall_sign: 'oak_wall_sign', grass: 'short_grass', magma: 'magma_block',
+  nether_brick: 'nether_bricks', end_bricks: 'end_stone_bricks', red_nether_brick: 'red_nether_bricks',
+  mob_spawner: 'spawner', brick_block: 'bricks', hard_clay: 'terracotta', snow_layer: 'snow',
+};
 function sfStateId(name, props) {
   name = String(name || '').replace(/^minecraft:/, '');
+  if (BID[name] === undefined && SF_ALIAS[name]) name = SF_ALIAS[name];
   const id = BID[name];
   if (id === undefined || !BLOCKS[id]) return [0, 0];
   const b = BLOCKS[id];

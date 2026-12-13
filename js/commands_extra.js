@@ -374,13 +374,20 @@ UI.prototype.drawHUD = function (...args) {
 const _tick2 = Game.prototype.tick;
 Game.prototype.tick = function (...args) {
   const r = _tick2.apply(this, args);
-  if (this.net || this.state !== 'play') return r;
+  if (this.state !== 'play') return r;
+  const b = this.worldBorder, p = this.player;
+  if (this.net) {
+    if (b && p && b.size < 1000) {
+      const dx = Math.abs(p.pos[0] - b.center[0]), dz = Math.abs(p.pos[2] - b.center[1]);
+      if (Math.max(dx, dz) > b.size / 2 + b.buffer && this.tickCount % 20 === 0) p.hurt(b.damage || 0, { type: 'worldborder' });
+    }
+    return r;
+  }
   if (this.scheduled && this.scheduled.length) {
     const due = this.scheduled.filter((s) => s.t <= this.tickCount);
     this.scheduled = this.scheduled.filter((s) => s.t > this.tickCount);
     for (const s of due) try { cmdExec(this, '/' + s.cmd); } catch (e) { this.ui.message('计划命令失败：' + e.message, '#FF5555'); }
   }
-  const b = this.worldBorder, p = this.player;
   if (b && p && b.size < 1000) {
     const dx = Math.abs(p.pos[0] - b.center[0]), dz = Math.abs(p.pos[2] - b.center[1]);
     if (Math.max(dx, dz) > b.size / 2 + b.buffer && this.tickCount % 20 === 0) p.hurt(b.damage || 0, { type: 'worldborder' });

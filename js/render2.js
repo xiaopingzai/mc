@@ -108,6 +108,78 @@ Renderer.prototype.drawBeam = function (a, b, texName, width, color, scroll, ble
   gl.depthMask(true); gl.enable(gl.CULL_FACE); gl.disable(gl.BLEND);
 };
 
+
+
+// ---- 世界边界：四面的半透明墙，靠近才画（原版蓝色，出界变红） ----
+Renderer.prototype.drawWorldBorder = function (b, player) {
+  if (!b || !player || !(b.size > 0) || !isFinite(b.size)) return;
+  const gl = this.gl, T = this.progTex, half = b.size / 2;
+  const cx = b.center[0], cz = b.center[1], px = player.pos[0], pz = player.pos[2];
+  const R = 96, y0 = -64, y1 = 320, step = 16;
+  const nearX = Math.abs(px - cx), nearZ = Math.abs(pz - cz);
+  const outside = Math.max(nearX, nearZ) > half;
+  const v = [], idx = [];
+  const quad = (ax, ay, az, bx, by, bz, cx2, cy, cz2, dx, dy, dz) => {
+    const n = v.length / 5;
+    v.push(ax, ay, az, 0, 0, bx, by, bz, 1, 0, cx2, cy, cz2, 1, 1, dx, dy, dz, 0, 1);
+    idx.push(n, n + 1, n + 2, n, n + 2, n + 3);
+  };
+  const quadUV = (ax, ay, az, bx2, by2, bz2, cx3, cy3, cz3, dx3, dy3, dz3, u1, v1) => {
+    const n = v.length / 5;
+    v.push(ax, ay, az, 0, 0, bx2, by2, bz2, u1, 0, cx3, cy3, cz3, u1, v1, dx3, dy3, dz3, 0, v1);
+    idx.push(n, n + 1, n + 2, n, n + 2, n + 3);
+  };
+  const sideX = (x) => {
+    if (Math.abs(px - x) > R) return;
+    const z0 = Math.max(cz - half, pz - R), z1 = Math.min(cz + half, pz + R);
+    if (z1 - z0 < 0.01) return;
+    quadUV(x, y0, z0, x, y0, z1, x, y1, z1, x, y1, z0, (z1 - z0) / 16, (y1 - y0) / 16);
+  };
+  const sideZ = (z) => {
+    if (Math.abs(pz - z) > R) return;
+    const x0 = Math.max(cx - half, px - R), x1 = Math.min(cx + half, px + R);
+    if (x1 - x0 < 0.01) return;
+    quadUV(x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z, (x1 - x0) / 16, (y1 - y0) / 16);
+  };
+  sideX(cx - half); sideX(cx + half); sideZ(cz - half); sideZ(cz + half);
+  if (!v.length) return;
+  if (!this.borderTex) {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = 'rgba(255,255,255,0.20)'; g.fillRect(0, 0, 64, 64);
+    // 可无缝平铺的柔光点，避免一格一格的接缝
+    let seed = 1234567;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    for (let i = 0; i < 150; i++) {
+      const x = rnd() * 64, y = rnd() * 64, r = 0.6 + rnd() * 1.8, a = 0.05 + rnd() * 0.18;
+      g.fillStyle = `rgba(255,255,255,${a.toFixed(3)})`;
+      for (const dx of [-64, 0, 64]) for (const dy of [-64, 0, 64]) {
+        g.beginPath(); g.arc(x + dx, y + dy, r, 0, Math.PI * 2); g.fill();
+      }
+    }
+    this.borderTex = this.tex2D(c, true);
+  }
+  if (!this.borderVao) {
+    this.borderVao = gl.createVertexArray(); gl.bindVertexArray(this.borderVao);
+    this.borderBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.borderBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+    this.borderIdx = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.borderIdx);
+  }
+  gl.bindVertexArray(this.borderVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, this.borderBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.borderIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.DYNAMIC_DRAW);
+  gl.useProgram(T.p);
+  gl.uniformMatrix4fv(T.u.u_vp, false, this.vp);
+  gl.uniformMatrix4fv(T.u.u_model, false, this.identity);
+  gl.uniform4fv(T.u.u_color, outside ? [2.4, 0.3, 0.3, 1] : [0.4, 0.62, 1.35, 1]);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.borderTex);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false); gl.disable(gl.CULL_FACE);
+  gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_INT, 0);
+  gl.depthMask(true); gl.enable(gl.CULL_FACE); gl.disable(gl.BLEND);
+};
+
 // additive light rays (dragon death)
 Renderer.prototype.drawRays = function (center, t, count, seed) {
   const gl = this.gl, C = this.progCol, r = RNG(seed), v = [];

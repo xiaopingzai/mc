@@ -195,7 +195,11 @@ class NetClient {
       case 'abilities': p.flying = !!(m.flags & 2); p.canFly = !!(m.flags & 4); break;
       case 'mode': g.setMode(m.mode === 'adventure' ? 'survival' : m.mode, true); break;
       case 'time': g.worldTime = m.day; g.timeRate = m.rate ?? 1; if (w) w.time = m.day; break;
-      case 'hud': this.hud = { b: m.b || [], s: m.s || null, tab: m.tab || [], th: m.th || '', tf: m.tf || '' }; break;
+      case 'hud': {
+        this.hud = { b: m.b || [], s: m.s || null, tab: m.tab || [], th: m.th || '', tf: m.tf || '', wb: m.wb || null };
+        if (m.wb) g.worldBorder = { center: [m.wb.x, m.wb.z], size: m.wb.s, damage: m.wb.d, buffer: m.wb.b, warning: m.wb.w };
+        break;
+      }
       case 'rain': if (m.on !== undefined) g.rainTarget = m.on ? 1 : 0; if (m.level !== undefined) { g.rainTarget = m.level; g.weather = m.level; } break;
       // (a message of several lines - a command's error and where it is - is several chat lines, in its colour)
       case 'chat': if (typeof applyModPermChat === 'function' && applyModPermChat(g, m.text, m.name)) break; if (m.bar) g.ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; else for (const l of String(m.text).split('\n')) g.ui.message(l, m.color); break;

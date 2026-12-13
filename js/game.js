@@ -2786,6 +2786,7 @@ class Game {
     else if (env.sky === 'end') { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); r.drawEndSky(); }
     else { gl.clear(gl.DEPTH_BUFFER_BIT); r.drawSky(env); }
     r.drawTerrain(env);
+    this.drawWorldBorder(env);
     this.drawEntities(a, env);
     if (this.dim !== 'end') this.drawSpawners(a, env);
     this.drawChests(a, env);
@@ -2831,6 +2832,12 @@ class Game {
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
       this.ui.message('已将截图保存为' + name, '#FFFFFF');
     }, 'image/png');
+  }
+
+  drawWorldBorder(env) {
+    const b = this.worldBorder;
+    if (!b || !this.player || !(b.size > 0)) return;
+    try { this.renderer.drawWorldBorder(b, this.player); } catch (err) { this.reportError('world border', err, true); }
   }
 
   drawSelection(env) {
