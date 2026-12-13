@@ -885,8 +885,8 @@ class PacksScreen extends MenuScreen {
     this.widgets = []; this.rowRects = []; this.catRects = [];
     this.widgets.push({ x: 4, y: 4, w: 44, h: 15, label: '浏览', gold: this.tab === 'browse', onClick: () => { this.tab = 'browse'; this.layout(); } });
     this.widgets.push({ x: 50, y: 4, w: 50, h: 15, label: '已安装', gold: this.tab === 'installed', onClick: () => { this.tab = 'installed'; this.refreshInstalled().catch(() => { }); this.layout(); } });
-    this.widgets.push({ x: 104, y: 4, w: 56, h: 15, label: 'Modrinth', gold: this.src === 'mr', onClick: () => this.switchSrc('mr') });
-    this.widgets.push({ x: 162, y: 4, w: 62, h: 15, label: 'CurseForge', gold: this.src === 'cf', onClick: () => this.switchSrc('cf') });
+    this.widgets.push({ x: 104, y: 4, w: 72, h: 15, label: 'Modrinth', gold: this.src === 'mr', onClick: () => this.switchSrc('mr') });
+    this.widgets.push({ x: 180, y: 4, w: 84, h: 15, label: 'CurseForge', gold: this.src === 'cf', onClick: () => this.switchSrc('cf') });
     if (this.tab === 'browse') {
       const cats = [['resourcepack', '材质包'], ['shader', '光影包'], ['datapack', '数据包']];
       for (let i = 0; i < cats.length; i++) {

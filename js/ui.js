@@ -429,11 +429,27 @@ class UI {
   }
   tooltip(lines, x, y) {
     const c = this.ctx;
+    // 长句先按屏幕宽度折行：以前只把框往左挪，鼠标贴左边时整块提示会跑出屏幕（模组高级页的说明就那样）
+    const maxW = Math.max(48, this.w - 12);
+    const out = [];
+    for (const l of lines) {
+      let str = String(l.text == null ? '' : l.text);
+      if (!str) { out.push({ text: '', color: l.color }); continue; }
+      while (str.length) {
+        let n = str.length;
+        while (n > 1 && Font.width(str.slice(0, n)) > maxW - 8) n--;
+        out.push({ text: str.slice(0, n), color: l.color });
+        str = str.slice(n);
+      }
+    }
+    lines = out;
     let w = 0; for (const l of lines) w = Math.max(w, Font.width(l.text));
     const h = lines.length * 10 + (lines.length > 1 ? 2 : 0) - 2;
     let tx = x + 12, ty = y - 12;
     if (tx + w + 4 > this.w) tx = x - w - 16;
+    tx = clamp(tx, 2, Math.max(2, this.w - w - 4));
     if (ty + h + 6 > this.h) ty = this.h - h - 6;
+    ty = Math.max(2, ty);
     c.fillStyle = 'rgba(16,0,16,0.94)';
     c.fillRect(tx - 3, ty - 4, w + 6, h + 8); c.fillRect(tx - 4, ty - 3, w + 8, h + 6);
     c.fillStyle = 'rgba(80,0,255,0.32)'; c.fillRect(tx - 3, ty - 3, w + 6, 1); c.fillRect(tx - 3, ty + h + 2, w + 6, 1);
