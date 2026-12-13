@@ -1419,18 +1419,21 @@ function netAddrCandidates(input) {
   };
   if (port) add(port);
   else {
-    // 只填了地址没填端口：按「上次用过的 → 网页所在端口 → 默认端口」找。
-    // 域名（比如穿透给的 xxxx.trycloudflare.com）先试 443，IP 先试 25565。
+    // 只填了地址没填端口。域名（穿透给的 xxxx.trycloudflare.com 这类）走 443，
+    // 先把 443 试一遍再考虑记错的端口；纯 IP 才先试 25565。
     const key = host.replace(/^\[|\]$/g, '').toLowerCase();
     const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(key) || host.startsWith('[');
+    const isTunnel = /(^|\.)trycloudflare\.com$/.test(key);
+    const saved = [];
     try {
       const m = JSON.parse(localStorage.getItem('mcjs-java-ports') || '{}');
-      if (m[key]) add(String(m[key]));
+      if (m[key]) saved.push(String(m[key]));
     } catch (e) { }
-    try { const last = localStorage.getItem('mcjs-java-port'); if (last) add(last); } catch (e) { }
-    if (location.port && location.hostname === key) add(location.port);
-    if (!isIp) { add(''); add('25565'); }
-    else { add('25565'); add(''); }
+    try { const last = localStorage.getItem('mcjs-java-port'); if (last && saved.indexOf(last) < 0) saved.push(last); } catch (e) { }
+    const pagePort = () => { if (location.port && location.hostname === key) add(location.port); };
+    if (isTunnel) { add(''); saved.forEach(add); }
+    else if (!isIp) { add(''); saved.forEach(add); pagePort(); add('25565'); }
+    else { saved.forEach(add); pagePort(); add('25565'); add(''); }
   }
   return out;
 }
@@ -1479,7 +1482,12 @@ class DirectConnectScreen extends MenuScreen {
     this.busy = true; this.note = '正在连接 ' + list[0].replace(/^wss?:\/\//, '') + ' …'; this.layout();
     (async () => {
       let hit = '';
-      for (const u of list) { if (await netProbe(u, u === list[0] ? 3500 : 3000)) { hit = u; break; } }
+      for (let i = 0; i < list.length; i++) {
+        const u = list[i];
+        this.note = '正在连接 ' + u.replace(/^wss?:\/\//, '') + (list.length > 1 ? '（' + (i + 1) + '/' + list.length + '）' : '');
+        // 第一个候选给足时间：跨境 TLS 握手慢的时候 3 秒不够
+        if (await netProbe(u, i === 0 ? 8000 : 4000)) { hit = u; break; }
+      }
       this.busy = false;
       if (!hit) {
         this.note = '连不上：试过 ' + list.map((u) => u.replace(/^wss?:\/\//, '')).join('、') + '。服务器要装 OpusBridge 插件，端口和玩家进服的那个一样。';
@@ -1515,7 +1523,8 @@ class DirectConnectScreen extends MenuScreen {
     }
     Font.center(c, '服务器装 OpusBridge 插件后，直接填服务器 IP 就能连', cx, 170, '#808080');
     Font.center(c, '面板服端口不是 25565：填一次 IP:端口，之后只填 IP 也记得', cx, 182, '#808080');
-    Font.center(c, '端口留空时依次试：上次用过的 → 网页端口 → 25565', cx, 194, '#707070');
+    Font.center(c, '端口留空时：域名先试 443，IP 先试 25565', cx, 194, '#707070');
+    if (this.note) Font.center(c, this.note.slice(0, 90), cx, 210, this.busy ? '#C0C0C0' : '#FF6060');
   }
   onEsc() { this.game.ui.hideInput(); this.game.ui.open(this.parent || new TitleScreen(this.game)); }
 }
