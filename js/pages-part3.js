@@ -26913,7 +26913,11 @@ class NetClient {
       this.pendingItems.set(m.id, it);
       return;
     }
-    if (m.type === 'player') e = new NetPlayer(g, m.x, y, m.z, m.name || this.players.get(m.uuid));
+    if (m.type === 'player') {
+      e = new NetPlayer(g, m.x, y, m.z, m.name || this.players.get(m.uuid));
+      // 原版服务端不下发皮肤，客户端只能按名字去 Mojang 查一次（离线服/改名号查不到就还是史蒂夫）
+      try { if (typeof Skins !== 'undefined' && Skins.javaId && e.name && e.name !== '?') e.look = { skin: Skins.javaId(e.name), slim: false }; } catch (err) { }
+    }
     else if (NET_MOBS.has(m.type)) e = createMob(g, m.type, m.x, y, m.z);
     else if (/_(chest_)?(boat|raft)$/.test(m.type) || /(^|_)minecart$/.test(m.type)) {
       // boats and minecarts: drawn by vehicles.js, moved by the server (or by this client while it steers a boat)
@@ -32353,7 +32357,44 @@ const Skins = (() => {
     x.putImageData(d, 0, 0);
     return cv;
   }
-  const loadImg = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('皮肤图片读不出来')); im.src = src; });
+  // ---- Java 服务器里的玩家：按名字去 Mojang 查皮肤（正版账号才有）----
+  // playerdb.co 给出皮肤贴图地址和 textures 属性（里面带 slim 标记），图从 textures.minecraft.net 取，
+  // 两个域名都允许跨域。查过一次记一天，失败就当史蒂夫，不会卡住联机。
+  const JS_TTL = 86400e3;
+  function jskinCached(name) {
+    try { const v = JSON.parse(localStorage.getItem('mcjs-jskin-' + name) || 'null'); if (v && v.png && Date.now() - (v.at || 0) < JS_TTL) return v; } catch (e) { }
+    return null;
+  }
+  async function jskin(name) {
+    const key = String(name || '').trim().toLowerCase();
+    if (!key) throw new Error('没有玩家名');
+    const hit = jskinCached(key);
+    if (hit) return hit;
+    let url = '', slim = false;
+    try {
+      const r = await fetch('https://playerdb.co/api/player/minecraft/' + encodeURIComponent(name), { cache: 'force-cache' });
+      const j = await r.json();
+      const pl = j && j.data && j.data.player;
+      if (pl) {
+        url = pl.skin_texture || '';
+        const prop = (pl.properties || []).find((q) => q && q.name === 'textures');
+        if (prop && prop.value) {
+          let tex = null;
+          try { tex = JSON.parse(decodeURIComponent(escape(atob(prop.value)))); } catch (e) { try { tex = JSON.parse(atob(prop.value)); } catch (e2) { } }
+          const S = tex && tex.textures && (tex.textures.SKIN || tex.textures.skin);
+          if (S && S.url) url = S.url;
+          if (S && S.metadata && String(S.metadata.model || '').toLowerCase() === 'slim') slim = true;
+        }
+      }
+    } catch (e) { }
+    if (!url) url = 'https://mc-heads.net/skin/' + encodeURIComponent(name);
+    const cv = normalize(await loadImg(url));
+    const out = { png: cv.toDataURL('image/png'), slim, at: Date.now() };
+    try { localStorage.setItem('mcjs-jskin-' + key, JSON.stringify(out)); } catch (e) { }
+    return out;
+  }
+
+  const loadImg = (src) => new Promise((res, rej) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => rej(new Error('皮肤图片读不出来')); im.src = src; });
   // a skin's canvas: 'p:<preset id>' or 'm:<premium name>' (loaded once, then from memory)
   function load(id) {
     if (canv.has(id)) return Promise.resolve(canv.get(id));
@@ -32369,6 +32410,10 @@ const Skins = (() => {
       else if (id.startsWith('r:')) {
         const v = remote.get(id);
         if (!v) throw new Error('对方的皮肤还没收到');
+        src = v.png; slim = !!v.slim;
+      }
+      else if (id.startsWith('j:')) {
+        const v = await jskin(id.slice(2));
         src = v.png; slim = !!v.slim;
       }
       else if (id.startsWith('u:')) {
@@ -32420,8 +32465,9 @@ const Skins = (() => {
     r.models.arm_left_slim = P([{ name: 'arm', pivot: [0, 0, 0], boxes: [[32, 48, -1.5, -10, -2, 3, 12, 4], [48, 48, -1.5, -10, -2, 3, 12, 4, 0.25]] }]);
   }
   const api = {
-    presets, load, normalize, customList, importCustom, removeCustom,
-    modelOf(g, e) { const l = lookOf(g, e); if (l && l.slim) { initModels(g.renderer); return 'steve_slim'; } return 'steve'; },
+    presets, load, normalize, customList, importCustom, removeCustom, javaSkin: jskin,
+    javaId(name) { const k = String(name || '').trim().toLowerCase(); return k ? 'j:' + k : null; },
+    modelOf(g, e) { const l = lookOf(g, e); const cv = l && l.skin && canv.get(l.skin); const slim = !!(l && l.slim) || !!(cv && cv.slim); if (slim) { initModels(g.renderer); return 'steve_slim'; } return 'steve'; },
     texOf(g, e) { const l = lookOf(g, e); return tex(g.renderer, l && l.skin); },
     armOf(g, left) { const l = lookOf(g, g.player); if (l && l.slim) { initModels(g.renderer); return left ? 'arm_left_slim' : 'arm_slim'; } return left ? 'arm_left' : 'arm'; },
     setPreview(l) { preview = l; },

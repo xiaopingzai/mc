@@ -462,7 +462,11 @@ class NetClient {
       this.pendingItems.set(m.id, it);
       return;
     }
-    if (m.type === 'player') e = new NetPlayer(g, m.x, y, m.z, m.name || this.players.get(m.uuid));
+    if (m.type === 'player') {
+      e = new NetPlayer(g, m.x, y, m.z, m.name || this.players.get(m.uuid));
+      // 原版服务端不下发皮肤，客户端只能按名字去 Mojang 查一次（离线服/改名号查不到就还是史蒂夫）
+      try { if (typeof Skins !== 'undefined' && Skins.javaId && e.name && e.name !== '?') e.look = { skin: Skins.javaId(e.name), slim: false }; } catch (err) { }
+    }
     else if (NET_MOBS.has(m.type)) e = createMob(g, m.type, m.x, y, m.z);
     else if (/_(chest_)?(boat|raft)$/.test(m.type) || /(^|_)minecart$/.test(m.type)) {
       // boats and minecarts: drawn by vehicles.js, moved by the server (or by this client while it steers a boat)
