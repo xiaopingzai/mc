@@ -26,7 +26,7 @@ class Game {
       // 语言（简繁字形转换）与聊天显示设置（原版“聊天设置”页）
       lang: 'zh_cn', chatVisibility: 'full', chatOpacity: 0.5, chatWidth: 1, chatHeight: 10, chatFocusHeight: 20, chatColors: true,
       // 开发者调试菜单（选项 → 开发者调试…）：只改本机显示和操作手感，不改存档里的世界
-      devSpeed: 1, devReach: 0, devFly: false, devNoClip: false, devGod: false, devName: '',
+      devSpeed: 1, devReach: 0, devFly: false, devNoClip: false, devGod: false, devName: '', clientProfile: 'web',
       // 内置模组：连锁挖掘 / 矿透视。单机和房主用这两个开关，房客用房间权限
       modChain: false, modOre: false, modChainR: 4, modOreR: 4, modChainMode: 0, modChainMax: 0, modChainSneak: true,
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示

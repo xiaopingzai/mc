@@ -40682,16 +40682,27 @@ function sendNetModPerm(g, name, key, on) {
     }
   }
 
-  // 客户端与功能：开发者面板里的兼容说明，不连接任何外部账号，也不改服务端设置
+  // 客户端与功能：手动选择“我在用哪个客户端”，连接步骤和功能对照跟着变。
+  // 不假装能自动识别外部 Java / 基岩客户端；网页端只检测当前这个浏览器。
+  const CLIENT_PROFILE_NAMES = { web: '网页端', java: 'Java 原版', comet: '彗星 Comet', lunar: 'Lunar / Badlion', bedrock: '基岩版' };
+  const CLIENT_PROFILE_ORDER = ['web', 'java', 'comet', 'lunar', 'bedrock'];
   class ClientGuideScreen extends MenuScreen {
     constructor(game, parent) {
       super(game, '客户端与功能');
       this.parent = parent; this.page = 0;
+      this.profile = CLIENT_PROFILE_NAMES[game.settings.clientProfile] ? game.settings.clientProfile : 'web';
       this.pauses = game.state === 'play'; this.titleY = 10;
       this.layout();
     }
     back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
     onEsc() { this.back(); }
+    profileName() { return CLIENT_PROFILE_NAMES[this.profile] || '网页端'; }
+    cycleProfile() {
+      this.profile = CLIENT_PROFILE_ORDER[(CLIENT_PROFILE_ORDER.indexOf(this.profile) + 1) % CLIENT_PROFILE_ORDER.length];
+      this.game.settings.clientProfile = this.profile;
+      this.game.saveSettings();
+      Sound.click(); this.layout();
+    }
     current() {
       const g = this.game;
       if (g.p2pHost) return '本地联机 · 房主';
@@ -40699,45 +40710,55 @@ function sendNetModPerm(g, name, key, on) {
       if (g.net && g.net.room) return '服务器房间 · ' + (g.net.name || '网页端');
       return '单机 / 网页端';
     }
+    conclusion() {
+      return ({
+        web: '网页端免安装；上面几种客户端只作对照。',
+        java: 'Java 原版能连；网页入口只是管理面板，Java 要自己启动。',
+        comet: '彗星能连，但它是 Java 客户端，不是网页端。',
+        lunar: 'Lunar / Badlion 能连；版本要和服务端对齐。',
+        bedrock: '基岩要走 Geyser；网页端不直接转基岩协议。',
+      })[this.profile] || '按上面的方式连接；版本和服务端对齐。';
+    }
     pages() {
+      const cur = this.profileName();
+      const mark = (k, t) => t + (this.profile === k ? '（当前）' : '');
+      const javaMark = (this.profile === 'java' || this.profile === 'comet') ? '（当前）' : '';
       return [
         [
           ['当前连接：' + this.current(), '#FFFF80'],
-          ['', ''],
+          ['我的客户端：' + cur + '（点这里切换）', '#FFFF55'],
           ['网页端（本页）', '#55FF55'],
           ['免安装，手机 / 平板 / 电脑浏览器直接玩；皮肤、Tab、数据包开发器都在这里。'],
           ['连 Java 服：地址填服务器 IP，端口留空；面板服先填一次 IP:端口。'],
-          ['', ''],
           ['Java 版（原版 / Fabric / Forge）', '#55FF55'],
           ['Paper 26.2 / 26.3 可直接进；老客户端要服主装 ViaVersion。'],
           ['OpusBridge 1.4.0 负责网页端进 Java 服，Java 客户端本身不用装。'],
-          ['', ''],
           ['基岩版', '#55FF55'],
           ['需要服务端 Geyser + Floodgate；网页端不直接转基岩协议。'],
         ],
         [
-          ['彗星客户端 Comet Client', '#55FF55'],
+          [mark('comet', '彗星客户端 Comet Client'), '#55FF55'],
           ['Fabric 1.20.1–1.20.4 的客户端模组包，不是服务端。'],
           ['用法：Java 启动器选 Fabric 1.20.x，装 Comet，连同一个 Java 服。'],
           ['建议关掉自带 HUD / 按键显示 / 计分板，避免和服务器 Tab 重叠。'],
           ['', ''],
-          ['Lunar / Badlion / Feather', '#55FF55'],
+          [mark('lunar', 'Lunar / Badlion / Feather'), '#55FF55'],
           ['同样走 Java 版；1.20.x 最稳，26.x 要等客户端更新。'],
           ['进服黑屏或被踢时，先用原版客户端排除服务端问题。'],
           ['', ''],
-          ['PCL2 / HMCL / 官方启动器', '#55FF55'],
+          [mark('java', 'PCL2 / HMCL / 官方启动器'), '#55FF55'],
           ['只是启动器；Java 17 / 21 按服务端版本选。'],
-          ['', ''],
-          ['结论：彗星能连，但它是 Java 客户端，不是网页端。', '#FFFF55'],
+          ['你选的是：' + cur, '#FFFF55'],
+          ['结论：' + this.conclusion(), '#FFFF55'],
         ],
         [
           ['各端功能对照', '#55FF55'],
-          ['网页端全功能：数据包开发器、连锁挖掘、矿透视、自定义附魔 / 伤害类型、云存档 / 签到。'],
-          ['Java / 彗星：皮肤、Tab、计分板、世界边界、双箱子；具体看服务端插件。'],
-          ['Lunar / Badlion：Java 客户端，功能同上，HUD 可能和服务器显示重叠。'],
-          ['基岩：需要 Geyser；部分 Java 插件功能不可用。'],
+          ['网页端全功能：数据包开发器、连锁挖掘、矿透视、自定义附魔 / 伤害类型、云存档 / 签到。' + mark('web', ''), '#D0D0D0'],
+          ['Java / 彗星：皮肤、Tab、计分板、世界边界、双箱子；具体看服务端插件。' + javaMark, '#D0D0D0'],
+          ['Lunar / Badlion：Java 客户端，功能同上，HUD 可能和服务器显示重叠。' + mark('lunar', ''), '#D0D0D0'],
+          ['基岩：需要 Geyser；部分 Java 插件功能不可用。' + mark('bedrock', ''), '#D0D0D0'],
           ['', ''],
-          ['仅网页端可用', '#55FF55'],
+          ['仅网页端可用' + (this.profile === 'web' ? '（你现在可用）' : '（当前档案用不了）'), '#55FF55'],
           ['开发者调试、模组开关、客户端兼容面板、数据包开发器。'],
           ['', ''],
           ['进服前检查', '#55FF55'],
@@ -40752,10 +40773,19 @@ function sendNetModPerm(g, name, key, on) {
         { x: 84, y: u.h - 28, w: 62, h: 18, label: '下一页 >', enabled: this.page < 2, onClick: () => { this.page++; this.layout(); } },
         { x: u.w - 78, y: u.h - 28, w: 62, h: 18, label: '返回', onClick: () => this.back() },
       ];
+      this.detectBtn = null;
+      if (u.w >= 360) {
+        this.detectBtn = { x: Math.min(u.w - 150, 246), y: u.h - 28, w: 64, h: 18, label: '检测本机', onClick: () => { Sound.click(); this.game.ui.open(new ClientCheckScreen(this.game, this)); } };
+        this.widgets.push(this.detectBtn);
+      }
     }
     drawExtra(ui) {
       const c = ui.ctx, u = ui, pages = this.pages();
       c.fillStyle = 'rgba(8, 14, 22, 0.42)'; c.fillRect(6, 22, u.w - 12, u.h - 56);
+      if (this.page === 0) {
+        c.fillStyle = 'rgba(255, 255, 85, 0.09)'; c.fillRect(8, 37, u.w - 16, 15);
+        c.fillStyle = '#FFFF55'; c.fillRect(8, 37, 2, 15);
+      }
       const lines = pages[this.page] || [];
       for (let i = 0; i < lines.length; i++) {
         const text = lines[i][0];
@@ -40763,6 +40793,88 @@ function sendNetModPerm(g, name, key, on) {
         Font.draw(c, fitText(text, u.w - 24), 12, 30 + i * 14, lines[i][1] || '#D0D0D0', false);
       }
       Font.center(c, `第 ${this.page + 1} / ${pages.length} 页`, u.w / 2, u.h - 23, '#A0A0A0');
+    }
+    mouseDown(ui, mx, my, button) {
+      if (super.mouseDown(ui, mx, my, button)) return true;
+      if (this.page === 0 && button === 0 && my >= 36 && my < 57 && mx >= 8 && mx < ui.w - 8) {
+        this.cycleProfile(); return true;
+      }
+      return false;
+    }
+  }
+
+  // 本机检测：只报当前网页端真实环境；外部 Java / 基岩客户端不在这个页面的可见范围
+  class ClientCheckScreen extends MenuScreen {
+    constructor(game, parent) {
+      super(game, '本机检测');
+      this.parent = parent; this.titleY = 10;
+      this.pauses = game.state === 'play';
+      this.lines = this.detectLines();
+      this.layout();
+    }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
+    onEsc() { this.back(); }
+    browserName() {
+      const ua = navigator.userAgent || '';
+      const name = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '未知浏览器';
+      const m = ua.match(/(?:Edg|OPR|Chrome|Firefox|Version)\/([\d.]+)/);
+      return name + (m ? ' ' + m[1].split('.')[0] : '');
+    }
+    platformName() {
+      const ua = navigator.userAgent || '';
+      if (/Android/i.test(ua)) return 'Android';
+      if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS';
+      if (/Windows/i.test(ua)) return 'Windows';
+      if (/Mac OS X/i.test(ua)) return 'macOS';
+      if (/Linux/i.test(ua)) return 'Linux';
+      return '未知平台';
+    }
+    glInfo() {
+      try {
+        const gl = this.game.renderer && this.game.renderer.gl;
+        if (!gl) return { ver: '不可用', renderer: '不可用' };
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        const r = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+        return { ver: String(gl.getParameter(gl.VERSION) || 'WebGL'), renderer: String(r || '未知') };
+      } catch (e) { return { ver: '读取失败', renderer: '读取失败' }; }
+    }
+    detectLines() {
+      const g = this.game, u = g.ui, gl = this.glInfo();
+      const touch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+      const packs = (typeof DataPacks !== 'undefined' && DataPacks.packs) || [];
+      const on = packs.filter((p) => p && p.on).length;
+      let net = '单机 / 网页端';
+      if (g.p2pHost) net = '本地联机 · 房主';
+      else if (g.p2pGuest) net = '本地联机 · 房客';
+      else if (g.net && g.net.room) net = '服务器房间 · ' + (g.net.name || '网页端');
+      const profile = CLIENT_PROFILE_NAMES[g.settings.clientProfile] || '网页端';
+      return [
+        ['只检测当前这个网页客户端；外部 Java / 基岩客户端不会被网页自动识别。', '#FFFF80'],
+        ['平台：' + this.platformName() + ' · 浏览器：' + this.browserName()],
+        ['屏幕：' + screen.width + '×' + screen.height + ' · 界面 ' + u.w + '×' + u.h + ' · 缩放 ' + u.scale + '×'],
+        ['触屏：' + (touch ? '有' : '没有') + ' · 像素比：' + (window.devicePixelRatio || 1)],
+        ['WebGL：' + gl.ver],
+        ['渲染器：' + gl.renderer],
+        ['网络：' + net + ' · WebSocket：' + (typeof WebSocket !== 'undefined' ? '可用' : '不可用')],
+        ['页面：' + location.protocol.replace(':', '') + ' · 数据包：' + packs.length + ' 个，启用 ' + on + ' 个'],
+        ['Java 服：服务端装 OpusBridge 1.4.0 后网页端可直接进；Java 客户端本身不用装。'],
+        ['当前档案：' + profile + ' · 网页端功能完整；外部客户端按其类型使用。', '#55FF55'],
+      ];
+    }
+    layout() {
+      const u = this.game.ui;
+      this.widgets = [
+        { x: 18, y: u.h - 28, w: 70, h: 18, label: '重新检测', onClick: () => { this.lines = this.detectLines(); this.layout(); } },
+        { x: u.w - 78, y: u.h - 28, w: 62, h: 18, label: '返回', onClick: () => this.back() },
+      ];
+    }
+    drawExtra(ui) {
+      const c = ui.ctx, u = ui;
+      c.fillStyle = 'rgba(8, 14, 22, 0.46)'; c.fillRect(6, 22, u.w - 12, u.h - 56);
+      for (let i = 0; i < this.lines.length; i++) {
+        const line = this.lines[i];
+        Font.draw(c, fitText(line[0], u.w - 24), 12, 30 + i * 14, line[1] || '#D0D0D0', false);
+      }
     }
   }
 
@@ -40914,6 +41026,7 @@ function sendNetModPerm(g, name, key, on) {
   window.MODPERM_CHAT = MODPERM_CHAT;
   window.DeveloperScreen = DeveloperScreen;
   window.ClientGuideScreen = ClientGuideScreen;
+  window.ClientCheckScreen = ClientCheckScreen;
   window.ModsScreen = ModsScreen;
   window.ModPermScreen = ModPermScreen;
   window.DevNameScreen = DevNameScreen;
