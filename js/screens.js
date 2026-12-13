@@ -932,7 +932,20 @@ class FlatCustomizeScreen extends MenuScreen {
     const by = addY;
     W.push({ x: cx - 148, y: by, w: 92, h: ctrlH, label: '添加新层', enabled: this.layers.length < 8, tip: ['在顶层再加一层（默认石头）'],
       onClick: () => { this.layers.push({ id: BID.stone ?? 1, n: 1 }); this.layout(); } });
-    W.push({ x: cx - 48, y: by, w: 96, h: ctrlH, label: '重置为默认', onClick: () => { this.layers = [{ id: BID.bedrock ?? 6, n: 1 }, { id: BID.dirt ?? 3, n: 2 }, { id: BID.grass_block ?? 2, n: 1 }]; this.layout(); } });
+    const presets = [{ key: '', name: '默认', layers: [{ id: BID.bedrock ?? 6, n: 1 }, { id: BID.dirt ?? 3, n: 2 }, { id: BID.grass_block ?? 2, n: 1 }], biome: 'plains', opts: {} }]
+      .concat(typeof DataPacks !== 'undefined' && DataPacks.flatPresets ? Object.values(DataPacks.flatPresets) : []);
+    if (this.presetIdx == null || this.presetIdx >= presets.length) this.presetIdx = 0;
+    const pr = presets[this.presetIdx];
+    W.push({ x: cx - 48, y: by, w: 96, h: ctrlH, label: () => '预设：' + fitText(pr.name || '默认', 62),
+      tip: ['数据包里的超平坦预设', '每点一次换下一个；默认会还原成基岩/泥土/草'],
+      onClick: () => {
+        const q = presets[(this.presetIdx + 1) % presets.length];
+        this.presetIdx = presets.indexOf(q);
+        this.layers = (q.layers || []).map((l) => ({ id: l.id, n: l.n }));
+        this.biome = (typeof flatBiomeId === 'function') ? flatBiomeId(q.biome) : ((typeof FLAT_BIOME_LIST !== 'undefined' && FLAT_BIOME_LIST.some((x) => x[0] === q.biome)) ? q.biome : 'plains');
+        if (q.opts) this.parent.flatOpts = Object.assign({}, this.parent.flatOpts || {}, q.opts);
+        this.layout();
+      } });
     const bi = FLAT_BIOME_LIST.findIndex(b => b[0] === this.biome), bc = FLAT_BIOME_LIST[bi < 0 ? 0 : bi];
     W.push({ x: cx + 56, y: by, w: 92, h: ctrlH, label: '生物群系：' + bc[1], onClick: () => { this.biome = FLAT_BIOME_LIST[(bi + 1) % FLAT_BIOME_LIST.length][0]; this.layout(); } });
     const oy = optY, o = this.parent.flatOpts || (this.parent.flatOpts = {});

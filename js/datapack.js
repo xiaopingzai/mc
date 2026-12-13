@@ -10,8 +10,12 @@
 //   data/<ns>/loot_table/*.json    战利品表：/loot give|spawn|insert … loot <ns:路径>，结构里的箱子按表填充
 //   data/<ns>/predicate/*.json     谓词：战利品表与进度里的条件引用
 //   data/<ns>/advancement/*.json   进度：显示在「进度 → 数据包」里，按条件自动判定
-// 世界生成（worldgen：维度、生物群系、噪声、特征）仍不支持：网页版的生成器不认这些设置。
-// 包存在 localStorage（配方/函数/战利品表/进度/谓词），结构二进制存在 IndexedDB（localStorage 放不下）。
+//   data/<ns>/item_modifier/*.json 物品修改器：/item modify 使用（数量、耐久、名字、描述、随机附魔）
+//   data/<ns>/enchantment/*.json   自定义附魔：/enchant 可用，damage 效果参与近战伤害
+//   data/<ns>/damage_type/*.json   伤害类型：/damage 的自定义类型，带自己的死亡提示
+//   data/<ns>/worldgen/flat_level_generator_preset/*.json  超平坦预设：创建世界 → 超平坦自定义里可选
+// 其它世界生成（维度、生物群系、噪声、自定义特征）仍不支持：网页版的生成器不认这些设置。
+// 包存在 localStorage（配方/函数/战利品表/进度/谓词/注册表），结构二进制存在 IndexedDB（localStorage 放不下）。
 // 对所有存档生效。
 // ---------------------------------------------------------------------------
 const DP_KEY = 'mcjs:datapacks';
@@ -47,6 +51,129 @@ function dpResult(r) {
   const id = ITEM_KEY[key];
   if (id === undefined) return null;
   return { id, count: Math.max(1, Math.min(64, Number((r && r.count) || 1) | 0)) };
+}
+
+// ---- 注册表：文本、数值区间、物品修改器 ----
+function dpText(v, fallback) {
+  if (v == null) return fallback || '';
+  if (typeof v === 'string' || typeof v === 'number') return String(v);
+  if (Array.isArray(v)) return v.map((x) => dpText(x, '')).join('');
+  if (typeof v === 'object') {
+    if (v.text != null) return dpText(v.text, fallback);
+    if (v.translate != null) return String(v.translate).replace(/^.*\./, '').replace(/_/g, ' ');
+    if (v.extra) return dpText(v.extra, fallback);
+  }
+  return fallback || '';
+}
+function dpRange(v, def) {
+  if (typeof v === 'number') return [v, v];
+  if (v && typeof v === 'object') return [Number(v.min != null ? v.min : def), Number(v.max != null ? v.max : def)];
+  return [def, def];
+}
+function dpItemModifier(obj) {
+  if (!obj) return null;
+  const list = Array.isArray(obj) ? obj : [obj];
+  const out = [];
+  for (const f of list) {
+    if (!f || typeof f !== 'object') continue;
+    const fn = dpStrip(f.function || f.type || '');
+    if (!fn) continue;
+    const e = { fn };
+    if (fn === 'set_count') e.count = dpRange(f.count, 1);
+    else if (fn === 'set_damage') e.damage = dpRange(f.damage, 0);
+    else if (fn === 'set_name') e.name = dpText(f.name, '');
+    else if (fn === 'set_lore') e.lore = (Array.isArray(f.lore) ? f.lore : [f.lore]).map((x) => dpText(x, '')).filter(Boolean);
+    else if (fn === 'enchant_randomly') e.ench = f.options || f.enchantments || f.enchantment || null;
+    else if (fn === 'enchant_with_levels') { e.ench = f.enchantments || null; e.levels = dpRange(f.levels, 1); }
+    else if (fn === 'set_components') e.components = f.components || {};
+    else continue;
+    out.push(e);
+  }
+  return out.length ? out : null;
+}
+// 把一条 item_modifier 应用到物品栈（会复制一份，返回新栈；数量 0 返回 null）
+function dpApplyItemModifier(mods, stack) {
+  if (!mods || !stack) return stack || null;
+  let out = { ...stack };
+  if (out.e) out.e = out.e.map((x) => [...x]);
+  if (out.lore) out.lore = out.lore.slice();
+  const pick = (r) => { const a = Math.ceil(r[0]), b = Math.floor(r[1]); return b <= a ? a : a + Math.floor(Math.random() * (b - a + 1)); };
+  const pickF = (r) => { const a = Number(r[0]), b = Number(r[1]); return b <= a ? a : a + Math.random() * (b - a); };
+  const textOK = (s) => String(s || '').trim();
+  for (const f of mods) {
+    if (f.fn === 'set_count') {
+      out.count = Math.max(0, Math.min(64, pick(f.count)));
+      if (!out.count) return null;
+    } else if (f.fn === 'set_damage') {
+      const D = (ITEMS[out.id] && ITEMS[out.id].durability) || 0;
+      if (D) out.dmg = Math.max(0, Math.min(D - 1, Math.round(Math.max(0, Math.min(1, pickF(f.damage))) * (D - 1))));
+    } else if (f.fn === 'set_name') {
+      const n = textOK(f.name); if (n) out.name = n; else delete out.name;
+    } else if (f.fn === 'set_lore') {
+      if (f.lore && f.lore.length) out.lore = f.lore.slice(0, 20); else delete out.lore;
+    } else if (f.fn === 'enchant_randomly' || f.fn === 'enchant_with_levels') {
+      if (typeof ENCH === 'undefined') continue;
+      let pool = [];
+      if (typeof f.ench === 'string' && f.ench[0] === '#') {
+        const vals = (self.RECIPE_DATA && RECIPE_DATA.tags && RECIPE_DATA.tags[f.ench.slice(1)]) || [];
+        pool = vals.map(dpStrip).filter((k) => ENCH[k]);
+      } else if (Array.isArray(f.ench)) pool = f.ench.map((x) => dpStrip(typeof x === 'string' ? x : (x && x.value) || '')).filter((k) => ENCH[k]);
+      else if (typeof f.ench === 'string') pool = [dpStrip(f.ench)].filter((k) => ENCH[k]);
+      if (!pool.length) pool = Object.keys(ENCH);
+      const k = pool[Math.floor(Math.random() * pool.length)], E = ENCH[k];
+      const lv = Math.max(1, Math.min(E.max, f.levels ? pick(f.levels) : 1 + Math.floor(Math.random() * E.max)));
+      out.e = [...(out.e || []).filter(([ek]) => ek !== k), [k, lv]];
+    } else if (f.fn === 'set_components') {
+      const comp = f.components || {};
+      const name = comp['minecraft:custom_name'] || comp.custom_name;
+      if (name != null) { const n = textOK(dpText(name, '')); if (n) out.name = n; }
+      const lore = comp['minecraft:lore'] || comp.lore;
+      if (lore) { const l = (Array.isArray(lore) ? lore : [lore]).map((x) => dpText(x, '')).filter(Boolean); if (l.length) out.lore = l; }
+      const dmg = comp['minecraft:damage'] || comp.damage;
+      if (typeof dmg === 'number') out.dmg = Math.max(0, dmg | 0);
+    }
+  }
+  return out;
+}
+// 超平坦预设：原版 worldgen/flat_level_generator_preset 的 settings.layers
+// 原版群系名 → 本引擎超平坦可选的 8 种群系
+function flatBiomeId(name) {
+  const n = dpStrip(String(name || 'plains')).toLowerCase();
+  const map = {
+    plains: 'plains', sunflower_plains: 'plains', meadow: 'plains',
+    forest: 'forest', flower_forest: 'forest', dark_forest: 'forest', swamp: 'forest', mangrove_swamp: 'forest',
+    birch_forest: 'birch', old_growth_birch_forest: 'birch',
+    taiga: 'taiga', snowy_taiga: 'taiga', old_growth_pine_taiga: 'taiga', old_growth_spruce_taiga: 'taiga',
+    snowy_plains: 'snowy', ice_spikes: 'snowy', snowy_beach: 'snowy', frozen_river: 'snowy', frozen_ocean: 'snowy', snowy_slopes: 'snowy',
+    desert: 'desert', badlands: 'desert', eroded_badlands: 'desert', wooded_badlands: 'desert', savanna: 'desert', savanna_plateau: 'desert',
+    windswept_hills: 'mountain', windswept_gravelly_hills: 'mountain', windswept_forest: 'mountain', jagged_peaks: 'mountain', frozen_peaks: 'mountain', stony_peaks: 'mountain', stony_shore: 'mountain',
+    ocean: 'ocean', deep_ocean: 'ocean', warm_ocean: 'ocean', lukewarm_ocean: 'ocean', cold_ocean: 'ocean', deep_cold_ocean: 'ocean', deep_frozen_ocean: 'ocean', river: 'ocean', beach: 'ocean'
+  };
+  return map[n] || (['plains','forest','birch','taiga','snowy','desert','mountain','ocean'].includes(n) ? n : 'plains');
+}
+
+// 本引擎的 8 种超平坦群系 → 原版群系 ID（导出数据包给 Java 用时必须是原版 ID）
+function flatBiomeVanilla(name) {
+  return ({ plains: 'plains', forest: 'forest', birch: 'birch_forest', taiga: 'taiga', snowy: 'snowy_plains', desert: 'desert', mountain: 'windswept_hills', ocean: 'ocean' })[name] || name || 'plains';
+}
+
+function dpFlatPreset(obj, key) {
+  if (!obj || typeof obj !== 'object') return null;
+  const s = obj.settings || obj;
+  const layers = [];
+  for (const l of s.layers || []) {
+    if (!l) continue;
+    const block = dpStrip(typeof l.block === 'string' ? l.block : '');
+    const id = BID[block];
+    if (id === undefined) continue;
+    const n = Math.max(1, Math.min(64, Number(l.height != null ? l.height : 1) | 0));
+    layers.push({ id, n });
+    if (layers.length >= 8) break;
+  }
+  if (!layers.length) return null;
+  const biome = flatBiomeId(s.biome || 'plains');
+  return { key, name: dpText(obj.display, key.split(':').pop()), layers, biome,
+    opts: { lakes: !!(s.lakes || s.lava_lakes === undefined && s.lakes), lavaLakes: !!(s.lavaLakes || s.lava_lakes), vegetation: s.vegetation !== false, dungeons: !!s.dungeons, bonus: !!(s.bonus || s.bonus_chest) } };
 }
 
 // ---- zip：读出所有 json / mcfunction 的文本（中央目录，deflate 用浏览器的 DecompressionStream，老设备退回纯 JS 解压）
@@ -154,7 +281,7 @@ const DataPacks = {
       const j = raw ? JSON.parse(raw) : null;
       this.packs = j && Array.isArray(j.packs) ? j.packs : [];
     } catch (e) { this.packs = []; }
-    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.blockTags) p.blockTags = {}; if (!p.raw) p.raw = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
+    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.blockTags) p.blockTags = {}; if (!p.raw) p.raw = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.itemMods) p.itemMods = {}; if (!p.enchants) p.enchants = {}; if (!p.damageTypes) p.damageTypes = {}; if (!p.flatPresets) p.flatPresets = {}; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
     return this.packs.length;
   },
   save() {
@@ -170,8 +297,8 @@ const DataPacks = {
   async addZip(buf, filename) {
     const files = await dpUnzip(buf);
     const name = String(filename || '数据包').replace(/\.zip$/i, '').slice(0, 60);
-    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [],
-      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, skipped: 0, unsupported: {} } };
+    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [], itemMods: {}, enchants: {}, damageTypes: {}, flatPresets: {},
+      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, itemModifiers: 0, enchantments: 0, damageTypes: 0, worldPresets: 0, skipped: 0, unsupported: {} } };
     const bad = (k) => { pack.stats.unsupported[k] = (pack.stats.unsupported[k] || 0) + 1; };
     const bins = []
     for (const [path, ent] of files) {
@@ -186,6 +313,10 @@ const DataPacks = {
       const loot = rest.match(/^loot_tables?\/(.+)\.json$/i);
       const pred = rest.match(/^predicates?\/(.+)\.json$/i);
       const adv = rest.match(/^advancements?\/(.+)\.json$/i);
+      const imod = rest.match(/^item_modifiers?\/(.+)\.json$/i);
+      const ench = rest.match(/^enchantments?\/(.+)\.json$/i);
+      const dmg = rest.match(/^damage_types?\/(.+)\.json$/i);
+      const flat = rest.match(/^worldgen\/flat_level_generator_presets?\/(.+)\.json$/i);
       const text = ent && ent.text;
       if (recipe) {
         let obj = null;
@@ -236,7 +367,37 @@ const DataPacks = {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
         if (obj && (obj.criteria || obj.display)) { pack.adv[ns + ':' + adv[1]] = obj; pack.stats.advancements++; pack.raw['data/' + ns + '/advancement/' + adv[1] + '.json'] = text; } else pack.stats.skipped++;
-      } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|damage_type|enchantments?|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
+      } else if (imod) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const fns = dpItemModifier(obj);
+        if (fns) { pack.itemMods[ns + ':' + imod[1]] = fns; pack.stats.itemModifiers++; pack.raw['data/' + ns + '/item_modifier/' + imod[1] + '.json'] = text; }
+        else { pack.stats.skipped++; bad('物品修改器（没有可识别的 function）'); }
+      } else if (ench) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const e = obj && typeof obj === 'object' ? {
+          key: ns + ':' + ench[1], cn: dpText(obj.description, ench[1]), max: Math.max(1, Math.min(255, Number(obj.max_level || 1) | 0)),
+          weight: Math.max(1, Number(obj.weight || 1) | 0), anvil: Math.max(0, Number(obj.anvil_cost || 0) | 0),
+          name: obj.description, supported: obj.supported_items, primary: obj.primary_items, slots: obj.slots,
+          effects: obj.effects || {}, raw: obj,
+        } : null;
+        if (e) { pack.enchants[e.key] = e; pack.stats.enchantments++; pack.raw['data/' + ns + '/enchantment/' + ench[1] + '.json'] = text; }
+        else pack.stats.skipped++;
+      } else if (dmg) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        if (obj && typeof obj === 'object') {
+          pack.damageTypes[ns + ':' + dmg[1]] = { key: ns + ':' + dmg[1], message: dpText(obj.message || obj.death_message, ''), messageId: obj.message_id || '', exhaustion: Number(obj.exhaustion) || 0, scaling: obj.scaling || 'when_caused_by_living_non_player' };
+          pack.stats.damageTypes++; pack.raw['data/' + ns + '/damage_type/' + dmg[1] + '.json'] = text;
+        } else pack.stats.skipped++;
+      } else if (flat) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const pr = dpFlatPreset(obj, ns + ':' + flat[1]);
+        if (pr) { pack.flatPresets[pr.key] = pr; pack.stats.worldPresets++; pack.raw['data/' + ns + '/worldgen/flat_level_generator_preset/' + flat[1] + '.json'] = text; }
+        else { pack.stats.skipped++; bad('超平坦预设（没有可用的层）'); }
+      } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
         bad(rest.split('/')[0]);
       }
     }
@@ -324,13 +485,64 @@ const DataPacks = {
     this.blockTags = {};
     for (const p of this.enabled()) for (const t in p.blockTags) this.blockTags[t] = p.blockTags[t].slice();
     if (typeof self !== 'undefined') self.__chainTagDirty = true;
+    // 注册表：物品修改器 / 自定义附魔 / 伤害类型 / 超平坦预设
+    this.itemModifiers = {}; this.enchants = {}; this.damageTypes = {}; this.flatPresets = {};
+    for (const p of this.enabled()) {
+      Object.assign(this.itemModifiers, p.itemMods || {});
+      Object.assign(this.enchants, p.enchants || {});
+      Object.assign(this.damageTypes, p.damageTypes || {});
+      Object.assign(this.flatPresets, p.flatPresets || {});
+    }
+    this.installEnchants();
     // 战利品表 / 进度 / 谓词：由各自的模块按启用包重建（停用的包立刻失效）
     try { if (typeof DPStruct !== 'undefined') DPStruct.warm(this); } catch (e) { /* dpstruct.js not loaded yet */ }
     try { if (typeof DPLoot !== 'undefined') DPLoot.apply(this); } catch (e) { if (!e || !/before initialization/.test(String(e.message))) console.warn('[数据包] 战利品表', e); }
     try { if (typeof DPAdv !== 'undefined') DPAdv.apply(this); } catch (e) { if (!e || !/before initialization/.test(String(e.message))) console.warn('[数据包] 进度', e); }
     const sum = (k) => this.enabled().reduce((n, p) => n + ((p.stats && p.stats[k]) || 0), 0);
-    return { recipes: sum('recipes'), functions: sum('functions'), structures: sum('structures'), loot: sum('loot'), advancements: sum('advancements'), predicates: sum('predicates') };
+    return { recipes: sum('recipes'), functions: sum('functions'), structures: sum('structures'), loot: sum('loot'), advancements: sum('advancements'), predicates: sum('predicates'),
+      itemModifiers: sum('itemModifiers'), enchantments: sum('enchantments'), damageTypes: sum('damageTypes'), worldPresets: sum('worldPresets') };
   },
+
+  // 把启用的自定义附魔挂进 ENCH（/enchant、铁砧、提示框都走这一张表）
+  installEnchants() {
+    if (typeof ENCH === 'undefined') return;
+    for (const k of this._enchKeys || []) { if (ENCH[k] && ENCH[k].custom) delete ENCH[k]; if (typeof NET_ENCH_CN !== 'undefined') delete NET_ENCH_CN[k]; }
+    this._enchKeys = [];
+    const idsOf = (v, fallback) => {
+      if (v == null) return fallback;
+      const one = (x) => typeof x === 'string' ? (x[0] === '#' ? dpTag(x) : itemIds(dpStrip(x))) : [];
+      const out = Array.isArray(v) ? [...new Set(v.flatMap(one))] : one(v);
+      return out.length ? out : fallback;
+    };
+    const swords = ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'netherite_sword'].flatMap((k) => itemIds(k));
+    for (const key in this.enchants) {
+      const E0 = this.enchants[key];
+      if (ENCH[key] && !ENCH[key].custom) continue; // 不覆盖原版
+      const sup = idsOf(E0.supported, swords), prim = idsOf(E0.primary, sup);
+      const E = { key, cn: E0.cn || key, max: E0.max || 1, weight: E0.weight || 1, anvil: E0.anvil || 0,
+        minC: [0, 1], maxC: [0, 1], ex: new Set(), treasure: false, curse: false, table: false, trade: false,
+        sup: new Set(sup), prim: new Set(prim), custom: true, effects: E0.effects || {} };
+      // minecraft:damage 的等级公式：add / linear（base + per_level_above_first × (等级-1)）
+      let dmg = null;
+      const list = E.effects['minecraft:damage'];
+      for (const it of Array.isArray(list) ? list : (list ? [list] : [])) {
+        const v = it && it.effect && it.effect.value;
+        if (!v) continue;
+        if (typeof v === 'number') dmg = { base: v, per: 0 };
+        else if (v.type === 'minecraft:add' && v.value != null) dmg = { base: Number(v.value) || 0, per: 0 };
+        else if (v.type === 'minecraft:linear' || v.base != null) dmg = { base: Number(v.base) || 0, per: Number(v.per_level_above_first) || 0 };
+        if (dmg) break;
+      }
+      E.dmg = dmg;
+      ENCH[key] = E;
+      if (typeof NET_ENCH_CN !== 'undefined') NET_ENCH_CN[key] = E.cn;
+      this._enchKeys.push(key);
+    }
+  },
+
+  // 供 /item modify 使用
+  itemModifier(id) { return this.itemModifiers ? this.itemModifiers[dpStrip(id)] : null; },
+  damageType(id) { return this.damageTypes ? this.damageTypes[dpStrip(id)] : null; },
 
   // /function <命名空间>:<路径>
   run(g, id, depth) {
@@ -404,6 +616,8 @@ class DataPacksScreen extends MenuScreen {
       const skip = Object.keys(st.unsupported || {}).map((k) => k + ' ' + st.unsupported[k]).join('、');
       this.busy = '';
       this.say('已导入「' + pack.name + '」：配方 ' + st.recipes + '、函数 ' + st.functions + '、物品标签 ' + st.tags + '、方块标签 ' + (st.blockTags || 0) +
+        (st.itemModifiers ? '、物品修改器 ' + st.itemModifiers : '') + (st.enchantments ? '、附魔 ' + st.enchantments : '') +
+        (st.damageTypes ? '、伤害类型 ' + st.damageTypes : '') + (st.worldPresets ? '、超平坦预设 ' + st.worldPresets : '') +
         (st.skipped ? '，跳过 ' + st.skipped + ' 条认不出的' : '') + (skip ? '；不支持的内容：' + skip : ''));
       this.game.ui.message('已导入数据包「' + pack.name + '」', '#55FF55');
     } catch (e) {
@@ -460,7 +674,7 @@ class DataPacksScreen extends MenuScreen {
         Font.draw(c, p.name, x0 + 24, y + 3, on ? '#FFFFFF' : '#A0A0A0');
         const st = p.stats || {};
         const bits = [];
-        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
         if (st.skipped) bits.push('跳过 ' + st.skipped);
         Font.draw(c, bits.length ? bits.join(' · ') : '没有可用的内容', x0 + 24, y + 15, '#808080');
         const uns = Object.keys(st.unsupported || {});
@@ -634,7 +848,7 @@ class PackDetailScreen extends MenuScreen {
     const c = ui.ctx, cx = ui.w / 2, W = Math.min(440, ui.w - 24), x0 = Math.round((ui.w - W) / 2);
     const st = this.pack.stats || {};
     const bits = [];
-    for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+    for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
     Font.center(c, bits.join(' · ') || '这个包没有导入到内容', cx, 26, '#A0A0A0');
     let y = this.listTop;
     const maxScroll = Math.max(0, this.list.length - this.visible);

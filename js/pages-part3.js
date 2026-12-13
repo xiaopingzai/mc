@@ -4238,7 +4238,20 @@ class FlatCustomizeScreen extends MenuScreen {
     const by = addY;
     W.push({ x: cx - 148, y: by, w: 92, h: ctrlH, label: '添加新层', enabled: this.layers.length < 8, tip: ['在顶层再加一层（默认石头）'],
       onClick: () => { this.layers.push({ id: BID.stone ?? 1, n: 1 }); this.layout(); } });
-    W.push({ x: cx - 48, y: by, w: 96, h: ctrlH, label: '重置为默认', onClick: () => { this.layers = [{ id: BID.bedrock ?? 6, n: 1 }, { id: BID.dirt ?? 3, n: 2 }, { id: BID.grass_block ?? 2, n: 1 }]; this.layout(); } });
+    const presets = [{ key: '', name: '默认', layers: [{ id: BID.bedrock ?? 6, n: 1 }, { id: BID.dirt ?? 3, n: 2 }, { id: BID.grass_block ?? 2, n: 1 }], biome: 'plains', opts: {} }]
+      .concat(typeof DataPacks !== 'undefined' && DataPacks.flatPresets ? Object.values(DataPacks.flatPresets) : []);
+    if (this.presetIdx == null || this.presetIdx >= presets.length) this.presetIdx = 0;
+    const pr = presets[this.presetIdx];
+    W.push({ x: cx - 48, y: by, w: 96, h: ctrlH, label: () => '预设：' + fitText(pr.name || '默认', 62),
+      tip: ['数据包里的超平坦预设', '每点一次换下一个；默认会还原成基岩/泥土/草'],
+      onClick: () => {
+        const q = presets[(this.presetIdx + 1) % presets.length];
+        this.presetIdx = presets.indexOf(q);
+        this.layers = (q.layers || []).map((l) => ({ id: l.id, n: l.n }));
+        this.biome = (typeof flatBiomeId === 'function') ? flatBiomeId(q.biome) : ((typeof FLAT_BIOME_LIST !== 'undefined' && FLAT_BIOME_LIST.some((x) => x[0] === q.biome)) ? q.biome : 'plains');
+        if (q.opts) this.parent.flatOpts = Object.assign({}, this.parent.flatOpts || {}, q.opts);
+        this.layout();
+      } });
     const bi = FLAT_BIOME_LIST.findIndex(b => b[0] === this.biome), bc = FLAT_BIOME_LIST[bi < 0 ? 0 : bi];
     W.push({ x: cx + 56, y: by, w: 92, h: ctrlH, label: '生物群系：' + bc[1], onClick: () => { this.biome = FLAT_BIOME_LIST[(bi + 1) % FLAT_BIOME_LIST.length][0]; this.layout(); } });
     const oy = optY, o = this.parent.flatOpts || (this.parent.flatOpts = {});
@@ -8352,6 +8365,13 @@ function enchantAttackBonus(stack, e) {
   const sh = enchLevel(stack, 'sharpness'); if (sh) b += 0.5 * sh + 0.5;
   const sm = enchLevel(stack, 'smite'); if (sm && UNDEAD.has(t)) b += 2.5 * sm;
   const ba = enchLevel(stack, 'bane_of_arthropods'); if (ba && ARTHROPOD.has(t)) b += 2.5 * ba;
+  // 数据包附魔：effects.minecraft:damage 的 add / linear 公式
+  if (stack && stack.e && typeof DataPacks !== 'undefined' && DataPacks.enchants) {
+    for (const [k, l] of stack.e) {
+      const E = ENCH[k];
+      if (E && E.custom && E.dmg && l > 0) b += E.dmg.base + E.dmg.per * (l - 1);
+    }
+  }
   return b;
 }
 // fortune: an ore's drops multiplied by 1 to level + 1 (vanilla's ore_drops formula)
@@ -11630,7 +11650,7 @@ async function sfDelete(name) {
 }
 
 // ---- NBT (big-endian, Java edition) ---------------------------------------
-const NBT_END = 0, NBT_BYTE = 1, NBT_SHORT = 2, NBT_INT = 3, NBT_LONG = 4, NBT_FLOAT = 5, NBT_DOUBLE = 6, NBT_BYTE_ARRAY = 7, NBT_STRING = 8, NBT_LIST = 9, NBT_COMPOUND = 10;
+const NBT_END = 0, NBT_BYTE = 1, NBT_SHORT = 2, NBT_INT = 3, NBT_LONG = 4, NBT_FLOAT = 5, NBT_DOUBLE = 6, NBT_BYTE_ARRAY = 7, NBT_STRING = 8, NBT_LIST = 9, NBT_COMPOUND = 10, NBT_INT_ARRAY = 11, NBT_LONG_ARRAY = 12;
 const nbtTag = (type, value) => ({ type, value });
 const nbtString = (s) => nbtTag(NBT_STRING, String(s));
 const nbtInt = (n) => nbtTag(NBT_INT, n | 0);
@@ -11689,6 +11709,8 @@ function nbtParse(buf) {
         return a;
       }
       case NBT_BYTE_ARRAY: { const n = i32(); const a = []; for (let i = 0; i < n; i++) { a.push(view.getInt8(off)); off++; } return a; }
+      case NBT_INT_ARRAY: { const n = i32(); const a = []; for (let i = 0; i < n; i++) { a.push(i32()); } return a; }
+      case NBT_LONG_ARRAY: { const n = i32(); const a = []; for (let i = 0; i < n; i++) { a.push(view.getBigInt64(off, false)); off += 8; } return a; }
       default: throw new Error('不支持的 NBT 类型 ' + type);
     }
   };
@@ -11728,8 +11750,16 @@ function sfStateName(id, meta) {
   for (const k in props) if (props[k] !== undefined) p[k] = String(props[k]);
   return { name: 'minecraft:' + b.key, props: p };
 }
+// 1.13–1.17 的结构里还留着改名前的方块：只在当前表里找不到时才换新名字
+const SF_ALIAS = {
+  grass_path: 'dirt_path', stone_slab: 'smooth_stone_slab', stone_stairs: 'cobblestone_stairs',
+  sign: 'oak_sign', wall_sign: 'oak_wall_sign', grass: 'short_grass', magma: 'magma_block',
+  nether_brick: 'nether_bricks', end_bricks: 'end_stone_bricks', red_nether_brick: 'red_nether_bricks',
+  mob_spawner: 'spawner', brick_block: 'bricks', hard_clay: 'terracotta', snow_layer: 'snow',
+};
 function sfStateId(name, props) {
   name = String(name || '').replace(/^minecraft:/, '');
+  if (BID[name] === undefined && SF_ALIAS[name]) name = SF_ALIAS[name];
   const id = BID[name];
   if (id === undefined || !BLOCKS[id]) return [0, 0];
   const b = BLOCKS[id];
@@ -17541,7 +17571,7 @@ Game.prototype.drawNameTag = function (e, ip, name, o = {}) {
     if (r.nameTex.size > 200) { const k = r.nameTex.keys().next().value, old = r.nameTex.get(k); for (const t of [old.tex, old.faint, old.text]) gl.deleteTexture(t); r.nameTex.delete(k); }
   }
   const T2 = r.progTex, cam = r.camPos;
-  const y = ip[1] + (o.h ?? e.h * (e.renderScale ? e.renderScale(1) / (e.D && e.D.scale || 1) : 1)) + 0.5;
+  const y = ip[1] + (o.h ?? e.h * (e.renderScale ? e.renderScale(1) / (e.D && e.D.scale || 1) : 1)) + 0.5 + (o.dy || 0);
   const dx = cam[0] - ip[0], dz = cam[2] - ip[2], yaw = Math.atan2(dx, dz), dy = cam[1] - y, pitch = Math.atan2(dy, Math.hypot(dx, dz));
   const s = 0.025, m = M4.create(); M4.translate(m, ip[0], y, ip[2]); M4.rotY(m, yaw); M4.rotX(m, -pitch); M4.rotX(m, Math.PI / 2); M4.scale(m, nt.w * s / 2, 1, nt.h * s / 2);
   gl.useProgram(T2.p);
@@ -21745,7 +21775,22 @@ CMD_RUN.data = function (ctx, a) {
 // ---- /item ----
 CMD_RUN.item = function (ctx, a) {
   const g = this, act = a[0];
-  if (act !== 'replace') cmdFail('用法：/item replace entity|block <目标/坐标> <槽位> with <物品> [数量]');
+  if (act === 'modify') {
+    const ts = needPlayers(cmdTargets(ctx, a[1])), slot = String(a[2] || ''), mid = a[3];
+    const fns = typeof DataPacks !== 'undefined' && DataPacks.itemModifier ? DataPacks.itemModifier(mid) : null;
+    if (!fns) cmdFail('未知的物品修改器：' + (mid || '（空）'));
+    let n = 0;
+    for (const p of ts) {
+      const i = slotIndex(p, slot);
+      if (i === null) cmdFail('无效槽位：' + slot);
+      if (!p.inv.slots[i]) continue;
+      const out = dpApplyItemModifier(fns, p.inv.slots[i]);
+      p.inv.slots[i] = out || null; n++;
+    }
+    if (!n) cmdFail('目标的那一格没有物品（或槽位名不对）');
+    ctx.say(`已把修改器 ${stripNs(mid)} 用在 ${n} 个物品上`); return;
+  }
+  if (act !== 'replace') cmdFail('用法：/item modify <目标> <槽位> <修改器> 或 /item replace entity|block …');
   const kind = a[1];
   if (kind === 'entity') {
     const ts = needPlayers(cmdTargets(ctx, a[2])), slot = a[3], st = a[5] ? cmdItem(a[5]) : null, n = a[6] !== undefined ? cmdInt(a[6], '数量', 1, 6400) : 1;
@@ -21903,7 +21948,7 @@ if (typeof CMDS_LOCAL !== 'undefined') CMDS_LOCAL.push(
   ['scoreboard', '/scoreboard objectives|players …', '计分板：添加计分项、设置分数、侧边栏显示', [['objectives', 'players'], ['add', 'remove', 'list', 'setdisplay'], [], ['dummy']]],
   ['team', '/team add|join|leave|list|modify …', '队伍与成员', [['add', 'remove', 'empty', 'join', 'leave', 'list', 'modify']]],
   ['data', '/data get|merge|modify entity|block|storage …', 'NBT 数据查看与修改', [['get', 'merge', 'modify'], ['entity', 'block', 'storage']]],
-  ['item', '/item replace entity|block …', '替换物品栏或容器槽位', [['replace'], ['entity', 'block']]],
+  ['item', '/item modify|replace …', '用数据包修改器改物品，或替换物品栏/容器槽位', [['modify', 'replace'], ['entity', 'block'], ['weapon.mainhand', 'weapon.offhand', 'armor.head', 'armor.chest', 'armor.legs', 'armor.feet', 'hotbar.0'], (g) => (typeof DataPacks !== 'undefined' && DataPacks.itemModifiers ? Object.keys(DataPacks.itemModifiers) : [])]],
   ['loot', '/loot give|spawn|insert|replace …', '生成战利品表', [['give', 'spawn', 'insert', 'replace']]],
   ['advancement', '/advancement grant|revoke|list …', '授予或撤销进度', [['grant', 'revoke', 'list']]],
   ['attribute', '/attribute <目标> <属性> get|base|modifier …', '查看或设置属性', [['get', 'base', 'modifier']]],
@@ -21955,13 +22000,20 @@ UI.prototype.drawHUD = function (...args) {
 const _tick2 = Game.prototype.tick;
 Game.prototype.tick = function (...args) {
   const r = _tick2.apply(this, args);
-  if (this.net || this.state !== 'play') return r;
+  if (this.state !== 'play') return r;
+  const b = this.worldBorder, p = this.player;
+  if (this.net) {
+    if (b && p && b.size < 1000) {
+      const dx = Math.abs(p.pos[0] - b.center[0]), dz = Math.abs(p.pos[2] - b.center[1]);
+      if (Math.max(dx, dz) > b.size / 2 + b.buffer && this.tickCount % 20 === 0) p.hurt(b.damage || 0, { type: 'worldborder' });
+    }
+    return r;
+  }
   if (this.scheduled && this.scheduled.length) {
     const due = this.scheduled.filter((s) => s.t <= this.tickCount);
     this.scheduled = this.scheduled.filter((s) => s.t > this.tickCount);
     for (const s of due) try { cmdExec(this, '/' + s.cmd); } catch (e) { this.ui.message('计划命令失败：' + e.message, '#FF5555'); }
   }
-  const b = this.worldBorder, p = this.player;
   if (b && p && b.size < 1000) {
     const dx = Math.abs(p.pos[0] - b.center[0]), dz = Math.abs(p.pos[2] - b.center[1]);
     if (Math.max(dx, dz) > b.size / 2 + b.buffer && this.tickCount % 20 === 0) p.hurt(b.damage || 0, { type: 'worldborder' });
@@ -23396,8 +23448,12 @@ const Tr = {
 //   data/<ns>/loot_table/*.json    战利品表：/loot give|spawn|insert … loot <ns:路径>，结构里的箱子按表填充
 //   data/<ns>/predicate/*.json     谓词：战利品表与进度里的条件引用
 //   data/<ns>/advancement/*.json   进度：显示在「进度 → 数据包」里，按条件自动判定
-// 世界生成（worldgen：维度、生物群系、噪声、特征）仍不支持：网页版的生成器不认这些设置。
-// 包存在 localStorage（配方/函数/战利品表/进度/谓词），结构二进制存在 IndexedDB（localStorage 放不下）。
+//   data/<ns>/item_modifier/*.json 物品修改器：/item modify 使用（数量、耐久、名字、描述、随机附魔）
+//   data/<ns>/enchantment/*.json   自定义附魔：/enchant 可用，damage 效果参与近战伤害
+//   data/<ns>/damage_type/*.json   伤害类型：/damage 的自定义类型，带自己的死亡提示
+//   data/<ns>/worldgen/flat_level_generator_preset/*.json  超平坦预设：创建世界 → 超平坦自定义里可选
+// 其它世界生成（维度、生物群系、噪声、自定义特征）仍不支持：网页版的生成器不认这些设置。
+// 包存在 localStorage（配方/函数/战利品表/进度/谓词/注册表），结构二进制存在 IndexedDB（localStorage 放不下）。
 // 对所有存档生效。
 // ---------------------------------------------------------------------------
 const DP_KEY = 'mcjs:datapacks';
@@ -23433,6 +23489,129 @@ function dpResult(r) {
   const id = ITEM_KEY[key];
   if (id === undefined) return null;
   return { id, count: Math.max(1, Math.min(64, Number((r && r.count) || 1) | 0)) };
+}
+
+// ---- 注册表：文本、数值区间、物品修改器 ----
+function dpText(v, fallback) {
+  if (v == null) return fallback || '';
+  if (typeof v === 'string' || typeof v === 'number') return String(v);
+  if (Array.isArray(v)) return v.map((x) => dpText(x, '')).join('');
+  if (typeof v === 'object') {
+    if (v.text != null) return dpText(v.text, fallback);
+    if (v.translate != null) return String(v.translate).replace(/^.*\./, '').replace(/_/g, ' ');
+    if (v.extra) return dpText(v.extra, fallback);
+  }
+  return fallback || '';
+}
+function dpRange(v, def) {
+  if (typeof v === 'number') return [v, v];
+  if (v && typeof v === 'object') return [Number(v.min != null ? v.min : def), Number(v.max != null ? v.max : def)];
+  return [def, def];
+}
+function dpItemModifier(obj) {
+  if (!obj) return null;
+  const list = Array.isArray(obj) ? obj : [obj];
+  const out = [];
+  for (const f of list) {
+    if (!f || typeof f !== 'object') continue;
+    const fn = dpStrip(f.function || f.type || '');
+    if (!fn) continue;
+    const e = { fn };
+    if (fn === 'set_count') e.count = dpRange(f.count, 1);
+    else if (fn === 'set_damage') e.damage = dpRange(f.damage, 0);
+    else if (fn === 'set_name') e.name = dpText(f.name, '');
+    else if (fn === 'set_lore') e.lore = (Array.isArray(f.lore) ? f.lore : [f.lore]).map((x) => dpText(x, '')).filter(Boolean);
+    else if (fn === 'enchant_randomly') e.ench = f.options || f.enchantments || f.enchantment || null;
+    else if (fn === 'enchant_with_levels') { e.ench = f.enchantments || null; e.levels = dpRange(f.levels, 1); }
+    else if (fn === 'set_components') e.components = f.components || {};
+    else continue;
+    out.push(e);
+  }
+  return out.length ? out : null;
+}
+// 把一条 item_modifier 应用到物品栈（会复制一份，返回新栈；数量 0 返回 null）
+function dpApplyItemModifier(mods, stack) {
+  if (!mods || !stack) return stack || null;
+  let out = { ...stack };
+  if (out.e) out.e = out.e.map((x) => [...x]);
+  if (out.lore) out.lore = out.lore.slice();
+  const pick = (r) => { const a = Math.ceil(r[0]), b = Math.floor(r[1]); return b <= a ? a : a + Math.floor(Math.random() * (b - a + 1)); };
+  const pickF = (r) => { const a = Number(r[0]), b = Number(r[1]); return b <= a ? a : a + Math.random() * (b - a); };
+  const textOK = (s) => String(s || '').trim();
+  for (const f of mods) {
+    if (f.fn === 'set_count') {
+      out.count = Math.max(0, Math.min(64, pick(f.count)));
+      if (!out.count) return null;
+    } else if (f.fn === 'set_damage') {
+      const D = (ITEMS[out.id] && ITEMS[out.id].durability) || 0;
+      if (D) out.dmg = Math.max(0, Math.min(D - 1, Math.round(Math.max(0, Math.min(1, pickF(f.damage))) * (D - 1))));
+    } else if (f.fn === 'set_name') {
+      const n = textOK(f.name); if (n) out.name = n; else delete out.name;
+    } else if (f.fn === 'set_lore') {
+      if (f.lore && f.lore.length) out.lore = f.lore.slice(0, 20); else delete out.lore;
+    } else if (f.fn === 'enchant_randomly' || f.fn === 'enchant_with_levels') {
+      if (typeof ENCH === 'undefined') continue;
+      let pool = [];
+      if (typeof f.ench === 'string' && f.ench[0] === '#') {
+        const vals = (self.RECIPE_DATA && RECIPE_DATA.tags && RECIPE_DATA.tags[f.ench.slice(1)]) || [];
+        pool = vals.map(dpStrip).filter((k) => ENCH[k]);
+      } else if (Array.isArray(f.ench)) pool = f.ench.map((x) => dpStrip(typeof x === 'string' ? x : (x && x.value) || '')).filter((k) => ENCH[k]);
+      else if (typeof f.ench === 'string') pool = [dpStrip(f.ench)].filter((k) => ENCH[k]);
+      if (!pool.length) pool = Object.keys(ENCH);
+      const k = pool[Math.floor(Math.random() * pool.length)], E = ENCH[k];
+      const lv = Math.max(1, Math.min(E.max, f.levels ? pick(f.levels) : 1 + Math.floor(Math.random() * E.max)));
+      out.e = [...(out.e || []).filter(([ek]) => ek !== k), [k, lv]];
+    } else if (f.fn === 'set_components') {
+      const comp = f.components || {};
+      const name = comp['minecraft:custom_name'] || comp.custom_name;
+      if (name != null) { const n = textOK(dpText(name, '')); if (n) out.name = n; }
+      const lore = comp['minecraft:lore'] || comp.lore;
+      if (lore) { const l = (Array.isArray(lore) ? lore : [lore]).map((x) => dpText(x, '')).filter(Boolean); if (l.length) out.lore = l; }
+      const dmg = comp['minecraft:damage'] || comp.damage;
+      if (typeof dmg === 'number') out.dmg = Math.max(0, dmg | 0);
+    }
+  }
+  return out;
+}
+// 超平坦预设：原版 worldgen/flat_level_generator_preset 的 settings.layers
+// 原版群系名 → 本引擎超平坦可选的 8 种群系
+function flatBiomeId(name) {
+  const n = dpStrip(String(name || 'plains')).toLowerCase();
+  const map = {
+    plains: 'plains', sunflower_plains: 'plains', meadow: 'plains',
+    forest: 'forest', flower_forest: 'forest', dark_forest: 'forest', swamp: 'forest', mangrove_swamp: 'forest',
+    birch_forest: 'birch', old_growth_birch_forest: 'birch',
+    taiga: 'taiga', snowy_taiga: 'taiga', old_growth_pine_taiga: 'taiga', old_growth_spruce_taiga: 'taiga',
+    snowy_plains: 'snowy', ice_spikes: 'snowy', snowy_beach: 'snowy', frozen_river: 'snowy', frozen_ocean: 'snowy', snowy_slopes: 'snowy',
+    desert: 'desert', badlands: 'desert', eroded_badlands: 'desert', wooded_badlands: 'desert', savanna: 'desert', savanna_plateau: 'desert',
+    windswept_hills: 'mountain', windswept_gravelly_hills: 'mountain', windswept_forest: 'mountain', jagged_peaks: 'mountain', frozen_peaks: 'mountain', stony_peaks: 'mountain', stony_shore: 'mountain',
+    ocean: 'ocean', deep_ocean: 'ocean', warm_ocean: 'ocean', lukewarm_ocean: 'ocean', cold_ocean: 'ocean', deep_cold_ocean: 'ocean', deep_frozen_ocean: 'ocean', river: 'ocean', beach: 'ocean'
+  };
+  return map[n] || (['plains','forest','birch','taiga','snowy','desert','mountain','ocean'].includes(n) ? n : 'plains');
+}
+
+// 本引擎的 8 种超平坦群系 → 原版群系 ID（导出数据包给 Java 用时必须是原版 ID）
+function flatBiomeVanilla(name) {
+  return ({ plains: 'plains', forest: 'forest', birch: 'birch_forest', taiga: 'taiga', snowy: 'snowy_plains', desert: 'desert', mountain: 'windswept_hills', ocean: 'ocean' })[name] || name || 'plains';
+}
+
+function dpFlatPreset(obj, key) {
+  if (!obj || typeof obj !== 'object') return null;
+  const s = obj.settings || obj;
+  const layers = [];
+  for (const l of s.layers || []) {
+    if (!l) continue;
+    const block = dpStrip(typeof l.block === 'string' ? l.block : '');
+    const id = BID[block];
+    if (id === undefined) continue;
+    const n = Math.max(1, Math.min(64, Number(l.height != null ? l.height : 1) | 0));
+    layers.push({ id, n });
+    if (layers.length >= 8) break;
+  }
+  if (!layers.length) return null;
+  const biome = flatBiomeId(s.biome || 'plains');
+  return { key, name: dpText(obj.display, key.split(':').pop()), layers, biome,
+    opts: { lakes: !!(s.lakes || s.lava_lakes === undefined && s.lakes), lavaLakes: !!(s.lavaLakes || s.lava_lakes), vegetation: s.vegetation !== false, dungeons: !!s.dungeons, bonus: !!(s.bonus || s.bonus_chest) } };
 }
 
 // ---- zip：读出所有 json / mcfunction 的文本（中央目录，deflate 用浏览器的 DecompressionStream，老设备退回纯 JS 解压）
@@ -23540,7 +23719,7 @@ const DataPacks = {
       const j = raw ? JSON.parse(raw) : null;
       this.packs = j && Array.isArray(j.packs) ? j.packs : [];
     } catch (e) { this.packs = []; }
-    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.blockTags) p.blockTags = {}; if (!p.raw) p.raw = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
+    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.blockTags) p.blockTags = {}; if (!p.raw) p.raw = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.itemMods) p.itemMods = {}; if (!p.enchants) p.enchants = {}; if (!p.damageTypes) p.damageTypes = {}; if (!p.flatPresets) p.flatPresets = {}; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
     return this.packs.length;
   },
   save() {
@@ -23556,8 +23735,8 @@ const DataPacks = {
   async addZip(buf, filename) {
     const files = await dpUnzip(buf);
     const name = String(filename || '数据包').replace(/\.zip$/i, '').slice(0, 60);
-    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [],
-      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, skipped: 0, unsupported: {} } };
+    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [], itemMods: {}, enchants: {}, damageTypes: {}, flatPresets: {},
+      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, itemModifiers: 0, enchantments: 0, damageTypes: 0, worldPresets: 0, skipped: 0, unsupported: {} } };
     const bad = (k) => { pack.stats.unsupported[k] = (pack.stats.unsupported[k] || 0) + 1; };
     const bins = []
     for (const [path, ent] of files) {
@@ -23572,6 +23751,10 @@ const DataPacks = {
       const loot = rest.match(/^loot_tables?\/(.+)\.json$/i);
       const pred = rest.match(/^predicates?\/(.+)\.json$/i);
       const adv = rest.match(/^advancements?\/(.+)\.json$/i);
+      const imod = rest.match(/^item_modifiers?\/(.+)\.json$/i);
+      const ench = rest.match(/^enchantments?\/(.+)\.json$/i);
+      const dmg = rest.match(/^damage_types?\/(.+)\.json$/i);
+      const flat = rest.match(/^worldgen\/flat_level_generator_presets?\/(.+)\.json$/i);
       const text = ent && ent.text;
       if (recipe) {
         let obj = null;
@@ -23622,7 +23805,37 @@ const DataPacks = {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
         if (obj && (obj.criteria || obj.display)) { pack.adv[ns + ':' + adv[1]] = obj; pack.stats.advancements++; pack.raw['data/' + ns + '/advancement/' + adv[1] + '.json'] = text; } else pack.stats.skipped++;
-      } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|damage_type|enchantments?|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
+      } else if (imod) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const fns = dpItemModifier(obj);
+        if (fns) { pack.itemMods[ns + ':' + imod[1]] = fns; pack.stats.itemModifiers++; pack.raw['data/' + ns + '/item_modifier/' + imod[1] + '.json'] = text; }
+        else { pack.stats.skipped++; bad('物品修改器（没有可识别的 function）'); }
+      } else if (ench) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const e = obj && typeof obj === 'object' ? {
+          key: ns + ':' + ench[1], cn: dpText(obj.description, ench[1]), max: Math.max(1, Math.min(255, Number(obj.max_level || 1) | 0)),
+          weight: Math.max(1, Number(obj.weight || 1) | 0), anvil: Math.max(0, Number(obj.anvil_cost || 0) | 0),
+          name: obj.description, supported: obj.supported_items, primary: obj.primary_items, slots: obj.slots,
+          effects: obj.effects || {}, raw: obj,
+        } : null;
+        if (e) { pack.enchants[e.key] = e; pack.stats.enchantments++; pack.raw['data/' + ns + '/enchantment/' + ench[1] + '.json'] = text; }
+        else pack.stats.skipped++;
+      } else if (dmg) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        if (obj && typeof obj === 'object') {
+          pack.damageTypes[ns + ':' + dmg[1]] = { key: ns + ':' + dmg[1], message: dpText(obj.message || obj.death_message, ''), messageId: obj.message_id || '', exhaustion: Number(obj.exhaustion) || 0, scaling: obj.scaling || 'when_caused_by_living_non_player' };
+          pack.stats.damageTypes++; pack.raw['data/' + ns + '/damage_type/' + dmg[1] + '.json'] = text;
+        } else pack.stats.skipped++;
+      } else if (flat) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const pr = dpFlatPreset(obj, ns + ':' + flat[1]);
+        if (pr) { pack.flatPresets[pr.key] = pr; pack.stats.worldPresets++; pack.raw['data/' + ns + '/worldgen/flat_level_generator_preset/' + flat[1] + '.json'] = text; }
+        else { pack.stats.skipped++; bad('超平坦预设（没有可用的层）'); }
+      } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
         bad(rest.split('/')[0]);
       }
     }
@@ -23710,13 +23923,64 @@ const DataPacks = {
     this.blockTags = {};
     for (const p of this.enabled()) for (const t in p.blockTags) this.blockTags[t] = p.blockTags[t].slice();
     if (typeof self !== 'undefined') self.__chainTagDirty = true;
+    // 注册表：物品修改器 / 自定义附魔 / 伤害类型 / 超平坦预设
+    this.itemModifiers = {}; this.enchants = {}; this.damageTypes = {}; this.flatPresets = {};
+    for (const p of this.enabled()) {
+      Object.assign(this.itemModifiers, p.itemMods || {});
+      Object.assign(this.enchants, p.enchants || {});
+      Object.assign(this.damageTypes, p.damageTypes || {});
+      Object.assign(this.flatPresets, p.flatPresets || {});
+    }
+    this.installEnchants();
     // 战利品表 / 进度 / 谓词：由各自的模块按启用包重建（停用的包立刻失效）
     try { if (typeof DPStruct !== 'undefined') DPStruct.warm(this); } catch (e) { /* dpstruct.js not loaded yet */ }
     try { if (typeof DPLoot !== 'undefined') DPLoot.apply(this); } catch (e) { if (!e || !/before initialization/.test(String(e.message))) console.warn('[数据包] 战利品表', e); }
     try { if (typeof DPAdv !== 'undefined') DPAdv.apply(this); } catch (e) { if (!e || !/before initialization/.test(String(e.message))) console.warn('[数据包] 进度', e); }
     const sum = (k) => this.enabled().reduce((n, p) => n + ((p.stats && p.stats[k]) || 0), 0);
-    return { recipes: sum('recipes'), functions: sum('functions'), structures: sum('structures'), loot: sum('loot'), advancements: sum('advancements'), predicates: sum('predicates') };
+    return { recipes: sum('recipes'), functions: sum('functions'), structures: sum('structures'), loot: sum('loot'), advancements: sum('advancements'), predicates: sum('predicates'),
+      itemModifiers: sum('itemModifiers'), enchantments: sum('enchantments'), damageTypes: sum('damageTypes'), worldPresets: sum('worldPresets') };
   },
+
+  // 把启用的自定义附魔挂进 ENCH（/enchant、铁砧、提示框都走这一张表）
+  installEnchants() {
+    if (typeof ENCH === 'undefined') return;
+    for (const k of this._enchKeys || []) { if (ENCH[k] && ENCH[k].custom) delete ENCH[k]; if (typeof NET_ENCH_CN !== 'undefined') delete NET_ENCH_CN[k]; }
+    this._enchKeys = [];
+    const idsOf = (v, fallback) => {
+      if (v == null) return fallback;
+      const one = (x) => typeof x === 'string' ? (x[0] === '#' ? dpTag(x) : itemIds(dpStrip(x))) : [];
+      const out = Array.isArray(v) ? [...new Set(v.flatMap(one))] : one(v);
+      return out.length ? out : fallback;
+    };
+    const swords = ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'netherite_sword'].flatMap((k) => itemIds(k));
+    for (const key in this.enchants) {
+      const E0 = this.enchants[key];
+      if (ENCH[key] && !ENCH[key].custom) continue; // 不覆盖原版
+      const sup = idsOf(E0.supported, swords), prim = idsOf(E0.primary, sup);
+      const E = { key, cn: E0.cn || key, max: E0.max || 1, weight: E0.weight || 1, anvil: E0.anvil || 0,
+        minC: [0, 1], maxC: [0, 1], ex: new Set(), treasure: false, curse: false, table: false, trade: false,
+        sup: new Set(sup), prim: new Set(prim), custom: true, effects: E0.effects || {} };
+      // minecraft:damage 的等级公式：add / linear（base + per_level_above_first × (等级-1)）
+      let dmg = null;
+      const list = E.effects['minecraft:damage'];
+      for (const it of Array.isArray(list) ? list : (list ? [list] : [])) {
+        const v = it && it.effect && it.effect.value;
+        if (!v) continue;
+        if (typeof v === 'number') dmg = { base: v, per: 0 };
+        else if (v.type === 'minecraft:add' && v.value != null) dmg = { base: Number(v.value) || 0, per: 0 };
+        else if (v.type === 'minecraft:linear' || v.base != null) dmg = { base: Number(v.base) || 0, per: Number(v.per_level_above_first) || 0 };
+        if (dmg) break;
+      }
+      E.dmg = dmg;
+      ENCH[key] = E;
+      if (typeof NET_ENCH_CN !== 'undefined') NET_ENCH_CN[key] = E.cn;
+      this._enchKeys.push(key);
+    }
+  },
+
+  // 供 /item modify 使用
+  itemModifier(id) { return this.itemModifiers ? this.itemModifiers[dpStrip(id)] : null; },
+  damageType(id) { return this.damageTypes ? this.damageTypes[dpStrip(id)] : null; },
 
   // /function <命名空间>:<路径>
   run(g, id, depth) {
@@ -23790,6 +24054,8 @@ class DataPacksScreen extends MenuScreen {
       const skip = Object.keys(st.unsupported || {}).map((k) => k + ' ' + st.unsupported[k]).join('、');
       this.busy = '';
       this.say('已导入「' + pack.name + '」：配方 ' + st.recipes + '、函数 ' + st.functions + '、物品标签 ' + st.tags + '、方块标签 ' + (st.blockTags || 0) +
+        (st.itemModifiers ? '、物品修改器 ' + st.itemModifiers : '') + (st.enchantments ? '、附魔 ' + st.enchantments : '') +
+        (st.damageTypes ? '、伤害类型 ' + st.damageTypes : '') + (st.worldPresets ? '、超平坦预设 ' + st.worldPresets : '') +
         (st.skipped ? '，跳过 ' + st.skipped + ' 条认不出的' : '') + (skip ? '；不支持的内容：' + skip : ''));
       this.game.ui.message('已导入数据包「' + pack.name + '」', '#55FF55');
     } catch (e) {
@@ -23846,7 +24112,7 @@ class DataPacksScreen extends MenuScreen {
         Font.draw(c, p.name, x0 + 24, y + 3, on ? '#FFFFFF' : '#A0A0A0');
         const st = p.stats || {};
         const bits = [];
-        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
         if (st.skipped) bits.push('跳过 ' + st.skipped);
         Font.draw(c, bits.length ? bits.join(' · ') : '没有可用的内容', x0 + 24, y + 15, '#808080');
         const uns = Object.keys(st.unsupported || {});
@@ -24020,7 +24286,7 @@ class PackDetailScreen extends MenuScreen {
     const c = ui.ctx, cx = ui.w / 2, W = Math.min(440, ui.w - 24), x0 = Math.round((ui.w - W) / 2);
     const st = this.pack.stats || {};
     const bits = [];
-    for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+    for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
     Font.center(c, bits.join(' · ') || '这个包没有导入到内容', cx, 26, '#A0A0A0');
     let y = this.listTop;
     const maxScroll = Math.max(0, this.list.length - this.visible);
@@ -24057,10 +24323,14 @@ DataPacks.boot();
 (function () {
   if (typeof DataPacks === 'undefined' || typeof MenuScreen !== 'function' || typeof ITEMS === 'undefined' || typeof Font === 'undefined' || !Font.draw) return;
 
-  const DEV = self.DataPackDev = self.DataPackDev || { name: '我的数据包', ns: 'mypack', recipes: [], tags: [], fns: [] };
+  const DEV = self.DataPackDev = self.DataPackDev || { name: '我的数据包', ns: 'mypack', recipes: [], tags: [], fns: [], itemMods: [], enchants: [], damageTypes: [], flatPresets: [] };
   if (!DEV.recipes) DEV.recipes = [];
   if (!DEV.tags) DEV.tags = [];
   if (!DEV.fns) DEV.fns = [];
+  if (!DEV.itemMods) DEV.itemMods = [];
+  if (!DEV.enchants) DEV.enchants = [];
+  if (!DEV.damageTypes) DEV.damageTypes = [];
+  if (!DEV.flatPresets) DEV.flatPresets = [];
 
   const itKey = (id) => (ITEMS[id] && ITEMS[id].key) || null;
   const itId = (key) => (typeof ITEM_KEY !== 'undefined' && ITEM_KEY[key] !== undefined ? ITEM_KEY[key] : null);
@@ -24105,6 +24375,43 @@ DataPacks.boot();
     return { type: 'minecraft:crafting_shaped', pattern, key, result: out };
   }
 
+  const MOD_OPS = [['count', '数量'], ['damage', '耐久'], ['name', '名字'], ['lore', '描述'], ['enchant', '随机附魔']];
+  const modOpName = (op) => (MOD_OPS.find((x) => x[0] === op) || MOD_OPS[0])[1];
+  function modJson(m) {
+    if (!m.name) return null;
+    const text = String(m.text || '').trim();
+    let f = null;
+    if (m.op === 'count') f = { function: 'minecraft:set_count', count: Math.max(1, Math.min(64, m.value | 0 || 1)) };
+    else if (m.op === 'damage') f = { function: 'minecraft:set_damage', damage: Math.max(0, Math.min(1, (m.value | 0) / 100)) };
+    else if (m.op === 'name') f = { function: 'minecraft:set_name', name: { text: text || '数据包物品' } };
+    else if (m.op === 'lore') f = { function: 'minecraft:set_lore', lore: [{ text: text || '来自我的数据包' }] };
+    else if (m.op === 'enchant') f = { function: 'minecraft:enchant_randomly', options: ['minecraft:sharpness', 'minecraft:unbreaking', 'minecraft:protection', 'minecraft:efficiency'] };
+    return f;
+  }
+  function enchJson(e) {
+    if (!e.name) return null;
+    const sup = (e.sup && e.sup.length ? e.sup : ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'netherite_sword']);
+    return {
+      description: { text: e.cn || e.name }, supported_items: sup.map((k) => 'minecraft:' + k), weight: 5, max_level: Math.max(1, e.max | 0 || 1),
+      min_cost: { base: 1, per_level_above_first: 5 }, max_cost: { base: 21, per_level_above_first: 8 }, anvil_cost: 2, slots: ['mainhand'],
+      effects: { 'minecraft:damage': [{ effect: { type: 'minecraft:add', value: { type: 'minecraft:linear', base: Number(e.base) || 0, per_level_above_first: Number(e.per) || 0 } } }] },
+    };
+  }
+  function dmgJson(d) {
+    if (!d.name) return null;
+    return { message_id: 'death.attack.' + d.name, message: d.msg || '被数据包的力量击倒', exhaustion: Math.max(0, Number(d.exh) || 0), scaling: d.scaling || 'when_caused_by_living_non_player' };
+  }
+  function flatJson(f) {
+    if (!f.name) return null;
+    const blockKey = (id) => (BLOCKS[id] && BLOCKS[id].key) || 'stone';
+    return { display: { text: f.cn || f.name }, settings: {
+      layers: (f.layers || []).map((l) => ({ block: 'minecraft:' + blockKey(l.id), height: Math.max(1, Math.min(64, l.n | 0 || 1)) })),
+      biome: 'minecraft:' + (f.biome || 'plains'), features: false, lakes: !!(f.opts && f.opts.lakes),
+      lava_lakes: !!(f.opts && f.opts.lavaLakes), vegetation: !(f.opts && f.opts.vegetation === false),
+      dungeons: !!(f.opts && f.opts.dungeons), bonus_chest: !!(f.opts && f.opts.bonus),
+    } };
+  }
+
   function packFiles() {
     const files = [], enc = new TextEncoder();
     const add = (name, obj) => files.push({ name, data: enc.encode(typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2)) });
@@ -24114,6 +24421,10 @@ DataPacks.boot();
     for (const r of DEV.recipes) { const j = recipeJson(r); if (j) add('data/' + ns + '/recipe/' + (r.name || ('recipe_' + (++n))) + '.json', j); }
     for (const t of DEV.tags) if (t.name && t.keys && t.keys.length) add('data/' + ns + '/tags/' + (t.kind === 'item' ? 'item' : 'block') + '/' + t.name + '.json', { values: t.keys.map(mc) });
     for (const f of DEV.fns) if (f.name && f.lines && f.lines.length) add('data/' + ns + '/function/' + f.name + '.mcfunction', f.lines.join('\n') + '\n');
+    for (const m of DEV.itemMods) { const j = modJson(m); if (j) add('data/' + ns + '/item_modifier/' + m.name + '.json', j); }
+    for (const e of DEV.enchants) { const j = enchJson(e); if (j) add('data/' + ns + '/enchantment/' + e.name + '.json', j); }
+    for (const d of DEV.damageTypes) { const j = dmgJson(d); if (j) add('data/' + ns + '/damage_type/' + d.name + '.json', j); }
+    for (const f of DEV.flatPresets) { const j = flatJson(f); if (j) add('data/' + ns + '/worldgen/flat_level_generator_preset/' + f.name + '.json', j); }
     return files;
   }
 
@@ -24467,13 +24778,410 @@ DataPacks.boot();
     }
   }
 
+  // ---- 通用：改一行文字 ----
+  class DevTextScreen extends MenuScreen {
+    constructor(game, back, title, value, onDone, note) {
+      super(game, title || '输入文字');
+      this.backScreen = back; this.value = String(value == null ? '' : value); this.onDone = onDone; this.note = note || '';
+      this.pauses = game.state === 'play'; this.titleY = 10;
+      this.layout();
+    }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
+    onEsc() { this.back(); }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2, by = u.h - 32;
+      this.widgets = [
+        { x: cx - 104, y: by, w: 100, h: 18, gold: true, label: '保存', onClick: () => this.save() },
+        { x: cx + 4, y: by, w: 100, h: 18, label: '取消', onClick: () => this.back() },
+        { x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() },
+      ];
+    }
+    save() {
+      const v = this.value.trim();
+      if (!v) { this.note = '不能留空'; this.layout(); return; }
+      this.onDone(v); Sound.click(); this.back();
+    }
+    drawExtra(ui) {
+      const c = ui.ctx, u = ui;
+      TX(c, this.note || '输入后点“保存”', 20, 40, '#A0A0A0');
+      ui.showInput(20, 54, Math.min(360, u.w - 40), 18, this.value, () => this.save(), { max: 80, onInput: (v) => { this.value = v; } });
+      ui.drawInputText();
+    }
+  }
+
+  const devId = (s, fallback) => String(s || '').toLowerCase().replace(/[^a-z0-9_\/.\-]/g, '_').replace(/^_+|_+$/g, '') || fallback;
+  const uniqueName = (list, base) => { let i = 1; while (list.some((x) => x.name === base + '_' + i)) i++; return base + '_' + i; };
+
+  // ---- 物品修改器 ----
+  class ItemModDevScreen extends MenuScreen {
+    constructor(game, back, m) {
+      super(game, '物品修改器');
+      this.backScreen = back; this.m = m;
+      if (!this.m.op) this.m.op = 'count';
+      if (this.m.value == null) this.m.value = 8;
+      if (this.m.text == null) this.m.text = '';
+      this.pauses = game.state === 'play'; this.titleY = 10;
+      this.note = ''; this.noteColor = '#A0A0A0';
+      this.layout();
+    }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
+    onEsc() { this.back(); }
+    editName() { this.game.ui.open(new DevTextScreen(this.game, this, '修改器名字（英文）', this.m.name || '', (v) => { this.m.name = devId(v, this.m.name || 'my_modifier'); this.layout(); }, '例 boost_sword')); }
+    editText() { this.game.ui.open(new DevTextScreen(this.game, this, '物品上显示的文字', this.m.text || '', (v) => { this.m.text = v; this.layout(); })); }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2, by = u.h - 32, bw = 86, gap = 5;
+      this.opRects = [];
+      const ow = Math.min(72, Math.floor((u.w - 40 - 4 * 5) / 5));
+      for (let i = 0; i < MOD_OPS.length; i++) this.opRects.push({ x: Math.round(cx - (ow * 5 + 20) / 2) + i * (ow + 5), y: 74, w: ow, h: 18, op: MOD_OPS[i][0] });
+      this.minus = { x: cx - 90, y: 102, w: 22, h: 16 }; this.plus = { x: cx + 68, y: 102, w: 22, h: 16 };
+      this.widgets = [
+        { x: Math.round(cx - bw * 2 - gap * 1.5), y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
+        { x: Math.round(cx - bw - gap / 2), y: by, w: bw, h: 18, label: '试用到主手', onClick: () => this.test() },
+        { x: Math.round(cx + gap / 2), y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
+        { x: Math.round(cx + bw + gap * 1.5), y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
+        { x: 20, y: 38, w: Math.min(300, u.w - 190), h: 16, label: () => '名字：' + (this.m.name || '（点这里改）'), onClick: () => this.editName() },
+      ];
+    }
+    save() {
+      if (!this.m.name) this.m.name = uniqueName(DEV.itemMods, 'my_modifier');
+      if (!DEV.itemMods.includes(this.m)) DEV.itemMods.push(this.m);
+      this.note = '已记下：' + this.m.name + '（回上一页点“保存并启用”才生效）'; this.noteColor = '#55FF55';
+      Sound.click(); this.layout();
+    }
+    remove() { const i = DEV.itemMods.indexOf(this.m); if (i >= 0) DEV.itemMods.splice(i, 1); this.back(); }
+    test() {
+      const p = this.game.player, held = p.inv.held;
+      if (!held) { this.note = '主手没有物品：先拿一件再试'; this.noteColor = '#FF6060'; this.layout(); return; }
+      const fns = typeof dpItemModifier === 'function' ? dpItemModifier(modJson(this.m)) : null;
+      const out = fns && typeof dpApplyItemModifier === 'function' ? dpApplyItemModifier(fns, held) : null;
+      if (out) p.inv.slots[p.inv.sel] = out;
+      this.note = out ? ('已用在主手：' + (ITEMS[out.id] ? ITEMS[out.id].cn : '物品') + ' ×' + out.count + (out.name ? '「' + out.name + '」' : '')) : '这个修改器还没有内容';
+      this.noteColor = out ? '#55FF55' : '#FF6060'; Sound.click(); this.layout();
+    }
+    drawExtra(ui) {
+      const c = ui.ctx, u = ui;
+      TX(c, '名字是数据包里的英文 ID，游戏里用 /item modify 调用。', 20, 60, '#A0A0A0');
+      for (const r of this.opRects) {
+        c.fillStyle = this.m.op === r.op ? '#2f4a2f' : '#222222'; c.fillRect(r.x, r.y, r.w, r.h);
+        c.strokeStyle = this.m.op === r.op ? '#55FF55' : '#777777'; c.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+        TC(c, modOpName(r.op), r.x + r.w / 2, r.y + 5, '#FFFFFF');
+      }
+      const textOp = this.m.op === 'name' || this.m.op === 'lore';
+      if (textOp) {
+        c.fillStyle = '#222222'; c.fillRect(u.w / 2 - 120, 100, 240, 20);
+        c.strokeStyle = '#777777'; c.strokeRect(u.w / 2 - 119.5, 100.5, 239, 19);
+        TX(c, (this.m.text || '（点右边改文字）').slice(0, 26), u.w / 2 - 114, 105, '#FFFFFF');
+        c.fillStyle = '#333333'; c.fillRect(u.w / 2 + 126, 100, 46, 20);
+        TX(c, '改文字', u.w / 2 + 132, 105, '#FFFF55');
+      } else if (this.m.op === 'enchant') {
+        TC(c, '随机附魔：会从原版魔咒里随机挑一个', u.w / 2, 105, '#FFFFFF');
+      } else {
+        for (const [b, t] of [[this.minus, '-'], [this.plus, '+']]) {
+          c.fillStyle = '#2a2a2a'; c.fillRect(b.x, b.y, b.w, b.h);
+          c.strokeStyle = '#8a8a8a'; c.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+          TC(c, t, b.x + b.w / 2, b.y + 5, '#FFFFFF');
+        }
+        TC(c, this.m.op === 'damage' ? ('耐久 ' + this.m.value + '%') : ('数量 ' + this.m.value), u.w / 2, 106, '#FFFFFF');
+      }
+      const lines = this.m.op === 'count' ? ['把物品数量改成设定值（1–64）'] : this.m.op === 'damage' ? ['把耐久改成设定百分比（100% = 全新）'] :
+        this.m.op === 'name' ? ['给物品改个名字，铁砧也能看到'] : this.m.op === 'lore' ? ['在名字下面加一行紫色说明'] : ['给物品随机附一个原版魔咒'];
+      TC(c, lines[0], u.w / 2, 130, '#A0A0A0');
+      if (this.note) TC(c, this.note, u.w / 2, u.h - 44, this.noteColor);
+    }
+    mouseDown(ui, mx, my, button) {
+      if (super.mouseDown(ui, mx, my, button)) return true;
+      if (button !== 0) return false;
+      for (const r of this.opRects) if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.m.op = r.op; Sound.click(); this.layout(); return true; }
+      if ((this.m.op === 'name' || this.m.op === 'lore') && mx >= ui.w / 2 + 126 && mx < ui.w / 2 + 172 && my >= 100 && my < 120) { this.editText(); return true; }
+      if (this.m.op === 'count' || this.m.op === 'damage') {
+        const step = this.m.op === 'damage' ? 5 : 1, min = this.m.op === 'damage' ? 0 : 1, max = this.m.op === 'damage' ? 100 : 64;
+        if (ui.hit(this.minus, mx, my)) { this.m.value = Math.max(min, this.m.value - step); Sound.click(); return true; }
+        if (ui.hit(this.plus, mx, my)) { this.m.value = Math.min(max, this.m.value + step); Sound.click(); return true; }
+      }
+      return false;
+    }
+  }
+
+  // ---- 自定义附魔 ----
+  const ENCH_SUP = [
+    ['剑', ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'netherite_sword']],
+    ['剑和斧', ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'netherite_sword', 'wooden_axe', 'stone_axe', 'iron_axe', 'golden_axe', 'diamond_axe', 'netherite_axe']],
+    ['武器', ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'netherite_sword', 'wooden_axe', 'stone_axe', 'iron_axe', 'golden_axe', 'diamond_axe', 'netherite_axe', 'trident']],
+  ];
+  class EnchantDevScreen extends MenuScreen {
+    constructor(game, back, e) {
+      super(game, '自定义附魔');
+      this.backScreen = back; this.e = e;
+      if (!this.e.max) this.e.max = 3;
+      if (this.e.base == null) this.e.base = 1;
+      if (this.e.per == null) this.e.per = 0.5;
+      if (!this.e.sup || !this.e.sup.length) this.e.sup = ENCH_SUP[0][1].slice();
+      if (!this.e.cn) this.e.cn = this.e.cn || '';
+      this.pauses = game.state === 'play'; this.titleY = 10;
+      this.note = ''; this.noteColor = '#A0A0A0';
+      this.layout();
+    }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
+    onEsc() { this.back(); }
+    editName() { this.game.ui.open(new DevTextScreen(this.game, this, '附魔 ID（英文）', this.e.name || '', (v) => { this.e.name = devId(v, this.e.name || 'my_enchant'); this.layout(); })); }
+    editCn() { this.game.ui.open(new DevTextScreen(this.game, this, '游戏里显示的名字', this.e.cn || '', (v) => { this.e.cn = v; this.layout(); })); }
+    supIdx() { const i = ENCH_SUP.findIndex((x) => x[1].length === this.e.sup.length && x[1].every((k) => this.e.sup.includes(k))); return i < 0 ? 0 : i; }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2, by = u.h - 32, bw = 86, gap = 5;
+      this.minus = {}; this.plus = {};
+      const rows = [['max', 70, 1, 5, 1], ['base', 96, 0, 20, 0.5], ['per', 122, 0, 20, 0.5]];
+      for (const [k, y] of rows) { this.minus[k] = { x: cx + 40, y, w: 20, h: 15 }; this.plus[k] = { x: cx + 130, y, w: 20, h: 15 }; }
+      this.widgets = [
+        { x: Math.round(cx - bw * 2 - gap * 1.5), y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
+        { x: Math.round(cx - bw - gap / 2), y: by, w: bw, h: 18, label: '试用到主手', onClick: () => this.test() },
+        { x: Math.round(cx + gap / 2), y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
+        { x: Math.round(cx + bw + gap * 1.5), y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
+        { x: 20, y: 36, w: Math.min(320, u.w - 40), h: 16, label: () => 'ID：' + (this.e.name || '（点这里改）'), onClick: () => this.editName() },
+        { x: 20, y: 56, w: Math.min(320, u.w - 40), h: 16, label: () => '显示名：' + (this.e.cn || '（点这里改）'), onClick: () => this.editCn() },
+        { x: cx - 120, y: 148, w: 240, h: 18, label: () => '适用：' + ENCH_SUP[this.supIdx()][0], onClick: () => { this.e.sup = ENCH_SUP[(this.supIdx() + 1) % ENCH_SUP.length][1].slice(); this.layout(); } },
+      ];
+    }
+    save() {
+      if (!this.e.name) this.e.name = uniqueName(DEV.enchants, 'my_enchant');
+      if (!this.e.cn) this.e.cn = this.e.name;
+      if (!DEV.enchants.includes(this.e)) DEV.enchants.push(this.e);
+      this.note = '已记下：' + this.e.name + '（/enchant 可用，点保存并启用后生效）'; this.noteColor = '#55FF55';
+      Sound.click(); this.layout();
+    }
+    remove() { const i = DEV.enchants.indexOf(this.e); if (i >= 0) DEV.enchants.splice(i, 1); this.back(); }
+    test() {
+      const p = this.game.player, held = p.inv.held;
+      if (!held) { this.note = '主手没有物品：先拿一把剑'; this.noteColor = '#FF6060'; this.layout(); return; }
+      if (!this.e.sup.includes(ITEMS[held.id] && ITEMS[held.id].key)) { this.note = '主手物品不在适用列表里'; this.noteColor = '#FF6060'; this.layout(); return; }
+      if (!this.e.name) this.e.name = uniqueName(DEV.enchants, 'my_enchant');
+      const E = { key: this.e.name, cn: this.e.cn || this.e.name, max: this.e.max, custom: true };
+      if (typeof ENCH !== 'undefined') ENCH[E.key] = Object.assign({ weight: 5, anvil: 2, ex: new Set(), sup: new Set(this.e.sup.map((k) => itId(k)).filter((v) => v != null)), max: this.e.max, custom: true }, E);
+      held.e = [...(held.e || []).filter(([k]) => k !== E.key), [E.key, Math.min(this.e.max, 1)]];
+      this.note = '已给主手附上 ' + (this.e.cn || E.key) + ' I'; this.noteColor = '#55FF55'; Sound.click(); this.layout();
+    }
+    drawExtra(ui) {
+      const c = ui.ctx, u = ui, cx = u.w / 2;
+      for (const [k, y, mn, mx, st] of [['max', 70, 1, 5, 1], ['base', 96, 0, 20, 0.5], ['per', 122, 0, 20, 0.5]]) {
+        const lbl = k === 'max' ? '最高等级' : k === 'base' ? '基础加伤' : '每级再加';
+        const val = k === 'max' ? (this.e.max | 0) : Number(this.e[k]).toFixed(1);
+        TX(c, lbl + '：' + val, cx - 118, y + 4, '#FFFFFF');
+        for (const [b, t] of [[this.minus[k], '-'], [this.plus[k], '+']]) {
+          c.fillStyle = '#2a2a2a'; c.fillRect(b.x, b.y, b.w, b.h);
+          c.strokeStyle = '#8a8a8a'; c.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+          TC(c, t, b.x + b.w / 2, b.y + 4, '#FFFFFF');
+        }
+      }
+      TC(c, '伤害 = 基础加伤 + 每级再加 ×（等级-1）；附魔会显示在物品说明里', cx, 176, '#A0A0A0');
+      if (this.note) TC(c, this.note, cx, u.h - 44, this.noteColor);
+    }
+    mouseDown(ui, mx, my, button) {
+      if (super.mouseDown(ui, mx, my, button)) return true;
+      if (button !== 0) return false;
+      const set = (k, d, mn, mx) => { this.e[k] = Math.max(mn, Math.min(mx, Math.round((Number(this.e[k]) + d) * 10) / 10)); Sound.click(); return true; };
+      if (ui.hit(this.minus.max, mx, my)) return set('max', -1, 1, 5);
+      if (ui.hit(this.plus.max, mx, my)) return set('max', 1, 1, 5);
+      if (ui.hit(this.minus.base, mx, my)) return set('base', -0.5, 0, 20);
+      if (ui.hit(this.plus.base, mx, my)) return set('base', 0.5, 0, 20);
+      if (ui.hit(this.minus.per, mx, my)) return set('per', -0.5, 0, 20);
+      if (ui.hit(this.plus.per, mx, my)) return set('per', 0.5, 0, 20);
+      return false;
+    }
+  }
+
+  // ---- 伤害类型 ----
+  class DamageTypeDevScreen extends MenuScreen {
+    constructor(game, back, d) {
+      super(game, '伤害类型');
+      this.backScreen = back; this.d = d;
+      if (this.d.exh == null) this.d.exh = 0.1;
+      if (!this.d.msg) this.d.msg = '被数据包的力量击倒';
+      if (!this.d.scaling) this.d.scaling = 'when_caused_by_living_non_player';
+      this.pauses = game.state === 'play'; this.titleY = 10;
+      this.note = ''; this.noteColor = '#A0A0A0';
+      this.layout();
+    }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
+    onEsc() { this.back(); }
+    editName() { this.game.ui.open(new DevTextScreen(this.game, this, '伤害类型 ID（英文）', this.d.name || '', (v) => { this.d.name = devId(v, this.d.name || 'my_damage'); this.layout(); })); }
+    editMsg() { this.game.ui.open(new DevTextScreen(this.game, this, '死亡提示（会接在“玩家”后面）', this.d.msg || '', (v) => { this.d.msg = v; this.layout(); })); }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2, by = u.h - 32, bw = 86, gap = 5;
+      this.minus = { x: cx + 40, y: 96, w: 20, h: 15 }; this.plus = { x: cx + 130, y: 96, w: 20, h: 15 };
+      this.widgets = [
+        { x: Math.round(cx - bw * 1.5 - gap), y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
+        { x: Math.round(cx - bw / 2), y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
+        { x: Math.round(cx + bw / 2 + gap), y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
+        { x: 20, y: 36, w: Math.min(340, u.w - 40), h: 16, label: () => 'ID：' + (this.d.name || '（点这里改）'), onClick: () => this.editName() },
+        { x: 20, y: 56, w: Math.min(340, u.w - 40), h: 16, label: () => '死亡提示：' + (this.d.msg || '（点这里改）'), onClick: () => this.editMsg() },
+        { x: cx - 120, y: 124, w: 240, h: 18, label: () => '计分方式：' + this.d.scaling, onClick: () => { const a = ['never', 'when_caused_by_living_non_player', 'always']; this.d.scaling = a[(a.indexOf(this.d.scaling) + 1) % a.length]; this.layout(); } },
+      ];
+    }
+    save() {
+      if (!this.d.name) this.d.name = uniqueName(DEV.damageTypes, 'my_damage');
+      if (!DEV.damageTypes.includes(this.d)) DEV.damageTypes.push(this.d);
+      this.note = '已记下：/damage @s 1 ' + this.d.name; this.noteColor = '#55FF55';
+      Sound.click(); this.layout();
+    }
+    remove() { const i = DEV.damageTypes.indexOf(this.d); if (i >= 0) DEV.damageTypes.splice(i, 1); this.back(); }
+    drawExtra(ui) {
+      const c = ui.ctx, u = ui, cx = u.w / 2;
+      TX(c, '死亡提示会显示成：玩家' + (this.d.msg || '…'), 20, 82, '#A0A0A0');
+      TX(c, '饥饿消耗：' + Number(this.d.exh).toFixed(1), cx - 118, 100, '#FFFFFF');
+      for (const [b, t] of [[this.minus, '-'], [this.plus, '+']]) {
+        c.fillStyle = '#2a2a2a'; c.fillRect(b.x, b.y, b.w, b.h);
+        c.strokeStyle = '#8a8a8a'; c.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+        TC(c, t, b.x + b.w / 2, b.y + 4, '#FFFFFF');
+      }
+      if (this.note) TC(c, this.note, cx, u.h - 44, this.noteColor);
+    }
+    mouseDown(ui, mx, my, button) {
+      if (super.mouseDown(ui, mx, my, button)) return true;
+      if (button !== 0) return false;
+      if (ui.hit(this.minus, mx, my)) { this.d.exh = Math.max(0, Math.round((this.d.exh - 0.1) * 10) / 10); Sound.click(); return true; }
+      if (ui.hit(this.plus, mx, my)) { this.d.exh = Math.min(1, Math.round((this.d.exh + 0.1) * 10) / 10); Sound.click(); return true; }
+      return false;
+    }
+  }
+
+  // ---- 超平坦预设 ----
+  const FLAT_DEFAULT = () => [{ id: (typeof BID !== 'undefined' && BID.bedrock != null) ? BID.bedrock : 6, n: 1 }, { id: (typeof BID !== 'undefined' && BID.dirt != null) ? BID.dirt : 3, n: 2 }, { id: (typeof BID !== 'undefined' && BID.grass_block != null) ? BID.grass_block : 2, n: 1 }];
+  class FlatPresetDevScreen extends MenuScreen {
+    constructor(game, back, f) {
+      super(game, '超平坦预设');
+      this.backScreen = back; this.f = f;
+      if (!this.f.layers || !this.f.layers.length) this.f.layers = FLAT_DEFAULT();
+      if (!this.f.biome) this.f.biome = 'plains';
+      if (!this.f.opts) this.f.opts = {};
+      this.pauses = game.state === 'play'; this.titleY = 10;
+      this.note = ''; this.noteColor = '#A0A0A0';
+      this.layout();
+    }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
+    onEsc() { this.back(); }
+    editName() { this.game.ui.open(new DevTextScreen(this.game, this, '预设 ID（英文）', this.f.name || '', (v) => { this.f.name = devId(v, this.f.name || 'my_flat'); this.layout(); })); }
+    editCn() { this.game.ui.open(new DevTextScreen(this.game, this, '创建世界时显示的名字', this.f.cn || '', (v) => { this.f.cn = v; this.layout(); })); }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2, by = u.h - 32, bw = 86, gap = 5;
+      this.rowH = Math.max(11, Math.min(17, Math.floor((u.h - 150) / Math.max(1, this.f.layers.length)))); this.top = 82; this.hits = [];
+      for (let i = 0; i < this.f.layers.length; i++) {
+        const y = this.top + i * this.rowH;
+        this.hits.push({ i, kind: 'dec', x: cx - 142, y, w: 17, h: Math.max(10, this.rowH - 3) });
+        this.hits.push({ i, kind: 'inc', x: cx + 122, y, w: 17, h: Math.max(10, this.rowH - 3) });
+        this.hits.push({ i, kind: 'pick', x: cx - 121, y, w: 240, h: Math.max(10, this.rowH - 3) });
+      }
+      this.widgets = [
+        { x: Math.round(cx - bw * 2 - gap * 1.5), y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
+        { x: Math.round(cx - bw - gap / 2), y: by, w: bw, h: 18, label: '加一层', enabled: this.f.layers.length < 8, onClick: () => { this.f.layers.push({ id: (typeof BID !== 'undefined' && BID.stone != null) ? BID.stone : 1, n: 1 }); this.layout(); } },
+        { x: Math.round(cx + gap / 2), y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
+        { x: Math.round(cx + bw + gap * 1.5), y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
+        { x: 20, y: 36, w: Math.min(300, u.w - 40), h: 16, label: () => 'ID：' + (this.f.name || '（点这里改）'), onClick: () => this.editName() },
+        { x: 20, y: 56, w: Math.min(300, u.w - 40), h: 16, label: () => '名字：' + (this.f.cn || '（点这里改）'), onClick: () => this.editCn() },
+      ];
+    }
+    save() {
+      if (!this.f.name) this.f.name = uniqueName(DEV.flatPresets, 'my_flat');
+      if (!this.f.cn) this.f.cn = this.f.name;
+      if (!DEV.flatPresets.includes(this.f)) DEV.flatPresets.push(this.f);
+      this.note = '已记下：创建世界 → 超平坦自定义 → 预设 里选「' + this.f.cn + '」'; this.noteColor = '#55FF55';
+      Sound.click(); this.layout();
+    }
+    remove() { const i = DEV.flatPresets.indexOf(this.f); if (i >= 0) DEV.flatPresets.splice(i, 1); this.back(); }
+    drawExtra(ui) {
+      const c = ui.ctx, u = ui, cx = u.w / 2;
+      const bk = (typeof flatBiomeId === 'function') ? flatBiomeId(this.f.biome) : this.f.biome;
+      for (let i = 0; i < this.f.layers.length; i++) {
+        const l = this.f.layers[i], y = this.top + i * this.rowH;
+        c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 142, y - 2, 292, 15);
+        const it = (typeof blockItemId === 'function') ? blockItemId(l.id) : null;
+        if (it) { try { ui.drawItem({ id: it, count: 1 }, cx - 140, y - 2); } catch (e) { } }
+        TX(c, (i + 1) + '. ' + ((BLOCKS[l.id] && BLOCKS[l.id].cn) || ('方块 ' + l.id)) + ' × ' + l.n, cx - 120, y, '#FFFFFF');
+      }
+      const bcn = (typeof FLAT_BIOME_LIST !== 'undefined' && FLAT_BIOME_LIST.find((x) => x[0] === bk)) ? FLAT_BIOME_LIST.find((x) => x[0] === bk)[1] : this.f.biome;
+      TC(c, '当前生物群系：' + bcn + '（点按钮切换）', cx, this.top + this.f.layers.length * this.rowH + 6, '#FFFFFF');
+      if (this.note) TC(c, this.note, cx, u.h - 44, this.noteColor);
+    }
+    mouseDown(ui, mx, my, button) {
+      if (super.mouseDown(ui, mx, my, button)) return true;
+      if (button !== 0) return false;
+      for (const h of this.hits) {
+        if (mx >= h.x && mx < h.x + h.w && my >= h.y && my < h.y + h.h) {
+          const l = this.f.layers[h.i]; Sound.click();
+          if (h.kind === 'dec') { l.n--; if (l.n <= 0 && this.f.layers.length > 1) this.f.layers.splice(h.i, 1); }
+          else if (h.kind === 'inc') l.n = Math.min(64, l.n + 1);
+          else { this.game.ui.open(new BlockPickerScreen(this.game, this, h.i)); return true; }
+          this.layout(); return true;
+        }
+      }
+      const bk = (typeof flatBiomeId === 'function') ? flatBiomeId(this.f.biome) : this.f.biome;
+      const bi = (typeof FLAT_BIOME_LIST !== 'undefined') ? FLAT_BIOME_LIST.findIndex((x) => x[0] === bk) : -1;
+      const by = this.top + this.f.layers.length * this.rowH;
+      if (mx >= ui.w / 2 - 90 && mx < ui.w / 2 + 90 && my >= by && my < by + 16) {
+        if (typeof FLAT_BIOME_LIST !== 'undefined' && FLAT_BIOME_LIST.length) {
+          const nk = FLAT_BIOME_LIST[(bi + 1) % FLAT_BIOME_LIST.length][0];
+          this.f.biome = (typeof flatBiomeVanilla === 'function') ? flatBiomeVanilla(nk) : nk;
+          this.layout();
+        }
+        return true;
+      }
+      return false;
+    }
+  }
+
+  // ---- 注册表总入口 ----
+  class RegistryHubScreen extends MenuScreen {
+    constructor(game, back) {
+      super(game, '更多注册表');
+      this.backScreen = back; this.pauses = game.state === 'play'; this.titleY = 10;
+      this.layout();
+    }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
+    onEsc() { this.back(); }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2, cw = Math.min(190, (u.w - 50) / 2), ch = 56, gap = 10, y0 = 64;
+      this.cards = [
+        { x: cx - cw - gap / 2, y: y0, w: cw, h: ch, kind: 'imod' },
+        { x: cx + gap / 2, y: y0, w: cw, h: ch, kind: 'ench' },
+        { x: cx - cw - gap / 2, y: y0 + ch + 12, w: cw, h: ch, kind: 'dmg' },
+        { x: cx + gap / 2, y: y0 + ch + 12, w: cw, h: ch, kind: 'flat' },
+      ];
+      this.widgets = [{ x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() }];
+    }
+    drawExtra(ui) {
+      const c = ui.ctx, u = ui;
+      for (const cd of this.cards) {
+        c.fillStyle = ui.hit(cd) ? '#2f4a2f' : '#222222'; c.fillRect(cd.x, cd.y, cd.w, cd.h);
+        c.strokeStyle = ui.hit(cd) ? '#7fdc7f' : '#7a7a7a'; c.strokeRect(cd.x + 0.5, cd.y + 0.5, cd.w - 1, cd.h - 1);
+        const t = cd.kind === 'imod' ? '+ 物品修改器' : cd.kind === 'ench' ? '+ 自定义附魔' : cd.kind === 'dmg' ? '+ 伤害类型' : '+ 超平坦预设';
+        const s2 = cd.kind === 'imod' ? '改数量、耐久、名字' : cd.kind === 'ench' ? '加伤害的附魔' : cd.kind === 'dmg' ? '自己的死亡提示' : '创建世界时可选';
+        TC(c, t, cd.x + cd.w / 2, cd.y + 10, '#FFFFFF');
+        TC(c, s2, cd.x + cd.w / 2, cd.y + 30, '#A0A0A0');
+        TC(c, '已有 ' + (cd.kind === 'imod' ? DEV.itemMods.length : cd.kind === 'ench' ? DEV.enchants.length : cd.kind === 'dmg' ? DEV.damageTypes.length : DEV.flatPresets.length) + ' 个', cd.x + cd.w / 2, cd.y + 42, '#808080');
+      }
+      TC(c, '做好后回上一页点“保存并启用”，再导出 zip 可以备份或分享', u.w / 2, u.h - 40, '#A0A0A0');
+    }
+    mouseDown(ui, mx, my, button) {
+      if (super.mouseDown(ui, mx, my, button)) return true;
+      if (button !== 0) return false;
+      for (const cd of this.cards) {
+        if (!ui.hit(cd, mx, my)) continue;
+        Sound.click();
+        if (cd.kind === 'imod') this.game.ui.open(new ItemModDevScreen(this.game, this, { name: '', op: 'count', value: 8, text: '' }));
+        else if (cd.kind === 'ench') this.game.ui.open(new EnchantDevScreen(this.game, this, { name: '', cn: '', max: 3, base: 1, per: 0.5 }));
+        else if (cd.kind === 'dmg') this.game.ui.open(new DamageTypeDevScreen(this.game, this, { name: '', msg: '', exh: 0.1 }));
+        else this.game.ui.open(new FlatPresetDevScreen(this.game, this, { name: '', cn: '' }));
+        return true;
+      }
+      return false;
+    }
+  }
+
   // ---- 主界面 ----
   class DataPackDevScreen extends MenuScreen {
     constructor(game, parent) {
       super(game, '数据包开发器');
       this.parent = parent;
       this.pauses = game.state === 'play'; this.titleY = 10;
-      this.note = ''; this.noteColor = '#A0A0A0'; this.busy = '';
+      this.note = ''; this.noteColor = '#A0A0A0'; this.busy = ''; this.scroll = 0;
       this.layout();
     }
     back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
@@ -24481,12 +25189,13 @@ DataPacks.boot();
     say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#55FF55'; this.layout(); }
     layout() {
       const u = this.game.ui, cx = u.w / 2;
-      const cardW = Math.min(170, Math.floor((u.w - 60) / 3)), cardH = 52, gap = 8;
-      const total = cardW * 3 + gap * 2, x0 = Math.round(cx - total / 2), y0 = 74;
+      const gap = 5, cardW = Math.min(160, Math.floor((u.w - 44 - gap * 3) / 4)), cardH = 44;
+      const total = cardW * 4 + gap * 3, x0 = Math.round(cx - total / 2), y0 = 64;
       this.cards = [
         { x: x0, y: y0, w: cardW, h: cardH, kind: 'recipe' },
-        { x: x0 + cardW + gap, y: y0, w: cardW, h: cardH, kind: 'tag' },
+        { x: x0 + (cardW + gap), y: y0, w: cardW, h: cardH, kind: 'tag' },
         { x: x0 + (cardW + gap) * 2, y: y0, w: cardW, h: cardH, kind: 'fn' },
+        { x: x0 + (cardW + gap) * 3, y: y0, w: cardW, h: cardH, kind: 'more' },
       ];
       const bw = 104, gap2 = 6, by = u.h - 32;
       this.widgets = [
@@ -24494,24 +25203,29 @@ DataPacks.boot();
         { x: Math.round(cx - bw / 2), y: by, w: bw, h: 18, label: '导出 zip', enabled: !this.busy, onClick: () => this.exportZip() },
         { x: Math.round(cx + bw / 2 + gap2), y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
       ];
-      this.listTop = y0 + cardH + 46;
+      this.listTop = y0 + cardH + 30;
       this.rowH = 19;
       this.listBottom = u.h - 62;
+      this.maxRows = Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
+      const n = this.rows().length;
+      if (this.scroll > Math.max(0, n - this.maxRows)) this.scroll = Math.max(0, n - this.maxRows);
     }
     addRecipe() { this.game.ui.open(new RecipeDevScreen(this.game, this, { name: '', grid: new Array(9).fill(null), out: { id: null, count: 1 }, shapeless: false })); }
     addTag() { this.game.ui.open(new TagDevScreen(this.game, this, { name: '', kind: 'block', keys: [] })); }
     addFn() { this.game.ui.open(new FnDevScreen(this.game, this, { name: '', lines: [] })); }
+    addMore() { this.game.ui.open(new RegistryHubScreen(this.game, this)); }
     async save() {
       if (this.busy) return;
       const files = packFiles();
-      if (files.length <= 1) { this.say('还是空的：先加一个配方、标签或函数', true); return; }
+      if (files.length <= 1) { this.say('还是空的：先加一个配方、标签、函数或注册表', true); return; }
       this.busy = '正在保存…'; this.layout();
       try {
         const z = dpZip(files);
         const pack = await DataPacks.addZip(z.buffer.slice(z.byteOffset, z.byteOffset + z.byteLength), DEV.name + '.zip');
         const st = pack.stats || {};
         this.busy = '';
-        this.say('已保存并启用「' + DEV.name + '」：配方 ' + (st.recipes || 0) + '、方块标签 ' + (st.blockTags || 0) + '、函数 ' + (st.functions || 0));
+        this.say('已保存并启用「' + DEV.name + '」：配方 ' + (st.recipes || 0) + '、方块标签 ' + (st.blockTags || 0) + '、函数 ' + (st.functions || 0) +
+          '、物品修改器 ' + (st.itemModifiers || 0) + '、附魔 ' + (st.enchantments || 0) + '、伤害类型 ' + (st.damageTypes || 0) + '、超平坦预设 ' + (st.worldPresets || 0));
         this.game.ui.message('数据包「' + DEV.name + '」已生效', '#55FF55');
       } catch (e) {
         this.busy = '';
@@ -24534,10 +25248,14 @@ DataPacks.boot();
         this.say('导出失败：' + (e && e.message ? e.message : e), true);
       }
     }
-    removeAt(kind, i) { const list = kind === 'recipe' ? DEV.recipes : kind === 'tag' ? DEV.tags : DEV.fns; list.splice(i, 1); Sound.click(); this.layout(); }
+    removeAt(kind, i) { const list = kind === 'recipe' ? DEV.recipes : kind === 'tag' ? DEV.tags : kind === 'imod' ? DEV.itemMods : kind === 'ench' ? DEV.enchants : kind === 'dmg' ? DEV.damageTypes : kind === 'flat' ? DEV.flatPresets : DEV.fns; list.splice(i, 1); Sound.click(); this.layout(); }
     editAt(kind, i) {
       if (kind === 'recipe') this.game.ui.open(new RecipeDevScreen(this.game, this, DEV.recipes[i]));
       else if (kind === 'tag') this.game.ui.open(new TagDevScreen(this.game, this, DEV.tags[i]));
+      else if (kind === 'imod') this.game.ui.open(new ItemModDevScreen(this.game, this, DEV.itemMods[i]));
+      else if (kind === 'ench') this.game.ui.open(new EnchantDevScreen(this.game, this, DEV.enchants[i]));
+      else if (kind === 'dmg') this.game.ui.open(new DamageTypeDevScreen(this.game, this, DEV.damageTypes[i]));
+      else if (kind === 'flat') this.game.ui.open(new FlatPresetDevScreen(this.game, this, DEV.flatPresets[i]));
       else this.game.ui.open(new FnDevScreen(this.game, this, DEV.fns[i]));
     }
     rows() {
@@ -24545,6 +25263,10 @@ DataPacks.boot();
       DEV.recipes.forEach((r, i) => out.push({ kind: 'recipe', i, text: '合成配方：' + summary(r) }));
       DEV.tags.forEach((t, i) => out.push({ kind: 'tag', i, text: (t.kind === 'item' ? '物品标签：' : '方块标签：') + (t.name || '（没名字）') + ' · ' + t.keys.length + ' 项' }));
       DEV.fns.forEach((f, i) => out.push({ kind: 'fn', i, text: '函数：' + (DEV.ns || 'mypack') + ':' + (f.name || '（没名字）') + ' · ' + f.lines.length + ' 行' }));
+      DEV.itemMods.forEach((m, i) => out.push({ kind: 'imod', i, text: '物品修改器：' + (m.name || '（没名字）') + ' · ' + modOpName(m.op) }));
+      DEV.enchants.forEach((e, i) => out.push({ kind: 'ench', i, text: '附魔：' + (e.name || '（没名字）') + ' · 最高 ' + e.max + ' 级 · 每级 +' + Number(e.per || 0).toFixed(1) }));
+      DEV.damageTypes.forEach((d, i) => out.push({ kind: 'dmg', i, text: '伤害类型：' + (d.name || '（没名字）') + ' · ' + (d.msg || '') }));
+      DEV.flatPresets.forEach((f, i) => out.push({ kind: 'flat', i, text: '超平坦预设：' + (f.cn || f.name || '（没名字）') + ' · ' + (f.layers || []).length + ' 层' }));
       return out;
     }
     drawExtra(ui) {
@@ -24559,20 +25281,27 @@ DataPacks.boot();
         c.fillRect(cd.x, cd.y, cd.w, cd.h);
         c.strokeStyle = on ? '#7fdc7f' : '#7a7a7a';
         c.strokeRect(cd.x + 0.5, cd.y + 0.5, cd.w - 1, cd.h - 1);
-        const t = cd.kind === 'recipe' ? '+ 合成配方' : cd.kind === 'tag' ? '+ 方块标签' : '+ 函数';
-        TC(c, t, cd.x + cd.w / 2, cd.y + 14, '#FFFFFF');
-        const s2 = cd.kind === 'recipe' ? '点格子选材料' : cd.kind === 'tag' ? '给方块分个组' : '拼几条命令';
-        const s3 = cd.kind === 'recipe' ? '做出新合成' : cd.kind === 'tag' ? '连锁挖掘能用' : '一键全执行';
-        TC(c, s2, cd.x + cd.w / 2, cd.y + 28, '#A0A0A0');
-        TC(c, s3, cd.x + cd.w / 2, cd.y + 38, '#A0A0A0');
+        const t = cd.kind === 'recipe' ? '+ 合成配方' : cd.kind === 'tag' ? '+ 方块标签' : cd.kind === 'fn' ? '+ 函数' : '+ 注册表';
+        TC(c, t, cd.x + cd.w / 2, cd.y + 10, '#FFFFFF');
+        const s2 = cd.kind === 'recipe' ? '点格子选材料' : cd.kind === 'tag' ? '给方块分个组' : cd.kind === 'fn' ? '拼几条命令' : '物品/附魔/伤害';
+        const s3 = cd.kind === 'recipe' ? '做出新合成' : cd.kind === 'tag' ? '连锁挖掘能用' : cd.kind === 'fn' ? '一键全执行' : '超平坦预设';
+        TC(c, s2, cd.x + cd.w / 2, cd.y + 23, '#A0A0A0');
+        TC(c, s3, cd.x + cd.w / 2, cd.y + 33, '#A0A0A0');
       }
       TX(c, '这个数据包里已经有：', 20, this.listTop - 14, '#C0C0C0');
       const rows = this.rows();
-      if (!rows.length) TX(c, '（还是空的）点上面三个方块随便一个开始，第一次做推荐“+ 合成配方”', 24, this.listTop + 4, '#808080');
-      for (let i = 0; i < rows.length && this.listTop + i * this.rowH < this.listBottom; i++) {
-        const y = this.listTop + i * this.rowH;
+      const maxRows = this.maxRows || Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
+      this.scroll = Math.min(this.scroll || 0, Math.max(0, rows.length - maxRows));
+      if (!rows.length) TX(c, '（还是空的）点上面四个方块随便一个开始，第一次做推荐“+ 合成配方”', 24, this.listTop + 4, '#808080');
+      if (rows.length > maxRows) {
+        TX(c, '▲', u.w - 42, this.listTop - 14, this.scroll > 0 ? '#7fdc7f' : '#555555');
+        TX(c, '▼', u.w - 24, this.listTop - 14, this.scroll + maxRows < rows.length ? '#7fdc7f' : '#555555');
+      }
+      for (let v = 0; v < maxRows; v++) {
+        const i = this.scroll + v, y = this.listTop + v * this.rowH;
+        if (i >= rows.length) break;
         c.fillStyle = i % 2 ? '#1c1c1c' : '#232323'; c.fillRect(20, y - 3, u.w - 40, 14);
-        TX(c, rows[i].text, 26, y - 1, '#FFFFFF');
+        TX(c, fitText(rows[i].text, u.w - 190), 26, y - 1, '#FFFFFF');
         TX(c, '删除', u.w - 52, y - 1, '#FF8080');
         TX(c, '点这行修改', u.w - 140, y - 1, '#808080');
       }
@@ -24587,14 +25316,21 @@ DataPacks.boot();
           Sound.click();
           if (cd.kind === 'recipe') this.addRecipe();
           else if (cd.kind === 'tag') this.addTag();
-          else this.addFn();
+          else if (cd.kind === 'fn') this.addFn();
+          else this.addMore();
           return true;
         }
       }
       const rows = this.rows();
-      for (let i = 0; i < rows.length && this.listTop + i * this.rowH < ui.h - 44; i++) {
-        const y = this.listTop + i * this.rowH - 3;
-        if (this.listTop + i * this.rowH < this.listBottom && my >= y && my < y + 14 && mx >= 20 && mx < ui.w - 20) {
+      const maxRows = this.maxRows || Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
+      if (rows.length > maxRows && my >= this.listTop - 20 && my < this.listTop - 2) {
+        if (mx >= ui.w - 48 && mx < ui.w - 32) { this.scroll = Math.max(0, this.scroll - maxRows); this.layout(); Sound.click(); return true; }
+        if (mx >= ui.w - 30 && mx < ui.w - 14) { this.scroll = Math.min(Math.max(0, rows.length - maxRows), this.scroll + maxRows); this.layout(); Sound.click(); return true; }
+      }
+      for (let v = 0; v < maxRows; v++) {
+        const i = this.scroll + v, y = this.listTop + v * this.rowH - 3;
+        if (i >= rows.length) break;
+        if (my >= y && my < y + 14 && mx >= 20 && mx < ui.w - 20) {
           if (mx > ui.w - 60) this.removeAt(rows[i].kind, rows[i].i);
           else this.editAt(rows[i].kind, rows[i].i);
           return true;
@@ -24609,6 +25345,11 @@ DataPacks.boot();
   self.TagDevScreen = TagDevScreen;
   self.FnDevScreen = FnDevScreen;
   self.ItemPickScreen = ItemPickScreen;
+  self.RegistryHubScreen = RegistryHubScreen;
+  self.ItemModDevScreen = ItemModDevScreen;
+  self.EnchantDevScreen = EnchantDevScreen;
+  self.DamageTypeDevScreen = DamageTypeDevScreen;
+  self.FlatPresetDevScreen = FlatPresetDevScreen;
   self.DataPackDevTables = { COMMON, TAG_BLOCKS, FN_SNIPPETS };
 })();
 
@@ -26647,7 +27388,11 @@ class NetClient {
       case 'abilities': p.flying = !!(m.flags & 2); p.canFly = !!(m.flags & 4); break;
       case 'mode': g.setMode(m.mode === 'adventure' ? 'survival' : m.mode, true); break;
       case 'time': g.worldTime = m.day; g.timeRate = m.rate ?? 1; if (w) w.time = m.day; break;
-      case 'hud': this.hud = { b: m.b || [], s: m.s || null, tab: m.tab || [] }; break;
+      case 'hud': {
+        this.hud = { b: m.b || [], s: m.s || null, tab: m.tab || [], th: m.th || '', tf: m.tf || '', wb: m.wb || null };
+        if (m.wb) g.worldBorder = { center: [m.wb.x, m.wb.z], size: m.wb.s, damage: m.wb.d, buffer: m.wb.b, warning: m.wb.w };
+        break;
+      }
       case 'rain': if (m.on !== undefined) g.rainTarget = m.on ? 1 : 0; if (m.level !== undefined) { g.rainTarget = m.level; g.weather = m.level; } break;
       // (a message of several lines - a command's error and where it is - is several chat lines, in its colour)
       case 'chat': if (typeof applyModPermChat === 'function' && applyModPermChat(g, m.text, m.name)) break; if (m.bar) g.ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; else for (const l of String(m.text).split('\n')) g.ui.message(l, m.color); break;
@@ -26701,6 +27446,17 @@ class NetClient {
       }
       case 'wslot': if (m.id === 0 || (this.win && this.win.id === m.id)) { this.slotSet(m.id, m.i, this.stackIn(m.item)); this.applyInv(); } break;
       case 'cursor': if (g.ui.screen && g.ui.screen.net === this) g.ui.cursor = this.stackIn(m.item); break;
+      case 'hudtitle': {
+        const ui = g.ui; if (!ui) break;
+        if (m.kind === 'actionbar') { ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; break; }
+        const T = ui.titleState || (ui.titleState = { fadeIn: 10, stay: 70, fadeOut: 20 });
+        if (m.kind === 'title') { T.title = m.text; T.start = g.tickCount; if (T.sub === undefined) T.sub = ''; }
+        else if (m.kind === 'subtitle') T.sub = m.text;
+        else if (m.kind === 'times') { T.fadeIn = m.fadeIn | 0; T.stay = m.stay | 0; T.fadeOut = m.fadeOut | 0; }
+        else if (m.kind === 'clear') T.title = null;
+        else if (m.kind === 'reset') ui.titleState = { fadeIn: 10, stay: 70, fadeOut: 20 };
+        break;
+      }
       case 'wclose': {
         const sc = this.screenFor(m.id);
         if (sc) { sc.serverClosed = true; g.ui.close(); }
@@ -27229,6 +27985,8 @@ class NetClient {
       if (!(e instanceof NetPlayer) || e.dead || e.invisible) continue;
       const h = e.netSwim || e.gliding ? 0.6 : e.sneaking ? 1.5 : e.h;
       g.drawNameTag(e, e.ipos(a), e.tagName || e.name, { color: (this.colors && this.colors.get(e.name)) || '#FFFFFF', max: 64, h, through: !e.sneaking, faded: e.sneaking });
+      const row = this.hud && this.hud.tab && this.hud.tab.find((t) => t.n === e.name);
+      if (row && row.bn !== null && row.bn !== undefined) g.drawNameTag(e, e.ipos(a), String(row.bn), { color: '#FF5555', max: 64, h, dy: -0.32, through: true });
     }
   }
 }
@@ -28808,6 +29566,8 @@ Game.prototype.requestMode = function (m) {
     if (pd) return pd.call(this, m, a);
   };
 })();
+
+try { if (typeof DataPacks !== "undefined" && DataPacks.installEnchants) DataPacks.installEnchants(); } catch (e) {}
 
 
 ;
@@ -35393,19 +36153,24 @@ Extras.drawPlayerList = function (ui) {
       title = R ? `${R.name}（${names.length}/${R.max}）` : '在线玩家';
     }
   }
-  const c = ui.ctx, w = Math.min(230, ui.w - 12), rh = 12, h = rows.length * rh + 17;
+  const c = ui.ctx, w = Math.min(230, ui.w - 12), rh = 12;
+  const hl = (n && n.hud && n.hud.th ? String(n.hud.th).split('\n') : []).filter((l) => l.trim()).slice(0, 4);
+  const fl = (n && n.hud && n.hud.tf ? String(n.hud.tf).split('\n') : []).filter((l) => l.trim()).slice(0, 4);
+  const hh = hl.length * 9, fh = fl.length * 9, h = rows.length * rh + 17 + hh + fh;
   const extra = ui.touch && ui.touch.L && ui.touch.L.players ? 76 : 0;
-  const x = Math.floor(ui.w / 2 - w / 2), y = (ui.touch && ui.touch.on() ? ui.touch.topInset() + extra : 0) + 18;
+  const x = Math.floor(ui.w / 2 - w / 2), y = (ui.touch && ui.touch.on() ? ui.touch.topInset() + extra : 0) + 18 + (n && n.hud && n.hud.b ? n.hud.b.length * 14 : 0);
   c.fillStyle = 'rgba(0,0,0,0.68)'; c.fillRect(x, y, w, h);
   c.strokeStyle = 'rgba(255,255,255,0.25)'; c.strokeRect(x + .5, y + .5, w - 1, h - 1);
-  Font.center(c, title, ui.w / 2, y + 3, '#FFFF55');
+  hl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 3 + i * 9, '#FFFFFF'); });
+  Font.center(c, title, ui.w / 2, y + 3 + hh, '#FFFF55');
   rows.slice(0, 12).forEach((p, i) => {
-    const yy = y + 15 + i * rh, tag = (p.host ? '（房主）' : '') + (p.self ? '（你）' : '');
+    const yy = y + 15 + hh + i * rh, tag = (p.host ? '（房主）' : '') + (p.self ? '（你）' : '');
     if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 48), x + 4, yy, '#FFFFFF');
     else Font.draw(c, fitText(p.name + tag, w - 48), x + 4, yy, '#FFFFFF');
     const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
     Font.draw(c, txt, x + w - 4 - Font.width(txt), yy, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
   });
+  fl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 15 + hh + rows.slice(0, 12).length * rh + i * 9, '#FFFFFF'); });
 };
 
 // ---- sorting an inventory (a button on the window; not on a server's windows) ----

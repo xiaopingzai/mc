@@ -230,6 +230,13 @@ function enchantAttackBonus(stack, e) {
   const sh = enchLevel(stack, 'sharpness'); if (sh) b += 0.5 * sh + 0.5;
   const sm = enchLevel(stack, 'smite'); if (sm && UNDEAD.has(t)) b += 2.5 * sm;
   const ba = enchLevel(stack, 'bane_of_arthropods'); if (ba && ARTHROPOD.has(t)) b += 2.5 * ba;
+  // 数据包附魔：effects.minecraft:damage 的 add / linear 公式
+  if (stack && stack.e && typeof DataPacks !== 'undefined' && DataPacks.enchants) {
+    for (const [k, l] of stack.e) {
+      const E = ENCH[k];
+      if (E && E.custom && E.dmg && l > 0) b += E.dmg.base + E.dmg.per * (l - 1);
+    }
+  }
   return b;
 }
 // fortune: an ore's drops multiplied by 1 to level + 1 (vanilla's ore_drops formula)

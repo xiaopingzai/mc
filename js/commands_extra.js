@@ -164,7 +164,22 @@ CMD_RUN.data = function (ctx, a) {
 // ---- /item ----
 CMD_RUN.item = function (ctx, a) {
   const g = this, act = a[0];
-  if (act !== 'replace') cmdFail('用法：/item replace entity|block <目标/坐标> <槽位> with <物品> [数量]');
+  if (act === 'modify') {
+    const ts = needPlayers(cmdTargets(ctx, a[1])), slot = String(a[2] || ''), mid = a[3];
+    const fns = typeof DataPacks !== 'undefined' && DataPacks.itemModifier ? DataPacks.itemModifier(mid) : null;
+    if (!fns) cmdFail('未知的物品修改器：' + (mid || '（空）'));
+    let n = 0;
+    for (const p of ts) {
+      const i = slotIndex(p, slot);
+      if (i === null) cmdFail('无效槽位：' + slot);
+      if (!p.inv.slots[i]) continue;
+      const out = dpApplyItemModifier(fns, p.inv.slots[i]);
+      p.inv.slots[i] = out || null; n++;
+    }
+    if (!n) cmdFail('目标的那一格没有物品（或槽位名不对）');
+    ctx.say(`已把修改器 ${stripNs(mid)} 用在 ${n} 个物品上`); return;
+  }
+  if (act !== 'replace') cmdFail('用法：/item modify <目标> <槽位> <修改器> 或 /item replace entity|block …');
   const kind = a[1];
   if (kind === 'entity') {
     const ts = needPlayers(cmdTargets(ctx, a[2])), slot = a[3], st = a[5] ? cmdItem(a[5]) : null, n = a[6] !== undefined ? cmdInt(a[6], '数量', 1, 6400) : 1;
@@ -322,7 +337,7 @@ if (typeof CMDS_LOCAL !== 'undefined') CMDS_LOCAL.push(
   ['scoreboard', '/scoreboard objectives|players …', '计分板：添加计分项、设置分数、侧边栏显示', [['objectives', 'players'], ['add', 'remove', 'list', 'setdisplay'], [], ['dummy']]],
   ['team', '/team add|join|leave|list|modify …', '队伍与成员', [['add', 'remove', 'empty', 'join', 'leave', 'list', 'modify']]],
   ['data', '/data get|merge|modify entity|block|storage …', 'NBT 数据查看与修改', [['get', 'merge', 'modify'], ['entity', 'block', 'storage']]],
-  ['item', '/item replace entity|block …', '替换物品栏或容器槽位', [['replace'], ['entity', 'block']]],
+  ['item', '/item modify|replace …', '用数据包修改器改物品，或替换物品栏/容器槽位', [['modify', 'replace'], ['entity', 'block'], ['weapon.mainhand', 'weapon.offhand', 'armor.head', 'armor.chest', 'armor.legs', 'armor.feet', 'hotbar.0'], (g) => (typeof DataPacks !== 'undefined' && DataPacks.itemModifiers ? Object.keys(DataPacks.itemModifiers) : [])]],
   ['loot', '/loot give|spawn|insert|replace …', '生成战利品表', [['give', 'spawn', 'insert', 'replace']]],
   ['advancement', '/advancement grant|revoke|list …', '授予或撤销进度', [['grant', 'revoke', 'list']]],
   ['attribute', '/attribute <目标> <属性> get|base|modifier …', '查看或设置属性', [['get', 'base', 'modifier']]],

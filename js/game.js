@@ -1676,6 +1676,10 @@ class Game {
     let msg = msgs[src && src.type] || '死了';
     if (src && src.attacker && src.attacker.T) msg = (src.type === 'arrow' ? '被' + src.attacker.T.cn + '射杀' : '被' + src.attacker.T.cn + '杀死了');
     if (src && src.type === 'explosion' && src.attacker && src.attacker.T) msg = '被' + src.attacker.T.cn + '炸死了';
+    if (src && typeof DataPacks !== 'undefined' && DataPacks.damageType) {
+      const dt = DataPacks.damageType(src.type) || DataPacks.damageType('minecraft:' + src.type);
+      if (dt && dt.message) msg = dt.message.replace(/%1\$s/g, p.name || '玩家');
+    }
     this.deathMsg = '玩家' + msg;
     this.ui.message(this.deathMsg, '#FFFFFF');
     // drop inventory

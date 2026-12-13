@@ -2373,3 +2373,5 @@ Game.prototype.requestMode = function (m) {
     if (pd) return pd.call(this, m, a);
   };
 })();
+
+try { if (typeof DataPacks !== "undefined" && DataPacks.installEnchants) DataPacks.installEnchants(); } catch (e) {}
