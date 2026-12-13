@@ -5385,7 +5385,8 @@ class JEIScreen extends MenuScreen {
     }
     const it = ITEMS[this.sel];
     this.drawItem(ui, this.sel, d.x + 2, d.y + 2);
-    Font.draw(c, fitText(it.cn || it.key, d.w - 28), d.x + 23, d.y + 6, '#FFFFFF');
+    const tw = Math.max(40, this.setBtn.x - 6 - (d.x + 23));
+    Font.draw(c, fitText(it.cn || it.key, tw), d.x + 23, d.y + 6, '#FFFFFF');
     const bits = ['#' + (it.key || '')];
     if (this.cfg.tips) {
       if (it.stack) bits.push('堆叠 ' + it.stack);
@@ -5393,7 +5394,7 @@ class JEIScreen extends MenuScreen {
       const bl = BLOCKS[this.sel];
       if (bl && bl.hardness >= 0) bits.push('硬度 ' + bl.hardness);
     }
-    Font.draw(c, fitText(bits.join(' · '), d.w - 28), d.x + 23, d.y + 16, '#707070');
+    Font.draw(c, fitText(bits.join(' · '), tw), d.x + 23, d.y + 16, '#707070');
     if (this.cheatOn()) {
       this.btn(c, this.pickBtn, '拿一组', ui.hit(this.pickBtn));
     }
@@ -5416,7 +5417,7 @@ class JEIScreen extends MenuScreen {
     ui.dim(0.78);
     c.fillStyle = 'rgba(14,14,14,0.96)'; c.fillRect(p.x, p.y, p.w, p.h);
     c.strokeStyle = '#707070'; c.strokeRect(p.x + .5, p.y + .5, p.w - 1, p.h - 1);
-    Font.draw(c, 'JEI 物品配方查询', p.x + 5, p.y + 5, '#FFFFFF');
+    Font.draw(c, 'JEI 物品配方查询', Math.max(4, p.x + 5), Math.max(4, p.y + 5), '#FFFFFF');
     this.btn(c, this.setBtn, '设置', ui.hit(this.setBtn));
     this.btn(c, this.closeBtn, '关闭', ui.hit(this.closeBtn));
     // search
@@ -22890,8 +22891,8 @@ class PacksScreen extends MenuScreen {
     this.widgets = []; this.rowRects = []; this.catRects = [];
     this.widgets.push({ x: 4, y: 4, w: 44, h: 15, label: '浏览', gold: this.tab === 'browse', onClick: () => { this.tab = 'browse'; this.layout(); } });
     this.widgets.push({ x: 50, y: 4, w: 50, h: 15, label: '已安装', gold: this.tab === 'installed', onClick: () => { this.tab = 'installed'; this.refreshInstalled().catch(() => { }); this.layout(); } });
-    this.widgets.push({ x: 104, y: 4, w: 56, h: 15, label: 'Modrinth', gold: this.src === 'mr', onClick: () => this.switchSrc('mr') });
-    this.widgets.push({ x: 162, y: 4, w: 62, h: 15, label: 'CurseForge', gold: this.src === 'cf', onClick: () => this.switchSrc('cf') });
+    this.widgets.push({ x: 104, y: 4, w: 72, h: 15, label: 'Modrinth', gold: this.src === 'mr', onClick: () => this.switchSrc('mr') });
+    this.widgets.push({ x: 180, y: 4, w: 84, h: 15, label: 'CurseForge', gold: this.src === 'cf', onClick: () => this.switchSrc('cf') });
     if (this.tab === 'browse') {
       const cats = [['resourcepack', '材质包'], ['shader', '光影包'], ['datapack', '数据包']];
       for (let i = 0; i < cats.length; i++) {
@@ -26691,7 +26692,7 @@ class NetClient {
       case 'win': {
         const id = m.id, w = this.win, mine = !!w && w.id === id;
         if (id !== 0 && !mine) break;
-        if (mine && w.n === undefined) w.n = w.kind === 'lectern' ? m.items.length : w.kind === 'crafter_3x3' ? 9 : Math.max(0, m.items.length - 36);
+        if (mine && w.n === undefined) w.n = m.n !== undefined ? (m.n | 0) : w.kind === 'lectern' ? m.items.length : w.kind === 'crafter_3x3' ? 9 : Math.max(0, m.items.length - 36);
         m.items.forEach((o, v) => this.slotSet(id, v, this.stackIn(o)));
         if (this.screenFor(id)) g.ui.cursor = this.stackIn(m.carried);
         this.applyInv();
@@ -32603,9 +32604,9 @@ class WardrobeScreen extends FormScreen {
       if (!short) {
       const yy = y0 + Math.ceil(items.length / cols) * (cell + 2) + 6;
       this.widgets.push({ x: x0, y: yy, w: W, h: 18, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
-      this.widgets.push({ x: x0, y: yy + 24, w: W, h: 20, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
-      this.addField('mojang', x0, yy + 48, W, '正版玩家名（3–16 位字母/数字/下划线）', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
-      this.widgets.push({ x: x0, y: yy + 72, w: W, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
+      this.widgets.push({ x: x0, y: yy + 24, w: W, h: 18, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
+      this.addField('mojang', x0, yy + 66, W - 96, '', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
+      this.widgets.push({ x: x0 + W - 92, y: yy + 66, w: 92, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
       }
     } else if (this.tab === 'cape') {
       const items = [{ id: null, name: '不穿披风' }, ...Capes.list.filter((c) => !c.admin || Capes.unlocked(c.id))];
@@ -32725,6 +32726,10 @@ class WardrobeScreen extends FormScreen {
     if (this.tab === 'pre' && typeof Cosmetics !== 'undefined') Font.center(c, fitText(Cosmetics.preChar(this.look.pre) + ((Account.loggedIn && Account.name) || '玩家'), P.w - 4), P.x + P.w / 2, P.y + 4, '#FFFFFF');
     Font.center(c, '拖动可以转动', P.x + P.w / 2, P.y + P.h + 4, '#808080');
     this.drawFields(ui);
+    {
+      const r = this.fields && this.fields.mojang;
+      if (r && !this.mojang && this.field !== 'mojang') Font.draw(c, fitText('正版玩家名（3–16 位）', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
+    }
     if (!Account.loggedIn) Font.center(c, fitText('登录后才能保存（换设备、联机时别人也能看到）', ui.w - 8), ui.w / 2, ui.h - 42, '#FFD24A');
   }
 }

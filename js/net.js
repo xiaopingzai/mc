@@ -240,7 +240,7 @@ class NetClient {
       case 'win': {
         const id = m.id, w = this.win, mine = !!w && w.id === id;
         if (id !== 0 && !mine) break;
-        if (mine && w.n === undefined) w.n = w.kind === 'lectern' ? m.items.length : w.kind === 'crafter_3x3' ? 9 : Math.max(0, m.items.length - 36);
+        if (mine && w.n === undefined) w.n = m.n !== undefined ? (m.n | 0) : w.kind === 'lectern' ? m.items.length : w.kind === 'crafter_3x3' ? 9 : Math.max(0, m.items.length - 36);
         m.items.forEach((o, v) => this.slotSet(id, v, this.stackIn(o)));
         if (this.screenFor(id)) g.ui.cursor = this.stackIn(m.carried);
         this.applyInv();
