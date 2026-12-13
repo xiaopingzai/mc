@@ -27941,7 +27941,7 @@ class DirectConnectScreen extends MenuScreen {
       }
       this.busy = false;
       if (!hit) {
-        this.note = '连不上：试过 ' + list.map((u) => u.replace(/^wss?:\/\//, '')).join('、') + '。服务器要装 OpusBridge 插件，端口和玩家进服的那个一样。';
+        this.note = '连不上 ' + String(this.url || '').trim() + '，检查地址；服务器要装 OpusBridge';
         this.layout();
         return;
       }
@@ -27970,12 +27970,18 @@ class DirectConnectScreen extends MenuScreen {
     for (const f of ['name', 'url']) {
       const r = this.boxes[f];
       ui.nine(this.field === f ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
-      if (this.field !== f) Font.draw(c, this[f] || (f === 'url' ? '例如 123.45.67.89 或 mc.example.com:30000' : ''), r.x + 4, r.y + 6, this[f] ? '#E0E0E0' : '#707070');
+      if (this.field !== f) {
+        // 长域名不能画到框外面去：先裁剪到框内再写字
+        c.save();
+        c.beginPath(); c.rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4); c.clip();
+        Font.draw(c, this[f] || (f === 'url' ? '例如 123.45.67.89 或 mc.example.com' : ''), r.x + 4, r.y + 6, this[f] ? '#E0E0E0' : '#707070');
+        c.restore();
+      }
     }
     Font.center(c, '服务器装 OpusBridge 插件后，直接填服务器 IP 就能连', cx, 170, '#808080');
     Font.center(c, '面板服端口不是 25565：填一次 IP:端口，之后只填 IP 也记得', cx, 182, '#808080');
     Font.center(c, '端口留空时：域名先试 443，IP 先试 25565', cx, 194, '#707070');
-    if (this.note) Font.center(c, this.note.slice(0, 90), cx, 210, this.busy ? '#C0C0C0' : '#FF6060');
+    if (this.note) Font.center(c, this.note.slice(0, 44), cx, 210, this.busy ? '#C0C0C0' : '#FF6060');
   }
   onEsc() { this.game.ui.hideInput(); this.game.ui.open(this.parent || new TitleScreen(this.game)); }
 }
