@@ -86,6 +86,58 @@ const Font = {
     return this.drawRaw(ctx, str, x, y, color);
   },
   center(ctx, str, cx, y, color, shadow = true) { this.draw(ctx, str, Math.round(cx - this.width(str) / 2), y, color, shadow); },
+  // ---- § 格式码：服务器发来的界面文字（Boss 条、计分板、Tab）按原版颜色画 ----
+  fmtParts(str) {
+    const C = { '0': '#000000', '1': '#0000AA', '2': '#00AA00', '3': '#00AAAA', '4': '#AA0000', '5': '#AA00AA', '6': '#FFAA00', '7': '#AAAAAA', '8': '#555555', '9': '#5555FF', a: '#55FF55', b: '#55FFFF', c: '#FF5555', d: '#FF55FF', e: '#FFFF55', f: '#FFFFFF' };
+    const out = []; let cur = '', col = null, bold = false, obf = false;
+    const push = () => { if (cur) { out.push({ t: cur, col, bold, obf }); cur = ''; } };
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (ch === '\u00a7' && i + 1 < str.length) {
+        const k = String(str[++i]).toLowerCase();
+        push();
+        if (C[k]) { col = C[k]; bold = false; obf = false; }
+        else if (k === 'l') bold = true;
+        else if (k === 'k') obf = true;
+        else if (k === 'r') { col = null; bold = false; obf = false; }
+        continue;
+      }
+      cur += ch;
+    }
+    push();
+    return out;
+  },
+  fmtWidth(str) { let w = 0; for (const p of this.fmtParts(str)) w += this.width(p.t); return w; },
+  obfText(t) {
+    const set = 'abcdefghijklmnopqrstuvwxyz0123456789', k = Math.floor(performance.now() / 60);
+    let o = '', n = k;
+    for (const ch of t) { n = (n * 1103515245 + 12345) & 0x7fffffff; o += ch === ' ' ? ' ' : set[n % set.length]; }
+    return o;
+  },
+  fmtDraw(ctx, str, x, y, base = '#FFFFFF', shadow = true) {
+    const parts = this.fmtParts(str); let px = x;
+    if (shadow) {
+      for (const p of parts) { const t = p.obf ? this.obfText(p.t) : p.t; this.drawRaw(ctx, t, px + 1, y + 1, shade(p.col || base)); px += this.width(t); }
+      px = x;
+    }
+    for (const p of parts) {
+      const t = p.obf ? this.obfText(p.t) : p.t, col = p.col || base;
+      this.drawRaw(ctx, t, px, y, col);
+      if (p.bold) this.drawRaw(ctx, t, px + 1, y, col);
+      px += this.width(t);
+    }
+  },
+  // 按像素宽截断，§ 码原样留着
+  fmtFit(str, maxW) {
+    str = String(str); let out = '', w = 0;
+    for (let i = 0; i < str.length; i++) {
+      if (str[i] === '\u00a7' && i + 1 < str.length) { out += str[i] + str[++i]; continue; }
+      const cw = this.charW(str[i]);
+      if (w + cw > maxW - 7) return out + '…';
+      out += str[i]; w += cw;
+    }
+    return out;
+  },
 };
 function shade(c) {
   const n = parseInt(c.slice(1), 16);
@@ -705,17 +757,25 @@ class UI {
     const dr = g.dragon && g.dragon();
     if (dr) bars.push({ name: '末影龙', progress: dr.health / dr.maxHealth, color: 'pink' });
     if (g.raidBars) bars.push(...g.raidBars());
+    // Java 服务器 /bossbar 的条：颜色是原版那七种，按名字染色；notched 样式叠上缺口层
+    if (g.net && g.net.hud && g.net.hud.b) for (const b of g.net.hud.b) bars.push({ name: b.n || '', progress: b.p, color: b.c || 'pink', style: b.s, net: true });
+    const BCOL = { pink: '#FF00FF', blue: '#00A8F5', red: '#FF0000', green: '#00F000', yellow: '#FFFF00', purple: '#B000FF', white: '#FFFFFF' };
     bars.forEach((b, i) => {
-      const bx = Math.floor(W / 2 - 91), by = 12 + i * 19, bg = b.color === 'red' ? 'boss_red_bg' : 'boss_bg', fg = b.color === 'red' ? 'boss_red_fg' : 'boss_fg';
-      Font.center(c, b.name, W / 2, by - 9, '#FFFFFF');
+      const bx = Math.floor(W / 2 - 91), by = 12 + i * 19, red = b.color === 'red', bg = red ? 'boss_red_bg' : 'boss_bg', fg = red ? 'boss_red_fg' : 'boss_fg';
+      Font.fmtDraw(c, b.name, Math.round(W / 2 - Font.fmtWidth(b.name) / 2), by - 9, '#FFFFFF');
       this.sprite(bg, bx, by);
-      if (b.notch === 10 && this.img.boss_n10_bg) this.sprite('boss_n10_bg', bx, by);
+      const notch = b.style === 'notched_10' || b.notch === 10;
+      if (notch && this.img.boss_n10_bg) this.sprite('boss_n10_bg', bx, by);
       const pw = Math.ceil(182 * clamp(b.progress, 0, 1));
       if (pw > 0) {
-        c.drawImage(this.img[fg], 0, 0, pw, 5, bx, by, pw, 5);
-        if (b.notch === 10 && this.img.boss_n10_fg) c.drawImage(this.img.boss_n10_fg, 0, 0, pw, 5, bx, by, pw, 5);
+        const tint = b.net && BCOL[b.color] && !red && b.color !== 'pink' ? this.satSprite(fg, BCOL[b.color]) : null;
+        if (tint) c.drawImage(tint, 0, 0, pw, 5, bx, by, pw, 5);
+        else c.drawImage(this.img[fg], 0, 0, pw, 5, bx, by, pw, 5);
+        if (notch && this.img.boss_n10_fg) c.drawImage(this.img.boss_n10_fg, 0, 0, pw, 5, bx, by, pw, 5);
       }
     });
+    // 侧边计分板（服务器 /scoreboard objectives setdisplay sidebar）
+    if (g.net && g.net.hud && g.net.hud.s) this.drawSidebar(g.net.hud.s);
     this.drawChat();
     this.drawSubtitles();
     this.drawToasts();
@@ -740,6 +800,25 @@ class UI {
       else if (now - this.unlockedAt > 250) { this.unlockedAt = 0; this.open(new PauseScreen(g)); }
     } else this.unlockedAt = 0;
   }
+  // 原版侧边计分板：右边缘、半透明底、标题居中、分数红字
+  drawSidebar(s) {
+    const c = this.ctx, W = this.w, H = this.h;
+    const lines = (s.l || []).map(([t, v]) => [String(t), v | 0]);
+    let wmax = Font.fmtWidth(s.t || '');
+    for (const [t, v] of lines) wmax = Math.max(wmax, Font.fmtWidth(t) + 3 + Font.width(String(v)));
+    const w = Math.min(wmax + 4, Math.floor(W / 2)), h = (lines.length + 1) * 9 + 2;
+    const x = W - w - 2, y = Math.max(2, Math.floor((H - h) / 2));
+    c.fillStyle = 'rgba(0,0,0,0.42)'; c.fillRect(x, y, w, h);
+    Font.fmtDraw(c, s.t || '', x + Math.floor((w - Font.fmtWidth(s.t || '')) / 2), y + 1, '#FFFFFF');
+    let yy = y + 11;
+    for (const [t, v] of lines) {
+      Font.fmtDraw(c, Font.fmtFit(t, w - 4), x + 1, yy, '#FFFFFF');
+      const vs = String(v);
+      Font.draw(c, vs, x + w - 3 - Font.width(vs), yy, '#FF5555');
+      yy += 9;
+    }
+  }
+
   drawChat() {
     const c = this.ctx, now = performance.now(), open = this.screen && this.screen.isChat;
     const s = (this.game && this.game.settings) || {};
@@ -752,7 +831,7 @@ class UI {
     if (pin && now >= pin.until) { this.pinned = null; this.message(pin.text, pin.color); }
     else if (pin) {
       c.globalAlpha = op; c.fillStyle = '#000'; c.fillRect(2, y - 1, cw, 10); c.globalAlpha = 1;
-      Font.draw(c, pin.text, 4, y, s.chatColors === false ? '#FFFFFF' : pin.color);
+      if (s.chatColors !== false && String(pin.text).indexOf('\u00a7') >= 0) Font.fmtDraw(c, pin.text, 4, y, pin.color); else Font.draw(c, pin.text, 4, y, s.chatColors === false ? '#FFFFFF' : pin.color);
       y -= 10;
     }
     const nOpen = Math.max(1, Math.min(20, Math.round(Number(s.chatFocusHeight) || 20)));
@@ -766,6 +845,7 @@ class UI {
       const a = open ? 1 : clamp((10000 - age) / 1000, 0, 1);
       c.globalAlpha = a * op; c.fillStyle = '#000'; c.fillRect(2, y - 1, cw, 10); c.globalAlpha = a;
       if (m.parts) { let x = 4; for (const [t, pc] of m.parts) { const tc = s.chatColors === false ? '#FFFFFF' : pc; Font.draw(c, t, x, y, tc); x += Font.width(t); } }
+      else if (s.chatColors !== false && String(m.text).indexOf('\u00a7') >= 0) Font.fmtDraw(c, m.text, 4, y, col(m));
       else Font.draw(c, m.text, 4, y, col(m));
       c.globalAlpha = 1;
       y -= 10;

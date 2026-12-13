@@ -256,9 +256,15 @@ Extras.drawPlayerList = function (ui) {
     rows.forEach((p) => { if (p.name === G.name) { p.self = true; p.ping = G.latency; } });
     title = `${G.meta && G.meta.name ? G.meta.name : '中继房间'}（${rows.length}）`;
   } else if (n) {
-    const R = n.room, names = (R && R.players) || [...new Set(g.entities.filter((e) => e.type === 'player').map((e) => e.name))].concat([n.name]);
-    rows = names.map((name) => ({ name, host: !!(R && name === R.owner), self: name === n.name, ping: name === n.name ? n.ping : null }));
-    title = R ? `${R.name}（${names.length}/${R.max}）` : '在线玩家';
+    // Java 服务器：名单和显示名（前缀/队伍颜色）由插件的 hud 消息给
+    if (n.hud && n.hud.tab && n.hud.tab.length) {
+      rows = n.hud.tab.map((t) => ({ name: t.n, disp: t.d, gm: t.gm, self: t.n === n.name, ping: t.n === n.name ? n.ping : null }));
+      title = '在线玩家（' + rows.length + '）';
+    } else {
+      const R = n.room, names = (R && R.players) || [...new Set(g.entities.filter((e) => e.type === 'player').map((e) => e.name))].concat([n.name]);
+      rows = names.map((name) => ({ name, host: !!(R && name === R.owner), self: name === n.name, ping: name === n.name ? n.ping : null }));
+      title = R ? `${R.name}（${names.length}/${R.max}）` : '在线玩家';
+    }
   }
   const c = ui.ctx, w = Math.min(230, ui.w - 12), rh = 12, h = rows.length * rh + 17;
   const extra = ui.touch && ui.touch.L && ui.touch.L.players ? 76 : 0;
@@ -268,7 +274,8 @@ Extras.drawPlayerList = function (ui) {
   Font.center(c, title, ui.w / 2, y + 3, '#FFFF55');
   rows.slice(0, 12).forEach((p, i) => {
     const yy = y + 15 + i * rh, tag = (p.host ? '（房主）' : '') + (p.self ? '（你）' : '');
-    Font.draw(c, fitText(p.name + tag, w - 48), x + 4, yy, '#FFFFFF');
+    if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 48), x + 4, yy, '#FFFFFF');
+    else Font.draw(c, fitText(p.name + tag, w - 48), x + 4, yy, '#FFFFFF');
     const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
     Font.draw(c, txt, x + w - 4 - Font.width(txt), yy, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
   });

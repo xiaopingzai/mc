@@ -26646,6 +26646,7 @@ class NetClient {
       case 'abilities': p.flying = !!(m.flags & 2); p.canFly = !!(m.flags & 4); break;
       case 'mode': g.setMode(m.mode === 'adventure' ? 'survival' : m.mode, true); break;
       case 'time': g.worldTime = m.day; g.timeRate = m.rate ?? 1; if (w) w.time = m.day; break;
+      case 'hud': this.hud = { b: m.b || [], s: m.s || null, tab: m.tab || [] }; break;
       case 'rain': if (m.on !== undefined) g.rainTarget = m.on ? 1 : 0; if (m.level !== undefined) { g.rainTarget = m.level; g.weather = m.level; } break;
       // (a message of several lines - a command's error and where it is - is several chat lines, in its colour)
       case 'chat': if (typeof applyModPermChat === 'function' && applyModPermChat(g, m.text, m.name)) break; if (m.bar) g.ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; else for (const l of String(m.text).split('\n')) g.ui.message(l, m.color); break;
@@ -26917,6 +26918,7 @@ class NetClient {
       e = new NetPlayer(g, m.x, y, m.z, m.name || this.players.get(m.uuid));
       // 原版服务端不下发皮肤，客户端只能按名字去 Mojang 查一次（离线服/改名号查不到就还是史蒂夫）
       try { if (typeof Skins !== 'undefined' && Skins.javaId && e.name && e.name !== '?') e.look = { skin: Skins.javaId(e.name), slim: false }; } catch (err) { }
+      if (m.cn) e.tagName = m.cn;   // 服务器给的名字（昵称插件的彩色名）
     }
     else if (NET_MOBS.has(m.type)) e = createMob(g, m.type, m.x, y, m.z);
     else if (/_(chest_)?(boat|raft)$/.test(m.type) || /(^|_)minecart$/.test(m.type)) {
@@ -27225,7 +27227,7 @@ class NetClient {
     for (const e of g.entities) {
       if (!(e instanceof NetPlayer) || e.dead || e.invisible) continue;
       const h = e.netSwim || e.gliding ? 0.6 : e.sneaking ? 1.5 : e.h;
-      g.drawNameTag(e, e.ipos(a), e.name, { color: (this.colors && this.colors.get(e.name)) || '#FFFFFF', max: 64, h, through: !e.sneaking, faded: e.sneaking });
+      g.drawNameTag(e, e.ipos(a), e.tagName || e.name, { color: (this.colors && this.colors.get(e.name)) || '#FFFFFF', max: 64, h, through: !e.sneaking, faded: e.sneaking });
     }
   }
 }
@@ -35376,9 +35378,15 @@ Extras.drawPlayerList = function (ui) {
     rows.forEach((p) => { if (p.name === G.name) { p.self = true; p.ping = G.latency; } });
     title = `${G.meta && G.meta.name ? G.meta.name : '中继房间'}（${rows.length}）`;
   } else if (n) {
-    const R = n.room, names = (R && R.players) || [...new Set(g.entities.filter((e) => e.type === 'player').map((e) => e.name))].concat([n.name]);
-    rows = names.map((name) => ({ name, host: !!(R && name === R.owner), self: name === n.name, ping: name === n.name ? n.ping : null }));
-    title = R ? `${R.name}（${names.length}/${R.max}）` : '在线玩家';
+    // Java 服务器：名单和显示名（前缀/队伍颜色）由插件的 hud 消息给
+    if (n.hud && n.hud.tab && n.hud.tab.length) {
+      rows = n.hud.tab.map((t) => ({ name: t.n, disp: t.d, gm: t.gm, self: t.n === n.name, ping: t.n === n.name ? n.ping : null }));
+      title = '在线玩家（' + rows.length + '）';
+    } else {
+      const R = n.room, names = (R && R.players) || [...new Set(g.entities.filter((e) => e.type === 'player').map((e) => e.name))].concat([n.name]);
+      rows = names.map((name) => ({ name, host: !!(R && name === R.owner), self: name === n.name, ping: name === n.name ? n.ping : null }));
+      title = R ? `${R.name}（${names.length}/${R.max}）` : '在线玩家';
+    }
   }
   const c = ui.ctx, w = Math.min(230, ui.w - 12), rh = 12, h = rows.length * rh + 17;
   const extra = ui.touch && ui.touch.L && ui.touch.L.players ? 76 : 0;
@@ -35388,7 +35396,8 @@ Extras.drawPlayerList = function (ui) {
   Font.center(c, title, ui.w / 2, y + 3, '#FFFF55');
   rows.slice(0, 12).forEach((p, i) => {
     const yy = y + 15 + i * rh, tag = (p.host ? '（房主）' : '') + (p.self ? '（你）' : '');
-    Font.draw(c, fitText(p.name + tag, w - 48), x + 4, yy, '#FFFFFF');
+    if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 48), x + 4, yy, '#FFFFFF');
+    else Font.draw(c, fitText(p.name + tag, w - 48), x + 4, yy, '#FFFFFF');
     const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
     Font.draw(c, txt, x + w - 4 - Font.width(txt), yy, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
   });

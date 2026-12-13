@@ -195,6 +195,7 @@ class NetClient {
       case 'abilities': p.flying = !!(m.flags & 2); p.canFly = !!(m.flags & 4); break;
       case 'mode': g.setMode(m.mode === 'adventure' ? 'survival' : m.mode, true); break;
       case 'time': g.worldTime = m.day; g.timeRate = m.rate ?? 1; if (w) w.time = m.day; break;
+      case 'hud': this.hud = { b: m.b || [], s: m.s || null, tab: m.tab || [] }; break;
       case 'rain': if (m.on !== undefined) g.rainTarget = m.on ? 1 : 0; if (m.level !== undefined) { g.rainTarget = m.level; g.weather = m.level; } break;
       // (a message of several lines - a command's error and where it is - is several chat lines, in its colour)
       case 'chat': if (typeof applyModPermChat === 'function' && applyModPermChat(g, m.text, m.name)) break; if (m.bar) g.ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; else for (const l of String(m.text).split('\n')) g.ui.message(l, m.color); break;
@@ -466,6 +467,7 @@ class NetClient {
       e = new NetPlayer(g, m.x, y, m.z, m.name || this.players.get(m.uuid));
       // 原版服务端不下发皮肤，客户端只能按名字去 Mojang 查一次（离线服/改名号查不到就还是史蒂夫）
       try { if (typeof Skins !== 'undefined' && Skins.javaId && e.name && e.name !== '?') e.look = { skin: Skins.javaId(e.name), slim: false }; } catch (err) { }
+      if (m.cn) e.tagName = m.cn;   // 服务器给的名字（昵称插件的彩色名）
     }
     else if (NET_MOBS.has(m.type)) e = createMob(g, m.type, m.x, y, m.z);
     else if (/_(chest_)?(boat|raft)$/.test(m.type) || /(^|_)minecart$/.test(m.type)) {
@@ -774,7 +776,7 @@ class NetClient {
     for (const e of g.entities) {
       if (!(e instanceof NetPlayer) || e.dead || e.invisible) continue;
       const h = e.netSwim || e.gliding ? 0.6 : e.sneaking ? 1.5 : e.h;
-      g.drawNameTag(e, e.ipos(a), e.name, { color: (this.colors && this.colors.get(e.name)) || '#FFFFFF', max: 64, h, through: !e.sneaking, faded: e.sneaking });
+      g.drawNameTag(e, e.ipos(a), e.tagName || e.name, { color: (this.colors && this.colors.get(e.name)) || '#FFFFFF', max: 64, h, through: !e.sneaking, faded: e.sneaking });
     }
   }
 }
