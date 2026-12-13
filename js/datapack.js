@@ -522,18 +522,24 @@ const DataPacks = {
       const E = { key, cn: E0.cn || key, max: E0.max || 1, weight: E0.weight || 1, anvil: E0.anvil || 0,
         minC: [0, 1], maxC: [0, 1], ex: new Set(), treasure: false, curse: false, table: false, trade: false,
         sup: new Set(sup), prim: new Set(prim), custom: true, effects: E0.effects || {} };
-      // minecraft:damage 的等级公式：add / linear（base + per_level_above_first × (等级-1)）
-      let dmg = null;
-      const list = E.effects['minecraft:damage'];
-      for (const it of Array.isArray(list) ? list : (list ? [list] : [])) {
-        const v = it && it.effect && it.effect.value;
-        if (!v) continue;
-        if (typeof v === 'number') dmg = { base: v, per: 0 };
-        else if (v.type === 'minecraft:add' && v.value != null) dmg = { base: Number(v.value) || 0, per: 0 };
-        else if (v.type === 'minecraft:linear' || v.base != null) dmg = { base: Number(v.base) || 0, per: Number(v.per_level_above_first) || 0 };
-        if (dmg) break;
-      }
-      E.dmg = dmg;
+      // minecraft:damage / damage_protection / knockback 的等级公式：
+      // add / linear（base + per_level_above_first × (等级-1)）
+      const effectValue = (names) => {
+        for (const name of names) {
+          const list = E.effects[name];
+          for (const it of Array.isArray(list) ? list : (list ? [list] : [])) {
+            const v = it && it.effect && it.effect.value;
+            if (!v) continue;
+            if (typeof v === 'number') return { base: v, per: 0 };
+            if (v.type === 'minecraft:add' && v.value != null) return { base: Number(v.value) || 0, per: 0 };
+            if (v.type === 'minecraft:linear' || v.base != null) return { base: Number(v.base) || 0, per: Number(v.per_level_above_first) || 0 };
+          }
+        }
+        return null;
+      };
+      E.dmg = effectValue(['minecraft:damage']);
+      E.prot = effectValue(['minecraft:damage_protection', 'minecraft:protection']);
+      E.kb = effectValue(['minecraft:knockback']);
       ENCH[key] = E;
       if (typeof NET_ENCH_CN !== 'undefined') NET_ENCH_CN[key] = E.cn;
       this._enchKeys.push(key);

@@ -20,6 +20,17 @@ function enchLevel(stack, key) {
   for (const [k, l] of stack.e) if (k === key) return l;
   return 0;
 }
+// 数据包附魔的数值效果：把同类附魔的 base + per_level_above_first × (等级-1) 加起来
+function customEnchantValue(stack, field) {
+  if (!stack || !stack.e) return 0;
+  let n = 0;
+  for (const [k, l] of stack.e) {
+    const E = ENCH[k];
+    const v = E && E.custom && E[field];
+    if (v && l > 0) n += (Number(v.base) || 0) + (Number(v.per) || 0) * (l - 1);
+  }
+  return n;
+}
 // the highest level of it on the player's armour (or the held item) - what most effects use
 function armorEnch(p, key, slots = [36, 37, 38, 39]) { let m = 0; for (const i of slots) m = Math.max(m, enchLevel(p.inv.slots[i], key)); return m; }
 const heldEnch = (p, key) => enchLevel(p.inv && p.inv.held, key);
@@ -213,7 +224,9 @@ function protectionPoints(p, src) {
   for (let i = 36; i < 40; i++) {
     const s = p.inv.slots[i]; if (!s || !s.e) continue;
     for (const [k, l] of s.e) {
-      if (k === 'protection') n += l;
+      const E = ENCH[k];
+      if (E && E.custom && E.prot) n += (Number(E.prot.base) || 0) + (Number(E.prot.per) || 0) * (l - 1);
+      else if (k === 'protection') n += l;
       else if (k === 'fire_protection' && (t === 'fire' || t === 'lava' || t === 'fireball' || t === 'hotFloor')) n += 2 * l;
       else if (k === 'blast_protection' && t === 'explosion') n += 2 * l;
       else if (k === 'projectile_protection' && (t === 'arrow' || t === 'fireball' || t === 'trident')) n += 2 * l;

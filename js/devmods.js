@@ -362,6 +362,7 @@ function sendNetModPerm(g, name, key, on) {
         return name + '：' + onoff(key === 'chain' ? s.modChain : s.modOre);
       };
       return [
+        bt('客户端与功能…', () => g.ui.open(new ClientGuideScreen(g, this)), { wide: true, tip: ['网页端、Java 原版 / Fabric、彗星 Comet、Lunar、基岩版分别能用什么', '还写了进服前要检查的地址、端口、Java 版本和模组冲突'] }),
         sl(() => '移动速度：' + Number((Number(s.devSpeed) || 1).toFixed(2)) + '×', ((Number(s.devSpeed) || 1) - 0.25) / 4.75, (v) => s.devSpeed = Math.round((0.25 + v * 4.75) * 100) / 100, ['0.25×～5×；1× 是原版速度；走路、疾跑和飞行都会变', '只在本机生效，联机时别人看到的速度不会变']),
         sl(() => '额外交互距离：+' + (Number(s.devReach) || 0) + ' 格', (Number(s.devReach) || 0) / 8, (v) => s.devReach = Math.round(v * 8), ['创造模式默认 5 格、其余 4.5 格；只影响本机的挖放和点击']),
         bt(() => '飞行：' + onoff(s.devFly) + (g.mode === 'spectator' ? '（旁观自动）' : ''), () => { s.devFly = !s.devFly; g.applyDevState(); }, { tip: ['生存 / 创造里也能飞；关掉后落地会恢复重力', '联机时请只在测试时用，不要影响别人的正常游戏'] }),
@@ -456,6 +457,90 @@ function sendNetModPerm(g, name, key, on) {
       const u = this.game.ui, cx = u.w / 2;
       this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
       this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+    }
+  }
+
+  // 客户端与功能：开发者面板里的兼容说明，不连接任何外部账号，也不改服务端设置
+  class ClientGuideScreen extends MenuScreen {
+    constructor(game, parent) {
+      super(game, '客户端与功能');
+      this.parent = parent; this.page = 0;
+      this.pauses = game.state === 'play'; this.titleY = 10;
+      this.layout();
+    }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
+    onEsc() { this.back(); }
+    current() {
+      const g = this.game;
+      if (g.p2pHost) return '本地联机 · 房主';
+      if (g.p2pGuest) return '本地联机 · 房客';
+      if (g.net && g.net.room) return '服务器房间 · ' + (g.net.name || '网页端');
+      return '单机 / 网页端';
+    }
+    pages() {
+      return [
+        [
+          ['当前连接：' + this.current(), '#FFFF80'],
+          ['', ''],
+          ['网页端（本页）', '#55FF55'],
+          ['免安装，手机 / 平板 / 电脑浏览器直接玩；皮肤、Tab、数据包开发器都在这里。'],
+          ['连 Java 服：地址填服务器 IP，端口留空；面板服先填一次 IP:端口。'],
+          ['', ''],
+          ['Java 版（原版 / Fabric / Forge）', '#55FF55'],
+          ['Paper 26.2 / 26.3 可直接进；老客户端要服主装 ViaVersion。'],
+          ['OpusBridge 1.4.0 负责网页端进 Java 服，Java 客户端本身不用装。'],
+          ['', ''],
+          ['基岩版', '#55FF55'],
+          ['需要服务端 Geyser + Floodgate；网页端不直接转基岩协议。'],
+        ],
+        [
+          ['彗星客户端 Comet Client', '#55FF55'],
+          ['Fabric 1.20.1–1.20.4 的客户端模组包，不是服务端。'],
+          ['用法：Java 启动器选 Fabric 1.20.x，装 Comet，连同一个 Java 服。'],
+          ['建议关掉自带 HUD / 按键显示 / 计分板，避免和服务器 Tab 重叠。'],
+          ['', ''],
+          ['Lunar / Badlion / Feather', '#55FF55'],
+          ['同样走 Java 版；1.20.x 最稳，26.x 要等客户端更新。'],
+          ['进服黑屏或被踢时，先用原版客户端排除服务端问题。'],
+          ['', ''],
+          ['PCL2 / HMCL / 官方启动器', '#55FF55'],
+          ['只是启动器；Java 17 / 21 按服务端版本选。'],
+          ['', ''],
+          ['结论：彗星能连，但它是 Java 客户端，不是网页端。', '#FFFF55'],
+        ],
+        [
+          ['各端功能对照', '#55FF55'],
+          ['网页端全功能：数据包开发器、连锁挖掘、矿透视、自定义附魔 / 伤害类型、云存档 / 签到。'],
+          ['Java / 彗星：皮肤、Tab、计分板、世界边界、双箱子；具体看服务端插件。'],
+          ['Lunar / Badlion：Java 客户端，功能同上，HUD 可能和服务器显示重叠。'],
+          ['基岩：需要 Geyser；部分 Java 插件功能不可用。'],
+          ['', ''],
+          ['仅网页端可用', '#55FF55'],
+          ['开发者调试、模组开关、客户端兼容面板、数据包开发器。'],
+          ['', ''],
+          ['进服前检查', '#55FF55'],
+          ['1. 服务器地址和端口；2. Java 版本；3. 客户端模组是否冲突。'],
+        ],
+      ];
+    }
+    layout() {
+      const u = this.game.ui;
+      this.widgets = [
+        { x: 18, y: u.h - 28, w: 62, h: 18, label: '< 上一页', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+        { x: 84, y: u.h - 28, w: 62, h: 18, label: '下一页 >', enabled: this.page < 2, onClick: () => { this.page++; this.layout(); } },
+        { x: u.w - 78, y: u.h - 28, w: 62, h: 18, label: '返回', onClick: () => this.back() },
+      ];
+    }
+    drawExtra(ui) {
+      const c = ui.ctx, u = ui, pages = this.pages();
+      c.fillStyle = 'rgba(8, 14, 22, 0.42)'; c.fillRect(6, 22, u.w - 12, u.h - 56);
+      const lines = pages[this.page] || [];
+      for (let i = 0; i < lines.length; i++) {
+        const text = lines[i][0];
+        if (!text) continue;
+        Font.draw(c, fitText(text, u.w - 24), 12, 30 + i * 14, lines[i][1] || '#D0D0D0', false);
+      }
+      Font.center(c, `第 ${this.page + 1} / ${pages.length} 页`, u.w / 2, u.h - 23, '#A0A0A0');
     }
   }
 
@@ -606,6 +691,7 @@ function sendNetModPerm(g, name, key, on) {
 
   window.MODPERM_CHAT = MODPERM_CHAT;
   window.DeveloperScreen = DeveloperScreen;
+  window.ClientGuideScreen = ClientGuideScreen;
   window.ModsScreen = ModsScreen;
   window.ModPermScreen = ModPermScreen;
   window.DevNameScreen = DevNameScreen;

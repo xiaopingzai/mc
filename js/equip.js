@@ -315,7 +315,7 @@ Game.prototype.spearJab = function () {
   let hit = 0;
   for (const { e } of list) {
     const dmg = (Math.max(0, (def.attack || 1) + effectAttackBonus(p)) + enchantAttackBonus(held, e)) * scale;
-    const src = { type: 'player', attacker: p, knockFrom: p.pos, knock: 0.4 + heldEnch(p, 'knockback') * 0.5, player: true, looting: heldEnch(p, 'looting') };
+    const src = { type: 'player', attacker: p, knockFrom: p.pos, knock: 0.4 + heldEnch(p, 'knockback') * 0.5 + customEnchantValue(held, 'kb'), player: true, looting: heldEnch(p, 'looting') };
     if (e.hurt(dmg, src)) { hit++; Sound.ev('item.spear.hit', e.pos, 1, 1); const fa = heldEnch(p, 'fire_aspect'); if (fa && !e.fireproof && e instanceof Living) e.fire = Math.max(e.fire || 0, 80 * fa); }
   }
   if (hit >= 5) advFlag(this, 'spearMany');

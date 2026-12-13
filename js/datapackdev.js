@@ -77,8 +77,11 @@
     const sup = (e.sup && e.sup.length ? e.sup : ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'netherite_sword']);
     return {
       description: { text: e.cn || e.name }, supported_items: sup.map((k) => 'minecraft:' + k), weight: 5, max_level: Math.max(1, e.max | 0 || 1),
-      min_cost: { base: 1, per_level_above_first: 5 }, max_cost: { base: 21, per_level_above_first: 8 }, anvil_cost: 2, slots: ['mainhand'],
-      effects: { 'minecraft:damage': [{ effect: { type: 'minecraft:add', value: { type: 'minecraft:linear', base: Number(e.base) || 0, per_level_above_first: Number(e.per) || 0 } } }] },
+      min_cost: { base: 1, per_level_above_first: 5 }, max_cost: { base: 21, per_level_above_first: 8 }, anvil_cost: 2, slots: e.effect === 'protection' ? ['armor'] : ['mainhand'],
+      effects: (() => {
+        const effect = e.effect === 'protection' ? 'minecraft:damage_protection' : e.effect === 'knockback' ? 'minecraft:knockback' : 'minecraft:damage';
+        return { [effect]: [{ effect: { type: 'minecraft:add', value: { type: 'minecraft:linear', base: Number(e.base) || 0, per_level_above_first: Number(e.per) || 0 } } }] };
+      })(),
     };
   }
   function dmgJson(d) {
@@ -237,7 +240,7 @@
       this.cell = Math.min(48, Math.max(30, Math.floor((u.h - 240) / 3)));
       this.gap = 4;
       this.gridSize = this.cell * 3 + this.gap * 2;
-      this.gx = Math.round(cx - 120 - this.gridSize / 2);
+      this.gx = Math.max(8, Math.round(cx - (this.gridSize + 14 + 34 + this.cell) / 2));
       this.gy = Math.max(70, Math.round(u.h / 2 - this.gridSize / 2 - 16));
       this.ax = this.gx + this.gridSize + 14;
       this.ox = Math.round(this.ax + 34);
@@ -251,6 +254,12 @@
       ];
       this.minus = { x: this.ox, y: this.oy + this.cell + 4, w: 20, h: 15 };
       this.plus = { x: this.ox + this.cell - 20, y: this.oy + this.cell + 4, w: 20, h: 15 };
+      const qx = Math.max(this.gx + this.gridSize + 8, Math.min(u.w - 144, Math.round(this.ox + this.cell / 2 - 68)));
+      const qy = this.oy + this.cell + 4;
+      this.qtyBtns = [-10, -1, 1, 10].map((step, i) => ({ step, x: qx + (i < 2 ? i * 26 : 34 + i * 26), y: qy, w: 24, h: 16 }));
+      this.qtyBox = { x: qx + 52, y: qy, w: 32, h: 16 };
+      this.qtySlider = { slider: true, x: qx + 4, y: qy + 20, w: 128, h: 12, value: (Math.max(1, Math.min(64, this.r.out.count)) - 1) / 63, label: () => '拖动快速调数量', onChange: (v) => { this.r.out.count = Math.max(1, Math.min(64, Math.round(v * 63) + 1)); } };
+      this.widgets.push(this.qtySlider);
     }
     save() {
       if (!recipeJson(this.r)) { this.note = '还没做完：先点格子放材料，再点右边格子选成品'; this.noteColor = '#FF6060'; this.layout(); return; }
@@ -276,12 +285,15 @@
       c.fillStyle = '#1e1e1e'; c.fillRect(this.ox, this.oy, this.cell, this.cell);
       c.strokeStyle = '#FFFF55'; c.strokeRect(this.ox + 0.5, this.oy + 0.5, this.cell - 1, this.cell - 1);
       if (this.r.out.id) { try { ui.drawItem({ id: this.r.out.id, count: this.r.out.count }, this.ox + (this.cell - 16) / 2, this.oy + (this.cell - 16) / 2); } catch (e) { } }
-      for (const [b, txt] of [[this.minus, '-'], [this.plus, '+']]) {
+      for (const b of this.qtyBtns) {
         c.fillStyle = '#2a2a2a'; c.fillRect(b.x, b.y, b.w, b.h);
         c.strokeStyle = '#8a8a8a'; c.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
-        TC(c, txt, b.x + b.w / 2, b.y + 4, '#FFFFFF');
+        TC(c, b.step > 0 ? '+' + b.step : String(b.step), b.x + b.w / 2, b.y + 4, '#FFFFFF');
       }
-      TC(c, '数量 ' + this.r.out.count, this.ox + this.cell / 2, this.oy + this.cell + 24, '#FFFFFF');
+      c.fillStyle = '#111111'; c.fillRect(this.qtyBox.x, this.qtyBox.y, this.qtyBox.w, this.qtyBox.h);
+      c.strokeStyle = '#FFFF55'; c.strokeRect(this.qtyBox.x + 0.5, this.qtyBox.y + 0.5, this.qtyBox.w - 1, this.qtyBox.h - 1);
+      TC(c, String(this.r.out.count), this.qtyBox.x + this.qtyBox.w / 2, this.qtyBox.y + 4, '#FFFF55');
+      TC(c, '点数字直接输入，滚轮 ±1 / Shift ±10', u.w / 2, Math.max(this.qtySlider.y + 14, this.gy + this.gridSize + 8), '#808080');
       if (this.r.out.id && ITEMS[this.r.out.id]) TX(c, ITEMS[this.r.out.id].cn, this.ox, this.oy - 12, '#FFFF55');
       TC(c, this.r.shapeless ? '无序合成：材料放哪个格子都行' : '有序合成：材料必须摆成这个形状', u.w / 2, this.gy + this.gridSize + 22, '#A0A0A0');
       if (this.note) TC(c, this.note, u.w / 2, u.h - 54, this.noteColor);
@@ -302,9 +314,26 @@
       if (mx >= this.ox && mx < this.ox + this.cell && my >= this.oy && my < this.oy + this.cell) {
         Sound.click(); this.pickInto((id) => { this.r.out.id = id; if (!this.r.out.count) this.r.out.count = 1; }); return true;
       }
-      if (ui.hit(this.minus, mx, my)) { this.r.out.count = Math.max(1, this.r.out.count - 1); Sound.click(); return true; }
-      if (ui.hit(this.plus, mx, my)) { this.r.out.count = Math.min(64, this.r.out.count + 1); Sound.click(); return true; }
+      for (const b of this.qtyBtns) {
+        if (ui.hit(b, mx, my)) { this.r.out.count = Math.max(1, Math.min(64, (Number(this.r.out.count) || 1) + b.step)); Sound.click(); this.layout(); return true; }
+      }
+      if (ui.hit(this.qtyBox, mx, my)) {
+        this.game.ui.hideInput();
+        this.game.ui.open(new DevTextScreen(this.game, this, '成品数量（1–64）', String(this.r.out.count), (v) => {
+          const n = Math.round(Number(v));
+          if (Number.isFinite(n)) this.r.out.count = Math.max(1, Math.min(64, n));
+          this.layout();
+        }, '直接输入 1 到 64，不用再一下一下点'));
+        return true;
+      }
       return false;
+    }
+    wheel(ui, dy) {
+      const m = ui.mouse, q = this.qtyBox;
+      if (!m || m.x < q.x - 52 || m.x > q.x + q.w + 52 || m.y < q.y - 4 || m.y > q.y + 34) return false;
+      const step = (ui.wheelShift ? 10 : 1) * (dy > 0 ? 1 : -1);
+      this.r.out.count = Math.max(1, Math.min(64, (Number(this.r.out.count) || 1) + step));
+      Sound.click(); this.layout(); return true;
     }
   }
 
@@ -517,7 +546,11 @@
       this.opRects = [];
       const ow = Math.min(72, Math.floor((u.w - 40 - 4 * 5) / 5));
       for (let i = 0; i < MOD_OPS.length; i++) this.opRects.push({ x: Math.round(cx - (ow * 5 + 20) / 2) + i * (ow + 5), y: 74, w: ow, h: 18, op: MOD_OPS[i][0] });
-      this.minus = { x: cx - 90, y: 102, w: 22, h: 16 }; this.plus = { x: cx + 68, y: 102, w: 22, h: 16 };
+      this.minus10 = { x: cx - 140, y: 102, w: 26, h: 16 };
+      this.minus = { x: cx - 108, y: 102, w: 22, h: 16 };
+      this.valueBox = { x: cx - 80, y: 102, w: 48, h: 16 };
+      this.plus = { x: cx + 36, y: 102, w: 22, h: 16 };
+      this.plus10 = { x: cx + 62, y: 102, w: 26, h: 16 };
       this.widgets = [
         { x: Math.round(cx - bw * 2 - gap * 1.5), y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
         { x: Math.round(cx - bw - gap / 2), y: by, w: bw, h: 18, label: '试用到主手', onClick: () => this.test() },
@@ -525,6 +558,11 @@
         { x: Math.round(cx + bw + gap * 1.5), y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
         { x: 20, y: 38, w: Math.min(300, u.w - 190), h: 16, label: () => '名字：' + (this.m.name || '（点这里改）'), onClick: () => this.editName() },
       ];
+      if (this.m.op === 'count' || this.m.op === 'damage') {
+        const max = this.m.op === 'damage' ? 100 : 64, min = this.m.op === 'damage' ? 0 : 1;
+        this.valueSlider = { slider: true, x: cx - 90, y: 124, w: 180, h: 12, value: (Math.max(min, Math.min(max, Number(this.m.value) || min)) - min) / (max - min), label: () => '拖动快速调', onChange: (v) => { this.m.value = Math.round(min + v * (max - min)); } };
+        this.widgets.push(this.valueSlider);
+      } else this.valueSlider = null;
     }
     save() {
       if (!this.m.name) this.m.name = uniqueName(DEV.itemMods, 'my_modifier');
@@ -560,16 +598,18 @@
       } else if (this.m.op === 'enchant') {
         TC(c, '随机附魔：会从原版魔咒里随机挑一个', u.w / 2, 105, '#FFFFFF');
       } else {
-        for (const [b, t] of [[this.minus, '-'], [this.plus, '+']]) {
+        for (const [b, t] of [[this.minus10, '-10'], [this.minus, '-1'], [this.plus, '+1'], [this.plus10, '+10']]) {
           c.fillStyle = '#2a2a2a'; c.fillRect(b.x, b.y, b.w, b.h);
           c.strokeStyle = '#8a8a8a'; c.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
           TC(c, t, b.x + b.w / 2, b.y + 5, '#FFFFFF');
         }
-        TC(c, this.m.op === 'damage' ? ('耐久 ' + this.m.value + '%') : ('数量 ' + this.m.value), u.w / 2, 106, '#FFFFFF');
+        c.fillStyle = '#111111'; c.fillRect(this.valueBox.x, this.valueBox.y, this.valueBox.w, this.valueBox.h);
+        c.strokeStyle = '#FFFF55'; c.strokeRect(this.valueBox.x + 0.5, this.valueBox.y + 0.5, this.valueBox.w - 1, this.valueBox.h - 1);
+        TC(c, this.m.op === 'damage' ? (this.m.value + '%') : String(this.m.value), this.valueBox.x + this.valueBox.w / 2, this.valueBox.y + 5, '#FFFF55');
       }
-      const lines = this.m.op === 'count' ? ['把物品数量改成设定值（1–64）'] : this.m.op === 'damage' ? ['把耐久改成设定百分比（100% = 全新）'] :
+      const lines = this.m.op === 'count' ? ['把物品数量改成设定值（1–64），点数字可直接输入'] : this.m.op === 'damage' ? ['把耐久改成设定百分比（100% = 全新），点数字可直接输入'] :
         this.m.op === 'name' ? ['给物品改个名字，铁砧也能看到'] : this.m.op === 'lore' ? ['在名字下面加一行紫色说明'] : ['给物品随机附一个原版魔咒'];
-      TC(c, lines[0], u.w / 2, 130, '#A0A0A0');
+      TC(c, lines[0], u.w / 2, 148, '#A0A0A0');
       if (this.note) TC(c, this.note, u.w / 2, u.h - 44, this.noteColor);
     }
     mouseDown(ui, mx, my, button) {
@@ -578,11 +618,33 @@
       for (const r of this.opRects) if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.m.op = r.op; Sound.click(); this.layout(); return true; }
       if ((this.m.op === 'name' || this.m.op === 'lore') && mx >= ui.w / 2 + 126 && mx < ui.w / 2 + 172 && my >= 100 && my < 120) { this.editText(); return true; }
       if (this.m.op === 'count' || this.m.op === 'damage') {
-        const step = this.m.op === 'damage' ? 5 : 1, min = this.m.op === 'damage' ? 0 : 1, max = this.m.op === 'damage' ? 100 : 64;
-        if (ui.hit(this.minus, mx, my)) { this.m.value = Math.max(min, this.m.value - step); Sound.click(); return true; }
-        if (ui.hit(this.plus, mx, my)) { this.m.value = Math.min(max, this.m.value + step); Sound.click(); return true; }
+        const min = this.m.op === 'damage' ? 0 : 1, max = this.m.op === 'damage' ? 100 : 64;
+        const set = (d) => { this.m.value = Math.max(min, Math.min(max, (Number(this.m.value) || 0) + d)); Sound.click(); this.layout(); return true; };
+        if (ui.hit(this.minus10, mx, my)) return set(-10);
+        if (ui.hit(this.minus, mx, my)) return set(-1);
+        if (ui.hit(this.plus, mx, my)) return set(1);
+        if (ui.hit(this.plus10, mx, my)) return set(10);
+        if (ui.hit(this.valueBox, mx, my)) { this.editValue(); return true; }
       }
       return false;
+    }
+    editValue() {
+      const max = this.m.op === 'damage' ? 100 : 64, min = this.m.op === 'damage' ? 0 : 1;
+      this.game.ui.hideInput();
+      this.game.ui.open(new DevTextScreen(this.game, this, this.m.op === 'damage' ? '耐久百分比（0–100）' : '物品数量（1–64）', String(this.m.value), (v) => {
+        const n = Math.round(Number(v));
+        if (Number.isFinite(n)) this.m.value = Math.max(min, Math.min(max, n));
+        this.layout();
+      }, '直接输入数字，不用一下一下点'));
+    }
+    wheel(ui, dy) {
+      const m = ui.mouse, b = this.valueBox;
+      if (!m || !b || m.x < b.x - 110 || m.x > b.x + b.w + 110 || m.y < b.y - 4 || m.y > b.y + 38) return false;
+      if (this.m.op !== 'count' && this.m.op !== 'damage') return false;
+      const min = this.m.op === 'damage' ? 0 : 1, max = this.m.op === 'damage' ? 100 : 64;
+      const step = (this.m.op === 'damage' ? 5 : 1) * (ui.wheelShift ? 2 : 1) * (dy > 0 ? 1 : -1);
+      this.m.value = Math.max(min, Math.min(max, (Number(this.m.value) || 0) + step));
+      Sound.click(); this.layout(); return true;
     }
   }
 
@@ -591,6 +653,7 @@
     ['剑', ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'netherite_sword']],
     ['剑和斧', ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'netherite_sword', 'wooden_axe', 'stone_axe', 'iron_axe', 'golden_axe', 'diamond_axe', 'netherite_axe']],
     ['武器', ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'netherite_sword', 'wooden_axe', 'stone_axe', 'iron_axe', 'golden_axe', 'diamond_axe', 'netherite_axe', 'trident']],
+    ['全套盔甲', ['leather_helmet', 'leather_chestplate', 'leather_leggings', 'leather_boots', 'chainmail_helmet', 'chainmail_chestplate', 'chainmail_leggings', 'chainmail_boots', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots', 'golden_helmet', 'golden_chestplate', 'golden_leggings', 'golden_boots', 'diamond_helmet', 'diamond_chestplate', 'diamond_leggings', 'diamond_boots', 'netherite_helmet', 'netherite_chestplate', 'netherite_leggings', 'netherite_boots']],
   ];
   class EnchantDevScreen extends MenuScreen {
     constructor(game, back, e) {
@@ -601,6 +664,10 @@
       if (this.e.per == null) this.e.per = 0.5;
       if (!this.e.sup || !this.e.sup.length) this.e.sup = ENCH_SUP[0][1].slice();
       if (!this.e.cn) this.e.cn = this.e.cn || '';
+      if (!this.e.effect) this.e.effect = 'damage';
+      const armorSup = this.e.sup.some((k) => /helmet|chestplate|leggings|boots/.test(k));
+      if (this.e.effect === 'protection' && !armorSup) this.e.sup = ENCH_SUP[3][1].slice();
+      if (this.e.effect !== 'protection' && armorSup) this.e.sup = ENCH_SUP[0][1].slice();
       this.pauses = game.state === 'play'; this.titleY = 10;
       this.note = ''; this.noteColor = '#A0A0A0';
       this.layout();
@@ -609,20 +676,26 @@
     onEsc() { this.back(); }
     editName() { this.game.ui.open(new DevTextScreen(this.game, this, '附魔 ID（英文）', this.e.name || '', (v) => { this.e.name = devId(v, this.e.name || 'my_enchant'); this.layout(); })); }
     editCn() { this.game.ui.open(new DevTextScreen(this.game, this, '游戏里显示的名字', this.e.cn || '', (v) => { this.e.cn = v; this.layout(); })); }
-    supIdx() { const i = ENCH_SUP.findIndex((x) => x[1].length === this.e.sup.length && x[1].every((k) => this.e.sup.includes(k))); return i < 0 ? 0 : i; }
+    supIdx() {
+      if (this.e.sup && this.e.sup.length && this.e.sup.every((k) => /helmet|chestplate|leggings|boots/.test(k))) return 3;
+      if (this.e.sup && this.e.sup.includes('trident')) return 2;
+      if (this.e.sup && this.e.sup.some((k) => /_axe$/.test(k))) return 1;
+      return 0;
+    }
     layout() {
       const u = this.game.ui, cx = u.w / 2, by = u.h - 32, bw = 86, gap = 5;
       this.minus = {}; this.plus = {};
-      const rows = [['max', 70, 1, 5, 1], ['base', 96, 0, 20, 0.5], ['per', 122, 0, 20, 0.5]];
+      const rows = [['max', 88, 1, 5, 1], ['base', 112, 0, 20, 0.5], ['per', 136, 0, 20, 0.5]];
       for (const [k, y] of rows) { this.minus[k] = { x: cx + 40, y, w: 20, h: 15 }; this.plus[k] = { x: cx + 130, y, w: 20, h: 15 }; }
+      this.effectBtn = { x: cx - 120, y: 68, w: 240, h: 16 };
       this.widgets = [
         { x: Math.round(cx - bw * 2 - gap * 1.5), y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
-        { x: Math.round(cx - bw - gap / 2), y: by, w: bw, h: 18, label: '试用到主手', onClick: () => this.test() },
+        { x: Math.round(cx - bw - gap / 2), y: by, w: bw, h: 18, label: () => this.e.effect === 'protection' ? '试用到盔甲' : '试用到主手', onClick: () => this.test() },
         { x: Math.round(cx + gap / 2), y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
         { x: Math.round(cx + bw + gap * 1.5), y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
-        { x: 20, y: 36, w: Math.min(320, u.w - 40), h: 16, label: () => 'ID：' + (this.e.name || '（点这里改）'), onClick: () => this.editName() },
-        { x: 20, y: 56, w: Math.min(320, u.w - 40), h: 16, label: () => '显示名：' + (this.e.cn || '（点这里改）'), onClick: () => this.editCn() },
-        { x: cx - 120, y: 148, w: 240, h: 18, label: () => '适用：' + ENCH_SUP[this.supIdx()][0], onClick: () => { this.e.sup = ENCH_SUP[(this.supIdx() + 1) % ENCH_SUP.length][1].slice(); this.layout(); } },
+        { x: 20, y: 34, w: Math.min(320, u.w - 40), h: 16, label: () => 'ID：' + (this.e.name || '（点这里改）'), onClick: () => this.editName() },
+        { x: 20, y: 52, w: Math.min(320, u.w - 40), h: 16, label: () => '显示名：' + (this.e.cn || '（点这里改）'), onClick: () => this.editCn() },
+        { x: cx - 120, y: 158, w: 240, h: 18, label: () => '适用：' + ENCH_SUP[this.supIdx()][0], onClick: () => { this.e.sup = ENCH_SUP[(this.supIdx() + 1) % ENCH_SUP.length][1].slice(); this.layout(); } },
       ];
     }
     save() {
@@ -633,20 +706,28 @@
       Sound.click(); this.layout();
     }
     remove() { const i = DEV.enchants.indexOf(this.e); if (i >= 0) DEV.enchants.splice(i, 1); this.back(); }
+    effectName() { return ({ damage: '加伤', protection: '减伤', knockback: '击退' })[this.e.effect] || '加伤'; }
     test() {
-      const p = this.game.player, held = p.inv.held;
-      if (!held) { this.note = '主手没有物品：先拿一把剑'; this.noteColor = '#FF6060'; this.layout(); return; }
+      const p = this.game.player, eff = this.e.effect || 'damage';
+      const armor = eff === 'protection' ? [36, 37, 38, 39].map((i) => p.inv.slots[i]).find((s) => s && this.e.sup.includes(ITEMS[s.id] && ITEMS[s.id].key)) : null;
+      const held = eff === 'protection' ? armor : p.inv.held;
+      if (!held) { this.note = eff === 'protection' ? '先穿一件在适用列表里的盔甲' : '主手没有物品：先拿一把剑'; this.noteColor = '#FF6060'; this.layout(); return; }
       if (!this.e.sup.includes(ITEMS[held.id] && ITEMS[held.id].key)) { this.note = '主手物品不在适用列表里'; this.noteColor = '#FF6060'; this.layout(); return; }
       if (!this.e.name) this.e.name = uniqueName(DEV.enchants, 'my_enchant');
       const E = { key: this.e.name, cn: this.e.cn || this.e.name, max: this.e.max, custom: true };
+      if (eff === 'protection') E.prot = { base: Number(this.e.base) || 0, per: Number(this.e.per) || 0 };
+      else if (eff === 'knockback') E.kb = { base: Number(this.e.base) || 0, per: Number(this.e.per) || 0 };
+      else E.dmg = { base: Number(this.e.base) || 0, per: Number(this.e.per) || 0 };
       if (typeof ENCH !== 'undefined') ENCH[E.key] = Object.assign({ weight: 5, anvil: 2, ex: new Set(), sup: new Set(this.e.sup.map((k) => itId(k)).filter((v) => v != null)), max: this.e.max, custom: true }, E);
       held.e = [...(held.e || []).filter(([k]) => k !== E.key), [E.key, Math.min(this.e.max, 1)]];
-      this.note = '已给主手附上 ' + (this.e.cn || E.key) + ' I'; this.noteColor = '#55FF55'; Sound.click(); this.layout();
+      this.note = '已给' + (eff === 'protection' ? '盔甲' : '主手') + '附上 ' + (this.e.cn || E.key) + ' I'; this.noteColor = '#55FF55'; Sound.click(); this.layout();
     }
     drawExtra(ui) {
       const c = ui.ctx, u = ui, cx = u.w / 2;
-      for (const [k, y, mn, mx, st] of [['max', 70, 1, 5, 1], ['base', 96, 0, 20, 0.5], ['per', 122, 0, 20, 0.5]]) {
-        const lbl = k === 'max' ? '最高等级' : k === 'base' ? '基础加伤' : '每级再加';
+      const eff = this.e.effect || 'damage';
+      const baseLbl = eff === 'damage' ? '基础加伤' : eff === 'protection' ? '基础减伤' : '基础击退';
+      for (const [k, y] of [['max', 88], ['base', 112], ['per', 136]]) {
+        const lbl = k === 'max' ? '最高等级' : k === 'base' ? baseLbl : '每级再加';
         const val = k === 'max' ? (this.e.max | 0) : Number(this.e[k]).toFixed(1);
         TX(c, lbl + '：' + val, cx - 118, y + 4, '#FFFFFF');
         for (const [b, t] of [[this.minus[k], '-'], [this.plus[k], '+']]) {
@@ -655,12 +736,31 @@
           TC(c, t, b.x + b.w / 2, b.y + 4, '#FFFFFF');
         }
       }
-      TC(c, '伤害 = 基础加伤 + 每级再加 ×（等级-1）；附魔会显示在物品说明里', cx, 176, '#A0A0A0');
-      if (this.note) TC(c, this.note, cx, u.h - 44, this.noteColor);
+      c.fillStyle = '#222222'; c.fillRect(this.effectBtn.x, this.effectBtn.y, this.effectBtn.w, this.effectBtn.h);
+      c.strokeStyle = '#777777'; c.strokeRect(this.effectBtn.x + 0.5, this.effectBtn.y + 0.5, this.effectBtn.w - 1, this.effectBtn.h - 1);
+      TC(c, '效果：' + this.effectName() + '（点这里切换）', cx, 72, '#FFFF55');
+      const formula = eff === 'damage' ? '伤害 = 基础加伤 + 每级再加 ×（等级-1）；附魔会显示在物品说明里'
+        : eff === 'protection' ? '减伤点 = 基础减伤 + 每级再加 ×（等级-1）；1 点约 4% 减伤'
+          : '击退 = 基础击退 + 每级再加 ×（等级-1）；数值越大击退越远';
+      const fy = 184;
+      if (u.w < 420) {
+        const cut = formula.indexOf('；');
+        TC(c, cut > 0 ? formula.slice(0, cut + 1) : formula, cx, fy, '#A0A0A0');
+        if (cut > 0) TC(c, formula.slice(cut + 1), cx, fy + 13, '#A0A0A0');
+      } else TC(c, formula, cx, fy, '#A0A0A0');
+      if (this.note) TC(c, this.note, cx, u.h < 300 ? u.h - 36 : u.h - 44, this.noteColor);
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
       if (button !== 0) return false;
+      if (ui.hit(this.effectBtn, mx, my)) {
+        const a = ['damage', 'protection', 'knockback'];
+        this.e.effect = a[(a.indexOf(this.e.effect || 'damage') + 1) % a.length];
+        const armorSup = this.e.sup.some((k) => /helmet|chestplate|leggings|boots/.test(k));
+        if (this.e.effect === 'protection' && !armorSup) this.e.sup = ENCH_SUP[3][1].slice();
+        if (this.e.effect !== 'protection' && armorSup) this.e.sup = ENCH_SUP[0][1].slice();
+        Sound.click(); this.layout(); return true;
+      }
       const set = (k, d, mn, mx) => { this.e[k] = Math.max(mn, Math.min(mx, Math.round((Number(this.e[k]) + d) * 10) / 10)); Sound.click(); return true; };
       if (ui.hit(this.minus.max, mx, my)) return set('max', -1, 1, 5);
       if (ui.hit(this.plus.max, mx, my)) return set('max', 1, 1, 5);
@@ -836,7 +936,7 @@
         c.fillStyle = ui.hit(cd) ? '#2f4a2f' : '#222222'; c.fillRect(cd.x, cd.y, cd.w, cd.h);
         c.strokeStyle = ui.hit(cd) ? '#7fdc7f' : '#7a7a7a'; c.strokeRect(cd.x + 0.5, cd.y + 0.5, cd.w - 1, cd.h - 1);
         const t = cd.kind === 'imod' ? '+ 物品修改器' : cd.kind === 'ench' ? '+ 自定义附魔' : cd.kind === 'dmg' ? '+ 伤害类型' : '+ 超平坦预设';
-        const s2 = cd.kind === 'imod' ? '改数量、耐久、名字' : cd.kind === 'ench' ? '加伤害的附魔' : cd.kind === 'dmg' ? '自己的死亡提示' : '创建世界时可选';
+        const s2 = cd.kind === 'imod' ? '改数量、耐久、名字' : cd.kind === 'ench' ? '加伤、减伤或击退' : cd.kind === 'dmg' ? '自己的死亡提示' : '创建世界时可选';
         TC(c, t, cd.x + cd.w / 2, cd.y + 10, '#FFFFFF');
         TC(c, s2, cd.x + cd.w / 2, cd.y + 30, '#A0A0A0');
         TC(c, '已有 ' + (cd.kind === 'imod' ? DEV.itemMods.length : cd.kind === 'ench' ? DEV.enchants.length : cd.kind === 'dmg' ? DEV.damageTypes.length : DEV.flatPresets.length) + ' 个', cd.x + cd.w / 2, cd.y + 42, '#808080');
@@ -948,7 +1048,7 @@
       DEV.tags.forEach((t, i) => out.push({ kind: 'tag', i, text: (t.kind === 'item' ? '物品标签：' : '方块标签：') + (t.name || '（没名字）') + ' · ' + t.keys.length + ' 项' }));
       DEV.fns.forEach((f, i) => out.push({ kind: 'fn', i, text: '函数：' + (DEV.ns || 'mypack') + ':' + (f.name || '（没名字）') + ' · ' + f.lines.length + ' 行' }));
       DEV.itemMods.forEach((m, i) => out.push({ kind: 'imod', i, text: '物品修改器：' + (m.name || '（没名字）') + ' · ' + modOpName(m.op) }));
-      DEV.enchants.forEach((e, i) => out.push({ kind: 'ench', i, text: '附魔：' + (e.name || '（没名字）') + ' · 最高 ' + e.max + ' 级 · 每级 +' + Number(e.per || 0).toFixed(1) }));
+      DEV.enchants.forEach((e, i) => out.push({ kind: 'ench', i, text: '附魔：' + (e.name || '（没名字）') + ' · ' + (e.effect === 'protection' ? '减伤' : e.effect === 'knockback' ? '击退' : '加伤') + ' · 最高 ' + e.max + ' 级 · 每级 +' + Number(e.per || 0).toFixed(1) }));
       DEV.damageTypes.forEach((d, i) => out.push({ kind: 'dmg', i, text: '伤害类型：' + (d.name || '（没名字）') + ' · ' + (d.msg || '') }));
       DEV.flatPresets.forEach((f, i) => out.push({ kind: 'flat', i, text: '超平坦预设：' + (f.cn || f.name || '（没名字）') + ' · ' + (f.layers || []).length + ' 层' }));
       return out;
