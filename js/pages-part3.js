@@ -27864,9 +27864,12 @@ function netAddrCandidates(input) {
   const out = [];
   // https 页面先试 wss；自家/内网的服务器多半是 ws（回环地址允许），所以同一个地址再补一个 ws
   const add = (pt) => {
-    const a = proto + '://' + host + (pt ? ':' + pt : '') + path;
+    const tail = host + (pt ? ':' + pt : '') + path;
+    const a = proto + '://' + tail;
     if (out.indexOf(a) < 0) out.push(a);
-    if (secured) { const b = 'ws://' + host + (pt ? ':' + pt : '') + path; if (out.indexOf(b) < 0) out.push(b); }
+    // 反过来的协议也备一份：本地 http 页面连 https 穿透地址要走 wss，https 页面连内网服务器要走 ws
+    const b = (proto === 'wss' ? 'ws' : 'wss') + '://' + tail;
+    if (out.indexOf(b) < 0) out.push(b);
   };
   if (port) add(port);
   else {
