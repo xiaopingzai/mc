@@ -27870,17 +27870,18 @@ function netAddrCandidates(input) {
   };
   if (port) add(port);
   else {
-    // 只填了 IP：先试这台服务器上次用过的端口，再看网页自己是不是就在这台机器上，
-    // 最后按原版默认 25565（面板服第一次填 IP:端口 连上之后，这里就记住了）
+    // 只填了地址没填端口：按「上次用过的 → 网页所在端口 → 默认端口」找。
+    // 域名（比如穿透给的 xxxx.trycloudflare.com）先试 443，IP 先试 25565。
     const key = host.replace(/^\[|\]$/g, '').toLowerCase();
+    const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(key) || host.startsWith('[');
     try {
       const m = JSON.parse(localStorage.getItem('mcjs-java-ports') || '{}');
       if (m[key]) add(String(m[key]));
     } catch (e) { }
     try { const last = localStorage.getItem('mcjs-java-port'); if (last) add(last); } catch (e) { }
     if (location.port && location.hostname === key) add(location.port);
-    add('25565');
-    add('');
+    if (!isIp) { add(''); add('25565'); }
+    else { add('25565'); add(''); }
   }
   return out;
 }
@@ -27888,7 +27889,8 @@ function netAddrCandidates(input) {
 // 只握手不登录：连上就算这个端口对（不会在服务器上留下玩家）
 function netProbe(url, ms) {
   return new Promise((res) => {
-    let done = false; const ws = new WebSocket(url);
+    let done = false, ws;
+    try { ws = new WebSocket(url); } catch (e) { res(false); return; }
     const fin = (ok) => { if (done) return; done = true; try { ws.close(); } catch (e) { } res(ok); };
     const t = setTimeout(() => fin(false), ms || 4000);
     ws.onopen = () => { clearTimeout(t); fin(true); };
