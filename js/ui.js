@@ -1405,7 +1405,8 @@ class CraftingScreen extends ContainerScreen {
   }
   // vanilla crafting book categories: 1 equipment, 2 building blocks, 3 misc, 4 redstone
   static category(id) {
-    const it = ITEMS[id], k = it.key;
+    const it = ITEMS[id]; if (!it) return 3; // (an item this version has no definition for: 杂项, not a throw)
+    const k = it.key;
     if (it.tool || it.armor || ['bow', 'arrow', 'shears', 'flint_and_steel', 'fishing_rod'].includes(k)) return 1;
     if (['tnt', 'note_block', 'oak_door', 'oak_trapdoor', 'redstone_block'].includes(k)) return 4;
     if (it.block !== undefined && !['crafting_table', 'furnace', 'chest', 'torch', 'ladder', 'jack_o_lantern', 'bookshelf', 'end_crystal'].includes(k) && !BLOCKS[it.block].bed) return 2;
@@ -1416,7 +1417,13 @@ class CraftingScreen extends ContainerScreen {
     // a recipe that takes another of the same kind of thing and only changes its colour (a dye and a bed of another
     // colour): its ingredient lists hold items whose names end the same way as the result's
     const tail = (id) => String(ITEMS[id] && ITEMS[id].key || '').replace(/^.*?_/, '');
-    const recolours = (x) => { const t = tail(x.result); return (x.ing || Object.values(x.keys || {})).some((alts) => [].concat(alts).some((id) => id !== x.result && tail(id) === t && ITEMS[id].key !== ITEMS[x.result].key)); };
+    // (an ingredient the game doesn't have - a data pack's own item, or one this version dropped: ITEMS[id] was read
+    // unguarded here, and one such recipe took the whole recipe book with it - 「背包界面打开就错」, the throw below
+    // leaving the screen on 界面出错)
+    const recolours = (x) => {
+      const t = tail(x.result), rk = (ITEMS[x.result] && ITEMS[x.result].key) || '';
+      return (x.ing || Object.values(x.keys || {})).some((alts) => [].concat(alts).some((id) => { const it = ITEMS[id]; return it && id !== x.result && tail(id) === t && it.key !== rk; }));
+    };
     const inv = this.game.player.inv;
     const avail = new Map();
     for (let i = 0; i < 36; i++) { const s = inv.slots[i]; if (s) avail.set(s.id, (avail.get(s.id) || 0) + s.count); }
@@ -1425,6 +1432,7 @@ class CraftingScreen extends ContainerScreen {
     // one entry per result item (vanilla groups alternative recipes into one "many" button)
     const byResult = new Map();
     for (const r of RECIPES) {
+      if (!ITEMS[r.result]) continue; // (a data pack's result this version doesn't know: not shown, never thrown)
       if (r.type === 'shaped' ? (r.w > this.size || r.h > this.size) : r.ing.length > n) continue;
       if (this.tab > 0 && CraftingScreen.category(r.result) !== this.tab) continue;
       if (q && !ITEMS[r.result].cn.toLowerCase().includes(q) && !ITEMS[r.result].key.includes(q)) continue;
@@ -1699,8 +1707,9 @@ class CreativeScreen extends ContainerScreen {
       const k = r * 9 + c;
       this.slots.push({ x: 9 + c * 18, y: 18 + r * 18, creative: true, get: () => { const e = this.items[this.scroll * 9 + k]; return e == null ? null : typeof e === 'object' ? { ...e, count: 1 } : { id: e, count: 1 }; }, set: () => { } });
     }
+    // 删除物品：物品页有一个（标题行，和 JEI 并排），生存页用底图里已经画在 (173,112) 的那个叉。
+    // 原来两页都用代码在 (173,112) 画灰底 + 红叉：物品页压在滚动条槽上，生存页又和底图里的叉错开 5px - 两个叉
     this.trashSlot = { x: 173, y: 112, trash: true, get: () => null, set: () => { } };
-    this.slots.push(this.trashSlot);
     this.itemSlots = this.slots;
     // vanilla's survival inventory tab: armour, offhand, the whole inventory, the player
     const A = ['slot_helmet', 'slot_chestplate', 'slot_leggings', 'slot_boots'];
@@ -1769,9 +1778,12 @@ class CreativeScreen extends ContainerScreen {
       const pv = this.game.renderer.playerPreview(this.game, ui, this.x + 73, this.y + 6, 32, 43);
       if (pv) { c.imageSmoothingEnabled = true; c.drawImage(pv, this.x + 73, this.y + 6, 32, 43); c.imageSmoothingEnabled = false; }
     }
-    // trash slot
-    ui.ctx.fillStyle = '#8b8b8b'; ui.ctx.fillRect(this.x + 173, this.y + 112, 16, 16);
-    Font.center(c, 'X', this.x + 181, this.y + 116, '#FF5555');
+    // 删除物品：物品页在标题行画一个小叉（不压滚动条），生存页有底图自带的叉，这里不再画第二个
+    if (!tabs[this.tab].inv) {
+      const tr = this.trashBtn = { x: this.x + 141, y: this.y + 3, w: 14, h: 11 }, hov = ui.hit(tr);
+      c.fillStyle = hov ? '#9B3434' : '#5A2323'; c.fillRect(tr.x, tr.y, tr.w, tr.h);
+      Font.center(c, 'X', tr.x + tr.w / 2, tr.y + 1, '#FF9090');
+    } else this.trashBtn = null;
     this.drawSlots(ui);
     for (let i = 0; i < tabs.length; i++) if (ui.hit(this.tabRect(i))) ui.tooltip([{ text: tabs[i].name }], ui.mouse.x, ui.mouse.y);
   }
@@ -1789,6 +1801,7 @@ class CreativeScreen extends ContainerScreen {
     if (ui.hit({ x: this.x + 160, y: this.y + 3, w: 29, h: 11 }, mx, my)) { ui.open(new JEIScreen(this.game)); return; }
     const tabs = this.tabs();
     for (let i = 0; i < tabs.length; i++) if (ui.hit(this.tabRect(i), mx, my)) { this.setTab(i); Sound.click(); return; }
+    if (this.trashBtn && ui.hit(this.trashBtn, mx, my)) { if (ui.cursor) ui.cursor = null; else this.game.player.inv.slots.fill(null, 0, 36); return; }
     if (!tabs[this.tab].inv && mx >= this.x + 175 && mx < this.x + 187 && my >= this.y + 18 && my < this.y + 130) { this.scrolling = true; this.mouseMove(ui, mx, my); return; }
     const s = this.slotAt(mx, my);
     if (s && s.trash) { if (ui.cursor) ui.cursor = null; else if (shift) this.game.player.inv.slots.fill(null, 0, 36); return; }

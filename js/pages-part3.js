@@ -36311,13 +36311,18 @@ function sortSlots(slots) {
   ContainerScreen.prototype.drawSlots = function (ui) {
     draw.call(this, ui);
     if (this.net || this.game.net || this instanceof CreativeScreen) return;
-    const r = this.sortRect = { x: this.x + this.gw - 22, y: this.y - 14, w: 20, h: 12 };
-    const hov = ui.hit(r), c = ui.ctx;
-    c.fillStyle = hov ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.45)'; c.fillRect(r.x, r.y, r.w, r.h);
-    Font.center(c, '整理', r.x + r.w / 2, r.y + 2, '#FFFFFF');
-    const d = this.dexRect = { x: this.x + this.gw - 46, y: this.y - 14, w: 22, h: 12 };
-    c.fillStyle = ui.hit(d) ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.45)'; c.fillRect(d.x, d.y, d.w, d.h);
-    Font.center(c, '图鉴', d.x + d.w / 2, d.y + 2, '#FFFFFF');
+    // (贴在窗口上边沿，像一个挂在窗口上的小页签：原来悬在窗口上方 2px 的空里，看着是两片浮在外面的黑块)
+    const tab = (rr, label) => {
+      const c2 = ui.ctx, hov2 = ui.hit(rr);
+      c2.fillStyle = hov2 ? 'rgba(255,255,255,0.30)' : 'rgba(0,0,0,0.62)'; c2.fillRect(rr.x, rr.y, rr.w, rr.h);
+      c2.fillStyle = 'rgba(255,255,255,0.55)'; c2.fillRect(rr.x, rr.y, rr.w, 1);
+      Font.center(c2, label, rr.x + rr.w / 2, rr.y + 2, '#FFFFFF');
+    };
+    const r = this.sortRect = { x: this.x + this.gw - 21, y: this.y - 13, w: 21, h: 14 };
+    const hov = ui.hit(r);
+    tab(r, '整理');
+    const d = this.dexRect = { x: this.x + this.gw - 45, y: this.y - 13, w: 22, h: 14 };
+    tab(d, '图鉴');
     if (hov) ui.tooltip([{ text: '整理：合并同样的物品，按种类排好' }, { text: '（只整理背包里的格子；箱子里点箱子那半边）', color: '#A0A0A0' }], ui.mouse.x, ui.mouse.y);
   };
   // (clicks taken before the window's own handling: subclasses have their own mouseDown)
