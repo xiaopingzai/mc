@@ -41109,8 +41109,19 @@ function sendNetModPerm(g, name, key, on) {
     ['show_death_messages', '死亡消息'], ['immediate_respawn', '立即重生'], ['pvp', '玩家互相伤害'],
     ['send_command_feedback', '命令反馈'], ['advance_time', '时间流动'], ['advance_weather', '天气变化'],
   ];
+  // 二级页基类：列表超出一屏时补一对上下箭头（手机没有滚轮，电脑也不一定想滚）
+  class DevListScreen extends OptionsListScreen {
+    place() {
+      super.place();
+      if (!this.rows || this.rows.length * 25 + 4 <= (this.bottom - this.top)) return;
+      const u = this.game.ui, cx = u.w / 2;
+      this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
+      this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+    }
+  }
+
   // 世界规则：直接改 gameRules，和 /gamerule 完全等价
-  class DevRulesScreen extends OptionsListScreen {
+  class DevRulesScreen extends DevListScreen {
     constructor(game, parent) { super(game, parent, '世界规则', 'devrules'); this.titleY = 12; }
     options() {
       const g = this.game;
@@ -41128,7 +41139,7 @@ function sendNetModPerm(g, name, key, on) {
   }
 
   // 世界与维度：切维度、时间、可视化辅助、保存与出生点
-  class DevWorldScreen extends OptionsListScreen {
+  class DevWorldScreen extends DevListScreen {
     constructor(game, parent) { super(game, parent, '世界与维度', 'devworld'); this.titleY = 12; }
     options() {
       const g = this.game, s = g.settings, onoff = (v) => v ? '开' : '关';
@@ -41220,7 +41231,7 @@ function sendNetModPerm(g, name, key, on) {
 
   // 生物与实体：92 种生物一键召唤、批量刷怪、清场、统计
   const DEV_MOB_CATS = [['all', '全部'], ['passive', '友好'], ['hostile', '敌对'], ['other', '其他']];
-  class DevMobScreen extends OptionsListScreen {
+  class DevMobScreen extends DevListScreen {
     constructor(game, parent) { super(game, parent, '生物与实体', 'devmobs'); this.titleY = 12; this.cat = 'all'; this.pick = 'zombie'; }
     list() {
       const out = [];
@@ -41287,7 +41298,7 @@ function sendNetModPerm(g, name, key, on) {
   }
 
   // 方块与地形：快速搭台、挖空、玻璃罩、水池，就地改地形
-  class DevTerrainScreen extends OptionsListScreen {
+  class DevTerrainScreen extends DevListScreen {
     constructor(game, parent) { super(game, parent, '方块与地形', 'devterrain'); this.titleY = 12; }
     options() {
       const g = this.game, p = g.player;
@@ -41325,7 +41336,7 @@ function sendNetModPerm(g, name, key, on) {
     netherite: ['netherite_helmet', 'netherite_chestplate', 'netherite_leggings', 'netherite_boots', 'netherite_sword', 'netherite_pickaxe', 'netherite_axe', 'netherite_shovel', 'shield'],
   };
   const DEV_EFFECTS = [['night_vision', '夜视 10 分钟', 12000, 0], ['speed', '速度 II 5 分钟', 6000, 1], ['strength', '力量 II 5 分钟', 6000, 1], ['haste', '急迫 II 5 分钟', 6000, 1], ['resistance', '抗性 II 5 分钟', 6000, 1], ['water_breathing', '水下呼吸 10 分钟', 12000, 0], ['regeneration', '生命恢复 II 30 秒', 600, 1]];
-  class DevPlayerScreen extends OptionsListScreen {
+  class DevPlayerScreen extends DevListScreen {
     constructor(game, parent) { super(game, parent, '玩家与物品', 'devplayer'); this.titleY = 12; }
     kit(keys, name) {
       const g = this.game, p = g.player;
