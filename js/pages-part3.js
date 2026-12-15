@@ -41065,10 +41065,13 @@ function sendNetModPerm(g, name, key, on) {
     optLayout.call(this);
     // 只有管理员账号能看到开发者调试入口；普通玩家原样保留所有选项
     if (!DeveloperScreen.allowed()) return;
-    const g = this.game, u = g.ui, cx = u.w / 2, short = u.h < 210, rowH = short ? 12 : 20, rowStep = short ? 16 : 22;
-    const top = short ? 40 : 61 + Math.floor((u.h - 33 - 61 - 116) / 2);
-    this.widgets.push({ x: cx - 155, y: top + 6 * rowStep, w: 150, h: rowH, label: '开发者调试…',
-      tip: ['移动速度、飞行、穿墙、改名，以及连锁挖掘 / 矿透视', '与“聊天设置…”并列，不会互相替换'],
+    const g = this.game, u = g.ui, cx = u.w / 2;
+    // 按钮不和别的格子抢位置：把底部的“完成”收成半宽放到左边，右边这一格给开发者调试
+    const done = this.widgets.find((w) => w.label === '完成' || (w.label && typeof w.label === 'function' && w.label() === '完成'));
+    const y = done ? done.y : u.h - 27;
+    if (done) { done.x = cx - 155; done.w = 150; }
+    this.widgets.push({ x: cx + 5, y, w: 150, h: done ? done.h : 20, label: '开发者调试…',
+      tip: ['移动速度、飞行、穿墙、改名，还有世界规则 / 维度切换 / 召唤生物 / 命令台', '与“聊天设置…”并列，不会互相替换'],
       onClick: () => g.ui.open(new DeveloperScreen(g, this)) });
   };
 
