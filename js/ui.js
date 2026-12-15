@@ -643,6 +643,8 @@ class UI {
     // 菜单打开时不再画快捷栏、生命/饥饿和聊天行：底下的 HUD 会从按钮缝里透出来，手机短屏尤其像“文字压按钮”
     if (this.screen && !this.screen.isChat) return;
     drawEffectIcons(this, p);
+    if (g.settings.clientHud) this.drawClientHud();
+    if (g.settings.clientKeysHud) this.drawKeysHud();
     // crosshair (inverted)
     if (!this.screen && g.perspective === 0 && !g.hideCrosshair) { // (hideCrosshair: a caller hiding it for a frame)
       c.globalCompositeOperation = 'difference';
@@ -924,6 +926,45 @@ class UI {
       Font.draw(c, t.title, x + 30, y + 7, '#FFFF00', false);
       Font.draw(c, t.sub, x + 30, y + 18, '#FFFFFF', false);
       y += 32;
+    }
+  }
+  // 客户端精简 HUD：FPS / TPS / 坐标 / 朝向 / 群系（独立于 F3，只显示本机关键信息）
+  drawClientHud() {
+    const g = this.game, p = g.player, c = this.ctx;
+    const dirs = ['南 (+Z)', '西 (-X)', '北 (-Z)', '东 (+X)'];
+    let yaw = ((-p.yaw * 180 / Math.PI) % 360 + 540) % 360 - 180;
+    const facing = dirs[Math.round(((yaw + 180) % 360) / 90) % 4];
+    const px = Math.floor(p.pos[0]), pz = Math.floor(p.pos[2]);
+    const ch = g.world.getChunk(px >> 4, pz >> 4);
+    const bi = ch ? BIOMES[ch.biome[((pz & 15) << 4) | (px & 15)]] : '?';
+    const L = [
+      `${g.fps} fps  TPS ${g.tps || 20}  实体 ${g.entities.length}`,
+      `XYZ: ${p.pos[0].toFixed(1)} / ${(p.pos[1] + (g.world.minY || 0)).toFixed(1)} / ${p.pos[2].toFixed(1)}`,
+      `${facing} (${yaw.toFixed(0)} / ${(p.pitch * 180 / Math.PI).toFixed(0)})  ${bi}`,
+    ];
+    let yy = 2;
+    for (const s of L) { const w = Font.width(s); c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(2, yy - 1, w + 2, 10); Font.draw(c, s, 3, yy, '#E0E0E0', false); yy += 10; }
+  }
+  // 按键显示：左下显示 W A S D / 空格 按下状态（彗星 / Lunar 类按键 HUD）
+  drawKeysHud() {
+    const g = this.game, c = this.ctx;
+    if (typeof touchOn === 'function' && touchOn(g)) return; // 触屏有方向摇杆，不再重复画按键方块
+    const K = [
+      { n: 'W', a: 'forward', dx: 1, dy: 0 },
+      { n: 'A', a: 'left', dx: 0, dy: 1 },
+      { n: 'S', a: 'back', dx: 1, dy: 1 },
+      { n: 'D', a: 'right', dx: 2, dy: 1 },
+      { n: '空', a: 'jump', dx: 1, dy: 2 },
+    ];
+    const bw = 18, bh = 16, gap = 2;
+    const ox = 6, oy = this.h - 22 - (bh * 3 + gap * 2);
+    for (const k of K) {
+      const x = ox + k.dx * (bw + gap), y = oy + k.dy * (bh + gap);
+      const on = bindDown(g, k.a);
+      c.fillStyle = on ? '#FFFF55' : 'rgba(30,30,30,0.7)';
+      c.fillRect(x, y, bw, bh);
+      c.strokeStyle = on ? '#FFFFFF' : '#707070'; c.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1);
+      Font.center(c, k.n, x + bw / 2, y + 5, on ? '#000000' : '#D0D0D0', false);
     }
   }
   drawDebug() {

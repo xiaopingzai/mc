@@ -27,6 +27,8 @@ class Game {
       lang: 'zh_cn', chatVisibility: 'full', chatOpacity: 0.5, chatWidth: 1, chatHeight: 10, chatFocusHeight: 20, chatColors: true,
       // 开发者调试菜单（选项 → 开发者调试…）：只改本机显示和操作手感，不改存档里的世界
       devSpeed: 1, devReach: 0, devFly: false, devNoClip: false, devGod: false, devName: '', clientProfile: 'web',
+      // 客户端功能（彗星 / Lunar 类本地手感与显示，只改本机，不改世界和服务端）
+      clientFullbright: false, clientZoom: false, clientZoomFactor: 0.5, clientHud: false, clientKeysHud: false,
       // 内置模组：连锁挖掘 / 矿透视。单机和房主用这两个开关，房客用房间权限
       modChain: false, modOre: false, modChainR: 4, modOreR: 4, modChainMode: 0, modChainMax: 0, modChainSneak: true,
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示
@@ -132,7 +134,7 @@ class Game {
   guard(what, fn) { try { return fn(); } catch (e) { this.reportError(what, e, true); } }
   applySettings() {
     const s = this.settings;
-    this.renderer.renderDist = s.renderDist; this.renderer.gamma = s.gamma; this.renderer.showClouds = s.clouds;
+    this.renderer.renderDist = s.renderDist; this.renderer.gamma = s.clientFullbright ? 1 : s.gamma; this.renderer.showClouds = s.clouds;
     SMOOTH_LIGHT = s.smoothLight !== false; // mesher.js: 关掉就是原版「流畅」光照
     Sound.setVolume(s.volume);
     if (typeof Music !== 'undefined') Music.setVolume(s.musicVolume ?? 0.5);
@@ -793,6 +795,7 @@ class Game {
     if (this.state !== 'play') return;
     if (this.ui.screen && this.ui.screen.pauses) return;
     this.tickCount++;
+    { const now = performance.now(); if (this._lastTickT) this.tps = Math.round(1000 / Math.max(1, now - this._lastTickT)); this._lastTickT = now; }
     if (this.outpostTick) this.outpostTick();
     this.tickFov();
     this.world.time++;
@@ -2751,6 +2754,7 @@ class Game {
       // option; under water 6/7
       fov *= 1 + (lerp(this.oFovMod ?? 1, this.fovMod ?? 1, a) - 1) * (this.settings.fovEffects ?? 1);
       if (this.headInWater) fov *= 6 / 7;
+      if (this.settings.clientZoom && bindDown(this, 'zoom')) fov *= Math.max(0.2, this.settings.clientZoomFactor || 0.5);
     }
     this.curFov = fov;
     const env = this.env(a);

@@ -7274,6 +7274,8 @@ class UI {
     // 菜单打开时不再画快捷栏、生命/饥饿和聊天行：底下的 HUD 会从按钮缝里透出来，手机短屏尤其像“文字压按钮”
     if (this.screen && !this.screen.isChat) return;
     drawEffectIcons(this, p);
+    if (g.settings.clientHud) this.drawClientHud();
+    if (g.settings.clientKeysHud) this.drawKeysHud();
     // crosshair (inverted)
     if (!this.screen && g.perspective === 0 && !g.hideCrosshair) { // (hideCrosshair: a caller hiding it for a frame)
       c.globalCompositeOperation = 'difference';
@@ -7555,6 +7557,45 @@ class UI {
       Font.draw(c, t.title, x + 30, y + 7, '#FFFF00', false);
       Font.draw(c, t.sub, x + 30, y + 18, '#FFFFFF', false);
       y += 32;
+    }
+  }
+  // 客户端精简 HUD：FPS / TPS / 坐标 / 朝向 / 群系（独立于 F3，只显示本机关键信息）
+  drawClientHud() {
+    const g = this.game, p = g.player, c = this.ctx;
+    const dirs = ['南 (+Z)', '西 (-X)', '北 (-Z)', '东 (+X)'];
+    let yaw = ((-p.yaw * 180 / Math.PI) % 360 + 540) % 360 - 180;
+    const facing = dirs[Math.round(((yaw + 180) % 360) / 90) % 4];
+    const px = Math.floor(p.pos[0]), pz = Math.floor(p.pos[2]);
+    const ch = g.world.getChunk(px >> 4, pz >> 4);
+    const bi = ch ? BIOMES[ch.biome[((pz & 15) << 4) | (px & 15)]] : '?';
+    const L = [
+      `${g.fps} fps  TPS ${g.tps || 20}  实体 ${g.entities.length}`,
+      `XYZ: ${p.pos[0].toFixed(1)} / ${(p.pos[1] + (g.world.minY || 0)).toFixed(1)} / ${p.pos[2].toFixed(1)}`,
+      `${facing} (${yaw.toFixed(0)} / ${(p.pitch * 180 / Math.PI).toFixed(0)})  ${bi}`,
+    ];
+    let yy = 2;
+    for (const s of L) { const w = Font.width(s); c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(2, yy - 1, w + 2, 10); Font.draw(c, s, 3, yy, '#E0E0E0', false); yy += 10; }
+  }
+  // 按键显示：左下显示 W A S D / 空格 按下状态（彗星 / Lunar 类按键 HUD）
+  drawKeysHud() {
+    const g = this.game, c = this.ctx;
+    if (typeof touchOn === 'function' && touchOn(g)) return; // 触屏有方向摇杆，不再重复画按键方块
+    const K = [
+      { n: 'W', a: 'forward', dx: 1, dy: 0 },
+      { n: 'A', a: 'left', dx: 0, dy: 1 },
+      { n: 'S', a: 'back', dx: 1, dy: 1 },
+      { n: 'D', a: 'right', dx: 2, dy: 1 },
+      { n: '空', a: 'jump', dx: 1, dy: 2 },
+    ];
+    const bw = 18, bh = 16, gap = 2;
+    const ox = 6, oy = this.h - 22 - (bh * 3 + gap * 2);
+    for (const k of K) {
+      const x = ox + k.dx * (bw + gap), y = oy + k.dy * (bh + gap);
+      const on = bindDown(g, k.a);
+      c.fillStyle = on ? '#FFFF55' : 'rgba(30,30,30,0.7)';
+      c.fillRect(x, y, bw, bh);
+      c.strokeStyle = on ? '#FFFFFF' : '#707070'; c.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1);
+      Font.center(c, k.n, x + bw / 2, y + 5, on ? '#000000' : '#D0D0D0', false);
     }
   }
   drawDebug() {
@@ -9128,6 +9169,8 @@ class Game {
       lang: 'zh_cn', chatVisibility: 'full', chatOpacity: 0.5, chatWidth: 1, chatHeight: 10, chatFocusHeight: 20, chatColors: true,
       // 开发者调试菜单（选项 → 开发者调试…）：只改本机显示和操作手感，不改存档里的世界
       devSpeed: 1, devReach: 0, devFly: false, devNoClip: false, devGod: false, devName: '', clientProfile: 'web',
+      // 客户端功能（彗星 / Lunar 类本地手感与显示，只改本机，不改世界和服务端）
+      clientFullbright: false, clientZoom: false, clientZoomFactor: 0.5, clientHud: false, clientKeysHud: false,
       // 内置模组：连锁挖掘 / 矿透视。单机和房主用这两个开关，房客用房间权限
       modChain: false, modOre: false, modChainR: 4, modOreR: 4, modChainMode: 0, modChainMax: 0, modChainSneak: true,
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示
@@ -9233,7 +9276,7 @@ class Game {
   guard(what, fn) { try { return fn(); } catch (e) { this.reportError(what, e, true); } }
   applySettings() {
     const s = this.settings;
-    this.renderer.renderDist = s.renderDist; this.renderer.gamma = s.gamma; this.renderer.showClouds = s.clouds;
+    this.renderer.renderDist = s.renderDist; this.renderer.gamma = s.clientFullbright ? 1 : s.gamma; this.renderer.showClouds = s.clouds;
     SMOOTH_LIGHT = s.smoothLight !== false; // mesher.js: 关掉就是原版「流畅」光照
     Sound.setVolume(s.volume);
     if (typeof Music !== 'undefined') Music.setVolume(s.musicVolume ?? 0.5);
@@ -9894,6 +9937,7 @@ class Game {
     if (this.state !== 'play') return;
     if (this.ui.screen && this.ui.screen.pauses) return;
     this.tickCount++;
+    { const now = performance.now(); if (this._lastTickT) this.tps = Math.round(1000 / Math.max(1, now - this._lastTickT)); this._lastTickT = now; }
     if (this.outpostTick) this.outpostTick();
     this.tickFov();
     this.world.time++;
@@ -11852,6 +11896,7 @@ class Game {
       // option; under water 6/7
       fov *= 1 + (lerp(this.oFovMod ?? 1, this.fovMod ?? 1, a) - 1) * (this.settings.fovEffects ?? 1);
       if (this.headInWater) fov *= 6 / 7;
+      if (this.settings.clientZoom && bindDown(this, 'zoom')) fov *= Math.max(0.2, this.settings.clientZoomFactor || 0.5);
     }
     this.curFov = fov;
     const env = this.env(a);

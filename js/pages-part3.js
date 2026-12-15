@@ -5939,7 +5939,7 @@ const KEYBIND_CATS = [
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['hotbar.' + n, '快捷栏' + n, 'Digit' + n])]],
   ['多人游戏', [['chat', '打开聊天栏', 'KeyT'], ['command', '输入命令', 'Slash']]],
   ['杂项', [['advancements', '进度', 'KeyL'], ['screenshot', '截图', 'F2'], ['togglePerspective', '切换视角', 'F5'],
-    ['toggleGui', '切换界面', 'F1'], ['fullscreen', '切换全屏显示', 'F11'], ['help', '游戏说明', 'KeyH'], ['companion', 'AI 伙伴', 'KeyV'], ['jei', 'JEI 物品配方', 'KeyJ']]],
+    ['toggleGui', '切换界面', 'F1'], ['fullscreen', '切换全屏显示', 'F11'], ['help', '游戏说明', 'KeyH'], ['companion', 'AI 伙伴', 'KeyV'], ['jei', 'JEI 物品配方', 'KeyJ'], ['zoom', '缩放', 'KeyC']]],
 ];
 const KEY_DEFAULT = {}, KEY_CN = {};
 for (const [, list] of KEYBIND_CATS) for (const [n, cn, d] of list) { KEY_DEFAULT[n] = d; KEY_CN[n] = cn; }
@@ -40584,7 +40584,7 @@ function sendNetModPerm(g, name, key, on) {
         return name + '：' + onoff(key === 'chain' ? s.modChain : s.modOre);
       };
       return [
-        bt('客户端与功能…', () => g.ui.open(new ClientGuideScreen(g, this)), { wide: true, tip: ['网页端、Java 原版 / Fabric、彗星 Comet、Lunar、基岩版分别能用什么', '还写了进服前要检查的地址、端口、Java 版本和模组冲突'] }),
+        bt('客户端功能…', () => g.ui.open(new ClientFeaturesScreen(g, this)), { wide: true, tip: ['全亮、缩放、精简 HUD、按键显示等本地手感和显示开关', '下面还有实时客户端调试信息和调试动作'] }),
         sl(() => '移动速度：' + Number((Number(s.devSpeed) || 1).toFixed(2)) + '×', ((Number(s.devSpeed) || 1) - 0.25) / 4.75, (v) => s.devSpeed = Math.round((0.25 + v * 4.75) * 100) / 100, ['0.25×～5×；1× 是原版速度；走路、疾跑和飞行都会变', '只在本机生效，联机时别人看到的速度不会变']),
         sl(() => '额外交互距离：+' + (Number(s.devReach) || 0) + ' 格', (Number(s.devReach) || 0) / 8, (v) => s.devReach = Math.round(v * 8), ['创造模式默认 5 格、其余 4.5 格；只影响本机的挖放和点击']),
         bt(() => '飞行：' + onoff(s.devFly) + (g.mode === 'spectator' ? '（旁观自动）' : ''), () => { s.devFly = !s.devFly; g.applyDevState(); }, { tip: ['生存 / 创造里也能飞；关掉后落地会恢复重力', '联机时请只在测试时用，不要影响别人的正常游戏'] }),
@@ -40642,8 +40642,8 @@ function sendNetModPerm(g, name, key, on) {
         bt('给一套调试物品', () => {
           const set = ['diamond_pickaxe', 'diamond_axe', 'diamond_shovel', 'diamond_sword', 'torch', 'cobblestone', 'oak_planks', 'water_bucket', 'bread', 'crafting_table'];
           let n = 0;
-          for (const id of set) { try { if (g.give && g.give(id, 64)) n++; } catch (e) { } }
-          g.ui.message(n ? ('已放入 ' + n + ' 样调试物品') : '这个版本没有直接给物品的接口', n ? '#55FF55' : '#FF5555');
+          for (const k of set) { const id = ITEM_KEY[k]; if (id === undefined) continue; try { const p = g.player, before = p.inv.count(id); p.inv.add({ id, count: Math.min(64, maxStack(id)), dmg: 0 }); if (p.inv.count(id) > before) n++; } catch (e) { } }
+          g.ui.message(n ? ('已放入 ' + n + ' 样调试物品') : '这个版本放不下这些调试物品', n ? '#55FF55' : '#FF5555');
         }, { wide: true, tip: ['工具、火把、方块、水和食物各一组，方便搭测试场地'] }),
         bt('清空物品栏', () => {
           const p = g.player; if (p.inv && p.inv.slots) p.inv.slots.fill(null);
@@ -40679,6 +40679,69 @@ function sendNetModPerm(g, name, key, on) {
       const u = this.game.ui, cx = u.w / 2;
       this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
       this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+    }
+  }
+
+  // 客户端功能：真实可开关的本地手感 / 显示功能 + 实时客户端调试信息（不是只读说明）
+  class ClientFeaturesScreen extends OptionsListScreen {
+    constructor(game, parent) { super(game, parent, '客户端功能', 'client'); this.titleY = 12; }
+    layout() { super.layout(); this.top = 64; this.place(); }
+    options() {
+      const g = this.game, s = g.settings, onoff = (v) => v ? '开' : '关';
+      const bt = (label, fn, extra) => ({ label, onClick: () => { fn(); g.saveSettings(); }, ...extra });
+      const sl = (label, val, set, tip) => ({ slider: true, wide: true, value: val, label, onChange: (v) => { set(v); g.saveSettings(); }, tip });
+      const giveSet = () => {
+        const set = ['diamond_pickaxe', 'diamond_axe', 'diamond_shovel', 'diamond_sword', 'torch', 'cobblestone', 'oak_planks', 'water_bucket', 'bread', 'crafting_table'];
+        let n = 0;
+        for (const k of set) { const id = ITEM_KEY[k]; if (id === undefined) continue; try { const p = g.player, before = p.inv.count(id); p.inv.add({ id, count: Math.min(64, maxStack(id)), dmg: 0 }); if (p.inv.count(id) > before) n++; } catch (e) { } }
+        g.ui.message(n ? ('已放入 ' + n + ' 样调试物品') : '这个版本放不下这些调试物品', n ? '#55FF55' : '#FF5555');
+      };
+      const clearMobs = () => {
+        const p = g.player, box = 64 * 64; let n = 0;
+        g.entities = g.entities.filter((e) => {
+          if (!e || e === p) return true;
+          const t = e.T || (typeof MOB_TYPES !== 'undefined' && MOB_TYPES[e.type]);
+          if (!t || !t.hostile) return true;
+          const dx = e.pos[0] - p.pos[0], dz = e.pos[2] - p.pos[2];
+          if (dx * dx + dz * dz > box) return true;
+          n++; return false;
+        });
+        g.ui.message(n ? ('已清除 ' + n + ' 只怪物') : '附近 64 格没有敌对生物', '#55FF55');
+      };
+      return [
+        bt(() => '全亮：' + onoff(!!s.clientFullbright), () => { s.clientFullbright = !s.clientFullbright; g.applySettings(); }, { tip: ['夜里和矿洞按最亮显示，只改本机亮度，不改世界光照'] }),
+        bt(() => '缩放：' + onoff(!!s.clientZoom), () => { s.clientZoom = !s.clientZoom; }, { tip: ['开启后按住缩放键（默认 C，可在 按键绑定 里改）拉近视角', '倍率在下面滑杆调整'] }),
+        sl(() => '缩放倍率：' + Math.round((s.clientZoomFactor ?? 0.5) * 100) + '%', ((s.clientZoomFactor ?? 0.5) - 0.35) / 0.4, (v) => s.clientZoomFactor = Math.round((0.35 + v * 0.4) * 100) / 100, ['倍率越小拉得越近：35%～75%']),
+        bt(() => '精简 HUD：' + onoff(!!s.clientHud), () => { s.clientHud = !s.clientHud; }, { tip: ['左上角显示 FPS、TPS、坐标、朝向和群系，独立于 F3'] }),
+        bt(() => '按键显示：' + onoff(!!s.clientKeysHud), () => { s.clientKeysHud = !s.clientKeysHud; }, { tip: ['左下显示 W A S D 和空格的按下状态'] }),
+        bt(() => '疾跑：' + (s.toggleSprint ? '切换' : '按住'), () => { s.toggleSprint = !s.toggleSprint; g.sprintToggled = false; }, { tip: ['切换：点一下疾跑键保持疾跑；按住：一直按着才疾跑'] }),
+        bt(() => '潜行：' + (s.toggleSneak ? '切换' : '按住'), () => { s.toggleSneak = !s.toggleSneak; g.sneakToggled = false; }, { tip: ['切换：点一下潜行键保持潜行；按住：一直按着才潜行'] }),
+        bt(() => 'F3 调试信息：' + (g.ui.debug ? '开' : '关'), () => { g.ui.debug = !g.ui.debug; }, { wide: true, tip: ['完整帧率、区块、光照、种子和性能曲线'] }),
+        bt('给一套调试物品', giveSet, { wide: true, tip: ['工具、火把、方块、水和食物各一组，方便搭测试场地'] }),
+        bt('清除附近怪物', clearMobs, { wide: true, tip: ['只删 64 格内敌对生物，动物和掉落物不动'] }),
+        bt('回满生命和饱食', () => { const p = g.player; p.health = p.maxHealth; p.food = 20; p.saturation = 5; p.exhaustion = 0; g.ui.message('生命和饱食已回满', '#55FF55'); }, { wide: true }),
+        bt('打开开发者调试…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项'] }),
+        bt('客户端兼容说明…', () => g.ui.open(new ClientGuideScreen(g, this)), { wide: true, tip: ['网页 / Java / 彗星 / Lunar / 基岩分别能用什么的对照说明'] }),
+      ];
+    }
+    drawExtra(ui) {
+      OptionsListScreen.prototype.drawExtra.call(this, ui);
+      const g = this.game, p = g.player, c = ui.ctx;
+      const px = Math.floor(p.pos[0]), py = Math.floor(p.pos[1]), pz = Math.floor(p.pos[2]);
+      const dirs = ['南 (+Z)', '西 (-X)', '北 (-Z)', '东 (+X)'];
+      let yaw = ((-p.yaw * 180 / Math.PI) % 360 + 540) % 360 - 180;
+      const facing = dirs[Math.round(((yaw + 180) % 360) / 90) % 4];
+      const ch = g.world.getChunk(px >> 4, pz >> 4);
+      const bi = ch ? BIOMES[ch.biome[((pz & 15) << 4) | (px & 15)]] : '?';
+      const l = g.world.getLight(px, py, pz);
+      const mem = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + ' MB' : '—';
+      const target = g.target ? ('目标方块: minecraft:' + (BLOCKS[g.world.getBlock(...g.target.pos)] ? BLOCKS[g.world.getBlock(...g.target.pos)].key : '?')) : '无目标方块';
+      const lines = [
+        `FPS ${g.fps} · TPS ${g.tps || 20} · 实体 ${g.entities.length} · 区块 ${g.world.chunks.size} · 内存 ${mem}`,
+        `XYZ ${p.pos[0].toFixed(1)} / ${(p.pos[1] + (g.world.minY || 0)).toFixed(1)} / ${p.pos[2].toFixed(1)} · ${facing} · ${bi} · 光照 ${l >> 4}/${l & 15}`,
+        target,
+      ];
+      lines.forEach((t, i) => Font.draw(c, fitText(t, ui.w - 24), 12, 26 + i * 13, i === 2 ? '#55FF55' : '#D0D0D0', false));
     }
   }
 
@@ -40990,17 +41053,17 @@ function sendNetModPerm(g, name, key, on) {
     onEsc() { this.game.ui.open(this.parent); }
   }
 
-  // 选项菜单里增加入口（原来的“聊天设置…”本来就没有实现，用这个入口替换）
+  // 选项菜单：保留原来的“聊天设置…”，另加一个“开发者调试…”入口；不再覆盖聊天设置
   const optLayout = OptionsScreen.prototype.layout;
   OptionsScreen.prototype.layout = function () {
     optLayout.call(this);
-    // 只有管理员账号能看到并打开开发者调试；普通玩家保留原来的“聊天设置…”占位
+    // 只有管理员账号能看到开发者调试入口；普通玩家原样保留所有选项
     if (!DeveloperScreen.allowed()) return;
-    for (const w of this.widgets) {
-      if (w.label === '聊天设置…' || (typeof w.label === 'string' && w.label === '聊天设置…')) {
-        Object.assign(w, { label: '开发者调试…', enabled: true, tip: ['移动速度、飞行、穿墙、改名，以及连锁挖掘 / 矿透视'], onClick: () => this.game.ui.open(new DeveloperScreen(this.game, this)) });
-      }
-    }
+    const g = this.game, u = g.ui, cx = u.w / 2, short = u.h < 210, rowH = short ? 12 : 20, rowStep = short ? 16 : 22;
+    const top = short ? 40 : 61 + Math.floor((u.h - 33 - 61 - 116) / 2);
+    this.widgets.push({ x: cx - 155, y: top + 6 * rowStep, w: 150, h: rowH, label: '开发者调试…',
+      tip: ['移动速度、飞行、穿墙、改名，以及连锁挖掘 / 矿透视', '与“聊天设置…”并列，不会互相替换'],
+      onClick: () => g.ui.open(new DeveloperScreen(g, this)) });
   };
 
   // P2P 房主：在“联机房间”界面加一个模组权限入口
@@ -41025,6 +41088,7 @@ function sendNetModPerm(g, name, key, on) {
 
   window.MODPERM_CHAT = MODPERM_CHAT;
   window.DeveloperScreen = DeveloperScreen;
+  window.ClientFeaturesScreen = ClientFeaturesScreen;
   window.ClientGuideScreen = ClientGuideScreen;
   window.ClientCheckScreen = ClientCheckScreen;
   window.ModsScreen = ModsScreen;
