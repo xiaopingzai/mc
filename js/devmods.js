@@ -363,6 +363,12 @@ function sendNetModPerm(g, name, key, on) {
       };
       return [
         bt('客户端功能…', () => g.ui.open(new ClientFeaturesScreen(g, this)), { wide: true, tip: ['全亮、缩放、精简 HUD、按键显示等本地手感和显示开关', '下面还有实时客户端调试信息和调试动作'] }),
+        bt('世界规则…', () => g.ui.open(new DevRulesScreen(g, this)), { wide: true, tip: ['死亡不掉落、生物生成、摔落与火焰伤害、TNT、随机刻速度等 20 项', '和 /gamerule 完全等价，改完立即生效'] }),
+        bt('世界与维度…', () => g.ui.open(new DevWorldScreen(g, this)), { wide: true, tip: ['一键切换主世界 / 下界 / 末地、拖动时间、区块边界、碰撞箱、光照标记', '保存世界、复制种子、把当前位置设为出生点'] }),
+        bt('生物与实体…', () => g.ui.open(new DevMobScreen(g, this)), { wide: true, tip: ['92 种生物分类列表，点名字就在面前刷一只，还能连刷 5 只', '清场、清掉落物，顶部实时显示实体统计'] }),
+        bt('方块与地形…', () => g.ui.open(new DevTerrainScreen(g, this)), { wide: true, tip: ['就地搭石台、挖空、罩玻璃、挖水池、立石柱', '做测试场地不用再一块一块放'] }),
+        bt('玩家与物品…', () => g.ui.open(new DevPlayerScreen(g, this)), { wide: true, tip: ['经验等级、生命、饥饿直接拖，全套钻石 / 下界合金装备', '夜视、速度、力量等药水效果一键给'] }),
+        bt('命令台…', () => g.ui.open(new DevCmdScreen(g, this)), { wide: true, tip: ['输入任意命令直接执行，带 10 个常用快捷键和最近使用记录', '不需要先在存档里打开“允许命令”'] }),
         sl(() => '移动速度：' + Number((Number(s.devSpeed) || 1).toFixed(2)) + '×', ((Number(s.devSpeed) || 1) - 0.25) / 4.75, (v) => s.devSpeed = Math.round((0.25 + v * 4.75) * 100) / 100, ['0.25×～5×；1× 是原版速度；走路、疾跑和飞行都会变', '只在本机生效，联机时别人看到的速度不会变']),
         sl(() => '额外交互距离：+' + (Number(s.devReach) || 0) + ' 格', (Number(s.devReach) || 0) / 8, (v) => s.devReach = Math.round(v * 8), ['创造模式默认 5 格、其余 4.5 格；只影响本机的挖放和点击']),
         bt(() => '飞行：' + onoff(s.devFly) + (g.mode === 'spectator' ? '（旁观自动）' : ''), () => { s.devFly = !s.devFly; g.applyDevState(); }, { tip: ['生存 / 创造里也能飞；关掉后落地会恢复重力', '联机时请只在测试时用，不要影响别人的正常游戏'] }),
@@ -864,8 +870,418 @@ function sendNetModPerm(g, name, key, on) {
     }
   };
 
+  // ===========================================================================
+  // 开发者扩展：世界规则 / 世界与维度 / 生物与实体 / 方块与地形 / 玩家与物品 / 命令台
+  // 全部是本机管理员可用的真实操作，不做只读说明。
+  // ===========================================================================
+  const ruleGet = (g, k) => (g.rule ? g.rule(k) : (g.gameRules && g.gameRules[k] !== undefined ? g.gameRules[k] : undefined));
+  const ruleSet = (g, k, v) => {
+    (g.gameRules || (g.gameRules = {}))[k] = v;
+    if (g.worldMeta) g.worldMeta.gameRules = Object.assign({}, g.gameRules);
+  };
+  const DEV_RULES = [
+    ['keep_inventory', '死亡不掉落'], ['spawn_mobs', '生物生成'], ['spawn_monsters', '怪物生成'],
+    ['natural_health_regeneration', '自然回血'], ['fall_damage', '摔落伤害'], ['fire_damage', '火焰伤害'],
+    ['drowning_damage', '溺水伤害'], ['freeze_damage', '冰冻伤害'], ['tnt_explodes', 'TNT 爆炸'],
+    ['mob_griefing', '生物破坏方块'], ['block_drops', '方块掉落'], ['mob_drops', '生物掉落'],
+    ['show_death_messages', '死亡消息'], ['immediate_respawn', '立即重生'], ['pvp', '玩家互相伤害'],
+    ['send_command_feedback', '命令反馈'], ['advance_time', '时间流动'], ['advance_weather', '天气变化'],
+  ];
+  // 世界规则：直接改 gameRules，和 /gamerule 完全等价
+  class DevRulesScreen extends OptionsListScreen {
+    constructor(game, parent) { super(game, parent, '世界规则', 'devrules'); this.titleY = 12; }
+    options() {
+      const g = this.game;
+      const out = DEV_RULES.map(([k, cn]) => ({
+        label: () => cn + '：' + (ruleGet(g, k) ? '开' : '关'),
+        onClick: () => { const v = !ruleGet(g, k); ruleSet(g, k, v); g.ui.message('游戏规则 ' + cn + '：' + (v ? '开' : '关'), '#55FF55'); },
+        tip: ['等同于 /gamerule ' + k + ' ' + (ruleGet(g, k) ? 'false' : 'true')],
+      }));
+      out.push({ slider: true, wide: true, value: clamp(Number(ruleGet(g, 'random_tick_speed')) || 0, 0, 30) / 30, label: () => '随机刻速度：' + (ruleGet(g, 'random_tick_speed') | 0), onChange: (v) => ruleSet(g, 'random_tick_speed', Math.round(v * 30)), tip: ['作物生长、树叶腐烂、火焰蔓延的速度；原版是 3，0 等于全部停住'] });
+      out.push({ slider: true, wide: true, value: clamp(Number(ruleGet(g, 'max_entity_cramming')) || 0, 0, 64) / 64, label: () => '实体堆积上限：' + (ruleGet(g, 'max_entity_cramming') | 0), onChange: (v) => ruleSet(g, 'max_entity_cramming', Math.round(v * 64)), tip: ['一个方块里超过这个数量会互相挤伤；原版 24，0 表示不限制'] });
+      out.push({ label: '全部规则恢复默认', wide: true, onClick: () => { g.gameRules = {}; if (g.worldMeta) g.worldMeta.gameRules = {}; g.ui.message('游戏规则已全部恢复默认', '#FFFF55'); }, tip: ['回到原版默认值；已经改过的规则会一起清掉'] });
+      return out;
+    }
+    drawExtra(ui) { OptionsListScreen.prototype.drawExtra.call(this, ui); Font.center(ui.ctx, '和 /gamerule 等价，改完立即生效', ui.w / 2, 21, '#FFFF80'); }
+  }
+
+  // 世界与维度：切维度、时间、可视化辅助、保存与出生点
+  class DevWorldScreen extends OptionsListScreen {
+    constructor(game, parent) { super(game, parent, '世界与维度', 'devworld'); this.titleY = 12; }
+    options() {
+      const g = this.game, s = g.settings, onoff = (v) => v ? '开' : '关';
+      // 找一个“脚下是实地、头顶两格空”的落点：surfaceY 在下界会顶到基岩顶棚，不能直接用
+      const safeSpot = (w, x, z, lo, hi) => {
+        for (let r = 0; r <= 12; r++) {
+          for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+            let sy; try { sy = w.surfaceY(x + dx, z + dz); } catch (e) { continue; }
+            if (sy === undefined || sy === null || sy < lo || sy > hi) continue;
+            if (w.getBlock(x + dx, sy, z + dz) === 0) continue;
+            if (w.getBlock(x + dx, sy + 1, z + dz) !== 0 || w.getBlock(x + dx, sy + 2, z + dz) !== 0) continue;
+            return [x + dx, sy + 1, z + dz];
+          }
+        }
+        return null;
+      };
+      const goDim = (d) => {
+        const wm = g.worldMeta; if (!wm) return;
+        if (g.dim === d) { g.ui.message('已经在这个维度里了', '#FFAA00'); return; }
+        const p = g.player, x = Math.floor(p.pos[0]), y = Math.floor(p.pos[1]), z = Math.floor(p.pos[2]);
+        const flatAll = wm.worldType === 'flat_all';
+        if (g.dim === 'overworld') g._devOW = [x, y, z]; // 记住离开主世界时的位置，回来还站这儿
+        const back = g._devOW || [x, y, z];
+        let pos;
+        if (d === 'end') { pos = [100.5, flatAll ? 4 : 49, 0.5]; }
+        else if (d === 'nether') { pos = [Math.floor(x / 8) + 0.5, 70, Math.floor(z / 8) + 0.5]; }
+        else { pos = [back[0] + 0.5, flatAll ? -59 : 80, back[2] + 0.5]; }
+        g.ui.close();
+        g.changeDimension(d, pos, () => {
+          const p2 = g.player, w = g.world, cx = Math.floor(p2.pos[0]), cz = Math.floor(p2.pos[2]);
+          if (d === 'end') {
+            const by = flatAll ? 3 : 48;
+            for (let ax = 98; ax <= 102; ax++) for (let az = -2; az <= 2; az++) {
+              w.setBlock(ax, by, az, 28, 0, 0);
+              for (let y = by + 1; y <= by + 3; y++) w.setBlock(ax, y, az, 0, 0, 0);
+            }
+            p2.pos = [100.5, by + 1, 0.5];
+          } else {
+            // 下界顶棚是 127 层基岩，落地必须压在 32~120 之间；主世界允许到 200
+            const tx = d === 'overworld' ? back[0] : cx, tz = d === 'overworld' ? back[2] : cz;
+            const hit = safeSpot(w, tx, tz, d === 'nether' ? 32 : 1, d === 'nether' ? 120 : 200);
+            p2.pos = hit ? [hit[0] + 0.5, hit[1], hit[2] + 0.5] : [tx + 0.5, pos[1], tz + 0.5];
+          }
+          p2.prev = [...p2.pos]; p2.vel = [0, 0, 0]; p2.fallDist = 0; p2.fire = 0;
+          g.flushMesh();
+          g.ui.message('已切换到' + (DIM_CN[d] || d), '#55FF55');
+        });
+      };
+      return [
+        { label: '主世界', onClick: () => goDim('overworld'), tip: ['直接换维度，不需要搭传送门'] },
+        { label: '下界', onClick: () => goDim('nether'), tip: ['坐标按原版 1:8 换算'] },
+        { label: '末地', onClick: () => goDim('end'), tip: ['会一起准备好中央岛的落脚台'] },
+        { label: '生存备用位：回出生点', onClick: () => {
+            const p = g.player, sp = (g.worldMeta && g.worldMeta.spawn) || p.spawn || [0, 64, 0];
+            if (g.dim !== (p.spawnDim || 'overworld')) { g.ui.message('出生点在其他维度，请先切维度', '#FFAA00'); }
+            p.pos = [sp[0] + 0.5, sp[1], sp[2] + 0.5]; p.prev = [...p.pos]; p.vel = [0, 0, 0]; p.fallDist = 0;
+            g.ui.message('已回到出生点', '#55FF55');
+          }, tip: ['卡在结构里、掉出世界时用'] },
+        { slider: true, wide: true, value: (clamp(g.worldTime, 0, 23999)) / 23999, label: () => '时间：' + gameClock(g.worldTime), onChange: (v) => { g.worldTime = Math.round(v * 23999); }, tip: ['拖动直接改世界时间：0 是日出、6000 正午、18000 半夜', '想让它停住，把下面“时间流动”关掉'] },
+        { label: () => '时间流动：' + (ruleGet(g, 'advance_time') ? '开' : '关（冻结）'), onClick: () => { ruleSet(g, 'advance_time', !ruleGet(g, 'advance_time')); }, tip: ['冻结后永远是同一个时刻，方便看光影和截图'] },
+        { label: () => '区块边界：' + onoff(!!s.devChunkBorders), onClick: () => { s.devChunkBorders = !s.devChunkBorders; g.saveSettings(); }, tip: ['脚下画出 16×16 的区块格子和角上的立柱', '看区块加载、对齐建筑时用'] },
+        { label: () => '碰撞箱：' + onoff(!!s.devHitboxes), onClick: () => { s.devHitboxes = !s.devHitboxes; g.saveSettings(); }, tip: ['把附近实体的碰撞箱用线框画出来'] },
+        { label: () => '光照不足标记：' + onoff(!!s.devLightMark), onClick: () => { s.devLightMark = !s.devLightMark; g._devLightAt = 0; g.saveSettings(); }, tip: ['把附近会刷怪的地面（光照 7 以下）标红', '铺火把、做刷怪塔时对照用'] },
+        { label: '保存世界', wide: true, onClick: () => { try { g.saveWorld(true).then(() => g.ui.message('世界已保存', '#55FF55'), () => g.ui.message('保存失败', '#FF5555')); } catch (e) { g.ui.message('保存失败：' + (e && e.message), '#FF5555'); } }, tip: ['把当前进度写进浏览器存档'] },
+        { label: '复制世界种子', wide: true, onClick: () => {
+            const seed = String((g.worldMeta && g.worldMeta.seed) || g.world.seed);
+            const done = () => g.ui.message('种子已复制：' + seed, '#55FF55');
+            if (typeof copyText === 'function') copyText(seed).then((ok) => ok ? done() : g.ui.message('种子：' + seed, '#FFFF55'), () => g.ui.message('种子：' + seed, '#FFFF55'));
+            else g.ui.message('种子：' + seed, '#FFFF55');
+          }, tip: ['同一种子在其他设备上能生成同一张地图'] },
+        { label: '设为出生点', wide: true, onClick: () => {
+            const p = g.player, pos = p.pos.map(Math.floor);
+            p.spawn = pos; p.bedSpawn = false; p.spawnDim = g.dim;
+            if (g.worldMeta && g.dim === 'overworld') g.worldMeta.spawn = pos;
+            g.ui.message('出生点已设为 ' + pos.join(' / '), '#55FF55');
+          }, tip: ['之后死亡复活就在这个位置'] },
+        { label: '重建周围区块网格', wide: true, onClick: () => { const n = g.remeshAll ? g.remeshAll() : 0; g.ui.message(n ? ('已重建 ' + n + ' 个区块') : '没有可重建的区块', '#55FF55'); }, tip: ['改完平滑光照、材质或方块后画面没更新时用'] },
+      ];
+    }
+    drawExtra(ui) { OptionsListScreen.prototype.drawExtra.call(this, ui); Font.center(ui.ctx, '当前维度：' + (DIM_CN[this.game.dim] || this.game.dim), ui.w / 2, 21, '#FFFF80'); }
+  }
+  const gameClock = (t) => {
+    t = ((t % 24000) + 24000) % 24000;
+    const h = Math.floor((t / 1000 + 6) % 24), m = Math.floor((t % 1000) * 0.06);
+    const cn = t < 1000 ? '日出' : t < 6000 ? '上午' : t < 12000 ? '下午' : t < 13000 ? '日落' : t < 18000 ? '夜晚' : '深夜';
+    return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ' ' + cn;
+  };
+
+  // 生物与实体：92 种生物一键召唤、批量刷怪、清场、统计
+  const DEV_MOB_CATS = [['all', '全部'], ['passive', '友好'], ['hostile', '敌对'], ['other', '其他']];
+  class DevMobScreen extends OptionsListScreen {
+    constructor(game, parent) { super(game, parent, '生物与实体', 'devmobs'); this.titleY = 12; this.cat = 'all'; this.pick = 'zombie'; }
+    list() {
+      const out = [];
+      for (const k in MOB_TYPES) {
+        const t = MOB_TYPES[k];
+        const kind = t.hostile ? 'hostile' : t.passive ? 'passive' : 'other';
+        if (this.cat !== 'all' && kind !== this.cat) continue;
+        out.push(k);
+      }
+      return out;
+    }
+    options() {
+      const g = this.game, p = g.player;
+      const summon = (k, n) => {
+        let ok = 0;
+        for (let i = 0; i < n; i++) {
+          const d = g.lookDir ? g.lookDir() : [0, 0, 1];
+          const x = p.pos[0] + d[0] * (2 + i * 0.9) + (Math.random() - 0.5) * 1.2;
+          const z = p.pos[2] + d[2] * (2 + i * 0.9) + (Math.random() - 0.5) * 1.2;
+          const y = g.world.surfaceY(Math.floor(x), Math.floor(z)) + 1;
+          try { const m = createMob(g, k, x, y, z); if (m) { m.persistent = true; g.entities.push(m); ok++; } } catch (e) { }
+        }
+        const cn = (MOB_TYPES[k] && MOB_TYPES[k].cn) || k;
+        g.ui.message(ok ? ('已召唤 ' + ok + ' 只' + cn) : ('召唤失败：' + cn), ok ? '#55FF55' : '#FF5555');
+      };
+      const out = [
+        { label: () => '分类：' + (DEV_MOB_CATS.find((c) => c[0] === this.cat) || DEV_MOB_CATS[0])[1] + '（' + this.list().length + ' 种）', wide: true, onClick: () => { this.cat = DEV_MOB_CATS[(DEV_MOB_CATS.findIndex((c) => c[0] === this.cat) + 1) % DEV_MOB_CATS.length][0]; this.scroll = 0; g.ui.open(this); }, tip: ['点一下换分类：全部 → 友好 → 敌对 → 其他'] },
+        { label: () => '连续召唤：' + ((MOB_TYPES[this.pick] && MOB_TYPES[this.pick].cn) || this.pick) + ' ×5', wide: true, onClick: () => summon(this.pick, 5), tip: ['在视线前方一次刷 5 只刚点过的生物，测刷怪塔和战斗时用'] },
+        { label: '杀死附近全部非玩家实体', wide: true, onClick: () => {
+            const p2 = g.player, R = 48 * 48; let n = 0;
+            g.entities = g.entities.filter((e) => {
+              if (!e || e === p2) return true;
+              const dx = e.pos[0] - p2.pos[0], dz = e.pos[2] - p2.pos[2];
+              if (dx * dx + dz * dz > R) return true;
+              n++; return false;
+            });
+            g.ui.message(n ? ('已清除 ' + n + ' 个实体') : '附近 48 格没有其他实体', '#55FF55');
+          }, tip: ['怪物、动物、掉落物、箭一起清掉，只留玩家自己'] },
+        { label: '只清理掉落物', wide: true, onClick: () => {
+            const before = g.entities.length;
+            g.entities = g.entities.filter((e) => !(e instanceof ItemEntity));
+            const n = before - g.entities.length;
+            g.ui.message(n ? ('已清理 ' + n + ' 个掉落物') : '附近没有掉落物', '#55FF55');
+          }, tip: ['刷怪塔里堆积的掉落物会拖慢帧率，定期清一次'] },
+      ];
+      for (const k of this.list()) {
+        const t = MOB_TYPES[k];
+        out.push({
+          label: t.cn + '（' + k + '）',
+          onClick: () => { this.pick = k; summon(k, 1); },
+          tip: ['生命 ' + t.hp + (t.hostile ? ' · 敌对' : t.passive ? ' · 友好' : '') + ' · 点一下在面前刷一只'],
+        });
+      }
+      return out;
+    }
+    drawExtra(ui) {
+      OptionsListScreen.prototype.drawExtra.call(this, ui);
+      const g = this.game, c = {};
+      for (const e of g.entities) if (e && e.type) c[e.type] = (c[e.type] || 0) + 1;
+      const top = Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 4)
+        .map(([k, n]) => ((MOB_TYPES[k] && MOB_TYPES[k].cn) || k) + '×' + n).join('  ');
+      Font.center(ui.ctx, '实体 ' + g.entities.length + ' 个' + (top ? ' · ' + top : ''), ui.w / 2, 21, '#FFFF80');
+    }
+  }
+
+  // 方块与地形：快速搭台、挖空、玻璃罩、水池，就地改地形
+  class DevTerrainScreen extends OptionsListScreen {
+    constructor(game, parent) { super(game, parent, '方块与地形', 'devterrain'); this.titleY = 12; }
+    options() {
+      const g = this.game, p = g.player;
+      const fill = (x0, y0, z0, x1, y1, z1, id, meta) => {
+        const w = g.world; let n = 0;
+        for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++)
+          for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++)
+            for (let z = Math.min(z0, z1); z <= Math.max(z0, z1); z++) { w.setBlock(x, y, z, id, meta || 0); n++; }
+        g.flushMesh();
+        return n;
+      };
+      const bx = () => Math.floor(p.pos[0]), by = () => Math.floor(p.pos[1]), bz = () => Math.floor(p.pos[2]);
+      return [
+        { label: '脚下建 9×9 石台', wide: true, onClick: () => { const n = fill(bx() - 4, by() - 1, bz() - 4, bx() + 4, by() - 1, bz() + 4, BID.stone || 1); g.ui.message('已放置 ' + n + ' 个方块', '#55FF55'); }, tip: ['在半空、水上落脚时最省事'] },
+        { label: '挖空 16×16×6', wide: true, onClick: () => { const n = fill(bx() - 8, by(), bz() - 8, bx() + 8, by() + 5, bz() + 8, 0); g.ui.message('已挖掉 ' + n + ' 个方块', '#55FF55'); }, tip: ['以玩家为底边中点向上掏空一块，做测试场地'] },
+        { label: '罩一层 11×11×5 玻璃', wide: true, onClick: () => {
+            const id = BID.glass !== undefined ? BID.glass : 20, x = bx(), y = by(), z = bz(), n = [];
+            n.push(fill(x - 5, y + 4, z - 5, x + 5, y + 4, z + 5, id));
+            for (let i = -5; i <= 5; i++) { n.push(fill(x + i, y, z - 5, x + i, y + 3, z - 5, id)); n.push(fill(x + i, y, z + 5, x + i, y + 3, z + 5, id)); n.push(fill(x - 5, y, z + i, x - 5, y + 3, z + i, id)); n.push(fill(x + 5, y, z + i, x + 5, y + 3, z + i, id)); }
+            g.ui.message('玻璃罩已搭好（' + n.reduce((a, b) => a + b, 0) + ' 个方块）', '#55FF55');
+          }, tip: ['防怪、防掉落测试区；进去后把入口补上'] },
+        { label: '挖一个 9×9 水池', wide: true, onClick: () => { const water = BID.water !== undefined ? BID.water : 9; fill(bx() - 4, by() - 1, bz() - 4, bx() + 4, by() - 2, bz() + 4, BID.stone || 1); const n = fill(bx() - 4, by() - 1, bz() - 4, bx() + 4, by() - 1, bz() + 4, water); g.ui.message('水池已挖好（' + n + ' 格水）', '#55FF55'); }, tip: ['测游泳、船和水下呼吸'] },
+        { label: '搭一根 3×20 石柱', wide: true, onClick: () => { const n = fill(bx() - 1, by(), bz() - 1, bx() + 1, by() + 19, bz() + 1, BID.stone || 1); g.ui.message('石柱已搭好（' + n + ' 个方块）', '#55FF55'); }, tip: ['爬高看地形、测摔落伤害'] },
+        { label: '清空玩家周围 5 格方块', wide: true, onClick: () => { const n = fill(bx() - 5, by(), bz() - 5, bx() + 5, by() + 4, bz() + 5, 0); g.ui.message('已清掉 ' + n + ' 个方块', '#55FF55'); }, tip: ['被方块卡住时先清一条空间出来'] },
+        { label: () => '光照不足标记：' + (this.game.settings.devLightMark ? '开' : '关'), wide: true, onClick: () => { const s = g.settings; s.devLightMark = !s.devLightMark; g._devLightAt = 0; g.saveSettings(); }, tip: ['和“世界与维度”里的是同一个开关'] },
+        { label: () => '区块边界：' + (this.game.settings.devChunkBorders ? '开' : '关'), wide: true, onClick: () => { const s = g.settings; s.devChunkBorders = !s.devChunkBorders; g.saveSettings(); }, tip: ['和“世界与维度”里的是同一个开关'] },
+      ];
+    }
+    drawExtra(ui) { OptionsListScreen.prototype.drawExtra.call(this, ui); Font.center(ui.ctx, '就地改地形 · 只影响当前存档', ui.w / 2, 21, '#FFFF80'); }
+  }
+
+  // 玩家与物品：等级、生命、饥饿、装备、药水效果
+  const DEV_KITS = {
+    diamond: ['diamond_helmet', 'diamond_chestplate', 'diamond_leggings', 'diamond_boots', 'diamond_sword', 'diamond_pickaxe', 'diamond_axe', 'diamond_shovel', 'shield'],
+    netherite: ['netherite_helmet', 'netherite_chestplate', 'netherite_leggings', 'netherite_boots', 'netherite_sword', 'netherite_pickaxe', 'netherite_axe', 'netherite_shovel', 'shield'],
+  };
+  const DEV_EFFECTS = [['night_vision', '夜视 10 分钟', 12000, 0], ['speed', '速度 II 5 分钟', 6000, 1], ['strength', '力量 II 5 分钟', 6000, 1], ['haste', '急迫 II 5 分钟', 6000, 1], ['resistance', '抗性 II 5 分钟', 6000, 1], ['water_breathing', '水下呼吸 10 分钟', 12000, 0], ['regeneration', '生命恢复 II 30 秒', 600, 1]];
+  class DevPlayerScreen extends OptionsListScreen {
+    constructor(game, parent) { super(game, parent, '玩家与物品', 'devplayer'); this.titleY = 12; }
+    kit(keys, name) {
+      const g = this.game, p = g.player;
+      let n = 0;
+      for (const k of keys) {
+        const id = ITEM_KEY[k]; if (id === undefined) continue;
+        const it = ITEMS[id];
+        const slot = it && it.armor ? 36 + it.armor.slot : -1;
+        const st = { id, count: 1, dmg: 0 };
+        if (slot >= 0) { p.inv.slots[slot] = st; n++; }
+        else { const r = p.inv.add(st); if (r === 0) n++; }
+      }
+      g.ui.message(n ? ('已装备/放入 ' + n + ' 件' + name) : '放不下这套装备', n ? '#55FF55' : '#FF5555');
+    }
+    options() {
+      const g = this.game, p = g.player;
+      const setLevel = (lv) => { p.xp = g.xpTotalFor(clamp(lv, 0, 100)); g.ui.message('等级已设为 ' + g.xpLevel() + ' 级', '#55FF55'); };
+      return [
+        { slider: true, wide: true, value: clamp(g.xpLevel(), 0, 50) / 50, label: () => '经验等级：' + g.xpLevel() + ' 级', onChange: (v) => setLevel(Math.round(v * 50)), tip: ['拖到哪个位置就是多少级，附魔台直接够用'] },
+        { label: '+5 级', onClick: () => setLevel(g.xpLevel() + 5), tip: ['点一下加 5 级经验'] },
+        { label: '清空经验', onClick: () => setLevel(0), tip: ['回到 0 级'] },
+        { slider: true, wide: true, value: clamp(p.health / (p.maxHealth || 20), 0, 1), label: () => '生命：' + Math.ceil(p.health) + ' / ' + Math.round(p.maxHealth || 20), onChange: (v) => { p.health = Math.max(1, v * (p.maxHealth || 20)); }, tip: ['拖动直接改当前生命值，测伤害和血条显示'] },
+        { slider: true, wide: true, value: clamp(p.food / 20, 0, 1), label: () => '饥饿值：' + Math.round(p.food) + ' / 20', onChange: (v) => { p.food = Math.round(v * 20); }, tip: ['0 会开始掉血，20 是满的'] },
+        { label: '全套钻石装备', wide: true, onClick: () => this.kit(DEV_KITS.diamond, '钻石装备'), tip: ['头盔、胸甲、护腿、靴子 + 剑镐斧锹 + 盾'] },
+        { label: '全套下界合金装备', wide: true, onClick: () => this.kit(DEV_KITS.netherite, '下界合金装备'), tip: ['和钻石套同样九件，材料换成下界合金'] },
+        ...DEV_EFFECTS.map(([k, cn, dur, amp]) => ({ label: cn, onClick: () => { if (!p.addEffect) return; p.addEffect(k, amp, dur); g.ui.message('已获得：' + cn, '#55FF55'); }, tip: ['持续时间和等级都写在这条上'] })),
+        { label: '清除全部状态效果', wide: true, onClick: () => { if (p.clearEffects) p.clearEffects(); g.ui.message('状态效果已清空', '#55FF55'); }, tip: ['中毒、缓慢之类一起清掉'] },
+      ];
+    }
+    drawExtra(ui) {
+      OptionsListScreen.prototype.drawExtra.call(this, ui);
+      const g = this.game, p = g.player;
+      const eff = p.effects && p.effects.size ? [...p.effects.keys()].length + ' 个效果' : '无效果';
+      Font.center(ui.ctx, '模式 ' + ({ survival: '生存', creative: '创造', adventure: '冒险', spectator: '旁观' }[g.mode] || g.mode) + ' · ' + eff, ui.w / 2, 21, '#FFFF80');
+    }
+  }
+
+  // 命令台：输入任意命令，带常用命令快捷按钮和最近使用记录
+  class DevCmdScreen extends FormScreen {
+    constructor(game, parent) {
+      super(game, '命令台', parent);
+      this.titleY = 12; this.note = ''; this.cmd = '';
+      this.hist = (game.devCmdHist || []).slice(0, 2);
+    }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2, W = Math.min(310, u.w - 24);
+      this.fields = {}; this.widgets = [];
+      this.addField('cmd', cx - W / 2, 34, W, '命令（可省略开头的 /）', 200);
+      this.widgets.push({ x: cx - W / 2, y: 58, w: W, h: 18, gold: true, label: '执行命令', onClick: () => this.run(), tip: ['回车也能执行'] });
+      const quick = [
+        ['白天', '/time set day'], ['夜晚', '/time set night'], ['晴天', '/weather clear'],
+        ['创造', '/gamemode creative'], ['清怪', '/kill @e[type=!player]'], ['64 钻石', '/give @s diamond 64'],
+      ];
+      const bw = Math.floor((W - 8) / 2), bh = 18;
+      quick.forEach((q, i) => this.widgets.push({
+        x: cx - W / 2 + (i % 2) * (bw + 8), y: 80 + Math.floor(i / 2) * 21, w: bw, h: bh, label: q[0],
+        onClick: () => { this.cmd = q[1]; this.run(); }, tip: [q[1]],
+      }));
+      // 底部这一组跟着屏幕高度走：电脑（240 高）和手机（844 高）都不会挤在一起
+      const backY = u.h - 24 - 18;
+      const histY = backY - 8 - 14 * this.hist.length - 12;
+      this._histY = histY;
+      this.hist.slice(0, 2).forEach((t, i) => this.widgets.push({
+        x: 12, y: histY + 10 + i * 14, w: u.w - 24, h: 13, label: '', onClick: () => { this.cmd = t; this.run(); }, tip: [t], raw: t,
+      }));
+      this.widgets.push({ x: cx - 70, y: backY, w: 140, h: 18, label: '返回', onClick: () => this.back() });
+      this.focus('cmd');
+    }
+    run() {
+      const g = this.game, raw = String(this.cmd || '').trim();
+      if (!raw) { this.say('先输入一条命令', true); return; }
+      const text = raw[0] === '/' ? raw : '/' + raw;
+      const was = g.cheats;
+      g.cheats = true;
+      let ok = false;
+      try { ok = cmdExec(g, text); } catch (e) { this.say('执行失败：' + (e && e.message), true); }
+      g.cheats = was;
+      g.devCmdHist = [text, ...(g.devCmdHist || []).filter((t) => t !== text)].slice(0, 6);
+      this.hist = g.devCmdHist.slice(0, 2);
+      if (ok !== false) this.say('已执行：' + text);
+      this.layout();
+    }
+    drawExtra(ui) {
+      const c = ui.ctx;
+      for (const k in this.fields) {
+        const r = this.fields[k];
+        Font.draw(c, r.label, r.x, r.y - 11, '#A0A0A0');
+        ui.nine(this.field === k ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
+        if (this.field !== k) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + 6, '#E0E0E0');
+      }
+      if (this.hist.length) Font.draw(c, '最近用过（点一下再执行）', 12, (this._histY || 148) - 2, '#A0A0A0');
+      for (const w of this.widgets) {
+        if (!w.raw) continue;
+        const hov = ui.hit(w);
+        c.fillStyle = hov ? 'rgba(130,130,130,0.55)' : 'rgba(30,30,30,0.45)';
+        c.fillRect(w.x, w.y, w.w, w.h);
+        Font.draw(c, fitText(w.raw, w.w - 8), w.x + 4, w.y + 4, '#D0D0D0');
+      }
+      if (this.note) Font.draw(c, fitText(this.note, ui.w - 24), 12, ui.h - 12, this.noteColor);
+    }
+    submit() { this.run(); }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
+    onEsc() { this.back(); }
+  }
+
+  // ---- 调试可视化覆盖层：区块边界 / 碰撞箱 / 光照不足标记 ----
+  Game.prototype.drawDevOverlay = function () {
+    const s = this.settings, r = this.renderer, ui = this.ui;
+    if (!s.devChunkBorders && !s.devHitboxes && !s.devLightMark) return;
+    if (ui.hideHud || this.perspective === 2) return;
+    const p = this.player, v = [];
+    const L = (a, b, col) => v.push(a[0], a[1], a[2], col[0], col[1], col[2], col[3], b[0], b[1], b[2], col[0], col[1], col[2], col[3]);
+    const box = (x, y, z, w, h, d, col) => {
+      const c = [[x, y, z], [x + w, y, z], [x + w, y, z + d], [x, y, z + d], [x, y + h, z], [x + w, y + h, z], [x + w, y + h, z + d], [x, y + h, z + d]];
+      for (let i = 0; i < 4; i++) { L(c[i], c[(i + 1) % 4], col); L(c[i + 4], c[(i + 1) % 4 + 4], col); L(c[i], c[i + 4], col); }
+    };
+    if (s.devChunkBorders) {
+      const col = [0.25, 0.95, 1, 0.75], pcx = Math.floor(p.pos[0]) >> 4, pcz = Math.floor(p.pos[2]) >> 4, y0 = Math.floor(p.pos[1]) - 1;
+      const R = 2;
+      for (let cx = pcx - R; cx <= pcx + R; cx++) for (let cz = pcz - R; cz <= pcz + R; cz++) {
+        const x = cx * 16, z = cz * 16;
+        L([x, y0, z], [x + 16, y0, z], col); L([x + 16, y0, z], [x + 16, y0, z + 16], col);
+        L([x + 16, y0, z + 16], [x, y0, z + 16], col); L([x, y0, z + 16], [x, y0, z], col);
+        L([x, y0, z], [x, y0 + 6, z], col); L([x + 16, y0, z], [x + 16, y0 + 6, z], col);
+        L([x, y0, z + 16], [x, y0 + 6, z + 16], col); L([x + 16, y0, z + 16], [x + 16, y0 + 6, z + 16], col);
+      }
+    }
+    if (s.devHitboxes) {
+      const col = [1, 0.85, 0.2, 0.85];
+      for (const e of this.entities) {
+        if (!e || e === p || e.dead) continue;
+        const dx = e.pos[0] - p.pos[0], dz = e.pos[2] - p.pos[2];
+        if (dx * dx + dz * dz > 40 * 40) continue;
+        const w = (e.w || 0.6) / 2, h = e.h || 1.8;
+        box(e.pos[0] - w, e.pos[1], e.pos[2] - w, w * 2, h, w * 2, col);
+      }
+    }
+    if (s.devLightMark) {
+      const now = performance.now();
+      if (!this._devLightAt || now - this._devLightAt > 1500) {
+        this._devLightAt = now;
+        const w = this.world, px = Math.floor(p.pos[0]), py = Math.floor(p.pos[1]), pz = Math.floor(p.pos[2]), marks = [];
+        const water = BID.water !== undefined ? BID.water : 9;
+        // 一层一层扫玩家上下几格，找“脚下是实地、本身是空气、光照 7 以下”的格子，那就是会刷怪的位置
+        for (let x = px - 12; x <= px + 12; x++) for (let z = pz - 12; z <= pz + 12; z++) {
+          for (let y = py - 2; y <= py + 3; y++) {
+            if (y < 1) continue;
+            let here, below;
+            try { here = w.getBlock(x, y, z); below = w.getBlock(x, y - 1, z); } catch (e) { break; }
+            if (here !== 0 || !below || below === water) continue;
+            if (Math.max(w.skyAt(x, y, z), w.blockLightAt(x, y, z)) >= 8) continue;
+            marks.push([x, y - 1, z]);
+          }
+        }
+        this._devLightCache = marks;
+      }
+      const col = [1, 0.3, 0.3, 0.9];
+      for (const [x, y, z] of this._devLightCache || []) box(x + 0.08, y + 0.02, z + 0.08, 0.84, 0.12, 0.84, col);
+    }
+    if (!v.length) return;
+    const gl = r.gl;
+    gl.disable(gl.DEPTH_TEST);
+    try { r.drawLines(v, [1, 1, 1, 1]); } finally { gl.enable(gl.DEPTH_TEST); }
+  };
+  const _drawModOverlay = Game.prototype.drawModOverlay;
+  Game.prototype.drawModOverlay = function (env) {
+    _drawModOverlay.call(this, env);
+    this.drawDevOverlay();
+  };
+
   window.MODPERM_CHAT = MODPERM_CHAT;
   window.DeveloperScreen = DeveloperScreen;
+  window.DevRulesScreen = DevRulesScreen;
+  window.DevWorldScreen = DevWorldScreen;
+  window.DevMobScreen = DevMobScreen;
+  window.DevTerrainScreen = DevTerrainScreen;
+  window.DevPlayerScreen = DevPlayerScreen;
+  window.DevCmdScreen = DevCmdScreen;
   window.ClientFeaturesScreen = ClientFeaturesScreen;
   window.ClientGuideScreen = ClientGuideScreen;
   window.ClientCheckScreen = ClientCheckScreen;

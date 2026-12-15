@@ -9171,6 +9171,8 @@ class Game {
       devSpeed: 1, devReach: 0, devFly: false, devNoClip: false, devGod: false, devName: '', clientProfile: 'web',
       // 客户端功能（彗星 / Lunar 类本地手感与显示，只改本机，不改世界和服务端）
       clientFullbright: false, clientZoom: false, clientZoomFactor: 0.5, clientHud: false, clientKeysHud: false,
+      // 开发者可视化辅助：区块边界 / 碰撞箱 / 光照不足标记
+      devChunkBorders: false, devHitboxes: false, devLightMark: false,
       // 内置模组：连锁挖掘 / 矿透视。单机和房主用这两个开关，房客用房间权限
       modChain: false, modOre: false, modChainR: 4, modOreR: 4, modChainMode: 0, modChainMax: 0, modChainSneak: true,
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示
