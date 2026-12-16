@@ -18,6 +18,8 @@ SEP = '\n\n;\n\n'
 
 # 新模块：插在锚点之后（锚点 -> 新模块）
 INSERTS = {
+    1: [('font.js', 'font_ext.js')],
+    2: [('mobs2.js', 'lang_data.js')],
     3: [('respack.js', 'datapack.js'), ('datapack.js', 'datapackdev.js'), ('datapackdev.js', 'dpstruct.js'), ('dpstruct.js', 'dploot.js'), ('dploot.js', 'dpadv.js'), ('telemetry.js', 'feedbackadmin.js'), ('experimental263.js', 'experimental264.js')],
 }
 EXTRA = {1: [], 2: [], 3: []}

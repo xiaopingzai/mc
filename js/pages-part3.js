@@ -3608,15 +3608,15 @@ class LegacyBedrock999Screen extends MenuScreen {
     c.fillStyle = '#FFFF55'; c.font = '12px monospace';
     c.fillText('POCKET EDITION 0.14.3', w / 2, py + 58);
     c.fillStyle = '#A0A0A0'; c.font = '11px monospace';
-    c.fillText('旧版基岩版 · 隐藏彩蛋', w / 2, py + 76);
+    c.fillText(Lang.tr('旧版基岩版 · 隐藏彩蛋'), w / 2, py + 76);
     c.fillStyle = '#FFFFFF'; c.font = 'bold 16px monospace';
-    c.fillText('种子 999', w / 2, py + 102);
+    c.fillText(Lang.tr('种子 999'), w / 2, py + 102);
     c.fillStyle = '#AAAAAA'; c.font = '11px monospace';
-    c.fillText('旧世界类型 · 有限边界 · 两座村庄', w / 2, py + 120);
-    c.fillText('那是很多人第一次遇见村庄的种子', w / 2, py + 138);
+    c.fillText(Lang.tr('旧世界类型 · 有限边界 · 两座村庄'), w / 2, py + 120);
+    c.fillText(Lang.tr('那是很多人第一次遇见村庄的种子'), w / 2, py + 138);
     if (this.error) { c.fillStyle = '#FF5555'; c.font = '11px monospace'; c.fillText(this.error.slice(0, 46), w / 2, py + 158); }
     c.fillStyle = '#777777'; c.font = '10px monospace';
-    c.fillText('0.14.3 旧世界氛围 · 999 种子纪念彩蛋', w / 2, py + ph - 12);
+    c.fillText(Lang.tr('0.14.3 旧世界氛围 · 999 种子纪念彩蛋'), w / 2, py + ph - 12);
     c.textAlign = 'left';
   }
   onEsc() { this.game.ui.open(new TitleScreen(this.game)); }
@@ -4547,38 +4547,109 @@ class GameRulesScreen extends MenuScreen {
   onEsc() { this.cancel(); }
 }
 
-// 语言：简繁两套完整界面（字形即时转换，物品名/聊天/菜单一起变）
+// 语言：像原版一样的滚动语言列表（简体 / 繁體 / English / 日本語 / 한국어 ...），切换立即生效
 class LanguageScreen extends MenuScreen {
-  constructor(game, parent) { super(game, '语言'); this.parent = parent; this.pauses = game.state === 'play'; this.titleY = 12; this.sel = game.settings.lang === 'zh_tw' ? 1 : 0; }
-  layout() {
-    const u = this.game.ui, cx = u.w / 2, narrow = u.w < 320, top = Math.max(40, Math.floor((u.h - 60) / 2) - 14);
-    const rw = narrow ? u.w - 12 : 300, rx = narrow ? 6 : cx - 150, bw = Math.min(200, u.w - 12);
-    this.rows = [
-      { x: rx, y: top, w: rw, h: 20, label: '简体中文（中国）', i: 0 },
-      { x: rx, y: top + 24, w: rw, h: 20, label: '繁體中文（台灣）', i: 1 },
-    ];
-    this.widgets = [{ x: Math.floor(cx - bw / 2), y: u.h - 27, w: bw, h: 20, label: '完成', onClick: () => this.done() }];
+  constructor(game, parent) {
+    super(game, '语言');
+    this.parent = parent; this.pauses = game.state === 'play'; this.titleY = 8;
+    this.list = Lang.LANGS;
+    this.selCode = Lang.get();
+    const si = this.list.findIndex(x => x.code === this.selCode);
+    this._selIndex = si < 0 ? 0 : si;
+    this.scroll = 0; this._scrollInit = false; this.drag = null;
   }
-  choose(i) {
-    const g = this.game; g.settings.lang = i ? 'zh_tw' : 'zh_cn'; g.saveSettings();
-    this.sel = i; Font.cache.clear(); this.layout();
-    g.ui.message(i ? '已切换为繁體中文' : '已切换为简体中文', '#55FF55');
+  layout() {
+    const u = this.game.ui, cx = u.w / 2, narrow = u.w < 320, short = u.h < 220;
+    this.narrow = narrow; this.short = short;
+    this.hintY = short ? 19 : 27;
+    this.rowH = short ? 15 : 18; this.rowGap = short ? 1 : 2;
+    this.listTop = short ? 28 : 38;
+    const bb = short ? 20 : 20, bh = short ? 16 : 20, by = u.h - bb - 5;
+    this.widgets = [{ x: Math.floor(cx - Math.min(200, u.w - 12) / 2), y: by, w: Math.min(200, u.w - 12), h: bh, label: '完成', onClick: () => this.done() }];
+    this.listBot = by - 3;
+    const step = this.rowH + this.rowGap;
+    this.visCount = Math.max(1, Math.floor((this.listBot - this.listTop - 2) / step));
+    this.maxScroll = Math.max(0, this.list.length - this.visCount);
+    if (!this._scrollInit) {
+      const want = Math.max(0, Math.min(this._selIndex - Math.floor(this.visCount / 2), this.maxScroll));
+      this.scroll = want; this._scrollInit = true;
+    }
+    this.scroll = clamp(this.scroll || 0, 0, this.maxScroll);
+  }
+  fit(str, maxW) {
+    if (Font.width(str) <= maxW) return str;
+    let out = str;
+    while (out.length > 1 && Font.width(out + '…') > maxW) out = out.slice(0, -1);
+    return out + '…';
+  }
+  choose(code) {
+    if (!Lang.has(code)) return;
+    if (code === this.selCode) return;
+    this.selCode = code;
+    const si = this.list.findIndex(x => x.code === code); this._selIndex = si < 0 ? 0 : si;
+    Lang.set(code);
+    if (this.game && this.game.settings) this.game.settings.lang = code;
+    this.layout();
+  }
+  rowAt(ui, mx, my) {
+    if (mx < 6 || mx > ui.w - 6 || my < this.listTop + 2 || my >= this.listBot) return -1;
+    const step = this.rowH + this.rowGap;
+    const i = Math.floor((my - this.listTop - 2) / step);
+    if (i < 0 || i >= this.visCount) return -1;
+    const li = (this.scroll || 0) + i;
+    return li >= 0 && li < this.list.length ? li : -1;
   }
   mouseDown(ui, mx, my, b) {
-    if (b === 0) for (const r of this.rows || []) if (ui.hit(r, mx, my)) { Sound.click(); this.choose(r.i); return; }
+    if (b !== 0) return;
+    const li = this.rowAt(ui, mx, my);
+    if (li >= 0) { this.drag = { y: my, scroll: this.scroll, moved: false, li }; return; }
     super.mouseDown(ui, mx, my, b);
   }
+  mouseMove(ui, mx, my) {
+    if (!this.drag) return;
+    const dy = my - this.drag.y;
+    if (Math.abs(dy) > 4) this.drag.moved = true;
+    if (this.drag.moved) this.scroll = clamp(this.drag.scroll - dy, 0, this.maxScroll || 0);
+  }
+  mouseUp(ui, mx, my) {
+    if (this.drag && !this.drag.moved) {
+      const li = this.drag.li;
+      if (li >= 0 && li < this.list.length) { Sound.click(); this.choose(this.list[li].code); }
+    }
+    this.drag = null;
+  }
+  wheel(ui, dy) { this.scroll = clamp((this.scroll || 0) + Math.sign(dy), 0, this.maxScroll || 0); }
   done() { this.game.saveSettings(); this.game.ui.open(this.parent); }
   onEsc() { this.done(); }
   drawExtra(ui) {
-    const c = ui.ctx;
-    Font.center(c, '选择界面语言（切换后立即生效）', ui.w / 2, 27, '#A0A0A0');
-    for (const r of this.rows || []) {
-      const on = this.sel === r.i;
-      c.fillStyle = on ? 'rgba(255,235,120,0.20)' : 'rgba(0,0,0,0.45)'; c.fillRect(r.x, r.y, r.w, r.h);
-      if (on) { c.fillStyle = '#FFE45C'; c.fillRect(r.x, r.y, 2, r.h); }
-      Font.draw(c, r.label, r.x + 8, r.y + 5, on ? '#FFFFA0' : '#FFFFFF');
-      if (on) Font.draw(c, '✓', r.x + r.w - 14, r.y + 5, '#55FF55');
+    const c = ui.ctx, W = ui.w, H = ui.h;
+    Font.center(c, '选择界面语言（切换后立即生效）', W / 2, this.hintY, '#A0A0A0');
+    const x = 6, w = W - 12;
+    // list panel
+    c.fillStyle = 'rgba(0,0,0,0.38)'; c.fillRect(x, this.listTop, w, this.listBot - this.listTop);
+    c.strokeStyle = 'rgba(160,160,160,0.35)'; c.lineWidth = 1; c.strokeRect(x + 0.5, this.listTop + 0.5, w - 1, this.listBot - this.listTop - 1);
+    const step = this.rowH + this.rowGap;
+    c.save(); c.beginPath(); c.rect(x + 1, this.listTop + 1, w - 2, this.listBot - this.listTop - 2); c.clip();
+    for (let i = 0; i < this.visCount; i++) {
+      const li = (this.scroll || 0) + i; if (li >= this.list.length) break;
+      const r = this.list[li], y = this.listTop + 2 + i * step, on = r.code === this.selCode;
+      c.fillStyle = on ? 'rgba(255,235,120,0.22)' : (i % 2 ? 'rgba(0,0,0,0.28)' : 'rgba(0,0,0,0.14)');
+      c.fillRect(x + 2, y, w - 4, this.rowH);
+      if (on) { c.fillStyle = '#FFE45C'; c.fillRect(x + 2, y, 2, this.rowH); }
+      // language names are always shown in their own language, like vanilla
+      Lang.frozen = true;
+      try {
+        Font.draw(c, this.fit(r.label, w - 34), x + 9, y + Math.max(3, Math.floor((this.rowH - 8) / 2)), on ? '#FFFFA0' : '#FFFFFF');
+        if (on) Font.draw(c, '✓', x + w - 16, y + Math.max(3, Math.floor((this.rowH - 8) / 2)), '#55FF55');
+      } finally { Lang.frozen = false; }
+    }
+    c.restore();
+    if (this.maxScroll > 0) {
+      const sx = W - 7, sh = this.listBot - this.listTop;
+      const bh = Math.max(18, Math.round(sh * this.visCount / this.list.length));
+      const by = this.listTop + Math.round((sh - bh) * (this.scroll || 0) / this.maxScroll);
+      c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(sx, this.listTop, 5, sh);
+      c.fillStyle = 'rgba(210,210,210,0.75)'; c.fillRect(sx, by, 5, bh);
     }
   }
 }
@@ -37341,8 +37412,8 @@ const Photo = {
     ui.hideHud = hide;
     // the card's strip: the game's name, who took it, the QR code to play
     x.fillStyle = '#1B1B1B'; x.fillRect(0, H, W, 64);
-    x.fillStyle = '#FFFFFF'; x.font = 'bold 22px sans-serif'; x.fillText('OpusMC · 网页里的 Minecraft', 16, H + 30);
-    x.fillStyle = '#A0A0A0'; x.font = '15px sans-serif'; x.fillText(((typeof Account !== 'undefined' && Account.name) || '') + ' 拍摄 · 在 B站 搜索 OpusMC 就能玩', 16, H + 52);
+    x.fillStyle = '#FFFFFF'; x.font = 'bold 22px sans-serif'; x.fillText(Lang.tr('OpusMC · 网页里的 Minecraft'), 16, H + 30);
+    x.fillStyle = '#A0A0A0'; x.font = '15px sans-serif'; x.fillText(((typeof Account !== 'undefined' && Account.name) || '') + Lang.tr(' 拍摄 · 在 B站 搜索 OpusMC 就能玩'), 16, H + 52);
     try { const q = await Toy.qrCode('index.php', 120); if (q && q.base64) { const im = new Image(); await new Promise((r) => { im.onload = r; im.onerror = r; im.src = q.base64.startsWith('data:') ? q.base64 : 'data:image/png;base64,' + q.base64; }); x.fillStyle = '#FFFFFF'; x.fillRect(W - 62, H + 4, 56, 56); x.drawImage(im, W - 60, H + 6, 52, 52); } } catch (e) { }
     g.ui.open(new PhotoScreen(g, cv));
     Sound.ev && Sound.ev('ui.button.click', null, 1, 2);

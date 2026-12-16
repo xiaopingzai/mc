@@ -3,19 +3,96 @@
 // 2D UI (HUD, inventories, menus) drawn on an overlay canvas in GUI pixels
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// 语言：简体 / 繁體。只做字形转换，不改写任何游戏数据；所有画到屏幕上的文字
-// （Font.width / draw / center）都会先过这里，所以菜单、物品名、聊天全部即时切换。
-// 映射表由 OpenCC s2t 生成，只收本项目实际用到的字。
+// 多语言：简体 / 繁體 / English / 日本語 / 한국어 / Deutsch ...（像原版语言菜单一样即时切换）。
+// 所有画到屏幕上的文字（Font.width / draw / center）都会先过 Lang.tr，所以菜单、物品名、聊天一起变。
+// 简体中文是源码原文；繁體用 OpenCC s2t 字表逐字转；其他语言用 js/lang_data.js 里的词典（原版 26.3 语言文件 + 自制界面翻译）。
+// 整串命中走精确词典，拼接/模板拼出来的长句再走最长匹配的短语词典。
 // ---------------------------------------------------------------------------
 window.LANG_S2T = {"红":"紅","读":"讀","颜":"顏","简":"簡","恒":"恆","锅":"鍋","经":"經","挥":"揮","跃":"躍","浑":"渾","导":"導","号":"號","胜":"勝","题":"題","龙":"龍","诊":"診","酿":"釀","医":"醫","饥":"飢","逻":"邏","猎":"獵","弃":"棄","恼":"惱","储":"儲","冻":"凍","极":"極","岛":"島","药":"藥","礼":"禮","却":"卻","辑":"輯","虫":"蟲","询":"詢","欢":"歡","饱":"飽","从":"從","属":"屬","诚":"誠","虑":"慮","诉":"訴","节":"節","伤":"傷","撑":"撐","宝":"寶","毁":"毀","脉":"脈","误":"誤","干":"幹","畅":"暢","种":"種","观":"觀","终":"終","灵":"靈","边":"邊","庄":"莊","庙":"廟","荡":"蕩","类":"類","惊":"驚","尝":"嘗","坠":"墜","为":"爲","镶":"鑲","达":"達","尸":"屍","讲":"講","邻":"鄰","岁":"歲","华":"華","这":"這","浆":"漿","楼":"樓","东":"東","炽":"熾","锚":"錨","过":"過","绒":"絨","稳":"穩","挂":"掛","砾":"礫","滩":"灘","价":"價","师":"師","矿":"礦","处":"處","运":"運","职":"職","宠":"寵","纸":"紙","银":"銀","际":"際","径":"徑","称":"稱","顺":"順","残":"殘","辅":"輔","潜":"潛","猫":"貓","层":"層","温":"溫","飘":"飄","涌":"湧","员":"員","暂":"暫","书":"書","鲑":"鮭","务":"務","条":"條","摄":"攝","髅":"髏","驯":"馴","锹":"鍬","风":"風","帮":"幫","荧":"熒","寻":"尋","盘":"盤","点":"點","静":"靜","门":"門","标":"標","驱":"驅","长":"長","远":"遠","鹅":"鵝","烧":"燒","专":"專","锁":"鎖","适":"適","临":"臨","担":"擔","阅":"閱","递":"遞","战":"戰","码":"碼","炉":"爐","樱":"櫻","遗":"遺","灾":"災","丢":"丟","贝":"貝","续":"續","与":"與","托":"託","骑":"騎","侧":"側","觉":"覺","烂":"爛","须":"須","虚":"虛","泪":"淚","还":"還","报":"報","习":"習","备":"備","剑":"劍","变":"變","藓":"蘚","葱":"蔥","鹉":"鵡","苍":"蒼","显":"顯","诱":"誘","饰":"飾","触":"觸","饿":"餓","据":"據","湿":"溼","拦":"攔","灯":"燈","墙":"牆","刚":"剛","级":"級","兽":"獸","给":"給","纯":"純","献":"獻","郁":"鬱","访":"訪","炼":"煉","弹":"彈","谁":"誰","试":"試","轻":"輕","铁":"鐵","准":"準","场":"場","两":"兩","闯":"闖","扩":"擴","蜡":"蠟","数":"數","剧":"劇","儿":"兒","乐":"樂","缩":"縮","铠":"鎧","权":"權","捣":"搗","烁":"爍","断":"斷","协":"協","词":"詞","锤":"錘","胶":"膠","复":"復","内":"內","应":"應","该":"該","户":"戶","针":"針","销":"銷","错":"錯","闭":"閉","敌":"敵","块":"塊","树":"樹","涡":"渦","昼":"晝","忆":"憶","尽":"盡","违":"違","涂":"塗","竖":"豎","对":"對","统":"統","账":"賬","钥":"鑰","够":"夠","约":"約","维":"維","说":"說","垫":"墊","喷":"噴","岗":"崗","隐":"隱","组":"組","现":"現","卖":"賣","栈":"棧","迁":"遷","焕":"煥","马":"馬","励":"勵","泽":"澤","们":"們","让":"讓","桦":"樺","负":"負","开":"開","进":"進","谢":"謝","袭":"襲","档":"檔","雾":"霧","择":"擇","叶":"葉","占":"佔","议":"議","软":"軟","细":"細","鲸":"鯨","鹦":"鸚","抢":"搶","并":"並","栅":"柵","饮":"飲","发":"發","传":"傳","伙":"夥","区":"區","龟":"龜","别":"別","电":"電","浇":"澆","构":"構","营":"營","诡":"詭","顶":"頂","汉":"漢","踪":"蹤","溃":"潰","缝":"縫","仅":"僅","谊":"誼","无":"無","韧":"韌","笼":"籠","减":"減","云":"雲","万":"萬","旧":"舊","砖":"磚","溅":"濺","释":"釋","换":"換","烫":"燙","决":"決","图":"圖","鱼":"魚","阵":"陣","悦":"悅","独":"獨","丝":"絲","垦":"墾","检":"檢","绝":"絕","纪":"紀","证":"證","执":"執","闪":"閃","驻":"駐","锄":"鋤","鸟":"鳥","败":"敗","体":"體","验":"驗","扫":"掃","间":"間","轴":"軸","装":"裝","苹":"蘋","馈":"饋","荆":"荊","译":"譯","审":"審","络":"絡","钮":"鈕","产":"產","麦":"麥","当":"當","浊":"濁","饵":"餌","脏":"髒","设":"設","铃":"鈴","愤":"憤","输":"輸","难":"難","悬":"懸","吗":"嗎","养":"養","挡":"擋","颅":"顱","蓝":"藍","劳":"勞","滨":"濱","诗":"詩","会":"會","垒":"壘","台":"臺","质":"質","宽":"寬","栏":"欄","杂":"雜","槛":"檻","峰":"峯","详":"詳","横":"橫","螨":"蟎","损":"損","夹":"夾","卫":"衛","壳":"殼","盖":"蓋","采":"採","迹":"跡","铆":"鉚","启":"啓","屿":"嶼","团":"團","强":"強","抛":"拋","监":"監","览":"覽","戏":"戲","绘":"繪","继":"繼","乱":"亂","掷":"擲","鸡":"雞","渗":"滲","帜":"幟","筑":"築","况":"況","样":"樣","业":"業","赐":"賜","几":"幾","仪":"儀","烟":"煙","诶":"誒","补":"補","积":"積","斗":"鬥","肤":"膚","丽":"麗","币":"幣","张":"張","锭":"錠","调":"調","个":"個","视":"視","规":"規","摇":"搖","联":"聯","护":"護","计":"計","归":"歸","获":"獲","连":"連","严":"嚴","里":"裏","声":"聲","学":"學","捡":"撿","床":"牀","态":"態","话":"話","游":"遊","压":"壓","赢":"贏","头":"頭","将":"將","遥":"遙","敛":"斂","么":"麼","险":"險","颂":"頌","猪":"豬","奖":"獎","余":"餘","萝":"蘿","浏":"瀏","诅":"詛","辉":"輝","贵":"貴","坛":"壇","钓":"釣","铜":"銅","识":"識","页":"頁","锋":"鋒","齐":"齊","叠":"疊","机":"機","纳":"納","仓":"倉","签":"籤","总":"總","飞":"飛","范":"範","顿":"頓","双":"雙","录":"錄","紧":"緊","热":"熱","栋":"棟","饪":"飪","颗":"顆","广":"廣","黄":"黃","载":"載","键":"鍵","绳":"繩","坏":"壞","柜":"櫃","线":"線","写":"寫","转":"轉","桥":"橋","恶":"惡","夺":"奪","缀":"綴","结":"結","镐":"鎬","责":"責","钟":"鍾","纹":"紋","滞":"滯","渔":"漁","链":"鏈","异":"異","阴":"陰","丛":"叢","离":"離","库":"庫","击":"擊","于":"於","带":"帶","熏":"燻","费":"費","领":"領","删":"刪","轮":"輪","选":"選","础":"礎","锻":"鍛","国":"國","围":"圍","贴":"貼","画":"畫","雇":"僱","划":"劃","纤":"纖","没":"沒","厂":"廠","绿":"綠","兰":"蘭","农":"農","摆":"擺","状":"狀","关":"關","锥":"錐","创":"創","环":"環","记":"記","问":"問","杀":"殺","认":"認","镜":"鏡","频":"頻","参":"參","挤":"擠","资":"資","见":"見","随":"隨","实":"實","岩":"巖","昵":"暱","来":"來","队":"隊","脑":"腦","响":"響","滤":"濾","请":"請","劲":"勁","冲":"衝","阶":"階","项":"項","语":"語","霉":"黴","撸":"擼","滚":"滾","侠":"俠","鉴":"鑑","峡":"峽","时":"時","编":"編","缘":"緣","拥":"擁","鳕":"鱈","缓":"緩","铺":"鋪","疗":"療","钻":"鑽","帧":"幀","测":"測","气":"氣","迟":"遲","顾":"顧","杨":"楊","义":"義","骂":"罵","术":"術","预":"預","网":"網","群":"羣","腾":"騰","唤":"喚","废":"廢","尔":"爾","圆":"圓","赖":"賴","绑":"綁","拟":"擬","势":"勢","确":"確","吃":"喫","织":"織","鳞":"鱗","后":"後","举":"舉","车":"車","优":"優","赞":"贊","脱":"脫","脚":"腳","满":"滿","动":"動","较":"較","单":"單","钱":"錢","则":"則","刘":"劉","听":"聽","梦":"夢","许":"許","额":"額","荐":"薦","册":"冊"};
 const Lang = {
-  get() { const g = typeof game !== 'undefined' && game; return (g && g.settings && g.settings.lang) || 'zh_cn'; },
+  LANGS: [
+    { code: 'zh_cn', label: '简体中文 (中国大陆)' },
+    { code: 'zh_tw', label: '繁體中文 (台灣)' },
+    { code: 'en_us', label: 'English (United States)' },
+    { code: 'ja_jp', label: '日本語 (日本)' },
+    { code: 'ko_kr', label: '한국어 (대한민국)' },
+    { code: 'de_de', label: 'Deutsch (Deutschland)' },
+    { code: 'fr_fr', label: 'Français (France)' },
+    { code: 'es_es', label: 'Español (España)' },
+    { code: 'pt_br', label: 'Português (Brasil)' },
+    { code: 'it_it', label: 'Italiano (Italia)' },
+    { code: 'ru_ru', label: 'Русский (Россия)' },
+    { code: 'pl_pl', label: 'Polski (Polska)' },
+    { code: 'nl_nl', label: 'Nederlands (Nederland)' },
+    { code: 'tr_tr', label: 'Türkçe (Türkiye)' },
+    { code: 'uk_ua', label: 'Українська (Україна)' },
+    { code: 'vi_vn', label: 'Tiếng Việt (Việt Nam)' },
+    { code: 'id_id', label: 'Bahasa Indonesia (Indonesia)' },
+  ],
+  frozen: false,
+  _maps: {}, _phb: {}, _caches: {},
+  has(code) { if (!this._codes) { this._codes = {}; for (const l of this.LANGS) this._codes[l.code] = 1; } return !!this._codes[code]; },
+  get() { const g = typeof game !== 'undefined' && game; const l = (g && g.settings && g.settings.lang) || 'zh_cn'; return this.has(l) ? l : 'zh_cn'; },
+  label(code) { const l = this.LANGS.find(x => x.code === code); return l ? l.label : code; },
+  _build(code) {
+    if (this._maps[code] !== undefined) return this._maps[code];
+    const D = window.LANG_DATA, arr = D && D.langs && D.langs[code];
+    if (!arr) { this._maps[code] = null; return null; }
+    const map = new Map(), keys = D.keys;
+    for (let i = 0; i < keys.length && i < arr.length; i++) { const v = arr[i]; if (v !== null && v !== undefined && v !== '') map.set(keys[i], v); }
+    this._maps[code] = map; return map;
+  },
+  _phrases(code) {
+    if (this._phb[code]) return this._phb[code];
+    const p = new Map(), map = this._build(code);
+    if (map) for (const [src, dst] of map) {
+      if (src.length < 2 || dst === src) continue;
+      const c = src[0]; let a = p.get(c); if (!a) { a = []; p.set(c, a); }
+      a.push([src, dst]);
+    }
+    for (const a of p.values()) a.sort((x, y) => y[0].length - x[0].length);
+    this._phb[code] = p; return p;
+  },
   tr(str) {
     str = String(str == null ? '' : str);
-    if (this.get() !== 'zh_tw' || !str) return str;
-    const M = window.LANG_S2T; let out = '';
-    for (const ch of str) out += (M[ch] || ch);
+    if (this.frozen || !str) return str;
+    const l = this.get();
+    if (l === 'zh_cn') return str;
+    if (l === 'zh_tw') { const M = window.LANG_S2T; let out = ''; for (const ch of str) out += (M[ch] || ch); return out; }
+    let cache = this._caches[l]; if (!cache) cache = this._caches[l] = new Map();
+    const hit = cache.get(str); if (hit !== undefined) return hit;
+    const map = this._build(l); let out;
+    if (!map) out = str;
+    else {
+      out = map.get(str);
+      if (out === undefined) {
+        if (!/[\u4e00-\u9fff]/.test(str)) out = str; // pure ASCII/digits: nothing to translate
+        else {
+          const pb = this._phrases(l); let res = '', i = 0, changed = false;
+          while (i < str.length) {
+            const cand = pb.get(str[i]); let m = null;
+            if (cand) for (let k = 0; k < cand.length; k++) if (str.startsWith(cand[k][0], i)) { m = cand[k]; break; }
+            if (m) { res += m[1]; i += m[0].length; changed = true; }
+            else {
+              const ch0 = str[i], one = i === str.length - 1 && map.get(ch0);
+              if (one !== undefined && /[\u4e00-\u9fff]/.test(ch0)) { res += one; i += 1; changed = true; return res; }
+              const cp = str.codePointAt(i), ch = String.fromCodePoint(cp); res += ch; i += ch.length;
+            }
+          }
+          out = changed ? res : str;
+        }
+      }
+    }
+    cache.set(str, out);
+    if (cache.size > 5000) cache.delete(cache.keys().next().value);
     return out;
+  },
+  set(code) {
+    if (!this.has(code)) code = 'zh_cn';
+    const g = typeof game !== 'undefined' && game;
+    if (g && g.settings) { g.settings.lang = code; g.saveSettings(); }
+    this._caches = {};
+    if (typeof Font !== 'undefined' && Font.cache) Font.cache.clear();
   },
 };
 // Text uses the vanilla font (ascii.png + Unifont, tools/build_font.py -> font.js): a 16 px glyph atlas drawn
@@ -34,6 +111,14 @@ const Font = {
     this.adv = F.adv.slice();
     if (this.index.has(' ')) this.adv[this.index.get(' ')] = 8; // vanilla space is 4 GUI px
     const im = new Image(); im.onload = () => { this.atlas = im; this.cache.clear(); }; im.src = F.img;
+    // Extended glyphs (js/font_ext.js, Unifont): Cyrillic, kana, hangul and accented Latin the base atlas lacks
+    const X = window.FONT_EXT;
+    if (X && X.chars) {
+      this.index2 = new Map();
+      for (let i = 0; i < X.chars.length; ) { const cp = X.chars.codePointAt(i), ch = String.fromCodePoint(cp); this.index2.set(ch, this.index2.size); i += ch.length; }
+      this.adv2 = X.adv.slice(); this.cols2 = X.cols;
+      const im2 = new Image(); im2.onload = () => { this.atlas2 = im2; this.cache.clear(); }; im2.src = X.img;
+    }
     const E = window.EMOJI;
     if (E) { this.emo = new Map([...E.chars].map((c, i) => [c, i])); const ei = new Image(); ei.onload = () => { this.emoImg = ei; this.cache.clear(); }; ei.src = E.src; }
   },
@@ -41,7 +126,9 @@ const Font = {
     if (c === '\uFE0F' || c === '\u200D' || c === '\uFE0E') return 0;
     if (this.emo && this.emo.has(c)) return 9;
     const i = this.index.get(c);
-    return i !== undefined ? this.adv[i] / 2 : (c.charCodeAt(0) < 128 ? 6 : 9);
+    if (i !== undefined) return this.adv[i] / 2;
+    if (this.index2) { const j = this.index2.get(c); if (j !== undefined) return this.adv2[j] / 2; }
+    return c.charCodeAt(0) < 128 ? 6 : 9;
   },
   width(str) { str = Lang.tr(str); let w = 0; for (const c of String(str)) w += this.charW(c); return w; },
   // 按宽度折行（逐字断行，中文/英文都适用）：窄屏界面把长段落折进 195 宽里
@@ -64,8 +151,9 @@ const Font = {
     for (const c of String(str)) {
       if (this.charW(c) === 0) continue;
       if (this.emo && this.emo.has(c)) { emo.push([this.emo.get(c), px]); px += this.charW(c) * 2; continue; }
-      const i = this.index.get(c);
+      const i = this.index.get(c), j = i === undefined && this.index2 ? this.index2.get(c) : undefined;
       if (i !== undefined) x.drawImage(this.atlas, (i % cols) * cell, Math.floor(i / cols) * cell, cell, cell, px, 0, cell, cell);
+      else if (j !== undefined && this.atlas2) { const c2 = this.cols2 || 64; x.drawImage(this.atlas2, (j % c2) * cell, Math.floor(j / c2) * cell, cell, cell, px, 0, cell, cell); }
       else { x.fillStyle = '#fff'; x.font = '16px sans-serif'; x.textBaseline = 'alphabetic'; x.fillText(c, px, F.ascent); }
       px += this.charW(c) * 2;
     }

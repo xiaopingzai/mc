@@ -484,8 +484,8 @@ const Photo = {
     ui.hideHud = hide;
     // the card's strip: the game's name, who took it, the QR code to play
     x.fillStyle = '#1B1B1B'; x.fillRect(0, H, W, 64);
-    x.fillStyle = '#FFFFFF'; x.font = 'bold 22px sans-serif'; x.fillText('OpusMC · 网页里的 Minecraft', 16, H + 30);
-    x.fillStyle = '#A0A0A0'; x.font = '15px sans-serif'; x.fillText(((typeof Account !== 'undefined' && Account.name) || '') + ' 拍摄 · 在 B站 搜索 OpusMC 就能玩', 16, H + 52);
+    x.fillStyle = '#FFFFFF'; x.font = 'bold 22px sans-serif'; x.fillText(Lang.tr('OpusMC · 网页里的 Minecraft'), 16, H + 30);
+    x.fillStyle = '#A0A0A0'; x.font = '15px sans-serif'; x.fillText(((typeof Account !== 'undefined' && Account.name) || '') + Lang.tr(' 拍摄 · 在 B站 搜索 OpusMC 就能玩'), 16, H + 52);
     try { const q = await Toy.qrCode('index.php', 120); if (q && q.base64) { const im = new Image(); await new Promise((r) => { im.onload = r; im.onerror = r; im.src = q.base64.startsWith('data:') ? q.base64 : 'data:image/png;base64,' + q.base64; }); x.fillStyle = '#FFFFFF'; x.fillRect(W - 62, H + 4, 56, 56); x.drawImage(im, W - 60, H + 6, 52, 52); } } catch (e) { }
     g.ui.open(new PhotoScreen(g, cv));
     Sound.ev && Sound.ev('ui.button.click', null, 1, 2);
