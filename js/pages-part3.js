@@ -6781,6 +6781,18 @@ Game.prototype.setupDragonFight = function () {
   }
 };
 Game.prototype.dragon = function () { return this.dim === 'end' ? this.entities.find(e => e instanceof EnderDragon && !e.dead) : null; };
+// 安全网：旧版调试菜单的批量清怪曾把末影龙直接删掉（不走死亡流程），导致返回传送门与通往外岛的折跃门
+// 永远不生成。若末地战斗已开始、龙尚未被击败但场内没有龙，稍等片刻后把龙重新放回，避免存档卡死。
+Game.prototype.endWatchdog = function () {
+  const end = this.worldMeta && this.worldMeta.end, w = this.world;
+  if (this.dim !== 'end' || !end || !end.dragonSpawned || end.dragonKilled) { if (end) end._dragonWatch = 0; return; }
+  if (this.entities.some((e) => e instanceof EnderDragon)) { end._dragonWatch = 0; return; }
+  end._dragonWatch = (end._dragonWatch || 0) + 1;
+  if (end._dragonWatch < 100) return;
+  end._dragonWatch = 0;
+  this.entities.push(new EnderDragon(this, 0, w.flatAll ? w.flatTopY() + (w.minY || 0) + 10 : 110, -60));
+  this.ui.message('末影龙重新出现了……', '#AA55FF');
+};
 Game.prototype.onDragonKilled = function (dr) {
   const w = this.world, end = this.worldMeta.end, first = !end.dragonKilled;
   end.dragonKilled = true;
@@ -15285,20 +15297,64 @@ defVMob('tropical_fish', { cls: TropicalFish, ai: 'swim', xp: 1, shadowR: 0.15, 
 
 // ---- squid and glow squid: drift with their tentacles, squirt ink when hurt -------------------------------------
 class Squid extends VMob {
-  constructor(g, type, x, y, z) { super(g, type, x, y, z); this.waterBreather = true; this.tent = 0; this.tentSpd = 0.1 + Math.random() * 0.1; this.bodyPitch = 0; this.darkT = 0; this.persistent = false; }
+  constructor(g, type, x, y, z) { super(g, type, x, y, z); this.waterBreather = true; this.tent = 0; this.tentSpd = 0.1 + Math.random() * 0.1; this.bodyPitch = 0; this.darkT = 0; this.persistent = false; this.outOfWater = 0; this.rescueGoal = null; }
+  // 整条直线路径都得在水里：河道很窄，只检查终点会让鱿鱼朝对岸的另一点直线游，横穿河岸后搁浅在陆上
+  waterPath(goal) {
+    if (!goal) return false;
+    const w = this.world, dx = goal[0] - this.pos[0], dy = goal[1] - this.pos[1], dz = goal[2] - this.pos[2];
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.4));
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, fx = Math.floor(this.pos[0] + dx * t), fz = Math.floor(this.pos[2] + dz * t), fy = Math.floor(this.pos[1] + dy * t + 0.1);
+      if (!w.isLoaded(fx, fz) || !w.waterAt(fx, fy, fz) || !w.waterAt(fx, fy + 1, fz)) return false;
+    }
+    return true;
+  }
+  pickWaterGoal(r, ry) {
+    for (let k = 0; k < 10; k++) { const p = this.randomGoal(r, ry); if (p && this.waterPath(p)) return p; }
+    return null;
+  }
+  // 搁浅时找最近的一格水，蹦回去
+  nearestWater(r = 10) {
+    const w = this.world, ox = Math.floor(this.pos[0]), oy = Math.floor(this.pos[1]), oz = Math.floor(this.pos[2]);
+    let best = null, bd = 1e9;
+    for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+      const x = ox + dx, z = oz + dz;
+      if (!w.isLoaded(x, z)) continue;
+      for (let dy = 2; dy >= -3; dy--) {
+        const y = oy + dy;
+        if (w.waterAt(x, y, z) && w.waterAt(x, y + 1, z)) { const d = dx * dx + dz * dz + dy * dy * 0.5; if (d < bd) { bd = d; best = [x + 0.5, y + 0.2, z + 0.5]; } break; }
+      }
+    }
+    return best;
+  }
   think(c) {
     this.tent += this.tentSpd;
     if (this.tent > Math.PI * 2) { this.tent -= Math.PI * 2; if (Math.random() < 0.1) this.tentSpd = 0.1 + Math.random() * 0.1; }
-    if (this.panic > 0) { this.panic--; c.mod = 3; if (!this.goal || this.age % 10 === 0) this.goal = this.randomGoal(8, 4); c.goal = this.goal; return; }
+    if (this.goal && !this.waterPath(this.goal)) this.goal = null;
+    if (this.panic > 0) { this.panic--; c.mod = 3; if (!this.goal || this.age % 10 === 0) this.goal = this.pickWaterGoal(7, 3); c.goal = this.goal; return; }
     // a push each tentacle stroke, then drift
-    if (this.tent < Math.PI && this.inWater) { if (!this.goal || this.near(this.goal, 1.5) || Math.random() < 0.01) this.goal = this.randomGoal(10, 4); c.goal = this.goal; }
+    if (this.tent < Math.PI && this.inWater) { if (!this.goal || this.near(this.goal, 1.5) || Math.random() < 0.01) this.goal = this.pickWaterGoal(10, 4); c.goal = this.goal; }
+  }
+  flop() {
+    const v = this.vel;
+    if (!this.rescueGoal || this.age % 20 === 0) this.rescueGoal = this.nearestWater(10);
+    if (this.onGround) {
+      if (this.rescueGoal) {
+        const dx = this.rescueGoal[0] - this.pos[0], dz = this.rescueGoal[2] - this.pos[2], d = Math.hypot(dx, dz);
+        if (d > 0.15) { const a = 0.11 / Math.max(0.5, d); v[0] += dx * a; v[2] += dz * a; }
+      }
+      if (Math.random() < 0.22) { v[1] = 0.4; this.sound('flop', 0.5); }
+    }
+    this.travel(0, 0, 0, false);
+    this.outOfWater = (this.outOfWater || 0) + 1;
+    if (this.outOfWater > (this.D.dryOut || 300) && this.age % 20 === 0) this.hurt(1, { type: 'drown' });
   }
   hurt(a, src) {
     const r = super.hurt(a, src);
     if (r && this.inWater) { for (let i = 0; i < 30; i++) { const p = this.game.particles.spawn('smoke', this.pos[0], this.pos[1] + 0.5, this.pos[2], (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3); if (p) p.col = this.type === 'glow_squid' ? [60, 220, 210] : [10, 10, 20]; } this.sound('squirt'); if (this.type === 'glow_squid') this.darkT = 100; }
     return r;
   }
-  afterMove() { if (this.darkT > 0) this.darkT--; const v = this.vel; this.bodyPitch += (Math.atan2(Math.hypot(v[0], v[2]), v[1] + 0.001) * (this.inWater ? 1 : 0) - this.bodyPitch) * 0.1; }
+  afterMove() { if (this.darkT > 0) this.darkT--; if (this.inWater) { this.outOfWater = 0; this.rescueGoal = null; } const v = this.vel; this.bodyPitch += (Math.atan2(Math.hypot(v[0], v[2]), v[1] + 0.001) * (this.inWater ? 1 : 0) - this.bodyPitch) * 0.1; }
   setupAnim(md, a) {
     const P = md.parts, t = this.tent + this.tentSpd * a;
     const ang = this.inWater ? (Math.abs(Math.sin(t)) < 0.5 ? 0 : 0) + (1 - Math.cos(t * 2) * 0.5 - 0.5) * Math.PI * 0.25 + 0.15 : 0.0;
@@ -41164,6 +41220,26 @@ function sendNetModPerm(g, name, key, on) {
   try { g.net.send({ t: 'chat', text: MODPERM_CHAT + JSON.stringify({ n: name, k: key, v: !!on }) }); } catch (e) { }
 }
 
+// 调试菜单批量清怪会直接删实体、不走死亡流程：末影龙被这样删掉就不会触发返回传送门与通往外岛的折跃门，
+// 凋灵也不会掉下界之星。Boss 一律保留，只清普通敌对生物。
+function devIsProtectedBoss(e) {
+  if (!e) return false;
+  const t = e.T || (typeof MOB_TYPES !== 'undefined' && MOB_TYPES[e.type]) || {};
+  return e.type === 'ender_dragon' || e.type === 'wither' || e.type === 'elder_guardian' || t.boss === true
+    || (e.D && e.D.boss === true) || (typeof EnderDragon !== 'undefined' && e instanceof EnderDragon);
+}
+function devClearHostile(g, radius) {
+  const p = g.player, box = radius * radius; let n = 0;
+  g.entities = g.entities.filter((e) => {
+    if (!e || e === p || devIsProtectedBoss(e)) return true;
+    const t = e.T || (typeof MOB_TYPES !== 'undefined' && MOB_TYPES[e.type]);
+    if (!t || !t.hostile) return true;
+    const dx = e.pos[0] - p.pos[0], dz = e.pos[2] - p.pos[2];
+    if (dx * dx + dz * dz > box) return true;
+    n++; return false;
+  });
+  return n;
+}
 (() => {
   // ---- 模组总开关：单机/房主看本地设置，房客看房主给的权限 ----
   Game.prototype.modUse = function (key) {
@@ -41529,18 +41605,9 @@ function sendNetModPerm(g, name, key, on) {
           g.ui.message('生命和饱食已回满', '#55FF55');
         }, { wide: true, tip: ['不掉血但饥饿格空着、跑不动时用'] }),
         bt('清除附近怪物', () => {
-          const p = g.player, box = 64 * 64;
-          let n = 0;
-          g.entities = g.entities.filter((e) => {
-            if (!e || e === p) return true;
-            const t = e.T || (typeof MOB_TYPES !== 'undefined' && MOB_TYPES[e.type]);
-            if (!t || !t.hostile) return true;
-            const dx = e.pos[0] - p.pos[0], dz = e.pos[2] - p.pos[2];
-            if (dx * dx + dz * dz > box) return true;
-            n++; return false;
-          });
-          g.ui.message(n ? ('已清除 ' + n + ' 只怪物') : '附近 64 格没有敌对生物', '#55FF55');
-        }, { wide: true, tip: ['只删敌对生物，附近的动物和掉落物都不动'] }),
+          const n = devClearHostile(g, 64);
+          g.ui.message(n ? ('已清除 ' + n + ' 只怪物') : '附近 64 格没有普通敌对生物', '#55FF55');
+        }, { wide: true, tip: ['只删普通敌对生物，附近的动物和掉落物都不动', '末影龙、凋灵、远古守卫者等Boss不会被清除'] }),
         bt(() => '召唤测试生物：' + ({ zombie: '僵尸', skeleton: '骷髅', creeper: '苦力怕', spider: '蜘蛛' }[DevTools.summonKind] || '僵尸'), () => {
           const p = g.player, k = DevTools.summonKind || 'zombie';
           const x = p.pos[0] + (Math.random() - 0.5) * 4, z = p.pos[2] + (Math.random() - 0.5) * 4;
@@ -41609,16 +41676,8 @@ function sendNetModPerm(g, name, key, on) {
         g.ui.message(n ? ('已放入 ' + n + ' 样调试物品') : '这个版本放不下这些调试物品', n ? '#55FF55' : '#FF5555');
       };
       const clearMobs = () => {
-        const p = g.player, box = 64 * 64; let n = 0;
-        g.entities = g.entities.filter((e) => {
-          if (!e || e === p) return true;
-          const t = e.T || (typeof MOB_TYPES !== 'undefined' && MOB_TYPES[e.type]);
-          if (!t || !t.hostile) return true;
-          const dx = e.pos[0] - p.pos[0], dz = e.pos[2] - p.pos[2];
-          if (dx * dx + dz * dz > box) return true;
-          n++; return false;
-        });
-        g.ui.message(n ? ('已清除 ' + n + ' 只怪物') : '附近 64 格没有敌对生物', '#55FF55');
+        const n = devClearHostile(g, 64);
+        g.ui.message(n ? ('已清除 ' + n + ' 只怪物') : '附近 64 格没有普通敌对生物', '#55FF55');
       };
       return [
         bt(() => '全亮：' + onoff(!!s.clientFullbright), () => { s.clientFullbright = !s.clientFullbright; g.applySettings(); }, { tip: ['夜里和矿洞按最亮显示，只改本机亮度，不改世界光照'] }),
@@ -41630,7 +41689,7 @@ function sendNetModPerm(g, name, key, on) {
         bt(() => '潜行：' + (s.toggleSneak ? '切换' : '按住'), () => { s.toggleSneak = !s.toggleSneak; g.sneakToggled = false; }, { tip: ['切换：点一下潜行键保持潜行；按住：一直按着才潜行'] }),
         bt(() => 'F3 调试信息：' + (g.ui.debug ? '开' : '关'), () => { g.ui.debug = !g.ui.debug; }, { wide: true, tip: ['完整帧率、区块、光照、种子和性能曲线'] }),
         bt('给一套调试物品', giveSet, { wide: true, tip: ['工具、火把、方块、水和食物各一组，方便搭测试场地'] }),
-        bt('清除附近怪物', clearMobs, { wide: true, tip: ['只删 64 格内敌对生物，动物和掉落物不动'] }),
+        bt('清除附近怪物', clearMobs, { wide: true, tip: ['只删 64 格内普通敌对生物，动物和掉落物不动', '末影龙、凋灵、远古守卫者等Boss不会被清除'] }),
         bt('回满生命和饱食', () => { const p = g.player; p.health = p.maxHealth; p.food = 20; p.saturation = 5; p.exhaustion = 0; g.ui.message('生命和饱食已回满', '#55FF55'); }, { wide: true }),
         bt('打开开发者调试…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项'] }),
         bt('客户端兼容说明…', () => g.ui.open(new ClientGuideScreen(g, this)), { wide: true, tip: ['网页 / Java / 彗星 / Lunar / 基岩分别能用什么的对照说明'] }),
@@ -42172,13 +42231,13 @@ function sendNetModPerm(g, name, key, on) {
         { label: '杀死附近全部非玩家实体', wide: true, onClick: () => {
             const p2 = g.player, R = 48 * 48; let n = 0;
             g.entities = g.entities.filter((e) => {
-              if (!e || e === p2) return true;
+              if (!e || e === p2 || devIsProtectedBoss(e)) return true;
               const dx = e.pos[0] - p2.pos[0], dz = e.pos[2] - p2.pos[2];
               if (dx * dx + dz * dz > R) return true;
               n++; return false;
             });
             g.ui.message(n ? ('已清除 ' + n + ' 个实体') : '附近 48 格没有其他实体', '#55FF55');
-          }, tip: ['怪物、动物、掉落物、箭一起清掉，只留玩家自己'] },
+          }, tip: ['怪物、动物、掉落物、箭一起清掉，只留玩家自己', 'Boss（末影龙、凋灵、远古守卫者）保留，不会因误删丢失传送门'] },
         { label: '只清理掉落物', wide: true, onClick: () => {
             const before = g.entities.length;
             g.entities = g.entities.filter((e) => !(e instanceof ItemEntity));

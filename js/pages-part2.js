@@ -9963,6 +9963,7 @@ class Game {
     if (this.state !== 'play') return;
     if (this.ui.screen && this.ui.screen.pauses) return;
     this.tickCount++;
+    if (this.endWatchdog) this.endWatchdog();
     { const now = performance.now(); if (this._lastTickT) this.tps = Math.round(1000 / Math.max(1, now - this._lastTickT)); this._lastTickT = now; }
     if (this.outpostTick) this.outpostTick();
     this.tickFov();

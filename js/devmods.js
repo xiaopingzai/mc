@@ -36,6 +36,26 @@ function sendNetModPerm(g, name, key, on) {
   try { g.net.send({ t: 'chat', text: MODPERM_CHAT + JSON.stringify({ n: name, k: key, v: !!on }) }); } catch (e) { }
 }
 
+// 调试菜单批量清怪会直接删实体、不走死亡流程：末影龙被这样删掉就不会触发返回传送门与通往外岛的折跃门，
+// 凋灵也不会掉下界之星。Boss 一律保留，只清普通敌对生物。
+function devIsProtectedBoss(e) {
+  if (!e) return false;
+  const t = e.T || (typeof MOB_TYPES !== 'undefined' && MOB_TYPES[e.type]) || {};
+  return e.type === 'ender_dragon' || e.type === 'wither' || e.type === 'elder_guardian' || t.boss === true
+    || (e.D && e.D.boss === true) || (typeof EnderDragon !== 'undefined' && e instanceof EnderDragon);
+}
+function devClearHostile(g, radius) {
+  const p = g.player, box = radius * radius; let n = 0;
+  g.entities = g.entities.filter((e) => {
+    if (!e || e === p || devIsProtectedBoss(e)) return true;
+    const t = e.T || (typeof MOB_TYPES !== 'undefined' && MOB_TYPES[e.type]);
+    if (!t || !t.hostile) return true;
+    const dx = e.pos[0] - p.pos[0], dz = e.pos[2] - p.pos[2];
+    if (dx * dx + dz * dz > box) return true;
+    n++; return false;
+  });
+  return n;
+}
 (() => {
   // ---- 模组总开关：单机/房主看本地设置，房客看房主给的权限 ----
   Game.prototype.modUse = function (key) {
@@ -401,18 +421,9 @@ function sendNetModPerm(g, name, key, on) {
           g.ui.message('生命和饱食已回满', '#55FF55');
         }, { wide: true, tip: ['不掉血但饥饿格空着、跑不动时用'] }),
         bt('清除附近怪物', () => {
-          const p = g.player, box = 64 * 64;
-          let n = 0;
-          g.entities = g.entities.filter((e) => {
-            if (!e || e === p) return true;
-            const t = e.T || (typeof MOB_TYPES !== 'undefined' && MOB_TYPES[e.type]);
-            if (!t || !t.hostile) return true;
-            const dx = e.pos[0] - p.pos[0], dz = e.pos[2] - p.pos[2];
-            if (dx * dx + dz * dz > box) return true;
-            n++; return false;
-          });
-          g.ui.message(n ? ('已清除 ' + n + ' 只怪物') : '附近 64 格没有敌对生物', '#55FF55');
-        }, { wide: true, tip: ['只删敌对生物，附近的动物和掉落物都不动'] }),
+          const n = devClearHostile(g, 64);
+          g.ui.message(n ? ('已清除 ' + n + ' 只怪物') : '附近 64 格没有普通敌对生物', '#55FF55');
+        }, { wide: true, tip: ['只删普通敌对生物，附近的动物和掉落物都不动', '末影龙、凋灵、远古守卫者等Boss不会被清除'] }),
         bt(() => '召唤测试生物：' + ({ zombie: '僵尸', skeleton: '骷髅', creeper: '苦力怕', spider: '蜘蛛' }[DevTools.summonKind] || '僵尸'), () => {
           const p = g.player, k = DevTools.summonKind || 'zombie';
           const x = p.pos[0] + (Math.random() - 0.5) * 4, z = p.pos[2] + (Math.random() - 0.5) * 4;
@@ -481,16 +492,8 @@ function sendNetModPerm(g, name, key, on) {
         g.ui.message(n ? ('已放入 ' + n + ' 样调试物品') : '这个版本放不下这些调试物品', n ? '#55FF55' : '#FF5555');
       };
       const clearMobs = () => {
-        const p = g.player, box = 64 * 64; let n = 0;
-        g.entities = g.entities.filter((e) => {
-          if (!e || e === p) return true;
-          const t = e.T || (typeof MOB_TYPES !== 'undefined' && MOB_TYPES[e.type]);
-          if (!t || !t.hostile) return true;
-          const dx = e.pos[0] - p.pos[0], dz = e.pos[2] - p.pos[2];
-          if (dx * dx + dz * dz > box) return true;
-          n++; return false;
-        });
-        g.ui.message(n ? ('已清除 ' + n + ' 只怪物') : '附近 64 格没有敌对生物', '#55FF55');
+        const n = devClearHostile(g, 64);
+        g.ui.message(n ? ('已清除 ' + n + ' 只怪物') : '附近 64 格没有普通敌对生物', '#55FF55');
       };
       return [
         bt(() => '全亮：' + onoff(!!s.clientFullbright), () => { s.clientFullbright = !s.clientFullbright; g.applySettings(); }, { tip: ['夜里和矿洞按最亮显示，只改本机亮度，不改世界光照'] }),
@@ -502,7 +505,7 @@ function sendNetModPerm(g, name, key, on) {
         bt(() => '潜行：' + (s.toggleSneak ? '切换' : '按住'), () => { s.toggleSneak = !s.toggleSneak; g.sneakToggled = false; }, { tip: ['切换：点一下潜行键保持潜行；按住：一直按着才潜行'] }),
         bt(() => 'F3 调试信息：' + (g.ui.debug ? '开' : '关'), () => { g.ui.debug = !g.ui.debug; }, { wide: true, tip: ['完整帧率、区块、光照、种子和性能曲线'] }),
         bt('给一套调试物品', giveSet, { wide: true, tip: ['工具、火把、方块、水和食物各一组，方便搭测试场地'] }),
-        bt('清除附近怪物', clearMobs, { wide: true, tip: ['只删 64 格内敌对生物，动物和掉落物不动'] }),
+        bt('清除附近怪物', clearMobs, { wide: true, tip: ['只删 64 格内普通敌对生物，动物和掉落物不动', '末影龙、凋灵、远古守卫者等Boss不会被清除'] }),
         bt('回满生命和饱食', () => { const p = g.player; p.health = p.maxHealth; p.food = 20; p.saturation = 5; p.exhaustion = 0; g.ui.message('生命和饱食已回满', '#55FF55'); }, { wide: true }),
         bt('打开开发者调试…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项'] }),
         bt('客户端兼容说明…', () => g.ui.open(new ClientGuideScreen(g, this)), { wide: true, tip: ['网页 / Java / 彗星 / Lunar / 基岩分别能用什么的对照说明'] }),
@@ -1044,13 +1047,13 @@ function sendNetModPerm(g, name, key, on) {
         { label: '杀死附近全部非玩家实体', wide: true, onClick: () => {
             const p2 = g.player, R = 48 * 48; let n = 0;
             g.entities = g.entities.filter((e) => {
-              if (!e || e === p2) return true;
+              if (!e || e === p2 || devIsProtectedBoss(e)) return true;
               const dx = e.pos[0] - p2.pos[0], dz = e.pos[2] - p2.pos[2];
               if (dx * dx + dz * dz > R) return true;
               n++; return false;
             });
             g.ui.message(n ? ('已清除 ' + n + ' 个实体') : '附近 48 格没有其他实体', '#55FF55');
-          }, tip: ['怪物、动物、掉落物、箭一起清掉，只留玩家自己'] },
+          }, tip: ['怪物、动物、掉落物、箭一起清掉，只留玩家自己', 'Boss（末影龙、凋灵、远古守卫者）保留，不会因误删丢失传送门'] },
         { label: '只清理掉落物', wide: true, onClick: () => {
             const before = g.entities.length;
             g.entities = g.entities.filter((e) => !(e instanceof ItemEntity));

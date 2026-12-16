@@ -460,6 +460,18 @@ Game.prototype.setupDragonFight = function () {
   }
 };
 Game.prototype.dragon = function () { return this.dim === 'end' ? this.entities.find(e => e instanceof EnderDragon && !e.dead) : null; };
+// 安全网：旧版调试菜单的批量清怪曾把末影龙直接删掉（不走死亡流程），导致返回传送门与通往外岛的折跃门
+// 永远不生成。若末地战斗已开始、龙尚未被击败但场内没有龙，稍等片刻后把龙重新放回，避免存档卡死。
+Game.prototype.endWatchdog = function () {
+  const end = this.worldMeta && this.worldMeta.end, w = this.world;
+  if (this.dim !== 'end' || !end || !end.dragonSpawned || end.dragonKilled) { if (end) end._dragonWatch = 0; return; }
+  if (this.entities.some((e) => e instanceof EnderDragon)) { end._dragonWatch = 0; return; }
+  end._dragonWatch = (end._dragonWatch || 0) + 1;
+  if (end._dragonWatch < 100) return;
+  end._dragonWatch = 0;
+  this.entities.push(new EnderDragon(this, 0, w.flatAll ? w.flatTopY() + (w.minY || 0) + 10 : 110, -60));
+  this.ui.message('末影龙重新出现了……', '#AA55FF');
+};
 Game.prototype.onDragonKilled = function (dr) {
   const w = this.world, end = this.worldMeta.end, first = !end.dragonKilled;
   end.dragonKilled = true;

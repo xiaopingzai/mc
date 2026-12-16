@@ -81,20 +81,64 @@ defVMob('tropical_fish', { cls: TropicalFish, ai: 'swim', xp: 1, shadowR: 0.15, 
 
 // ---- squid and glow squid: drift with their tentacles, squirt ink when hurt -------------------------------------
 class Squid extends VMob {
-  constructor(g, type, x, y, z) { super(g, type, x, y, z); this.waterBreather = true; this.tent = 0; this.tentSpd = 0.1 + Math.random() * 0.1; this.bodyPitch = 0; this.darkT = 0; this.persistent = false; }
+  constructor(g, type, x, y, z) { super(g, type, x, y, z); this.waterBreather = true; this.tent = 0; this.tentSpd = 0.1 + Math.random() * 0.1; this.bodyPitch = 0; this.darkT = 0; this.persistent = false; this.outOfWater = 0; this.rescueGoal = null; }
+  // 整条直线路径都得在水里：河道很窄，只检查终点会让鱿鱼朝对岸的另一点直线游，横穿河岸后搁浅在陆上
+  waterPath(goal) {
+    if (!goal) return false;
+    const w = this.world, dx = goal[0] - this.pos[0], dy = goal[1] - this.pos[1], dz = goal[2] - this.pos[2];
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.4));
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, fx = Math.floor(this.pos[0] + dx * t), fz = Math.floor(this.pos[2] + dz * t), fy = Math.floor(this.pos[1] + dy * t + 0.1);
+      if (!w.isLoaded(fx, fz) || !w.waterAt(fx, fy, fz) || !w.waterAt(fx, fy + 1, fz)) return false;
+    }
+    return true;
+  }
+  pickWaterGoal(r, ry) {
+    for (let k = 0; k < 10; k++) { const p = this.randomGoal(r, ry); if (p && this.waterPath(p)) return p; }
+    return null;
+  }
+  // 搁浅时找最近的一格水，蹦回去
+  nearestWater(r = 10) {
+    const w = this.world, ox = Math.floor(this.pos[0]), oy = Math.floor(this.pos[1]), oz = Math.floor(this.pos[2]);
+    let best = null, bd = 1e9;
+    for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+      const x = ox + dx, z = oz + dz;
+      if (!w.isLoaded(x, z)) continue;
+      for (let dy = 2; dy >= -3; dy--) {
+        const y = oy + dy;
+        if (w.waterAt(x, y, z) && w.waterAt(x, y + 1, z)) { const d = dx * dx + dz * dz + dy * dy * 0.5; if (d < bd) { bd = d; best = [x + 0.5, y + 0.2, z + 0.5]; } break; }
+      }
+    }
+    return best;
+  }
   think(c) {
     this.tent += this.tentSpd;
     if (this.tent > Math.PI * 2) { this.tent -= Math.PI * 2; if (Math.random() < 0.1) this.tentSpd = 0.1 + Math.random() * 0.1; }
-    if (this.panic > 0) { this.panic--; c.mod = 3; if (!this.goal || this.age % 10 === 0) this.goal = this.randomGoal(8, 4); c.goal = this.goal; return; }
+    if (this.goal && !this.waterPath(this.goal)) this.goal = null;
+    if (this.panic > 0) { this.panic--; c.mod = 3; if (!this.goal || this.age % 10 === 0) this.goal = this.pickWaterGoal(7, 3); c.goal = this.goal; return; }
     // a push each tentacle stroke, then drift
-    if (this.tent < Math.PI && this.inWater) { if (!this.goal || this.near(this.goal, 1.5) || Math.random() < 0.01) this.goal = this.randomGoal(10, 4); c.goal = this.goal; }
+    if (this.tent < Math.PI && this.inWater) { if (!this.goal || this.near(this.goal, 1.5) || Math.random() < 0.01) this.goal = this.pickWaterGoal(10, 4); c.goal = this.goal; }
+  }
+  flop() {
+    const v = this.vel;
+    if (!this.rescueGoal || this.age % 20 === 0) this.rescueGoal = this.nearestWater(10);
+    if (this.onGround) {
+      if (this.rescueGoal) {
+        const dx = this.rescueGoal[0] - this.pos[0], dz = this.rescueGoal[2] - this.pos[2], d = Math.hypot(dx, dz);
+        if (d > 0.15) { const a = 0.11 / Math.max(0.5, d); v[0] += dx * a; v[2] += dz * a; }
+      }
+      if (Math.random() < 0.22) { v[1] = 0.4; this.sound('flop', 0.5); }
+    }
+    this.travel(0, 0, 0, false);
+    this.outOfWater = (this.outOfWater || 0) + 1;
+    if (this.outOfWater > (this.D.dryOut || 300) && this.age % 20 === 0) this.hurt(1, { type: 'drown' });
   }
   hurt(a, src) {
     const r = super.hurt(a, src);
     if (r && this.inWater) { for (let i = 0; i < 30; i++) { const p = this.game.particles.spawn('smoke', this.pos[0], this.pos[1] + 0.5, this.pos[2], (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3); if (p) p.col = this.type === 'glow_squid' ? [60, 220, 210] : [10, 10, 20]; } this.sound('squirt'); if (this.type === 'glow_squid') this.darkT = 100; }
     return r;
   }
-  afterMove() { if (this.darkT > 0) this.darkT--; const v = this.vel; this.bodyPitch += (Math.atan2(Math.hypot(v[0], v[2]), v[1] + 0.001) * (this.inWater ? 1 : 0) - this.bodyPitch) * 0.1; }
+  afterMove() { if (this.darkT > 0) this.darkT--; if (this.inWater) { this.outOfWater = 0; this.rescueGoal = null; } const v = this.vel; this.bodyPitch += (Math.atan2(Math.hypot(v[0], v[2]), v[1] + 0.001) * (this.inWater ? 1 : 0) - this.bodyPitch) * 0.1; }
   setupAnim(md, a) {
     const P = md.parts, t = this.tent + this.tentSpd * a;
     const ang = this.inWater ? (Math.abs(Math.sin(t)) < 0.5 ? 0 : 0) + (1 - Math.cos(t * 2) * 0.5 - 0.5) * Math.PI * 0.25 + 0.15 : 0.0;
