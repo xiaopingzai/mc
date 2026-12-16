@@ -8402,7 +8402,7 @@ class CreativeScreen extends ContainerScreen {
       Font.center(c, 'JEI', jr.x + jr.w / 2, jr.y + 1, '#FFFFFF'); }
     // scroller
     const ms = this.maxScroll();
-    const sy = this.y + 18 + (ms ? Math.round(this.scroll / ms * (112 - 15 - 18)) : 0);
+    const sy = this.y + 18 + (ms ? Math.round(this.scroll / ms * (112 - 15)) : 0);
     if (!tabs[this.tab].inv) ui.sprite(ms ? 'scroller' : 'scroller_disabled', this.x + 175, sy);
     else {
       // the player, as in the survival inventory
@@ -8448,7 +8448,7 @@ class CreativeScreen extends ContainerScreen {
     super.mouseDown(ui, mx, my, button, shift);
   }
   mouseMove(ui, mx, my) {
-    if (this.scrolling && ui.mouse.down) { const ms = this.maxScroll(); this.scroll = clamp(Math.round((my - this.y - 25) / (112 - 15 - 18) * ms), 0, ms); return; }
+    if (this.scrolling && ui.mouse.down) { const ms = this.maxScroll(); this.scroll = clamp(Math.round((my - this.y - 18 - 7.5) / (112 - 15) * ms), 0, ms); return; }
     super.mouseMove(ui, mx, my);
   }
   mouseUp(ui, mx, my, b) { this.scrolling = false; super.mouseUp(ui, mx, my, b); }

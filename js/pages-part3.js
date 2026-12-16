@@ -31758,7 +31758,7 @@ const Account = {
     const BACKUP = 'https://mc-xiaopingzai-backend.netlify.app/api';
     const bases = [this.apiBase()];
     if (this.store !== 'local' && bases[0] !== BACKUP) bases.push(BACKUP);
-    let resp = null, notJson = 0, threw = null;
+    let resp = null, notJson = 0, threw = null, down = null;
     for (let i = 0; i < bases.length; i++) {
       try {
         resp = await fetch(bases[i] + '/' + r.url, r.method === 'GET'
@@ -31769,10 +31769,18 @@ const Account = {
       let j = null;
       if (ct.indexOf('json') >= 0) j = await resp.json().catch(() => null);
       if (j) {
+        // 服务端挂了 / 免费额度超限（Netlify 返回 503 {"error":"usage_exceeded"}）：换下一个后端再试，
+        // 不能当成“玩家账号的问题”直接抛错
+        if (resp.status >= 500 || j.error === 'usage_exceeded') { down = { status: resp.status, code: j.error || '' }; continue; }
         if (!resp.ok || j.error) throw Object.assign(new Error(j.error || 'HTTP ' + resp.status), { gate: !!j.gate });
         return j;
       }
       notJson = resp.status;
+    }
+    if (down && this.store !== 'local') {
+      throw new Error(down.code === 'usage_exceeded'
+        ? '云端服务器本月的免费额度用完了（服务商那边 12 月 28 日重置）：这期间先点「离线游玩」，或者等额度恢复后再登录'
+        : '云端服务器暂时出错（HTTP ' + down.status + '）：等一会儿再试，或先点「离线游玩」');
     }
     if (threw) {
       throw new Error(this.store === 'local'
