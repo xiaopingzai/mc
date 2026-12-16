@@ -780,6 +780,8 @@ class UI {
     const bars = [];
     const dr = g.dragon && g.dragon();
     if (dr) bars.push({ name: '末影龙', progress: dr.health / dr.maxHealth, color: 'pink' });
+    // 凋灵自己的 Boss 血条（原版紫色）：玩家不在 entities 里，直接遍历在场的凋灵
+    if (g.entities) for (const e of g.entities) if (e && e.type === 'wither' && !e.dead && !(e.deathTime > 0) && e.maxHealth > 0) bars.push({ name: (e.T && e.T.cn) || '凋灵', progress: e.health / e.maxHealth, color: 'purple' });
     if (g.raidBars) bars.push(...g.raidBars());
     // Java 服务器 /bossbar 的条：颜色是原版那七种，按名字染色；notched 样式叠上缺口层
     if (g.net && g.net.hud && g.net.hud.b) for (const b of g.net.hud.b) bars.push({ name: b.n || '', progress: b.p, color: b.c || 'pink', style: b.s, net: true });
@@ -794,7 +796,7 @@ class UI {
       if (notch && this.img.boss_n10_bg) this.sprite('boss_n10_bg', bx, by);
       const pw = Math.ceil(182 * clamp(b.progress, 0, 1));
       if (pw > 0) {
-        const tint = b.net && BCOL[b.color] && !red && b.color !== 'pink' ? this.satSprite(fg, BCOL[b.color]) : null;
+        const tint = BCOL[b.color] && !red && b.color !== 'pink' ? this.satSprite(fg, BCOL[b.color]) : null;
         if (tint) c.drawImage(tint, 0, 0, pw, 5, bx, by, pw, 5);
         else c.drawImage(this.img[fg], 0, 0, pw, 5, bx, by, pw, 5);
         if (notch && this.img.boss_n10_fg) c.drawImage(this.img.boss_n10_fg, 0, 0, pw, 5, bx, by, pw, 5);

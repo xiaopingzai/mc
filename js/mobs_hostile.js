@@ -913,7 +913,7 @@ defVMob('zoglin', { cls: Zoglin, xp: 5, shadowR: 0.7, T: { hostile: true } });
 
 // ---- the wither: three heads, wither skulls, armour below half health ---------------------------------------------------------------------------------------
 class Wither extends VMob {
-  constructor(g, type, x, y, z) { super(g, type, x, y, z); this.invulT = 220; this.headTargets = [null, null]; this.skullCd = [0, 0, 0]; this.persistent = true; this.health = this.maxHealth / 3; this.blockCd = 0; }
+  constructor(g, type, x, y, z) { super(g, type, x, y, z); this.invulT = 220; this.headTargets = [null, null]; this.skullCd = [0, 0, 0]; this.persistent = true; this.health = this.maxHealth / 3; this.blockCd = 0; if (g && g.player) { try { advFlag(g, 'wither'); } catch (e) { } } }
   extraSave() { return { inv: this.invulT }; }
   extraLoad(o) { this.invulT = o.inv || 0; }
   get armored() { return this.health <= this.maxHealth / 2; }
@@ -955,6 +955,7 @@ class Wither extends VMob {
     g.entities.push(sk); Sound.ev('entity.wither.shoot', this.pos, 1, 1);
   }
   onDeath() { Sound.ev('entity.wither.death', null, 1, 1); }
+  dropsOnDeath() { return [makeStack('nether_star', 1)]; }
   setupAnim(md, a) {
     const P = md.parts, t = this.age + a;
     if (P.ribcage) P.ribcage.xRot = (0.065 + 0.05 * Math.cos(t * 0.1)) * Math.PI;
@@ -978,8 +979,11 @@ class WitherSkull extends Entity {
   tick() {
     this.savePrev(); this.age++;
     const g = this.game, v = this.vel, n = [this.pos[0] + v[0], this.pos[1] + v[1], this.pos[2] + v[2]];
-    for (const e of g.entities) {
-      if (e === this.owner || !(e instanceof Living) || e.dead) continue;
+    // the player is not in g.entities: without checking it separately every skull flew straight through the player
+    // and only the explosion at its feet dealt damage
+    for (let k = -1; k < g.entities.length; k++) {
+      const e = k < 0 ? g.player : g.entities[k];
+      if (!e || e === this.owner || !(e instanceof Living) || e.dead) continue;
       const b = e.box(); if (n[0] > b[0] - 0.15 && n[0] < b[3] + 0.15 && n[1] > b[1] - 0.15 && n[1] < b[4] + 0.15 && n[2] > b[2] - 0.15 && n[2] < b[5] + 0.15) { this.hit(e); return; }
     }
     this.noClip = true; this.pos = n; this.noClip = false;
