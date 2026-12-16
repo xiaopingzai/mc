@@ -490,7 +490,8 @@ class DeviceScreen extends MenuScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2;
     this.widgets = [{ x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }, ...this.cards().map((k) => ({ x: k.x, y: k.y, w: k.w, h: k.h, label: '', card: k, onClick: () => { this.pick = k.id; } }))];
-    this.widgets.push({ x: cx - 100, y: u.h - 34, w: 200, h: 20, gold: true, label: () => this.pick === 'phone' ? '继续：设置触控按钮' : '继续', onClick: () => this.go() });
+    const nar = u.w < 320;
+    this.widgets.push({ x: nar ? 4 : cx - 100, y: nar ? u.h - 28 : u.h - 34, w: nar ? u.w - 8 : 200, h: 20, gold: true, label: () => this.pick === 'phone' ? (nar ? '继续：触控按钮' : '继续：设置触控按钮') : '继续', onClick: () => this.go() });
   }
   go() {
     const g = this.game, s = g.settings, phone = this.pick === 'phone';
@@ -577,7 +578,17 @@ const DIFF_PAGES = [
 class DifferencesScreen extends MenuScreen {
   constructor(game, next) { super(game, '这个版本有什么不一样'); this.next = next; this.pauses = false; this.page = 0; this.titleY = 16; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, last = this.page >= DIFF_PAGES.length - 1;
+    const u = this.game.ui, cx = u.w / 2, last = this.page >= DIFF_PAGES.length - 1, nar = u.w < 320;
+    this.narrow = nar;
+    if (nar) {
+      const hw = Math.floor((u.w - 12) / 2), y2 = u.h - 24, y1 = y2 - 22;
+      this.widgets = [
+        { x: 4, y: y1, w: hw, h: 18, label: '跳过', onClick: () => this.done() },
+        { x: u.w - 4 - hw, y: y1, w: hw, h: 18, label: '上一页', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+        { x: 4, y: y2, w: u.w - 8, h: 20, gold: last, label: last ? '开始玩' : '下一页', onClick: () => { if (last) this.done(); else { this.page++; this.layout(); } } },
+      ];
+      return;
+    }
     this.widgets = [
       { x: cx - 152, y: u.h - 30, w: 98, h: 20, label: '跳过', onClick: () => this.done() },
       { x: cx - 50, y: u.h - 30, w: 98, h: 20, label: '上一页', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
@@ -587,7 +598,7 @@ class DifferencesScreen extends MenuScreen {
   done() { const n = this.next; this.next = null; n && n(); }
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, [t, ...lines] = DIFF_PAGES[this.page], w = Math.min(320, ui.w - 20), x = Math.floor(cx - w / 2), y = 36;
-    drawCard(c, x, y, w, ui.h - y - 44, false);
+    drawCard(c, x, y, w, ui.h - y - (this.narrow ? 68 : 44), false);
     Font.center(c, `${this.page + 1} / ${DIFF_PAGES.length}　${t}`, cx, y + 8, '#FFD24A');
     let yy = y + 26;
     for (const l of lines) { let s = l; while (s.length) { let n = s.length; while (n > 1 && Font.width(s.slice(0, n)) > w - 16) n--; Font.draw(c, s.slice(0, n), x + 8, yy, '#E0E0E0'); s = s.slice(n); yy += 11; } yy += 6; }
@@ -617,7 +628,7 @@ const WHATS_NEW = {
 };
 class WhatsNewScreen extends MenuScreen {
   constructor(game, next) { super(game, '更新内容'); this.next = next; this.pauses = false; this.titleY = 16; }
-  layout() { const u = this.game.ui; this.widgets = [{ x: u.w / 2 - 100, y: u.h - 30, w: 200, h: 20, label: '知道了', onClick: () => this.done() }]; }
+  layout() { const u = this.game.ui, nar = u.w < 320; this.widgets = [{ x: nar ? 4 : u.w / 2 - 100, y: nar ? u.h - 26 : u.h - 30, w: nar ? u.w - 8 : 200, h: 20, label: '知道了', onClick: () => this.done() }]; }
   done() { this.game.settings.seenBuild = GAME_BUILD; this.game.saveSettings(); const n = this.next; this.next = null; n && n(); }
   drawExtra(ui) {
     // 一条更新在手机上常常放不下一行：按屏幕宽度折行，别用省略号把后半句吃掉
@@ -680,10 +691,11 @@ const Tips = {
       if (w.label === '皮肤自定义…') Object.assign(w, { enabled: true, gold: true, label: '皮肤和披风…', tip: null, onClick: () => g.ui.open(new WardrobeScreen(g, this)) });
       if (w.label === '资源包…') Object.assign(w, { enabled: true, label: '账号…', tip: ['登录、游戏名、识别码、解锁'], onClick: () => g.ui.open(new AccountScreen(g, this)) });
     }
-    const y = Math.max(...this.widgets.filter((w) => w.y < u.h - 40).map((w) => w.y)) + 24;
+    const narrow = u.w < 320;
+    const y = Math.max(...this.widgets.filter((w) => w.y < u.h - 40).map((w) => w.y)) + (narrow ? 21 : 24);
     if (y < u.h - 50) this.widgets.push(
-      { x: u.w / 2 - 155, y, w: 150, h: 20, label: () => '游戏提示：' + (s.tips ? '开' : '关'), tip: ['情景提示：天黑、饥饿、血量低、第一次死亡……'], onClick: () => { s.tips = !s.tips; g.saveSettings(); } },
-      { x: u.w / 2 + 5, y, w: 150, h: 20, label: '用户协议和隐私说明', onClick: () => g.ui.open(new AgreementScreen(g, () => g.ui.open(this), true)) },
+      { x: narrow ? 6 : u.w / 2 - 155, y, w: narrow ? u.w - 12 : 150, h: 20, label: () => '游戏提示：' + (s.tips ? '开' : '关'), tip: ['情景提示：天黑、饥饿、血量低、第一次死亡……'], onClick: () => { s.tips = !s.tips; g.saveSettings(); } },
+      { x: narrow ? 6 : u.w / 2 + 5, y: narrow ? y + 21 : y, w: narrow ? u.w - 12 : 150, h: 20, label: '用户协议和隐私说明', onClick: () => g.ui.open(new AgreementScreen(g, () => g.ui.open(this), true)) },
     );
   };
 })();

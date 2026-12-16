@@ -6675,6 +6675,12 @@ const Font = {
     return i !== undefined ? this.adv[i] / 2 : (c.charCodeAt(0) < 128 ? 6 : 9);
   },
   width(str) { str = Lang.tr(str); let w = 0; for (const c of String(str)) w += this.charW(c); return w; },
+  // 按宽度折行（逐字断行，中文/英文都适用）：窄屏界面把长段落折进 195 宽里
+  wrap(str, maxW) {
+    str = Lang.tr(String(str == null ? '' : str)); const out = []; let line = '', w = 0;
+    for (const ch of str) { const cw = this.charW(ch); if (w + cw > maxW && line) { out.push(line); line = ''; w = 0; } line += ch; w += cw; }
+    out.push(line); return out;
+  },
   // the string rendered at atlas scale (16 px tall), tinted
   render(str, color) {
     const key = color + (this.noEmo ? '\u0001' : '\u0000') + str;
@@ -9233,6 +9239,9 @@ class Game {
     // 标题世界先起来，存档读写自己等 DB.wait()，启动页不会卡在 98%。
     const dbOpening = DB.open();
     this.resize();
+    // 手机竖着拿时的转屏（Stage.want）要等 game 建好、设置读出来才判断得准：load 那会儿 game 还没有，
+    // 以前要等下一次 resize（浏览器地址栏收起之类）才转过去，在转之前界面一直按竖屏小尺寸排版。
+    if (typeof Stage !== 'undefined' && Stage.el) Stage.update();
     // (with the phone stage up - mobile.js Stage - its own listener resizes, once a frame; this one made each resize
     // event two, and an on-screen keyboard sends a run of them)
     window.addEventListener('resize', () => { if (!(typeof Stage !== 'undefined' && Stage.el)) this.resize(); });

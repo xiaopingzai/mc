@@ -557,13 +557,13 @@ class MyFeedbackScreen extends MenuScreen {
 class TelemetryScreen extends MenuScreen {
   constructor(game, parent) { super(game, '遥测数据'); this.parent = parent; this.pauses = game.state === 'play'; this.titleY = 12; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, g = this.game, s = g.settings, compact = u.h < 260;
+    const u = this.game.ui, cx = u.w / 2, g = this.game, s = g.settings, compact = u.h < 260, narrow = u.w < 320;
     const ty = compact ? 34 : u.h - 80;
     this.widgets = [
-      { x: cx - 155, y: ty, w: 310, h: 20, label: () => '匿名统计上传（自动）：' + (s.telemetry !== false ? '开' : '关'), onClick: () => { s.telemetry = s.telemetry === false; g.saveSettings(); } },
+      { x: narrow ? 6 : cx - 155, y: ty, w: narrow ? u.w - 12 : 310, h: 20, label: () => '匿名统计上传（自动）：' + (s.telemetry !== false ? '开' : '关'), onClick: () => { s.telemetry = s.telemetry === false; g.saveSettings(); } },
     ];
     // 管理员多一个「反馈管理」（列表 / 详情 / 回复），四个按钮平分一行
-    const admin = Account.isAdmin, bw = admin ? 75 : 100, gap = 5;
+    const admin = Account.isAdmin, gap = 5, n = admin ? 4 : 3, bw = Math.floor((Math.min(310, u.w - 12) - (n - 1) * gap) / n);
     const row = [['反馈问题…', false, () => g.ui.open(new FeedbackScreen(g, this, null))],
       ['我的反馈…', false, () => g.ui.open(new MyFeedbackScreen(g, this))]];
     if (admin) row.push(['反馈管理…', true, () => g.ui.open(new AdminFeedbackScreen(g, this))]);
@@ -575,6 +575,18 @@ class TelemetryScreen extends MenuScreen {
     });
   }
   drawExtra(ui) {
+    const narrow = ui.w < 320, c = ui.ctx;
+    if (narrow) {
+      // 窄屏：先两行短说明，再把长段落按宽度折行（量小，够放）
+      let y = 62;
+      for (const t of ['匿名统计每 5 分钟自动上传一次，不含名字、聊天和存档', '关掉后不再上传；反馈截图走单独的反馈接口']) {
+        for (const ln of Font.wrap(t, ui.w - 12)) { Font.center(c, ln, ui.w / 2, y, '#A0A0A0'); y += 11; }
+      }
+      y += 4;
+      const lines = ['• 统计：设备型号、帧率、内存、区块数量、画质设置', '• 出错：报错信息（只有出错的代码位置）', '• 使用：打开过哪些界面、用过哪些命令', '', '不收集：你的名字、聊天内容、存档、IP 地址', '数据只用来改进游戏，原始数据保存 180 天。'];
+      for (const t of lines) { const col = t.startsWith('不收集') ? '#FFFF55' : '#E0E0E0'; for (const ln of Font.wrap(t, ui.w - 12)) { Font.draw(c, ln, 6, y, col); y += 11; } }
+      return;
+    }
     if (ui.h < 260) {
       Font.center(ui.ctx, '匿名统计每 5 分钟自动上传一次，不含名字、聊天和存档', ui.w / 2, 62, '#A0A0A0');
       Font.center(ui.ctx, '关掉后不再上传；反馈截图走单独的反馈接口', ui.w / 2, 74, '#A0A0A0');

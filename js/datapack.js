@@ -590,6 +590,21 @@ class DataPacksScreen extends MenuScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2;
     const w = [];
+    const narrow = u.w < 324;
+    if (narrow) {
+      // 窄屏：六个按钮排成三行两列
+      const vsh = u.h < 200, bh = vsh ? 18 : 20, stp = vsh ? 22 : 24;
+      const W = u.w - 12, hw = Math.floor((W - 4) / 2), by = u.h - (vsh ? 24 : 42), by2 = by - stp, by3 = by2 - stp;
+      w.push({ x: 6, y: by3, w: hw, h: bh, gold: true, label: () => (this.busy || '导入 zip…'), enabled: !this.busy, onClick: () => this.pick() });
+      w.push({ x: 10 + hw, y: by3, w: hw, h: bh, label: '开发数据包', tip: ['不用写代码：点格子做合成配方、勾方块做标签、拼命令做函数', '做完一键保存启用，也能导出 zip 分享'], onClick: () => { if (typeof DataPackDevScreen === 'function') this.game.ui.open(new DataPackDevScreen(this.game, this)); } });
+      w.push({ x: 6, y: by2, w: hw, h: bh, label: '示例包', tip: ['生成一个能直接用的示例数据包', '含配方、函数、方块标签、战利品表、进度，可照着改'], onClick: () => this.sample() });
+      w.push({ x: 10 + hw, y: by2, w: hw, h: bh, label: '完成', onClick: () => this.back() });
+      w.push({ x: 6, y: by, w: hw, h: bh, label: '全部启用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(true); this.layout(); } });
+      w.push({ x: 10 + hw, y: by, w: hw, h: bh, label: '全部停用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(false); this.layout(); } });
+      this.widgets = w;
+
+      return;
+    }
     const bw = 80, gap = 4, n = 4, total = n * bw + (n - 1) * gap;
     const x0 = Math.round(cx - total / 2), by = u.h - 42, by2 = by - 24;
     w.push({ x: x0, y: by2, w: bw, h: 20, gold: true, label: () => (this.busy || '导入 zip…'), enabled: !this.busy, onClick: () => this.pick() });
@@ -808,8 +823,8 @@ class PackDetailScreen extends MenuScreen {
   back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
   onEsc() { this.back(); }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
-    const bw = 100, gap = 6, total = bw * 2 + gap, x0 = Math.round(cx - total / 2), by = u.h - 38;
+    const u = this.game.ui, cx = u.w / 2, narrow = u.w < 324;
+    const bw = narrow ? Math.floor((u.w - 12 - 6) / 2) : 100, gap = 6, total = bw * 2 + gap, x0 = narrow ? 6 : Math.round(cx - total / 2), by = u.h - 38;
     this.widgets = [
       { x: x0, y: by, w: bw, h: 20, gold: true, label: '导出 zip', onClick: () => this.doExport() },
       { x: x0 + bw + gap, y: by, w: bw, h: 20, label: '关闭', onClick: () => this.back() },

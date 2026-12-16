@@ -100,6 +100,13 @@ UI.prototype.resize = function () {
   const auto = Math.max(1, Math.min(Math.floor(this.canvas.width / 320), Math.floor(this.canvas.height / 240)));
   const pref = this.game.settings.guiScale;
   this.scale = pref ? Math.min(pref * dpr, auto) : Math.min(auto, Math.round(3 * dpr));
+  // 手机触屏的自动界面尺寸按原版手机版（基岩版）的大小来：逻辑宽度约 200（390 宽的屏幕 2 倍、412 宽也 2 倍），
+  // 否则 844×390 的横屏按 Java 的 auto 拍出来是 1 倍，字和按钮都太小。玩家手动选了界面尺寸就听玩家的。
+  if (!pref && typeof TouchDevice !== 'undefined' && TouchDevice.touch && Math.min(Stage.w(), Stage.h()) <= 500) {
+    const s2 = Math.round(Math.min(cw, ch) / 200);
+    // 太小的屏（最小边不足 360 像素）放大后逻辑高度会低于 180，反而装不下任何界面：这时维持原尺寸
+    if (s2 * 180 <= Math.min(cw, ch)) this.scale = Math.max(this.scale, s2);
+  }
   // Keep the interface's logical size stable when the backing buffer is capped (a 1080×2340 phone, devicePixelRatio
   // 2, used to ask for a 4680-px-wide canvas): do not floor a fractional scale, or the title/loading layout suddenly
   // becomes much larger and its buttons can leave the safe area.
@@ -412,8 +419,27 @@ const QUICK_EMOTES = ['(^_^)', '(T_T)', '(o_O)', '(>_<)', '(*^▽^*)', '(╯°�
 class QuickChatScreen extends MenuScreen {
   constructor(game) { super(game, '快捷聊天'); this.pauses = false; this.bgDim = 0.3; this.blurBg = false; this.titleY = 10; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, cols = 3, w = Math.min(110, Math.floor((u.w - 24) / cols) - 4);
+    const u = this.game.ui, cx = u.w / 2;
     this.widgets = [];
+    if (u.w < 320) {
+      // 窄屏（约 195 宽）：短语 3 列 4 行，表情 3 列 3 行，关闭按钮贴底
+      const cols = 3, w = Math.floor((u.w - 8 - (cols - 1) * 3) / cols), x0 = Math.round(cx - (cols * w + (cols - 1) * 3) / 2);
+      QUICK_PHRASES.forEach((t, i) => this.widgets.push({ x: x0 + (i % cols) * (w + 3), y: 22 + Math.floor(i / cols) * 23, w, h: 20, label: t, onClick: () => this.send(t) }));
+      const ey = 22 + Math.ceil(QUICK_PHRASES.length / cols) * 23 + 2;
+      QUICK_EMOTES.forEach((t, i) => this.widgets.push({ x: x0 + (i % cols) * (w + 3), y: ey + Math.floor(i / cols) * 23, w, h: 20, label: t, onClick: () => this.send(t) }));
+      this.widgets.push({ x: 4, y: u.h - 26, w: u.w - 8, h: 20, label: '关闭', onClick: () => this.game.ui.close() });
+      return;
+    }
+    if (u.h < 240) {
+      // 横屏但高度很矮（手机转横后逻辑高约 195）：短语改成 4 列 3 行，表情 8 个挤一行
+      const cols = 4, w = Math.min(110, Math.floor((u.w - 16 - (cols - 1) * 4) / cols)), tw = cols * w + (cols - 1) * 4;
+      QUICK_PHRASES.forEach((t, i) => this.widgets.push({ x: Math.round(cx - tw / 2) + (i % cols) * (w + 4), y: 22 + Math.floor(i / cols) * 22, w, h: 20, label: t, onClick: () => this.send(t) }));
+      const n = QUICK_EMOTES.length, ew = Math.min(46, Math.floor((u.w - 8 - (n - 1) * 4) / n)), y = 22 + Math.ceil(QUICK_PHRASES.length / cols) * 22 + 2;
+      QUICK_EMOTES.forEach((t, i) => this.widgets.push({ x: Math.round(cx - (n * (ew + 4) - 4) / 2) + i * (ew + 4), y, w: ew, h: 20, label: t, onClick: () => this.send(t) }));
+      this.widgets.push({ x: cx - 60, y: u.h - 24, w: 120, h: 20, label: '关闭', onClick: () => this.game.ui.close() });
+      return;
+    }
+    const cols = 3, w = Math.min(110, Math.floor((u.w - 24) / cols) - 4);
     QUICK_PHRASES.forEach((t, i) => this.widgets.push({ x: cx - (cols * (w + 4)) / 2 + (i % cols) * (w + 4), y: 24 + Math.floor(i / cols) * 24, w, h: 20, label: t, onClick: () => this.send(t) }));
     const ew = 46, n = QUICK_EMOTES.length, y = 24 + Math.ceil(QUICK_PHRASES.length / cols) * 24 + 6;
     QUICK_EMOTES.forEach((t, i) => this.widgets.push({ x: cx - (Math.min(n, 6) * (ew + 4)) / 2 + (i % 6) * (ew + 4), y: y + Math.floor(i / 6) * 24, w: ew, h: 20, label: t, onClick: () => this.send(t) }));
@@ -449,15 +475,28 @@ class TouchLayoutScreen extends MenuScreen {
     return out;
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, g = this.game;
-    this.widgets = [
-      { x: cx - 154, y: 6, w: 100, h: 18, label: '重置布局', tip: ['所有按钮回到默认的位置和大小'], onClick: () => { g.settings.touchLayout = {}; g.settings.touchScale = {}; this.layout(); } },
-      { x: cx - 50, y: 6, w: 100, h: 18, label: '保存布局', gold: true, onClick: () => this.save() },
-    ];
-    if (!this.done) this.widgets.push({ x: cx + 54, y: 6, w: 100, h: 18, label: '不保存返回', onClick: () => this.discard() });
+    const u = this.game.ui, cx = u.w / 2, g = this.game, nar = u.w < 320;
+    this.narrowTL = nar;
+    let infoY = 30, selY = 44;
+    if (nar) {
+      const hw = Math.floor((u.w - 12) / 2);
+      this.widgets = [
+        { x: 4, y: 4, w: hw, h: 18, label: '重置布局', tip: ['所有按钮回到默认的位置和大小'], onClick: () => { g.settings.touchLayout = {}; g.settings.touchScale = {}; this.layout(); } },
+        { x: u.w - 4 - hw, y: 4, w: hw, h: 18, label: '保存布局', gold: true, onClick: () => this.save() },
+      ];
+      if (!this.done) this.widgets.push({ x: 4, y: 24, w: u.w - 8, h: 18, label: '不保存返回', onClick: () => this.discard() });
+      infoY = this.done ? 30 : 47; selY = infoY + 14;
+    } else {
+      this.widgets = [
+        { x: cx - 154, y: 6, w: 100, h: 18, label: '重置布局', tip: ['所有按钮回到默认的位置和大小'], onClick: () => { g.settings.touchLayout = {}; g.settings.touchScale = {}; this.layout(); } },
+        { x: cx - 50, y: 6, w: 100, h: 18, label: '保存布局', gold: true, onClick: () => this.save() },
+      ];
+      if (!this.done) this.widgets.push({ x: cx + 54, y: 6, w: 100, h: 18, label: '不保存返回', onClick: () => this.discard() });
+    }
+    this.infoY = infoY;
     // the chosen control's size
     if (this.sel) {
-      const id = this.sel, y = 44;
+      const id = this.sel, y = selY;
       this.widgets.push(
         { x: cx - 92, y, w: 30, h: 18, label: '－', enabled: this.scaleOf(id) > 0.5, onClick: () => { this.setScale(id, this.scaleOf(id) - 0.1); this.layout(); } },
         { x: cx - 60, y, w: 120, h: 18, label: () => '大小：' + Math.round(this.scaleOf(this.sel) * 100) + '%', enabled: false },
@@ -478,7 +517,7 @@ class TouchLayoutScreen extends MenuScreen {
   mouseUp() { if (this.drag) this.drag = null; }
   drawExtra(ui) {
     const c = ui.ctx, R = this.rects(), names = { stick: '摇杆', dpad: '方向键', sneak: '潜行', jump: '跳跃', descend: '下降', sprint: '疾跑', attack: '攻击', use: '使用', interact: '互动', inv: '背包', pause: '暂停', chat: '聊天', emote: '快捷聊天', f3: 'F3', view: '视角' };
-    Font.center(c, this.sel ? '拖动按钮换位置；用 － ＋ 调这个按钮的大小' : '拖动按钮到顺手的位置；点一个按钮可以调它的大小', ui.w / 2, 30, '#FFFFFF');
+    Font.center(c, fitText(this.sel ? '拖动按钮换位置；用 － ＋ 调这个按钮的大小' : '拖动按钮到顺手的位置；点一个按钮可以调它的大小', ui.w - 8), ui.w / 2, this.infoY !== undefined ? this.infoY : 30, '#FFFFFF');
     for (const id in R) {
       const r = R[id];
       c.fillStyle = this.drag && this.drag.id === id ? 'rgba(255,210,74,0.5)' : this.sel === id ? 'rgba(255,210,74,0.3)' : 'rgba(255,255,255,0.25)'; c.fillRect(r.x, r.y, r.w, r.h);

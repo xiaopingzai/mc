@@ -972,24 +972,43 @@
     onEsc() { this.back(); }
     say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#55FF55'; this.layout(); }
     layout() {
-      const u = this.game.ui, cx = u.w / 2;
-      const gap = 5, cardW = Math.min(160, Math.floor((u.w - 44 - gap * 3) / 4)), cardH = 44;
-      const total = cardW * 4 + gap * 3, x0 = Math.round(cx - total / 2), y0 = 64;
-      this.cards = [
+      const u = this.game.ui, cx = u.w / 2, nar = u.w < 320 || u.h < 190, vsh = nar && u.h < 200;
+      this.narrow = nar;
+      const gap = 5, cardW = nar ? Math.floor((u.w - 8 - gap) / 2) : Math.min(160, Math.floor((u.w - 44 - gap * 3) / 4)), cardH = nar ? (vsh ? 24 : 30) : 44;
+      const total = cardW * 4 + gap * 3, x0 = Math.round(cx - total / 2), y0 = nar ? (vsh ? 46 : 52) : 64;
+      if (nar) {
+        this.cards = [
+          { x: 4, y: y0, w: cardW, h: cardH, kind: 'recipe' },
+          { x: 4 + cardW + gap, y: y0, w: cardW, h: cardH, kind: 'tag' },
+          { x: 4, y: y0 + cardH + gap, w: cardW, h: cardH, kind: 'fn' },
+          { x: 4 + cardW + gap, y: y0 + cardH + gap, w: cardW, h: cardH, kind: 'more' },
+        ];
+      } else this.cards = [
         { x: x0, y: y0, w: cardW, h: cardH, kind: 'recipe' },
         { x: x0 + (cardW + gap), y: y0, w: cardW, h: cardH, kind: 'tag' },
         { x: x0 + (cardW + gap) * 2, y: y0, w: cardW, h: cardH, kind: 'fn' },
         { x: x0 + (cardW + gap) * 3, y: y0, w: cardW, h: cardH, kind: 'more' },
       ];
       const bw = 104, gap2 = 6, by = u.h - 32;
-      this.widgets = [
-        { x: Math.round(cx - bw * 1.5 - gap2), y: by, w: bw, h: 18, gold: true, label: () => (this.busy || '保存并启用'), enabled: !this.busy, onClick: () => this.save() },
-        { x: Math.round(cx - bw / 2), y: by, w: bw, h: 18, label: '导出 zip', enabled: !this.busy, onClick: () => this.exportZip() },
-        { x: Math.round(cx + bw / 2 + gap2), y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
-      ];
-      this.listTop = y0 + cardH + 30;
-      this.rowH = 19;
-      this.listBottom = u.h - 62;
+      if (nar) {
+        const hw = Math.floor((u.w - 12) / 2), by2 = u.h - 26, by1 = by2 - 22;
+        this.widgets = [
+          { x: 4, y: by1, w: hw, h: 18, gold: true, label: () => (this.busy || '保存并启用'), enabled: !this.busy, onClick: () => this.save() },
+          { x: u.w - 4 - hw, y: by1, w: hw, h: 18, label: '导出 zip', enabled: !this.busy, onClick: () => this.exportZip() },
+          { x: 4, y: by2, w: u.w - 8, h: 18, label: '返回', onClick: () => this.back() },
+        ];
+        this.layoutNarrow = true; this.listTop = y0 + cardH * 2 + gap + (vsh ? 14 : 18); this.rowH = 19; this.listBottom = by1 - 4;
+      } else {
+        this.layoutNarrow = false;
+        this.widgets = [
+          { x: Math.round(cx - bw * 1.5 - gap2), y: by, w: bw, h: 18, gold: true, label: () => (this.busy || '保存并启用'), enabled: !this.busy, onClick: () => this.save() },
+          { x: Math.round(cx - bw / 2), y: by, w: bw, h: 18, label: '导出 zip', enabled: !this.busy, onClick: () => this.exportZip() },
+          { x: Math.round(cx + bw / 2 + gap2), y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
+        ];
+        this.listTop = y0 + cardH + 30;
+        this.rowH = 19;
+        this.listBottom = u.h - 62;
+      }
       this.maxRows = Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
       const n = this.rows().length;
       if (this.scroll > Math.max(0, n - this.maxRows)) this.scroll = Math.max(0, n - this.maxRows);
@@ -1054,11 +1073,11 @@
       return out;
     }
     drawExtra(ui) {
-      const c = ui.ctx, u = ui;
-      TX(c, '数据包名字', 20, 30, '#C0C0C0');
-      ui.showInput(20, 38, 220, 15, DEV.name, (v) => { if (v.trim()) DEV.name = v.trim(); this.layout(); }, { max: 40, onInput: (v) => { if (v.trim()) DEV.name = v.trim(); } });
+      const c = ui.ctx, u = ui, nar = !!this.layoutNarrow;
+      TX(c, '数据包名字', nar ? 4 : 20, nar ? 30 : 30, '#C0C0C0');
+      ui.showInput(nar ? 4 : 20, nar ? 38 : 38, nar ? u.w - 8 : 220, 15, DEV.name, (v) => { if (v.trim()) DEV.name = v.trim(); this.layout(); }, { max: 40, onInput: (v) => { if (v.trim()) DEV.name = v.trim(); } });
       ui.drawInputText();
-      TX(c, '（点这里改；命令名字空间 ' + (DEV.ns || 'mypack') + '）', 248, 44, '#909090');
+      if (!nar) TX(c, '（点这里改；命令名字空间 ' + (DEV.ns || 'mypack') + '）', 248, 44, '#909090');
       for (const cd of this.cards || []) {
         const on = ui.hit(cd);
         c.fillStyle = on ? '#2f4a2f' : '#222222';
@@ -1066,17 +1085,26 @@
         c.strokeStyle = on ? '#7fdc7f' : '#7a7a7a';
         c.strokeRect(cd.x + 0.5, cd.y + 0.5, cd.w - 1, cd.h - 1);
         const t = cd.kind === 'recipe' ? '+ 合成配方' : cd.kind === 'tag' ? '+ 方块标签' : cd.kind === 'fn' ? '+ 函数' : '+ 注册表';
+        if (nar) {
+          const lo = cd.h < 28;
+          TC(c, fitText(t, cd.w - 6), cd.x + cd.w / 2, cd.y + (lo ? 3 : 6), '#FFFFFF');
+          const s2 = cd.kind === 'recipe' ? '点格子选材料' : cd.kind === 'tag' ? '给方块分个组' : cd.kind === 'fn' ? '拼几条命令' : '物品/附魔/伤害';
+          TC(c, fitText(s2, cd.w - 6), cd.x + cd.w / 2, cd.y + (lo ? 13 : 17), '#A0A0A0');
+          continue;
+        }
         TC(c, t, cd.x + cd.w / 2, cd.y + 10, '#FFFFFF');
         const s2 = cd.kind === 'recipe' ? '点格子选材料' : cd.kind === 'tag' ? '给方块分个组' : cd.kind === 'fn' ? '拼几条命令' : '物品/附魔/伤害';
         const s3 = cd.kind === 'recipe' ? '做出新合成' : cd.kind === 'tag' ? '连锁挖掘能用' : cd.kind === 'fn' ? '一键全执行' : '超平坦预设';
         TC(c, s2, cd.x + cd.w / 2, cd.y + 23, '#A0A0A0');
         TC(c, s3, cd.x + cd.w / 2, cd.y + 33, '#A0A0A0');
       }
-      TX(c, '这个数据包里已经有：', 20, this.listTop - 14, '#C0C0C0');
+      if (nar && this.note) TC(c, fitText(this.note, u.w - 8), u.w / 2, this.listTop - 14, this.noteColor);
+      else if (nar) TX(c, '这个数据包里已经有：', 4, this.listTop - 14, '#C0C0C0');
+      else TX(c, '这个数据包里已经有：', 20, this.listTop - 14, '#C0C0C0');
       const rows = this.rows();
       const maxRows = this.maxRows || Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
       this.scroll = Math.min(this.scroll || 0, Math.max(0, rows.length - maxRows));
-      if (!rows.length) TX(c, '（还是空的）点上面四个方块随便一个开始，第一次做推荐“+ 合成配方”', 24, this.listTop + 4, '#808080');
+      if (!rows.length) TX(c, nar ? '（还是空的）点上面任一格开始，推荐“+ 合成配方”' : '（还是空的）点上面四个方块随便一个开始，第一次做推荐“+ 合成配方”', nar ? 6 : 24, this.listTop + 4, '#808080');
       if (rows.length > maxRows) {
         TX(c, '▲', u.w - 42, this.listTop - 14, this.scroll > 0 ? '#7fdc7f' : '#555555');
         TX(c, '▼', u.w - 24, this.listTop - 14, this.scroll + maxRows < rows.length ? '#7fdc7f' : '#555555');
@@ -1084,13 +1112,19 @@
       for (let v = 0; v < maxRows; v++) {
         const i = this.scroll + v, y = this.listTop + v * this.rowH;
         if (i >= rows.length) break;
+        if (nar) {
+          c.fillStyle = i % 2 ? '#1c1c1c' : '#232323'; c.fillRect(4, y - 3, u.w - 8, 14);
+          TX(c, fitText(rows[i].text, u.w - 52), 7, y - 1, '#FFFFFF');
+          TX(c, '删除', u.w - 42, y - 1, '#FF8080');
+          continue;
+        }
         c.fillStyle = i % 2 ? '#1c1c1c' : '#232323'; c.fillRect(20, y - 3, u.w - 40, 14);
         TX(c, fitText(rows[i].text, u.w - 190), 26, y - 1, '#FFFFFF');
         TX(c, '删除', u.w - 52, y - 1, '#FF8080');
         TX(c, '点这行修改', u.w - 140, y - 1, '#808080');
       }
-      if (rows.length) TC(c, '做完点“保存并启用”，进游戏就能用；想分享点“导出 zip”', u.w / 2, u.h - 52, '#A0A0A0');
-      if (this.note) TC(c, this.note, u.w / 2, u.h - 44, this.noteColor);
+      if (!nar && rows.length) TC(c, '做完点“保存并启用”，进游戏就能用；想分享点“导出 zip”', u.w / 2, u.h - 52, '#A0A0A0');
+      if (!nar && this.note) TC(c, this.note, u.w / 2, u.h - 44, this.noteColor);
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
@@ -1114,8 +1148,8 @@
       for (let v = 0; v < maxRows; v++) {
         const i = this.scroll + v, y = this.listTop + v * this.rowH - 3;
         if (i >= rows.length) break;
-        if (my >= y && my < y + 14 && mx >= 20 && mx < ui.w - 20) {
-          if (mx > ui.w - 60) this.removeAt(rows[i].kind, rows[i].i);
+        if (my >= y && my < y + 14 && mx >= (this.layoutNarrow ? 4 : 20) && mx < ui.w - (this.layoutNarrow ? 4 : 20)) {
+          if (mx > ui.w - (this.layoutNarrow ? 50 : 60)) this.removeAt(rows[i].kind, rows[i].i);
           else this.editAt(rows[i].kind, rows[i].i);
           return true;
         }

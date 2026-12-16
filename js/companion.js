@@ -220,20 +220,33 @@ class CompanionScreen extends FormScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2, g = this.game, st = Companion.status;
     this.fields = {}; this.widgets = [];
-    const back = { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '完成', onClick: () => this.back() };
-    if (!Account.loggedIn) { this.widgets.push({ x: cx - 100, y: 70, w: 200, h: 24, gold: true, label: '登录', onClick: () => g.ui.open(new LoginScreen(g, () => g.ui.open(new CompanionScreen(g, this.parent)))) }, back); return; }
+    const nar = u.w < 320, hw = Math.floor((u.w - 12) / 2), nx0 = nar ? 4 : cx - 100, nx1 = nar ? u.w - 4 - hw : cx + 2, bw = nar ? hw : 98;
+    const back = nar ? { x: u.w - 4 - hw, y: u.h - 28, w: hw, h: 20, label: '完成', onClick: () => this.back() } : { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '完成', onClick: () => this.back() };
+    if (!Account.loggedIn) { this.widgets.push({ x: nx0, y: 70, w: nar ? u.w - 8 : 200, h: 24, gold: true, label: '登录', onClick: () => g.ui.open(new LoginScreen(g, () => g.ui.open(new CompanionScreen(g, this.parent)))) }, back); return; }
     if (!st) { this.widgets.push(back); return; }
     if (!Companion.unlocked) {
       // (both asked for: following the UP and 三连 on the game's video; each opens the app's own page)
       const f = !!Account.unlocks.follow, t = Account.tripleOk();
       this.widgets.push(
-        { x: cx - 100, y: 76, w: 98, h: 22, gold: !f, label: f ? '✓ 已关注' : '去关注', enabled: !f, tip: ['打开 UP 主的空间，关注后回来'], onClick: () => this.unlock('follow') },
-        { x: cx + 2, y: 76, w: 98, h: 22, gold: !t, label: t ? '✓ 已三连' : '去三连', enabled: !t, tip: ['打开新视频，点赞、投币、收藏后回来'], onClick: () => this.unlock('triple') },
-        { x: cx - 100, y: 102, w: 200, h: 20, label: () => (Account.checking ? '正在检查…' : '我完成了，检查'), enabled: !Account.checking, onClick: () => this.recheck() },
+        { x: nx0, y: 76, w: bw, h: 22, gold: !f, label: f ? '✓ 已关注' : '去关注', enabled: !f, tip: ['打开 UP 主的空间，关注后回来'], onClick: () => this.unlock('follow') },
+        { x: nx1, y: 76, w: bw, h: 22, gold: !t, label: t ? '✓ 已三连' : '去三连', enabled: !t, tip: ['打开新视频，点赞、投币、收藏后回来'], onClick: () => this.unlock('triple') },
+        { x: nx0, y: 102, w: nar ? u.w - 8 : 200, h: 20, label: () => (Account.checking ? '正在检查…' : '我完成了，检查'), enabled: !Account.checking, onClick: () => this.recheck() },
         back);
       return;
     }
     const s = g.settings;
+    if (nar) {
+      const y0 = 94, st2 = 24;
+      this.widgets.push(
+        { x: nx0, y: y0, w: bw, h: 20, label: () => '主动说话：' + (s.aiTalk === false ? '关' : '开'), tip: ['完成进度、死亡、进入新维度时', Companion.name + '会说一句（每 2 分钟最多一次）'], onClick: () => { s.aiTalk = s.aiTalk === false; g.saveSettings(); } },
+        { x: nx1, y: y0, w: bw, h: 20, label: () => '快速模式：' + (s.aiQuick === false ? '关' : '开'), tip: ['开着时，在聊天框里说的话' + Companion.name + '都会回', '（联机房间里要提到「' + Companion.name + '」）；关掉就只有按 V 才回'], onClick: () => { s.aiQuick = s.aiQuick === false; g.saveSettings(); } },
+        { x: nx0, y: y0 + st2, w: bw, h: 20, label: '忘掉记忆', enabled: !!st.memory, tip: st.memory ? [Companion.name + '记得：', ...wrapText(st.memory, 220), '', '点一下清空这些记忆'] : ['还没有记住什么'], onClick: () => this.forget() },
+        { x: nx1, y: y0 + st2, w: bw, h: 20, label: () => '显示' + Companion.name + '：' + (s.aiShow === false ? '关' : '开'), tip: ['在你身边飘着的小球（只有你自己看得到）'], onClick: () => { s.aiShow = s.aiShow === false; g.saveSettings(); } },
+        ...(st.admin ? [{ x: nx0, y: y0 + st2 * 2, w: bw, h: 20, gold: true, label: '共用密钥…', tip: ['管理员：全服玩家聊天用的密钥', '今天已花 ' + st.admin.yuan + ' 元 / 上限 ' + st.admin.budget + ' 元（' + st.admin.lines + ' 句）'], onClick: () => { g.ui.hideInput(); g.ui.open(new CompanionSharedScreen(g, this)); } }] : []),
+        { x: nx0, y: u.h - 28, w: bw, h: 20, gold: Companion.ready, label: fitText('和' + Companion.name + '聊天', bw - 8), enabled: Companion.ready && g.state === 'play', tip: g.state === 'play' ? ['也可以在游戏里按 V'] : ['进入世界后按 V 和' + Companion.name + '聊天'], onClick: () => { g.ui.hideInput(); g.ui.open(new CompanionChatScreen(g)); } },
+        back);
+      return;
+    }
     this.widgets.push(
       { x: cx - 150, y: 94, w: 98, h: 20, label: () => '主动说话：' + (s.aiTalk === false ? '关' : '开'), tip: ['完成进度、死亡、进入新维度时', Companion.name + '会说一句（每 2 分钟最多一次）'], onClick: () => { s.aiTalk = s.aiTalk === false; g.saveSettings(); } },
       { x: cx - 49, y: 94, w: 98, h: 20, label: () => '快速模式：' + (s.aiQuick === false ? '关' : '开'), tip: ['开着时，在聊天框里说的话' + Companion.name + '都会回', '（联机房间里要提到「' + Companion.name + '」）；关掉就只有按 V 才回'], onClick: () => { s.aiQuick = s.aiQuick === false; g.saveSettings(); } },

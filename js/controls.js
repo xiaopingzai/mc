@@ -182,8 +182,13 @@ class KeyBindsScreen extends MenuScreen {
       for (const [n] of list) if (n !== 'companion' || (typeof Companion !== 'undefined' && Companion.shown)) rows.push({ name: n });
     }
     this.rows = rows;
-    this.rowW = 340; this.rowX = cx - this.rowW / 2;
-    this.footer = [
+    const narrow = u.w < 345;
+    this.rowW = narrow ? u.w - 12 : 340; this.rowX = narrow ? 6 : cx - this.rowW / 2;
+    const fw = narrow ? Math.floor((u.w - 12 - 4) / 2) : 150;
+    this.footer = narrow ? [
+      { x: 6, y: u.h - 27, w: fw, h: 20, label: '重置按键', onClick: () => { s.keys = {}; this.sel = null; g.saveSettings(); } },
+      { x: 10 + fw, y: u.h - 27, w: fw, h: 20, label: '完成', onClick: () => this.back() },
+    ] : [
       { x: cx - 155, y: u.h - 27, w: 150, h: 20, label: '重置按键', onClick: () => { s.keys = {}; this.sel = null; g.saveSettings(); } },
       { x: cx + 5, y: u.h - 27, w: 150, h: 20, label: '完成', onClick: () => this.back() },
     ];

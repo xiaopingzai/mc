@@ -994,13 +994,14 @@ class LocalRoomScreen extends FormScreen {
     this.weak = (fps && fps < 30) || mem <= 2 || TouchDevice.kind === 'phone';
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
+    const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200, hw = nar ? Math.floor((bw - 4) / 2) : 98;
     this.fields = {};
-    this.addField('code', cx - 100, u.h - 82, 200, '邀请码（6–12 位英文字母或数字，朋友输入它来加入）', 12, (v) => v.replace(/[^A-Za-z0-9]/g, '').slice(0, 12));
+    this.addField('code', bx, u.h - 82, bw, nar ? '邀请码（6–12 位字母数字）' : '邀请码（6–12 位英文字母或数字，朋友输入它来加入）', 12, (v) => v.replace(/[^A-Za-z0-9]/g, '').slice(0, 12));
     this.widgets = [
-      { x: cx - 100, y: u.h - 54, w: 98, h: 20, gold: true, label: () => (this.busy ? '正在开房间…' : '我知道了，开房间'), enabled: !this.busy, onClick: () => this.submit() },
-      { x: cx + 2, y: u.h - 54, w: 98, h: 20, label: '随机邀请码', onClick: () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 8; i++) s += A[(Math.random() * A.length) | 0]; this.code = s; this.layout(); } },
-      { x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '返回', onClick: () => this.back() },
+      { x: bx, y: u.h - 54, w: hw, h: 20, gold: true, label: () => (this.busy ? '正在开房间…' : nar ? '开房间' : '我知道了，开房间'), enabled: !this.busy, onClick: () => this.submit() },
+      { x: bx + hw + 4, y: u.h - 54, w: hw, h: 20, label: '随机邀请码', onClick: () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 8; i++) s += A[(Math.random() * A.length) | 0]; this.code = s; this.layout(); } },
+      { x: bx, y: u.h - 28, w: bw, h: 20, label: '返回', onClick: () => this.back() },
     ];
     // 手机上打开开房页不再自动聚焦邀请码：旧版会立刻弹输入法，底部按钮被键盘顶住，看起来像退不出去。
     if (!(typeof TouchDevice !== 'undefined' && (TouchDevice.kind === 'phone' || TouchDevice.kind === 'tablet'))) this.focus('code');
@@ -1039,13 +1040,13 @@ class LocalRoomErrorScreen extends MenuScreen {
   }
   layout() {
     const u = this.game.ui, cx = u.w / 2, phone = TouchDevice.kind === 'phone';
-    const w = Math.min(phone ? 300 : 330, u.w - 20);
-    const by = Math.max(150, Math.min(u.h - (phone ? 104 : 82), Math.floor(u.h / 2) + 22));
+    const w = Math.min(phone ? 300 : 330, u.w - 20), sh = u.h < 260;
+    const by = sh ? Math.max(96, Math.min(u.h - 62, Math.floor(u.h / 2) + 22)) : Math.max(150, Math.min(u.h - (phone ? 104 : 82), Math.floor(u.h / 2) + 22));
     this.widgets = [
       { x: cx - w / 2, y: by, w, h: 26, gold: true, label: '重试', onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new LocalRoomScreen(this.game, this.parent, this.code)); } },
       { x: cx - w / 2, y: by + 32, w, h: 26, label: '返回', onClick: () => this.back() },
     ];
-    this.card = { x: cx - w / 2, y: Math.max(24, by - 116), w, h: 104 };
+    this.card = sh ? { x: cx - w / 2, y: Math.max(4, by - 84), w, h: 80 } : { x: cx - w / 2, y: Math.max(24, by - 116), w, h: 104 };
   }
   drawExtra(ui) {
     const c = ui.ctx, C = this.card;
@@ -1073,9 +1074,26 @@ class LocalRoomStatusScreen extends MenuScreen {
     if (this.lanTried) return; this.lanTried = true;
     fetch('/api/lan').then((r) => r.json()).then((j) => { this.lan = (j.urls || []).filter((x) => !x.ip.startsWith('169.254.')); this.layout(); }).catch(() => { });
   }
+  layoutNarrowLRS() {
+    const u = this.game.ui, w = u.w, h = u.h, H = this.H, W = w - 8, hw = Math.floor((W - 4) / 2);
+    this.widgets = [];
+    const compact = h < 260;
+    if (H) {
+      this.widgets.push(
+        { x: 4, y: 22, w: hw, h: 18, gold: true, label: '复制邀请', onClick: async () => { this.note = (await copyText(`来我的 OpusMC 联机房间玩：多人游戏 → 输入邀请码 ${H.code}`)) ? '已复制，发给朋友吧' : '复制失败：邀请码 ' + H.code; } },
+        { x: 8 + hw, y: 22, w: hw, h: 18, label: '邀请码', onClick: async () => { this.note = (await copyText(H.code)) ? '邀请码已复制' : '复制失败'; } },
+        { x: 4, y: 44, w: hw, h: 18, label: '设置', onClick: () => this.game.ui.open(new RoomSettingsScreen(this.game, this, H)) },
+        { x: 8 + hw, y: 44, w: hw, h: 18, label: '关闭', onClick: () => { H.close(); this.game.ui.message('联机房间已关闭', '#AAAAAA'); this.game.ui.open(this.parent); } },
+      );
+      [...H.peers.values()].filter((p) => p.joined).forEach((p, i) => this.widgets.push({ x: w - 58, y: 96 + i * 18, w: 54, h: 16, label: '请离开', onClick: () => { H.kick(p.id); setTimeout(() => this.layout(), 400); } }));
+      if (this.lan && this.lan.length) this.widgets.push({ x: 4, y: h - 44, w: W, h: 16, label: '复制局域网地址', onClick: async () => { this.note = (await copyText(this.lan[0].url)) ? '局域网地址已复制' : '复制失败：' + this.lan[0].url; } });
+    }
+    this.widgets.push({ x: 4, y: h - 22, w: W, h: 18, label: '完成', onClick: () => this.game.ui.open(this.parent) });
+  }
   layout() {
     const u = this.game.ui, cx = u.w / 2, H = this.H;
     this.fetchLan();
+    if (u.w < 320) { this.layoutNarrowLRS(); return; }
     this.widgets = [];
     const compact = u.h < 220;
     if (H) {
@@ -1095,6 +1113,22 @@ class LocalRoomStatusScreen extends MenuScreen {
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, H = this.H;
     if (!H) { Font.center(c, '没有开联机房间', cx, 50, '#A0A0A0'); return; }
+    if (ui.w < 320) {
+      const w = ui.w, ps0 = [...H.peers.values()].filter((p) => p.joined);
+      Font.draw(c, fitText(`邀请码 ${H.code}　${ps0.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}`, w - 8), 4, 68, '#FFFF55');
+      Font.draw(c, fitText(this.lan && this.lan.length ? '同一 Wi-Fi：' + this.lan[0].url : '同一 Wi-Fi：正在读取本机地址…', w - 8), 4, 81, '#80FF80');
+      const rw = [{ name: ((Account.loggedIn && Account.name) || '你') + '（房主）', host: true }, ...ps0];
+      rw.forEach((p, i) => {
+        const y = 96 + i * 18;
+        c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, w - 8, 16);
+        Font.draw(c, fitText(p.name, w - 78), 6, y + 4, '#FFFFFF');
+        const txt = i === 0 ? '房主' : typeof p.latency === 'number' ? p.latency + 'ms' : '…';
+        Font.draw(c, txt, w - 58 - Font.width(txt) - 2, y + 4, typeof p.latency === 'number' && p.latency > 300 ? '#FF8080' : '#80FF80');
+      });
+      if (!ps0.length) Font.draw(c, fitText('把邀请码发给朋友；同一 Wi-Fi 可直接打开上面的局域网地址', w - 8), 4, 116, '#A0A0A0');
+      if (this.note) Font.center(c, fitText(this.note, w - 8), cx, ui.h - 56, '#80FF80');
+      return;
+    }
     const compact = ui.h < 220;
     const ps = [...H.peers.values()].filter((p) => p.joined);
     Font.draw(c, `邀请码 ${H.code}　${ps.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}`, cx - 152, compact ? 46 : 54, '#FFFF55');
@@ -1117,17 +1151,18 @@ class LocalRoomStatusScreen extends MenuScreen {
 class RoomSettingsScreen extends FormScreen {
   constructor(game, parent, host) { super(game, '房间设置', parent); this.host = host; this.title = host.title || '我的世界'; this.max = host.max || 4; this.public = host.public !== false; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
+    const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200, hw = nar ? Math.floor((bw - 4) / 2) : 98;
     this.fields = {};
-    this.addField('title', cx - 100, 54, 200, '房间名（公开列表里显示）', 32, (v) => v.slice(0, 32));
+    this.addField('title', bx, 54, bw, nar ? '房间名' : '房间名（公开列表里显示）', 32, (v) => v.slice(0, 32));
     const sizes = [2, 4, 6, 8, 10];
     this.widgets = [
-      { x: cx - 100, y: 86, w: 98, h: 18, label: () => '公开房间：' + (this.public ? '开' : '关'), onClick: () => { this.public = !this.public; } },
-      { x: cx + 2, y: 86, w: 98, h: 18, label: () => '人数：' + this.max, tip: ['包括房主；人数越多，房主浏览器负担越大'], onClick: () => { this.max = sizes[(sizes.indexOf(this.max) + 1) % sizes.length]; } },
-      { x: cx - 100, y: u.h - 52, w: 200, h: 18, gold: true, label: '应用设置', onClick: () => this.apply() },
-      { x: cx - 100, y: u.h - 30, w: 200, h: 18, label: '返回', onClick: () => this.game.ui.open(this.parent) },
+      { x: bx, y: 86, w: hw, h: 18, label: () => '公开房间：' + (this.public ? '开' : '关'), onClick: () => { this.public = !this.public; } },
+      { x: bx + hw + 4, y: 86, w: hw, h: 18, label: () => '人数：' + this.max, tip: ['包括房主；人数越多，房主浏览器负担越大'], onClick: () => { this.max = sizes[(sizes.indexOf(this.max) + 1) % sizes.length]; } },
+      { x: bx, y: u.h - 52, w: bw, h: 18, gold: true, label: '应用设置', onClick: () => this.apply() },
+      { x: bx, y: u.h - 30, w: bw, h: 18, label: '返回', onClick: () => this.game.ui.open(this.parent) },
     ];
-    if (this.fields.title) this.game.ui.showInput(cx - 96, 60, 192, 10, this.title, () => this.apply(), { onInput: (v) => { this.title = v; }, onEsc: () => this.game.ui.open(this.parent), max: 32 });
+    if (this.fields.title) this.game.ui.showInput(bx + 4, 60, bw - 8, 10, this.title, () => this.apply(), { onInput: (v) => { this.title = v; }, onEsc: () => this.game.ui.open(this.parent), max: 32 });
   }
   drawExtra(ui) { this.drawFields(ui); if (this.note) Font.center(ui.ctx, fitText(this.note, ui.w - 8), ui.w / 2, ui.h - 66, this.noteColor); }
   apply() {
@@ -1204,9 +1239,54 @@ class RoomSettingsScreen extends FormScreen {
     this.loading = false;
     if (this.game.ui.screen === this) this.layout();
   };
-  MultiplayerScreen.prototype.rows = function () { return Math.max(1, Math.floor((this.game.ui.h - 148) / 24)); };
+  MultiplayerScreen.prototype.rows = function () {
+    const u = this.game.ui;
+    if (u.w < 320) return Math.max(1, Math.floor((u.h - 104 - (this.listTop || 100)) / 24));
+    return Math.max(1, Math.floor((u.h - 148) / 24));
+  };
+  MultiplayerScreen.prototype.layoutNarrowMP = function () {
+    const u = this.game.ui, w = u.w, h = u.h, list = this.list || [];
+    if (this.note && /没有配置房间服务|联机服务器地址/.test(this.note)) this.note = '';
+    this.fields = {};
+    const logged = typeof Account !== 'undefined' && Account.loggedIn;
+    if (!logged) this.addField('name', 4, 42, w - 8, '你的名字（英文、数字、下划线）', 16, nameOnly);
+    else this.name = Account.name;
+    const cy = logged ? 58 : 76;
+    this.addField('code', 4, cy, w - 8 - 48, '邀请码', 12, codeOnly);
+    this.listTop = cy + 44;
+    const n = this.rows(), pages = Math.max(1, Math.ceil(list.length / n));
+    this.page = Math.min(Math.max(0, this.page || 0), pages - 1);
+    const W = w - 8, hw = Math.floor((W - 4) / 2);
+    this.widgets = [
+      { x: w - 46, y: cy, w: 42, h: 20, label: '加入', onClick: () => this.submit() },
+      { x: w - 50, y: this.listTop - 19, w: 22, h: 14, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+      { x: w - 26, y: this.listTop - 19, w: 22, h: 14, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
+    ];
+    list.slice(this.page * n, this.page * n + n).forEach((r, i) => {
+      const full = r.players >= r.max;
+      this.widgets.push({ x: w - 42, y: this.listTop + i * 24, w: 38, h: 20, label: full ? '已满' : '进入', enabled: !full,
+        tip: [r.name, `房主 ${r.owner}，${r.players}/${r.max} 人，${this.modeCn(r.gamemode)}`], onClick: () => joinLocalRoom(this.game, r.code, this) });
+    });
+    this.widgets.push(
+      { x: 4, y: h - 96, w: hw, h: 18, gold: true, label: '创建房间', onClick: () => { const m = this.okName(); if (m) this.game.ui.open(new PublicRoomCreateScreen(this.game, this)); } },
+      { x: 8 + hw, y: h - 96, w: hw, h: 18, label: '新建世界', tip: ['进入创建世界界面：类型、种子、模式、结构都能选', '创建好后会直接进入世界，并开一个公开房间'], onClick: () => {
+        const m = this.okName(); if (!m) return;
+        this.game.ui.hideInput();
+        this.game.ui.open(new CreateWorldScreen(this.game, this, null, (meta) => hostCreatedWorld(this.game, meta)));
+      } },
+      { x: 4, y: h - 74, w: hw, h: 18, label: this.loading ? '刷新中…' : '刷新列表', onClick: () => { this.list = null; this.loadErr = null; this.layout(); this.load(); } },
+      { x: 8 + hw, y: h - 74, w: hw, h: 18, label: '开邀请房', onClick: () => { const m = this.okName(); if (m) this.game.ui.open(new LocalRoomScreen(this.game, this)); } },
+      { x: 4, y: h - 52, w: hw, h: 18, label: '返回', onClick: () => this.back() },
+      { x: 8 + hw, y: h - 52, w: hw, h: 18, label: '联机服务', tip: ['房间列表/账号/云存档的服务器地址', '填 http://服务器IP:25565/api（OpusBridge 插件自带）', '留空 = 用云端后端'],
+        onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new ApiServerScreen(this.game, this)); } },
+      { x: 4, y: h - 30, w: W, h: 18, gold: true, label: 'Java 服务器', tip: ['连装了 OpusBridge 插件的 Paper / Spigot 服务器', '单端口：和玩家共用一个端口，填 服务器IP:25565'],
+        onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new DirectConnectScreen(this.game, this)); } },
+    );
+    if (this.field) this.focus(this.field);
+  };
   MultiplayerScreen.prototype.layout = function () {
     const u = this.game.ui, cx = u.w / 2, list = this.list || [], n = this.rows();
+    if (u.w < 320) return this.layoutNarrowMP();
     // constructor 的旧提示（RoomService 未配置）在这里没有意义：公开列表由本地 server.js 提供
     if (this.note && /没有配置房间服务|联机服务器地址/.test(this.note)) this.note = '';
     this.fields = {};
@@ -1257,6 +1337,25 @@ class RoomSettingsScreen extends FormScreen {
   };
   MultiplayerScreen.prototype.drawExtra = function (ui) {
     const c = ui.ctx, cx = ui.w / 2, list = this.list || [], n = this.rows();
+    if (ui.w < 320) {
+      const w = ui.w, logged = typeof Account !== 'undefined' && Account.loggedIn, top = this.listTop || 100;
+      this.drawFields(ui);
+      if (logged) Font.draw(c, fitText('你的名字：' + Account.name, w - 8), 4, 47, '#FFFFFF');
+      Font.draw(c, '公开房间' + (list.length ? `（${list.length}）` : ''), 4, top - 16, '#FFFFFF');
+      if (this.loading) Font.center(c, '正在读取公开房间…', cx, top + 16, '#A0A0A0');
+      else if (this.loadErr) Font.center(c, fitText(this.loadErr, w - 8), cx, top + 16, '#FF8080');
+      else if (this.noList) Font.center(c, fitText('这个站点没有公开房间列表：用邀请码加入，或在下面自己开一间', w - 8), cx, top + 16, '#A0A0A0');
+      else if (!list.length) Font.center(c, '现在还没有公开房间，创建一个吧', cx, top + 16, '#A0A0A0');
+      const bw2 = w - 8 - 42;
+      list.slice(this.page * n, this.page * n + n).forEach((r, i) => {
+        const y = top + i * 24, full = r.players >= r.max;
+        c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, bw2, 20);
+        Font.draw(c, fitText(r.name, bw2 - 6), 6, y + 2, '#FFFFFF');
+        Font.draw(c, fitText(`房主 ${r.owner} · ${r.players}/${r.max} 人 · ${this.modeCn(r.gamemode)}`, bw2 - 6), 6, y + 11, full ? '#FF9090' : '#90C890');
+      });
+      if (this.note) Font.center(c, fitText(this.note, w - 8), cx, ui.h - 104, this.noteColor);
+      return;
+    }
     this.drawFields(ui);
     if (typeof Account !== 'undefined' && Account.loggedIn) { Font.draw(c, '你的名字', cx - 152, 31, '#A0A0A0'); Font.draw(c, fitText(Account.name, 146), cx - 150, 48, '#FFFFFF'); }
     Font.draw(c, '公开房间' + (list.length ? `（${list.length}）` : ''), cx - 152, 70, '#FFFFFF');
@@ -1280,12 +1379,13 @@ class RoomSettingsScreen extends FormScreen {
       this.url = saved; this.field = 'url'; this.state = ''; this.stateColor = '#A0A0A0';
     }
     layout() {
-      const u = this.game.ui, cx = u.w / 2;
-      this.boxes = { url: { x: cx - 150, y: 66, w: 300, h: 20 } };
+      const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
+      const bx = nar ? 4 : cx - 150, bw = nar ? u.w - 8 : 300, hw = nar ? Math.floor((bw - 4) / 2) : 146;
+      this.boxes = { url: { x: bx, y: 66, w: bw, h: 20 } };
       this.widgets = [
-        { x: cx - 150, y: 100, w: 146, h: 20, gold: true, label: '保存并测试', onClick: () => this.test() },
-        { x: cx + 4, y: 100, w: 146, h: 20, label: '恢复默认', onClick: () => this.reset() },
-        { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.onEsc() },
+        { x: bx, y: 100, w: hw, h: 20, gold: true, label: '保存并测试', onClick: () => this.test() },
+        { x: bx + hw + 4, y: 100, w: hw, h: 20, label: '恢复默认', onClick: () => this.reset() },
+        { x: 4, y: u.h - 30, w: u.w - 8, h: 20, label: '返回', onClick: () => this.onEsc() },
       ];
       this.focus('url');
     }
@@ -1332,11 +1432,11 @@ class RoomSettingsScreen extends FormScreen {
       const c = ui.ctx, cx = ui.w / 2, r = this.boxes.url;
       Font.draw(c, '联机服务地址（房间列表 / 账号 / 云存档）', r.x, r.y - 11, '#A0A0A0');
       ui.nine(this.field === 'url' ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
-      Font.draw(c, this.url || 'http://服务器IP:25565/api', r.x + 4, r.y + 6, this.url ? '#E0E0E0' : '#707070');
-      Font.center(c, '自己的 Paper 服务器装 OpusBridge 插件后，同一个端口就带这个接口', cx, 132, '#808080');
-      Font.center(c, '填 http://127.0.0.1:25565/api 本机就是服务器；恢复默认 = 云端', cx, 144, '#808080');
-      Font.center(c, '页面是 https 时连 http:// 会被浏览器拦：用 http 打开站点，或前面加 https 反代', cx, 156, '#707070');
-      if (this.state) Font.center(c, fitText(this.state, ui.w - 8), cx, 180, this.stateColor);
+      Font.draw(c, fitText(this.url || 'http://服务器IP:25565/api', r.w - 8), r.x + 4, r.y + 6, this.url ? '#E0E0E0' : '#707070');
+      Font.center(c, fitText('自己的 Paper 服务器装 OpusBridge 插件后，同一个端口就带这个接口', ui.w - 8), cx, 132, '#808080');
+      Font.center(c, fitText('填 http://127.0.0.1:25565/api 本机就是服务器；恢复默认 = 云端', ui.w - 8), cx, 144, '#808080');
+      Font.center(c, fitText('页面是 https 时连 http:// 会被浏览器拦：用 http 打开站点，或前面加 https 反代', ui.w - 8), cx, 156, '#707070');
+      if (this.state) Font.center(c, fitText(this.state, ui.w - 8), cx, ui.h < 260 ? 178 : 180, this.stateColor);
     }
     onEsc() { this.game.ui.hideInput(); this.game.ui.open(this.parent || new TitleScreen(this.game)); }
   }
@@ -1350,24 +1450,25 @@ class RoomSettingsScreen extends FormScreen {
     }
     size() { this.addField('name', this.game.ui.w / 2 - 100, 44, 200, '房间名', 32, (v) => v.slice(0, 32)); }
     layout() {
-      const u = this.game.ui, cx = u.w / 2;
-      this.fields = {}; this.addField('name', cx - 100, 44, 200, '房间名', 32, (v) => v.slice(0, 32));
+      const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
+      const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200, hw = nar ? Math.floor((bw - 4) / 2) : 98;
+      this.fields = {}; this.addField('name', bx, 44, bw, '房间名', 32, (v) => v.slice(0, 32));
       const sizes = [2, 4, 6, 8, 10];
       const wname = this.world.type === 'current' ? ('当前世界' + (this.world.name ? '：' + this.world.name : '')) : this.world.type === 'save' ? '存档：' + (this.world.name || '') : '新世界（可自定义）';
       this.widgets = [
-        { x: cx - 100, y: 74, w: 98, h: 18, label: () => '公开：' + (this.publicRoom ? '开' : '关'), onClick: () => { this.publicRoom = !this.publicRoom; } },
-        { x: cx + 2, y: 74, w: 98, h: 18, label: () => '人数：' + this.max, onClick: () => { this.max = sizes[(sizes.indexOf(this.max) + 1) % sizes.length]; } },
-        { x: cx - 100, y: 98, w: 200, h: 18, label: () => fitText('世界：' + wname, 192), onClick: () => this.game.ui.open(new PublicWorldPickScreen(this.game, this)) },
-        { x: cx - 100, y: u.h - 52, w: 200, h: 18, gold: true, label: () => this.busy ? '正在准备…' : '创建并进入', enabled: !this.busy, onClick: () => this.submit() },
-        { x: cx - 100, y: u.h - 30, w: 200, h: 18, label: '返回', onClick: () => this.back() },
+        { x: bx, y: 74, w: hw, h: 18, label: () => '公开：' + (this.publicRoom ? '开' : '关'), onClick: () => { this.publicRoom = !this.publicRoom; } },
+        { x: bx + hw + 4, y: 74, w: hw, h: 18, label: () => '人数：' + this.max, onClick: () => { this.max = sizes[(sizes.indexOf(this.max) + 1) % sizes.length]; } },
+        { x: bx, y: 98, w: bw, h: 18, label: () => fitText('世界：' + wname, bw - 8), onClick: () => this.game.ui.open(new PublicWorldPickScreen(this.game, this)) },
+        { x: bx, y: u.h - 52, w: bw, h: 18, gold: true, label: () => this.busy ? '正在准备…' : '创建并进入', enabled: !this.busy, onClick: () => this.submit() },
+        { x: bx, y: u.h - 30, w: bw, h: 18, label: '返回', onClick: () => this.back() },
       ];
-      this.game.ui.showInput(cx - 96, 50, 192, 10, this.roomName, () => this.submit(), { onInput: (v) => { this.roomName = v; }, onEsc: () => this.back(), max: 32 });
+      this.game.ui.showInput(bx + 4, 50, bw - 8, 10, this.roomName, () => this.submit(), { onInput: (v) => { this.roomName = v; }, onEsc: () => this.back(), max: 32 });
     }
     drawExtra(ui) {
       this.drawFields(ui);
       if (this.worldIcon) {
         if (!this.iconImg || this.iconSrc !== this.worldIcon) { this.iconSrc = this.worldIcon; this.iconImg = new Image(); this.iconImg.src = this.worldIcon; }
-        if (this.iconImg.complete && this.iconImg.naturalWidth) { ui.ctx.imageSmoothingEnabled = true; ui.ctx.drawImage(this.iconImg, ui.w / 2 - 132, 96, 24, 24); ui.ctx.imageSmoothingEnabled = false; }
+        if (this.iconImg.complete && this.iconImg.naturalWidth && ui.w >= 320) { ui.ctx.imageSmoothingEnabled = true; ui.ctx.drawImage(this.iconImg, ui.w / 2 - 132, 96, 24, 24); ui.ctx.imageSmoothingEnabled = false; }
       }
       if (this.note) Font.center(ui.ctx, fitText(this.note, ui.w - 8), ui.w / 2, ui.h - 62, this.noteColor);
     }
@@ -1433,7 +1534,8 @@ class RoomSettingsScreen extends FormScreen {
     layout() {
       const u = this.game.ui;
       this.listTop = 42; this.listBottom = u.h - 34;
-      this.widgets = [{ x: u.w / 2 - 100, y: u.h - 28, w: 200, h: 20, label: '返回', onClick: () => this.back() }];
+      const nar = u.w < 320;
+      this.widgets = [{ x: nar ? 4 : u.w / 2 - 100, y: u.h - 28, w: nar ? u.w - 8 : 200, h: 20, label: '返回', onClick: () => this.back() }];
     }
     iconFor(row) {
       if (row.icon) {
@@ -1471,7 +1573,7 @@ class RoomSettingsScreen extends FormScreen {
       if (this.loadErr) { Font.center(c, fitText(this.loadErr, ui.w - 8), cx, top + 20, '#FF8080'); return; }
       const vis = Math.max(1, Math.floor((bottom - top) / rowH));
       this.scroll = clamp(this.scroll, 0, Math.max(0, R.length - vis));
-      const x0 = Math.floor(cx - 154), w = 308;
+      const nar = ui.w < 320, x0 = nar ? 4 : Math.floor(cx - 154), w = nar ? ui.w - 8 : 308;
       c.save(); c.beginPath(); c.rect(0, top, ui.w, bottom - top); c.clip();
       R.slice(this.scroll, this.scroll + vis + 1).forEach((r, i) => {
         const y = top + 4 + i * rowH, ix = x0 + 4;
@@ -1487,8 +1589,8 @@ class RoomSettingsScreen extends FormScreen {
           Font.center(c, r.type === 'new' ? '+' : '当前', ix + 14, y + 13, '#FFFF55');
         }
         c.imageSmoothingEnabled = false;
-        Font.draw(c, fitText(r.name || '未命名', 245), ix + 36, y + 5, r.type === 'new' ? '#FFFF55' : '#FFFFFF');
-        Font.draw(c, fitText(r.desc || '', 245), ix + 36, y + 17, '#A0A0A0');
+        Font.draw(c, fitText(r.name || '未命名', w - 64), ix + 36, y + 5, r.type === 'new' ? '#FFFF55' : '#FFFFFF');
+        Font.draw(c, fitText(r.desc || '', w - 64), ix + 36, y + 17, '#A0A0A0');
       });
       c.restore();
       if (!this.worlds) Font.center(c, '正在读取存档…', cx, top + 20, '#A0A0A0');
@@ -1499,7 +1601,8 @@ class RoomSettingsScreen extends FormScreen {
       }
     }
     mouseDown(ui, mx, my, b) {
-      if (my >= this.listTop && my < this.listBottom && mx >= Math.floor(ui.w / 2 - 154) && mx < Math.floor(ui.w / 2 + 154)) {
+      const narS = ui.w < 320, lx0 = narS ? 4 : Math.floor(ui.w / 2 - 154), lw = narS ? ui.w - 8 : 308;
+      if (my >= this.listTop && my < this.listBottom && mx >= lx0 && mx < lx0 + lw) {
         const i = Math.floor((my - this.listTop - 4) / this.rowH) + this.scroll, R = this.rows();
         if (i >= 0 && i < R.length) { Sound.init(); Sound.click(); this.pick(R[i]); return; }
         return;
@@ -1529,26 +1632,28 @@ class LocalGuestRoomScreen extends MenuScreen {
   constructor(game, parent) { super(game, '联机房间'); this.parent = parent; this.pauses = false; this.titleY = 10; this.note = ''; }
   get G() { return this.game.p2pGuest; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, G = this.G;
+    const u = this.game.ui, cx = u.w / 2, G = this.G, nar = u.w < 320;
+    const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200, hw = nar ? Math.floor((bw - 4) / 2) : 98;
     this.widgets = [
-      { x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) },
-      { x: cx + 4, y: 30, w: 98, h: 20, label: '复制邀请码', onClick: async () => { this.note = (await copyText(G.code)) ? '邀请码已复制' : '复制失败'; } },
-      { x: cx - 102, y: u.h - 52, w: 98, h: 20, label: '离开房间', onClick: () => this.leave() },
+      { x: bx, y: u.h - 28, w: bw, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) },
+      { x: nar ? bx : cx + 4, y: 30, w: hw, h: 20, label: '复制邀请码', onClick: async () => { this.note = (await copyText(G.code)) ? '邀请码已复制' : '复制失败'; } },
+      { x: nar ? bx : cx - 102, y: u.h - 52, w: hw, h: 20, label: '离开房间', onClick: () => this.leave() },
     ];
   }
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, G = this.G;
     if (!G) { Font.center(c, '不在联机房间', cx, 50, '#A0A0A0'); return; }
-    Font.draw(c, '房间邀请码 ' + G.code, cx - 102, 54, '#FFFF55');
-    Font.draw(c, '房主：' + (G.hostName || '房主'), cx - 102, 76, '#FFFFFF');
+    const nar = ui.w < 320, tx = nar ? 4 : cx - 102, tw = nar ? ui.w - 8 : 100, px = nar ? ui.w - 8 : cx + 4;
+    Font.draw(c, fitText('房间邀请码 ' + G.code, nar ? ui.w - 8 : 240), tx, 54, '#FFFF55');
+    Font.draw(c, fitText('房主：' + (G.hostName || '房主'), nar ? ui.w - 8 : 240), tx, 76, '#FFFFFF');
     const roster = (G.roster && G.roster.length) ? G.roster : [{ name: G.hostName || '房主', host: true, ping: 0 }, { name: G.name, self: true, ping: G.latency }];
     const top = 92, maxRows = Math.max(1, Math.floor((ui.h - top - 58) / 14));
-    Font.draw(c, '房间成员', cx - 102, top, '#A0A0A0');
+    Font.draw(c, '房间成员', tx, top, '#A0A0A0');
     roster.slice(0, maxRows).forEach((p, i) => {
       const y = top + 11 + i * 14;
-      Font.draw(c, fitText((p.name || '玩家') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), 100), cx - 102, y, '#FFFFFF');
+      Font.draw(c, fitText((p.name || '玩家') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tw), tx, y, '#FFFFFF');
       const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
-      Font.draw(c, txt, cx + 4, y, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
+      Font.draw(c, txt, px - (nar ? Font.width(txt) : 0), y, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
     });
     if (this.note) Font.center(c, this.note, cx, ui.h - 60, '#80FF80');
   }

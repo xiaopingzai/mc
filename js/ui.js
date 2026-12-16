@@ -44,6 +44,12 @@ const Font = {
     return i !== undefined ? this.adv[i] / 2 : (c.charCodeAt(0) < 128 ? 6 : 9);
   },
   width(str) { str = Lang.tr(str); let w = 0; for (const c of String(str)) w += this.charW(c); return w; },
+  // 按宽度折行（逐字断行，中文/英文都适用）：窄屏界面把长段落折进 195 宽里
+  wrap(str, maxW) {
+    str = Lang.tr(String(str == null ? '' : str)); const out = []; let line = '', w = 0;
+    for (const ch of str) { const cw = this.charW(ch); if (w + cw > maxW && line) { out.push(line); line = ''; w = 0; } line += ch; w += cw; }
+    out.push(line); return out;
+  },
   // the string rendered at atlas scale (16 px tall), tinted
   render(str, color) {
     const key = color + (this.noEmo ? '\u0001' : '\u0000') + str;

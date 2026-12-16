@@ -218,7 +218,7 @@ Extras.drawNet = function (ui) {
 };
 class ReconnectScreen extends MenuScreen {
   constructor(game, n, go) { super(game, '连接断开了'); this.n = n; this.go = go; this.pauses = false; this.t0 = performance.now(); this.wait = Math.min(15, 2 * n); this.timer = setTimeout(() => { if (this.game.ui.screen === this) go(); }, this.wait * 1000); }
-  layout() { const u = this.game.ui; this.widgets = [{ x: u.w / 2 - 100, y: u.h / 2 + 20, w: 200, h: 20, label: '不等了，回标题画面', onClick: () => { clearTimeout(this.timer); this.game.reconnect = null; this.game.ui.open(new TitleScreen(this.game)); } }]; }
+  layout() { const u = this.game.ui, nar = u.w < 320; this.widgets = [{ x: nar ? 4 : u.w / 2 - 100, y: Math.min(u.h - 24, u.h / 2 + 20), w: nar ? u.w - 8 : 200, h: 20, label: '不等了，回标题画面', onClick: () => { clearTimeout(this.timer); this.game.reconnect = null; this.game.ui.open(new TitleScreen(this.game)); } }]; }
   drawExtra(ui) { const s = Math.max(0, Math.ceil(this.wait - (performance.now() - this.t0) / 1000)); Font.center(ui.ctx, `网络断了一下，${s > 0 ? s + ' 秒后' : '正在'}重新连接（第 ${this.n} 次，最多 5 次）…`, ui.w / 2, ui.h / 2 - 10, '#FFFFFF'); }
   onEsc() { }
 }
@@ -629,13 +629,14 @@ const TITLE_SCENES = [
   const lay = QuickChatScreen.prototype.layout;
   QuickChatScreen.prototype.layout = function () {
     lay.call(this);
-    const u = this.game.ui, cx = u.w / 2, g = this.game, y = u.h - 52, w = 70;
+    const u = this.game.ui, cx = u.w / 2, g = this.game, y = u.h - 52;
+    const w = u.w < 320 ? Math.floor((u.w - 8 - 9) / 4) : 70;
     const tools = [
       [g.net ? '标记这里' : '加路标', () => { g.ui.close(); Marks.place(g); }],
       ['路标…', () => g.ui.open(new WaypointScreen(g))],
       ['物品图鉴', () => g.ui.open(new ItemDexScreen(g, null))],
       ['拍照', () => { g.ui.close(); setTimeout(() => Photo.take(g), 50); }],
     ];
-    tools.forEach(([label, fn], i) => this.widgets.push({ x: cx - (tools.length * (w + 4)) / 2 + i * (w + 4), y, w, h: 20, label, onClick: fn }));
+    tools.forEach(([label, fn], i) => this.widgets.push({ x: u.w < 320 ? 4 + i * (w + 3) : cx - (tools.length * (w + 4)) / 2 + i * (w + 4), y: u.w < 320 ? u.h - 50 : y, w, h: 20, label, onClick: fn }));
   };
 })();

@@ -299,16 +299,18 @@ class WardrobeScreen extends FormScreen {
     const i = R.indexOf(id);
     return [i >= 0 ? '签到第 ' + (i + 1) + ' 天' : '签到活动奖励', ...(typeof Checkin !== 'undefined' && Checkin.shown() ? ['点一下去签到'] : [])];
   }
-  pv() { const u = this.game.ui; return u.h < 210 ? { x: 6, y: 26, w: 60, h: 96 } : { x: Math.max(8, Math.floor(u.w / 2 - 190)), y: 26, w: 110, h: 170 }; }
+  pv() { const u = this.game.ui; return u.w < 320 || u.h < 210 ? { x: 6, y: 26, w: 60, h: 96 } : { x: Math.max(8, Math.floor(u.w / 2 - 190)), y: 26, w: 110, h: 170 }; }
   layout() {
-    const u = this.game.ui, g = this.game, P = this.pv(), x0 = P.x + P.w + 10, W = Math.min(270, u.w - x0 - 8);
+    const u = this.game.ui, g = this.game, P = this.pv(), narrow = u.w < 320;
+    const x0 = narrow ? 6 : P.x + P.w + 10, W = narrow ? u.w - 12 : Math.min(270, u.w - x0 - 8);
     const short = u.h < 210;
     this.fields = {}; this.widgets = [];
     const TABS = [['skin', '皮肤'], ['cape', '披风'], ['hat', '帽子'], ['pet', '宠物'], ['pre', '前缀']], tw = W / TABS.length;
-    TABS.forEach(([k, cn], i) => this.widgets.push({ x: Math.round(x0 + i * tw), y: 24, w: Math.round(x0 + (i + 1) * tw) - Math.round(x0 + i * tw) - 2, h: 18, label: cn,
+    const tabY = narrow ? 126 : 24;
+    TABS.forEach(([k, cn], i) => this.widgets.push({ x: Math.round(x0 + i * tw), y: tabY, w: Math.round(x0 + (i + 1) * tw) - Math.round(x0 + i * tw) - 2, h: 18, label: cn,
       color: this.tab === k ? '#FFFF55' : undefined, onClick: () => { this.tab = k; this.page = 0; this.layout(); } }));
-    const cell = short ? 26 : 30, cols = Math.max(3, Math.floor(W / cell)), y0 = short ? 44 : 48;
-    const maxRows = short ? Math.max(1, Math.floor((u.h - 34 - y0) / (cell + 12))) : 99;
+    const cell = short ? 26 : 30, cols = Math.max(3, Math.floor(W / cell)), y0 = narrow ? 148 : short ? 44 : 48;
+    const maxRows = short || narrow ? Math.max(1, Math.floor((u.h - 34 - y0) / (cell + (this.tab === 'cape' ? 12 : 2)))) : 99;
     if (this.tab === 'skin') {
       const items = [
         { id: null, name: '默认（史蒂夫）', slim: false },
@@ -350,9 +352,10 @@ class WardrobeScreen extends FormScreen {
           onClick: () => { if (locked) this.toCheckin(d.id); else { this.look[k] = v; this.layout(); } } });
       });
     }
+    const bw = narrow ? Math.floor((u.w - 12 - 4) / 2) : 110, bx1 = narrow ? 6 : P.x, bx2 = narrow ? 10 + bw : P.x + 116;
     this.widgets.push(
-      { x: P.x, y: u.h - 28, w: 110, h: 20, label: () => (this.busy ? '正在保存…' : this.dirty ? '保存' : '已保存'), gold: this.dirty, enabled: !this.busy && this.dirty, onClick: () => this.saveLook() },
-      { x: P.x + 116, y: u.h - 28, w: 110, h: 20, label: '返回', onClick: () => this.back() },
+      { x: bx1, y: u.h - 28, w: bw, h: 20, label: () => (this.busy ? '正在保存…' : this.dirty ? '保存' : '已保存'), gold: this.dirty, enabled: !this.busy && this.dirty, onClick: () => this.saveLook() },
+      { x: bx2, y: u.h - 28, w: bw, h: 20, label: '返回', onClick: () => this.back() },
     );
   }
   async useMojang() {

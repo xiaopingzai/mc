@@ -1209,9 +1209,44 @@ class MultiplayerScreen extends FormScreen {
     this.loading = false;
     if (this.game.ui.screen === this) this.layout();
   }
-  rows() { return Math.max(2, Math.floor((this.game.ui.h - 82 - 62) / 24)); }
+  rows() {
+    const u = this.game.ui;
+    if (u.w < 320) return Math.max(1, Math.floor((u.h - 80 - (this.listTop || 100)) / 24));
+    return Math.max(2, Math.floor((u.h - 82 - 62) / 24));
+  }
+  layoutNarrow() {
+    const u = this.game.ui, w = u.w, h = u.h, list = this.list || [];
+    this.fields = {};
+    const logged = typeof Account !== 'undefined' && Account.loggedIn;
+    if (logged) this.name = Account.name;
+    else this.addField('name', 4, 42, w - 8, '你的名字（英文、数字、下划线）', 16, nameOnly);
+    const cy = logged ? 58 : 74;
+    this.addField('code', 4, cy, w - 8 - 48, '邀请码', 8, codeOnly);
+    this.listTop = cy + 26;
+    const n = this.rows(), pages = Math.max(1, Math.ceil(list.length / n));
+    this.page = clamp(this.page, 0, pages - 1);
+    this.widgets = [
+      { x: w - 46, y: cy, w: 42, h: 20, label: '加入', onClick: () => this.submit() },
+      { x: 4, y: h - 76, w: 60, h: 20, label: '创建房间', onClick: () => this.go(CreateRoomScreen) },
+      { x: 66, y: h - 76, w: 60, h: 20, label: '我的房间', onClick: () => this.go(MyRoomsScreen) },
+      { x: 128, y: h - 76, w: 62, h: 20, label: this.loading ? '刷新…' : '刷新列表', onClick: () => { this.list = null; this.layout(); this.load(); } },
+      { x: 4, y: h - 52, w: 90, h: 20, label: '返回', onClick: () => this.back() },
+      { x: 96, y: h - 52, w: 95, h: 20, gold: true, label: 'Java 服务器', tip: ['连装了自己服务器的插件（OpusBridge）的 Paper / Spigot 服务器', '填 服务器IP:25565，端口在插件的 config.yml 改'], onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new DirectConnectScreen(this.game, this)); } },
+      { x: w - 50, y: this.listTop - 19, w: 22, h: 14, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+      { x: w - 26, y: this.listTop - 19, w: 22, h: 14, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
+    ];
+    list.slice(this.page * n, this.page * n + n).forEach((r, i) => {
+      const full = r.players >= r.max, sup = typeof Account !== 'undefined' && !!(Account.data && Account.data.super);
+      const mine = typeof Account !== 'undefined' && !!Account.name && String(r.owner || '').toLowerCase() === Account.name.toLowerCase();
+      this.widgets.push({ x: w - 42, y: this.listTop + i * 24, w: 38, h: 20, label: full && !sup && !mine ? '已满' : '进入', enabled: !full || sup || mine, gold: full && sup && !mine, blue: mine,
+        tip: [r.name, `房主 ${r.owner}，${r.players}/${r.max} 人，${GM_CN[r.gamemode] || ''}`].concat(mine ? ['你的房间：满员了也能进'] : full && sup ? ['满员了，管理员可以进'] : []), onClick: () => this.join(r.code) });
+    });
+    if (this.field) this.focus(this.field);
+  }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, n = this.rows(), list = this.list || [];
+    const u = this.game.ui, cx = u.w / 2;
+    if (u.w < 320) { this.layoutNarrow(); return; }
+    const n = this.rows(), list = this.list || [];
     this.fields = {};
     // (logged in: the account's game name, changed in 选项 → 账号)
     if (!(typeof Account !== 'undefined' && Account.loggedIn)) this.addField('name', cx - 152, 42, 148, '你的名字（英文、数字、下划线）', 16, nameOnly);
@@ -1256,6 +1291,25 @@ class MultiplayerScreen extends FormScreen {
   }
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, n = this.rows(), list = this.list || [];
+    if (ui.w < 320) {
+      const w = ui.w, logged = typeof Account !== 'undefined' && Account.loggedIn;
+      const nt = this.note; this.note = ''; this.drawFields(ui); this.note = nt;
+      if (logged) Font.draw(c, '你的名字：' + fitText(Account.name, w - 70), 4, 47, '#FFFFFF');
+      Font.draw(c, '公开房间' + (list.length ? `（${list.length}）` : ''), 4, this.listTop - 16, '#FFFFFF');
+      if (this.maint) Font.draw(c, fitText(this.maint, w - 8), 4, this.listTop - 5, '#FF5555');
+      if (!this.list) Font.center(c, '正在读取公开房间…', cx, this.listTop + 16, '#A0A0A0');
+      else if (!list.length) Font.center(c, '还没有公开房间，创建一个吧', cx, this.listTop + 16, '#A0A0A0');
+      const bw2 = w - 8 - 42;
+      list.slice(this.page * n, this.page * n + n).forEach((r, i) => {
+        const y = this.listTop + i * 24, run = r.state !== 'stopped';
+        c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, bw2, 20);
+        Font.draw(c, fitText(r.name, bw2 - 6), 6, y + 2, '#FFFFFF');
+        const st = run ? `${r.players}/${r.max} 人 · ${GM_CN[r.gamemode] || ''} · ${roomAge(r.started)}` : `休息中 · 最多 ${r.max} 人 · ${GM_CN[r.gamemode] || ''}`;
+        Font.draw(c, fitText(`房主 ${r.owner} · ${st}`, bw2 - 6), 6, y + 11, run ? '#90C890' : '#909090');
+      });
+      if (this.note) Font.center(c, fitText(this.note, w - 8), cx, ui.h - 86, this.noteColor);
+      return;
+    }
     const nt = this.note; this.note = ''; this.drawFields(ui); this.note = nt; // (the note goes above the buttons, below)
     if (typeof Account !== 'undefined' && Account.loggedIn) { Font.draw(c, '你的名字', cx - 152, 31, '#A0A0A0'); Font.draw(c, fitText(Account.name, 146), cx - 150, 48, '#FFFFFF'); }
     Font.draw(c, '公开房间' + (list.length ? `（${list.length}）` : ''), cx - 152, 69, '#FFFFFF');
@@ -1286,8 +1340,59 @@ class CreateRoomScreen extends FormScreen {
     if (this.game.ui.screen === this) this.layout();
   }
   sizes() { return this.cap ? Object.keys(this.cap.sizes).map(Number) : [4, 6, 8, 10]; }
+  layoutNarrow() {
+    const u = this.game.ui, w = u.w, h = u.h;
+    const short = h < 260, W = w - 8, hw = Math.floor((W - 4) / 2);
+    this.fields = {}; this.shortN = short;
+    const GM = { survival: '生存', creative: '创造', adventure: '冒险' }, DF = { peaceful: '和平', easy: '简单', normal: '普通', hard: '困难' };
+    const next = (o, k) => { const ks = Object.keys(o); return ks[(ks.indexOf(k) + 1) % ks.length]; };
+    const ok = (n) => !this.cap || this.cap.sizes[n];
+    const y0 = short ? 38 : 52, st = short ? 22 : 26;
+    const yRoom = y0, yMode = y0 + st, yPvp = y0 + 2 * st, yWorld = y0 + 3 * st, ySeed = yWorld + (short ? 34 : 32), yGo = ySeed + 30;
+    if (!this.save) this.addField('seed', 4, ySeed, W, '种子（留空：随机）', 32, (v) => v.slice(0, 32));
+    this.widgets = [
+      { x: 4, y: yRoom, w: W, h: 20, label: () => fitText('房间名：' + this.roomName, W - 8), enabled: false, tip: ['房间名就是「你的名字 的世界」，不能自己起名', '每个人只能建一个房间，不要了可以在「我的房间」里删掉'] },
+      { x: 4, y: yMode, w: hw, h: 20, label: () => '模式：' + GM[this.gamemode], onClick: () => { this.gamemode = next(GM, this.gamemode); } },
+      { x: 8 + hw, y: yMode, w: hw, h: 20, label: () => '难度：' + DF[this.difficulty], onClick: () => { this.difficulty = next(DF, this.difficulty); } },
+      { x: 4, y: yPvp, w: hw, h: 20, label: () => 'PVP：' + (this.pvp ? '开' : '关'), tip: ['玩家能不能互相伤害'], onClick: () => { this.pvp = !this.pvp; } },
+      { x: 8 + hw, y: yPvp, w: hw, h: 20, label: () => `人数：${this.size}${ok(this.size) ? '' : '（排队）'}`, tip: ['房间最多几个人（包括你）', '人越多服务器给的内存越多，资源紧张时要排队等别的房间关掉'],
+        onClick: () => { const s = this.sizes(); this.size = s[(s.indexOf(this.size) + 1) % s.length]; } },
+      { x: 4, y: yWorld, w: W, h: 20, label: () => (this.save ? fitText('存档：' + this.save.name, W - 8) : '世界：新世界'), tip: ['可以用你的单人存档（新版地形）开房间，大小不超过 100 MB'],
+        enabled: !this.busy, onClick: () => this.game.ui.open(new SavePickScreen(this.game, this)) },
+      { x: 4, y: yGo, w: W, h: 20, gold: true, label: () => (this.busy ? '正在创建…' : ok(this.size) ? '创建并进入' : '创建并排队'), enabled: !this.busy, onClick: () => this.submit() },
+      { x: short ? 8 + hw : 4, y: short ? yGo : h - 28, w: short ? hw : W, h: 20, label: '返回', onClick: () => this.back() },
+    ];
+    if (this.field) this.focus(this.field);
+  }
+  // 横屏但很矮（手机转了横屏，逻辑高约 195）：把行距压紧，人数/模式并成一行
+  layoutShort() {
+    const u = this.game.ui, cx = u.w / 2, W = Math.min(300, u.w - 24), bx = cx - W / 2;
+    this.fields = {}; this.shortN = true; this.shortW = true;
+    const GM = { survival: '生存', creative: '创造', adventure: '冒险' }, DF = { peaceful: '和平', easy: '简单', normal: '普通', hard: '困难' };
+    const next = (o, k) => { const ks = Object.keys(o); return ks[(ks.indexOf(k) + 1) % ks.length]; };
+    const ok = (n) => !this.cap || this.cap.sizes[n];
+    const bw4 = Math.floor((W - 12) / 4);
+    const vs = u.h < 200, yN = vs ? 22 : 38, yM = vs ? 44 : 60, yW2 = vs ? 66 : 88, yS = vs ? 86 : 118, yC = vs ? 110 : 144;
+    if (!this.save) this.addField('seed', bx + W - 146, yS, 146, '种子（留空：随机）', 32, (v) => v.slice(0, 32));
+    this.widgets = [
+      { x: bx, y: yN, w: W, h: 20, label: () => fitText('房间名：' + this.roomName, W - 8), enabled: false, tip: ['房间名就是「你的名字 的世界」，不能自己起名', '每个人只能建一个房间，不要了可以在「我的房间」里删掉'] },
+      { x: bx, y: yM, w: bw4, h: 18, label: () => '模式：' + GM[this.gamemode], onClick: () => { this.gamemode = next(GM, this.gamemode); } },
+      { x: bx + (bw4 + 4), y: yM, w: bw4, h: 18, label: () => '难度：' + DF[this.difficulty], onClick: () => { this.difficulty = next(DF, this.difficulty); } },
+      { x: bx + (bw4 + 4) * 2, y: yM, w: bw4, h: 18, label: () => 'PVP：' + (this.pvp ? '开' : '关'), tip: ['玩家能不能互相伤害'], onClick: () => { this.pvp = !this.pvp; } },
+      { x: bx + (bw4 + 4) * 3, y: yM, w: bw4, h: 18, label: () => `人数：${this.size}${ok(this.size) ? '' : '（排队）'}`, tip: ['房间最多几个人（包括你）', '人越多服务器给的内存越多，资源紧张时要排队等别的房间关掉'],
+        onClick: () => { const s = this.sizes(); this.size = s[(s.indexOf(this.size) + 1) % s.length]; } },
+      { x: bx, y: yW2, w: 146, h: 18, label: () => (this.save ? fitText('存档：' + this.save.name, 138) : '世界：新世界'), tip: ['可以用你的单人存档（新版地形）开房间，大小不超过 100 MB'],
+        enabled: !this.busy, onClick: () => this.game.ui.open(new SavePickScreen(this.game, this)) },
+      { x: bx, y: yC, w: W, h: 20, gold: true, label: () => (this.busy ? '正在创建…' : ok(this.size) ? '创建并进入' : '创建并排队'), enabled: !this.busy, onClick: () => this.submit() },
+      { x: bx, y: u.h - (vs ? 24 : 28), w: W, h: 20, label: '返回', onClick: () => this.back() },
+    ];
+    if (this.field) this.focus(this.field);
+  }
   layout() {
     const u = this.game.ui, cx = u.w / 2;
+    if (u.w < 320) { this.layoutNarrow(); return; }
+    if (u.h < 250) { this.layoutShort(); return; }
+    this.shortN = false; this.shortW = false;
     this.fields = {};
     if (!this.save) this.addField('seed', cx + 2, 166, 98, '种子（留空：随机）', 32, (v) => v.slice(0, 32));
     const GM = { survival: '生存', creative: '创造', adventure: '冒险' }, DF = { peaceful: '和平', easy: '简单', normal: '普通', hard: '困难' };
@@ -1339,6 +1444,21 @@ class CreateRoomScreen extends FormScreen {
   }
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2;
+    if (this.shortW) {
+      const nt = this.note; this.note = ''; this.drawFields(ui); this.note = nt;
+      if (nt) Font.center(c, fitText(nt, ui.w - 16), cx, ui.h - 44, this.noteColor);
+      return;
+    }
+    if (ui.w < 320) {
+      const nt = this.note; this.note = ''; this.drawFields(ui); this.note = nt;
+      const cap = this.cap, short = this.shortN;
+      if (short) { if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, this.save ? 150 : 159, this.noteColor); return; }
+      const line = !cap ? '' : cap.max ? `现在能开：最多 ${cap.max} 人的房间` : `现在开不了新房间：${cap.reason || '服务器满了'}`;
+      Font.center(c, fitText(line, ui.w - 8), cx, 236, cap && !cap.max ? '#FF8080' : '#80FF80');
+      Font.center(c, fitText(cap && !cap.max ? '可以先加入一个正在玩的公开房间' : '房间公开，所有人都能进；你是房主，能踢人、封禁、禁言', ui.w - 8), cx, 248, '#808080');
+      if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, 266, this.noteColor);
+      return;
+    }
     const nt = this.note; this.note = ''; this.drawFields(ui); this.note = nt;
     const cap = this.cap;
     const line = !cap ? '' : cap.max ? `现在能开：最多 ${cap.max} 人的房间` : `现在开不了新房间：${cap.reason || '服务器满了'}`;
@@ -1365,13 +1485,14 @@ class SavePickScreen extends MenuScreen {
       P.save = w ? { id: w.id, name: w.name } : null;
       this.game.ui.open(P);
     };
-    this.widgets = [{ x: cx - 100, y: 38, w: 200, h: 20, label: '新世界', onClick: () => pick(null) }];
-    W.slice(this.page * n, this.page * n + n).forEach((w, i) => this.widgets.push({ x: cx - 100, y: 68 + i * 24, w: 200, h: 20, label: fitText(w.name, 190), onClick: () => pick(w) }));
+    const nar = u.w < 320, bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200, hw = nar ? Math.floor((bw - 4) / 2) : 98;
+    this.widgets = [{ x: bx, y: 38, w: bw, h: 20, label: '新世界', onClick: () => pick(null) }];
+    W.slice(this.page * n, this.page * n + n).forEach((w, i) => this.widgets.push({ x: bx, y: 68 + i * 24, w: bw, h: 20, label: fitText(w.name, bw - 10), onClick: () => pick(w) }));
     if (pages > 1) this.widgets.push(
-      { x: cx - 100, y: u.h - 54, w: 98, h: 20, label: '上一页', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
-      { x: cx + 2, y: u.h - 54, w: 98, h: 20, label: '下一页', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
+      { x: bx, y: u.h - 54, w: hw, h: 20, label: '上一页', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+      { x: bx + hw + 4, y: u.h - 54, w: hw, h: 20, label: '下一页', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
     );
-    this.widgets.push({ x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.game.ui.open(this.parent) });
+    this.widgets.push({ x: bx, y: u.h - 30, w: bw, h: 20, label: '返回', onClick: () => this.game.ui.open(this.parent) });
   }
   drawExtra(ui) {
     if (this.worlds && !this.worlds.length) Font.center(ui.ctx, '没有能用的存档（只能用新版地形的单人存档）', ui.w / 2, 70, '#A0A0A0');
@@ -1388,12 +1509,17 @@ class MyRoomsScreen extends FormScreen {
     if (this.game.ui.screen === this) this.layout();
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
-    this.widgets = [{ x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.back() }];
-    (this.rooms || []).slice(0, 5).forEach((r, i) => {
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
+    const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200;
+    const x1 = nar ? u.w - 108 : cx + 64, x2 = nar ? u.w - 54 : cx + 118;
+    this.narrow = nar;
+    const maxR = nar ? Math.max(1, Math.min(5, Math.floor((u.h - 44 - 60) / 30))) : 5;
+    this.maxR = maxR;
+    this.widgets = [{ x: bx, y: u.h - 30, w: bw, h: 20, label: '返回', onClick: () => this.back() }];
+    (this.rooms || []).slice(0, maxR).forEach((r, i) => {
       const y = 44 + i * 30;
-      this.widgets.push({ x: cx + 64, y, w: 50, h: 20, label: '进入', blue: true, tip: ['你的房间：满员了也能进'], onClick: () => { this.game.ui.hideInput(); this.game.joinRoom(r.code, this.name); } });
-      this.widgets.push({ x: cx + 118, y, w: 50, h: 20, label: () => (this.confirm === r.code ? '确定？' : '删除'), onClick: () => this.del(r) });
+      this.widgets.push({ x: x1, y, w: 50, h: 20, label: '进入', blue: true, tip: ['你的房间：满员了也能进'], onClick: () => { this.game.ui.hideInput(); this.game.joinRoom(r.code, this.name); } });
+      this.widgets.push({ x: x2, y, w: 50, h: 20, label: () => (this.confirm === r.code ? '确定？' : '删除'), onClick: () => this.del(r) });
     });
   }
   async del(r) {
@@ -1403,12 +1529,13 @@ class MyRoomsScreen extends FormScreen {
     catch (e) { this.say(e.message, true); }
   }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2;
+    const c = ui.ctx, cx = ui.w / 2, nar = ui.w < 320;
+    const tx = nar ? 4 : cx - 170, tw = nar ? ui.w - 118 : 230;
     if (!this.rooms) Font.center(c, '正在读取…', cx, 60, '#A0A0A0');
-    (this.rooms || []).slice(0, 5).forEach((r, i) => {
+    (this.rooms || []).slice(0, nar ? (this.maxR || 3) : 5).forEach((r, i) => {
       const y = 44 + i * 30;
-      Font.draw(c, r.name, cx - 170, y + 2, '#FFFFFF');
-      Font.draw(c, `${r.code}  ${r.state === 'running' ? '运行中 ' + r.players.length + '/' + r.max : '休息中'}`, cx - 170, y + 12, '#909090');
+      Font.draw(c, fitText(r.name, tw), tx, y + 2, '#FFFFFF');
+      Font.draw(c, fitText(`${r.code}  ${r.state === 'running' ? '运行中 ' + r.players.length + '/' + r.max : '休息中'}`, tw), tx, y + 12, '#909090');
     });
     if (this.note) Font.center(c, this.note, cx, ui.h - 52, this.noteColor);
   }
@@ -1486,11 +1613,15 @@ class DirectConnectScreen extends MenuScreen {
     this.field = 'name';
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
-    this.boxes = { name: { x: cx - 100, y: 60, w: 200, h: 20 }, url: { x: cx - 100, y: 106, w: 200, h: 20 } };
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
+    const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200;
+    this.narrow = nar;
+    const vsh = u.h < 200;
+    const yName = vsh ? 34 : nar ? 44 : 60, yUrl = vsh ? 64 : nar ? 88 : 106, yGo = vsh ? 94 : nar ? 124 : 140;
+    this.boxes = { name: { x: bx, y: yName, w: bw, h: 20 }, url: { x: bx, y: yUrl, w: bw, h: 20 } };
     this.widgets = [
-      { x: cx - 100, y: 140, w: 200, h: 20, gold: true, label: this.busy ? '正在连接…' : '加入服务器', onClick: () => this.join() },
-      { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.onEsc() },
+      { x: bx, y: yGo, w: bw, h: 20, gold: true, label: this.busy ? '正在连接…' : '加入服务器', onClick: () => this.join() },
+      { x: bx, y: u.h - (vsh ? 24 : 30), w: bw, h: 20, label: '返回', onClick: () => this.onEsc() },
     ];
     this.focus(this.field);
   }
@@ -1553,6 +1684,16 @@ class DirectConnectScreen extends MenuScreen {
         c.restore();
       }
     }
+    if (ui.w < 320) {
+      const sh = ui.h < 300, y0 = sh ? 150 : 156;
+      if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, y0, this.busy ? '#C0C0C0' : '#FF6060');
+      if (!sh) {
+        Font.center(c, fitText('服务器装 OpusBridge 插件后，直接填服务器 IP 就能连', ui.w - 8), cx, 178, '#808080');
+        Font.center(c, fitText('面板服端口不是 25565：填一次 IP:端口，之后只填 IP 也记得', ui.w - 8), cx, 190, '#808080');
+        Font.center(c, fitText('端口留空时：域名先试 443，IP 先试 25565', ui.w - 8), cx, 202, '#707070');
+      }
+      return;
+    }
     Font.center(c, '服务器装 OpusBridge 插件后，直接填服务器 IP 就能连', cx, 170, '#808080');
     Font.center(c, '面板服端口不是 25565：填一次 IP:端口，之后只填 IP 也记得', cx, 182, '#808080');
     Font.center(c, '端口留空时：域名先试 443，IP 先试 25565', cx, 194, '#707070');
@@ -1587,8 +1728,54 @@ class RoomScreen extends MenuScreen {
     catch (e) { this.say(e.message, true); }
     this.confirm = null; this.layout();
   }
+  layoutNarrow() {
+    const u = this.game.ui, w = u.w, h = u.h, R = this.R, I = this.info, owner = !!(R && R.isOwner);
+    this.titleY = 2; this.narrowOn = true;
+    this.widgets = [];
+    if (!R) { this.widgets.push({ x: 4, y: h - 30, w: w - 8, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) }); return; }
+    const W = w - 8, hw = Math.floor((W - 4) / 2);
+    this.widgets.push(
+      { x: 4, y: 40, w: hw, h: 20, label: '复制邀请码', onClick: () => this.copy(R.code, '邀请码已复制') },
+      { x: 8 + hw, y: 40, w: hw, h: 20, label: '复制链接', onClick: () => this.copy(RoomService.link(R.code), '链接已复制，发给朋友打开就能加入') });
+    if (owner) this.widgets.push(
+      { x: 4, y: 64, w: hw, h: 20, label: () => '访客：' + ((I && I.guestMode) === 'view' ? '只能看' : '能建造'), tip: ['只能看：不是成员的人进来是冒险模式，不能破坏和放置方块', '能建造：所有人都能建造'],
+        onClick: () => this.act('guestMode', '', (I && I.guestMode) === 'view' ? 'build' : 'view') },
+      { x: 8 + hw, y: 64, w: hw, h: 20, label: () => '人数 ' + ((I && I.max) || R.max), tip: ['点一下换下一档人数上限', '不能少于房间里现在的人数'],
+        enabled: !!(I && I.sizes), onClick: () => {
+          const S = I.sizes, cur = I.max, n = (I.players || []).length, ok = S.filter((s) => s >= n);
+          this.act('size', '', ok.find((s) => s > cur) || ok[0]);
+        } });
+    const listTop = owner ? 88 : 66;
+    this.narrowListTop = listTop;
+    const players = (I && I.players) || R.players || [];
+    const n = Math.max(1, Math.floor((h - 56 - listTop) / 38));
+    this.nyRows = n;
+    const pages = Math.max(1, Math.ceil(players.length / n));
+    this.page = clamp(this.page, 0, pages - 1);
+    const bw4 = Math.floor((W - 9) / 4);
+    players.slice(this.page * n, this.page * n + n).forEach((p, i) => {
+      const y = listTop + i * 38, isOwner = I && p.toLowerCase() === I.owner.toLowerCase(), lo = p.toLowerCase();
+      if (owner && !isOwner) {
+        const muted = I && (I.mutes || []).includes(lo), member = I && (I.members || []).includes(lo);
+        this.widgets.push(
+          { x: 4, y: y + 15, w: bw4, h: 18, label: () => (this.confirm === 'kick:' + p ? '确定？' : '踢出'), onClick: () => this.twice('kick:' + p, () => this.act('kick', p)) },
+          { x: 7 + bw4, y: y + 15, w: bw4, h: 18, label: () => (this.confirm === 'ban:' + p ? '确定？' : '封禁'), tip: ['踢出并且以后不让他进这个房间'], onClick: () => this.twice('ban:' + p, () => this.act('ban', p)) },
+          { x: 10 + bw4 * 2, y: y + 15, w: bw4, h: 18, label: muted ? '解除禁言' : '禁言', onClick: () => this.act(muted ? 'unmute' : 'mute', p) },
+          { x: 13 + bw4 * 3, y: y + 15, w: bw4, h: 18, label: member ? '取消成员' : '设为成员', tip: ['成员和房主有一样的游戏内权限：切换生存 / 创造、用命令', '但不能管理房间（踢人、封禁、设成员只有房主能做）'], onClick: () => this.act('member', p, !member) });
+      } else if (!owner && p !== this.me) this.widgets.push({ x: 4, y: y + 15, w: 60, h: 18, label: '举报', onClick: () => this.game.ui.open(new ReportScreen(this.game, this, p)) });
+    });
+    if (pages > 1) this.widgets.push(
+      { x: w - 50, y: listTop - 19, w: 22, h: 14, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+      { x: w - 26, y: listTop - 19, w: 22, h: 14, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } });
+    const hasBans = owner && I && (I.bans || []).length;
+    if (hasBans) this.widgets.push({ x: 4, y: h - 52, w: hw, h: 20, label: `封禁名单（${I.bans.length}）…`, onClick: () => this.game.ui.open(new BanListScreen(this.game, this)) });
+    if (owner) this.widgets.push({ x: hasBans ? 8 + hw : 4, y: h - 52, w: hasBans ? hw : W, h: 20, label: '模组权限…', tip: ['逐个房客打开或关闭连锁挖掘、矿透视'], onClick: () => this.game.ui.open(new ModPermScreen(this.game, this, this)) });
+    this.widgets.push({ x: 4, y: h - 30, w: W, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) });
+  }
   layout() {
     const u = this.game.ui, cx = u.w / 2, R = this.R, I = this.info, owner = !!(R && R.isOwner);
+    if (u.w < 320) { this.layoutNarrow(); return; }
+    this.narrowOn = false;
     this.widgets = [];
     if (!R) { this.widgets.push({ x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) }); return; }
     this.widgets.push(
@@ -1632,6 +1819,27 @@ class RoomScreen extends MenuScreen {
   async copy(s, msg) { this.say((await copyText(s)) ? msg : '复制失败：' + s, false); }
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, R = this.R, I = this.info;
+    if (ui.w < 320) {
+      if (!R) { Font.center(c, '不在房间里', cx, 60, '#A0A0A0'); return; }
+      const w = ui.w, I2 = this.info;
+      Font.center(c, fitText(R.name + '　邀请码 ' + R.code, w - 8), cx, 18, '#FFFF55');
+      const pl = (I2 && I2.players) || R.players || [];
+      Font.center(c, fitText(`房主 ${R.owner} · 玩家 ${pl.length}/${(I2 && I2.max) || R.max}`, w - 8), cx, 29, '#B0B0B0');
+      const n = this.nyRows || 1, top = this.narrowListTop || 66;
+      pl.slice(this.page * n, this.page * n + n).forEach((p, i) => {
+        const y = top + i * 38, lo = p.toLowerCase(), tags = [];
+        if (I2 && lo === I2.owner.toLowerCase()) tags.push('房主');
+        else if (I2 && (I2.members || []).includes(lo)) tags.push('成员');
+        if (I2 && (I2.mutes || []).includes(lo)) tags.push('禁言');
+        if (p === this.me) tags.push('你');
+        c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, w - 8, 34);
+        const pn = typeof Cosmetics !== 'undefined' ? Cosmetics.preName(this.game, p) : p;
+        Font.draw(c, fitText(pn, w - 90), 6, y + 3, '#FFFFFF');
+        if (tags.length) Font.draw(c, tags.join(' '), w - 8 - Font.width(tags.join(' ')), y + 3, '#A0A0A0');
+      });
+      if (this.note) Font.center(c, fitText(this.note, w - 8), cx, ui.h - 62, this.noteColor);
+      return;
+    }
     if (!R) { Font.center(c, '不在房间里', cx, 60, '#A0A0A0'); return; }
     Font.center(c, fitText(`${R.name}　邀请码 ${R.code}　房主 ${R.owner}`, ui.w - 8), cx, 28, '#FFFF55');
     Font.center(c, R.isOwner ? '房间公开，所有人都能在列表里看到并进入' : '有人捣乱可以举报，房主也能踢人和封禁', cx, 38, '#909090');
@@ -1657,11 +1865,24 @@ class BanListScreen extends MenuScreen {
   constructor(game, parent) { super(game, '封禁名单'); this.parent = parent; this.pauses = false; this.titleY = 20; }
   layout() {
     const u = this.game.ui, cx = u.w / 2, bans = (this.parent.info && this.parent.info.bans) || [];
+    if (u.w < 320) {
+      this.narrow = true;
+      this.maxB = Math.max(1, Math.min(8, Math.floor((u.h - 44 - 36) / 22)));
+      this.widgets = bans.slice(0, this.maxB).map((b, i) => ({ x: u.w - 66, y: 44 + i * 22, w: 62, h: 18, label: '解除封禁', onClick: async () => { await this.parent.act('unban', b); this.layout(); } }));
+      this.widgets.push({ x: 4, y: u.h - 30, w: u.w - 8, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) });
+      return;
+    }
+    this.narrow = false;
     this.widgets = bans.slice(0, 8).map((b, i) => ({ x: cx + 40, y: 44 + i * 22, w: 60, h: 18, label: '解除封禁', onClick: async () => { await this.parent.act('unban', b); this.layout(); } }));
     this.widgets.push({ x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) });
   }
   drawExtra(ui) {
     const bans = (this.parent.info && this.parent.info.bans) || [];
+    if (ui.w < 320) {
+      if (!bans.length) Font.center(ui.ctx, '没有封禁的人', ui.w / 2, 60, '#A0A0A0');
+      bans.slice(0, this.maxB || 4).forEach((b, i) => Font.draw(ui.ctx, fitText(b, ui.w - 76), 4, 49 + i * 22, '#FFFFFF'));
+      return;
+    }
     if (!bans.length) Font.center(ui.ctx, '没有封禁的人', ui.w / 2, 60, '#A0A0A0');
     bans.slice(0, 8).forEach((b, i) => Font.draw(ui.ctx, b, ui.w / 2 - 100, 49 + i * 22, '#FFFFFF'));
   }
@@ -1672,13 +1893,16 @@ const REPORT_REASONS = [['cheat', '作弊'], ['abuse', '说脏话 / 刷屏'], ['
 class ReportScreen extends FormScreen {
   constructor(game, parent, target) { super(game, '举报 ' + target, parent); this.target = target; this.reason = 0; this.text = ''; this.busy = false; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
+    const bx = nar ? 4 : cx - 120, bw = nar ? u.w - 8 : 240, hw = nar ? Math.floor((bw - 4) / 2) : 118;
     this.fields = {};
-    this.addField('text', cx - 120, 90, 240, '说明（可以不写，最多 300 字）', 300);
+    this.narrow = nar;
+    this.addField('text', bx, nar ? 84 : 90, bw, '说明（可以不写，最多 300 字）', 300);
+    const by = nar ? 140 : 124;
     this.widgets = [
-      { x: cx - 120, y: 50, w: 240, h: 20, label: () => '原因：' + REPORT_REASONS[this.reason][1], onClick: () => { this.reason = (this.reason + 1) % REPORT_REASONS.length; } },
-      { x: cx - 120, y: 124, w: 118, h: 20, label: () => (this.busy ? '发送中…' : '举报'), enabled: !this.busy && !this.sent, onClick: () => this.submit() },
-      { x: cx + 2, y: 124, w: 118, h: 20, label: '返回', onClick: () => this.back() },
+      { x: bx, y: 46, w: bw, h: 20, label: () => '原因：' + REPORT_REASONS[this.reason][1], onClick: () => { this.reason = (this.reason + 1) % REPORT_REASONS.length; } },
+      { x: bx, y: by, w: hw, h: 20, label: () => (this.busy ? '发送中…' : '举报'), enabled: !this.busy && !this.sent, onClick: () => this.submit() },
+      { x: bx + hw + 4, y: by, w: hw, h: 20, label: '返回', onClick: () => this.back() },
     ];
     this.focus('text');
   }
@@ -1689,7 +1913,11 @@ class ReportScreen extends FormScreen {
     catch (e) { this.say(e.message, true); }
     this.busy = false; this.layout();
   }
-  drawExtra(ui) { this.drawFields(ui); Font.center(ui.ctx, '举报会连同房间和在场的玩家一起发给我们', ui.w / 2, 154, '#909090'); }
+  drawExtra(ui) {
+    this.drawFields(ui);
+    if (ui.w < 320) Font.center(ui.ctx, fitText('举报会连同房间和在场的玩家一起发给我们', ui.w - 8), ui.w / 2, 166, '#909090');
+    else Font.center(ui.ctx, '举报会连同房间和在场的玩家一起发给我们', ui.w / 2, 154, '#909090');
+  }
 }
 const InviteScreen = RoomScreen; // (the old name)
 

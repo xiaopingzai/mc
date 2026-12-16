@@ -363,7 +363,9 @@ class CloudConflictScreen extends MenuScreen {
   WorldListScreen.prototype.layout = function () {
     lay.call(this);
     const u = this.game.ui, cx = u.w / 2, g = this.game;
-    if (Account.loggedIn) this.widgets.push({ x: cx + 104, y: 22, w: 56, h: 20, label: '云端…', tip: ['云端存档：换设备也能接着玩'], onClick: () => { g.ui.hideInput(); g.ui.open(new CloudScreen(g, this)); } });
+    if (Account.loggedIn) this.widgets.push(u.w < 320
+      ? { x: u.w - 50, y: 22, w: 44, h: 20, label: '云端…', tip: ['云端存档：换设备也能接着玩'], onClick: () => { g.ui.hideInput(); g.ui.open(new CloudScreen(g, this)); } }
+      : { x: cx + 104, y: 22, w: 56, h: 20, label: '云端…', tip: ['云端存档：换设备也能接着玩'], onClick: () => { g.ui.hideInput(); g.ui.open(new CloudScreen(g, this)); } });
   };
   const de = WorldListScreen.prototype.drawExtra;
   WorldListScreen.prototype.drawExtra = function (ui) {

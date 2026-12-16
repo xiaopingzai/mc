@@ -50,8 +50,21 @@ class InviteCardScreen extends MenuScreen {
   }
   get R() { return this.game.net && this.game.net.room; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, R = this.R, y = u.h - 52;
+    const u = this.game.ui, cx = u.w / 2, R = this.R, nar = u.w < 320, y = u.h - 52;
+    this.narrow = nar;
     this.widgets = [];
+    if (nar) {
+      const hw = Math.floor((u.w - 12) / 2), y2 = u.h - 26, y1 = y2 - 24, y0 = y1 - 24;
+      if (R) {
+        this.widgets.push(
+          { x: 4, y: y0, w: u.w - 8, h: 20, gold: true, label: '分享给朋友', enabled: this.inToy === true, tip: this.inToy ? ['发到 B站 私信、动态'] : ['在 B站 App 或网页里才能分享'], onClick: () => this.share() },
+          { x: 4, y: y1, w: hw, h: 20, label: '复制链接', onClick: async () => { this.note = (await copyText(RoomService.link(R.code))) ? '链接已复制' : '复制失败'; } },
+          { x: u.w - 4 - hw, y: y1, w: hw, h: 20, label: '复制邀请码', onClick: async () => { this.note = (await copyText(R.code)) ? '邀请码已复制' : '复制失败'; } },
+        );
+      }
+      this.widgets.push({ x: 4, y: y2, w: u.w - 8, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) });
+      return;
+    }
     if (R) this.widgets.push(
       { x: cx - 152, y, w: 98, h: 20, gold: true, label: '分享给朋友', enabled: this.inToy === true, tip: this.inToy ? ['发到 B站 私信、动态'] : ['在 B站 App 或网页里才能分享'], onClick: () => this.share() },
       { x: cx - 50, y, w: 98, h: 20, label: '复制链接', onClick: async () => { this.note = (await copyText(RoomService.link(R.code))) ? '链接已复制' : '复制失败'; } },
@@ -66,7 +79,7 @@ class InviteCardScreen extends MenuScreen {
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, R = this.R;
     if (!R) { Font.center(c, '不在房间里', cx, 60, '#A0A0A0'); return; }
-    const w = 230, h = ui.h - 92, x = Math.floor(cx - w / 2), y = 22;
+    const nar = !!this.narrow, w = nar ? ui.w - 8 : 230, h = nar ? Math.max(120, ui.h - 22 - 100) : ui.h - 92, x = Math.floor(cx - w / 2), y = 22;
     drawCard(c, x, y, w, h, true);
     Font.center(c, fitText(R.name, w - 16), cx, y + 8, '#FFFFFF');
     Font.center(c, '房主 ' + R.owner, cx, y + 20, '#A0A0A0');
@@ -75,7 +88,7 @@ class InviteCardScreen extends MenuScreen {
     else { c.strokeStyle = '#555555'; c.strokeRect(cx - qs / 2 + 0.5, y + 35.5, qs, qs); Font.center(c, this.inToy === false ? '用邀请码加入' : '二维码…', cx, y + 30 + qs / 2, '#808080'); }
     c.save(); c.translate(cx, y + qs + 44); c.scale(2, 2); Font.center(c, R.code, 0, 0, '#FFD24A'); c.restore();
     Font.center(c, fitText('扫码或在「多人游戏」里输入邀请码加入', w - 12), cx, y + qs + 66, '#A0A0A0');
-    if (this.note) Font.center(c, this.note, cx, ui.h - 64, '#80FF80');
+    if (this.note) Font.center(c, this.note, cx, nar ? ui.h - 90 : ui.h - 64, '#80FF80');
   }
   onEsc() { this.game.ui.open(this.parent); }
 }

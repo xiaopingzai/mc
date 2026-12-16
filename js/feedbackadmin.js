@@ -54,12 +54,20 @@ class AdminFeedbackScreen extends MenuScreen {
       w.push({ x: r.x, y: r.y, w: r.w, h: r.h, label: (this.tab === t[0] ? '›' : '') + t[1],
         onClick: () => { if (this.tab === t[0]) return; this.tab = t[0]; this.page = 0; this.items = null; this.load(); } });
     }
-    const by = u.h - 42;
-    w.push({ x: cx - 158, y: by, w: 76, h: 20, label: '返回', onClick: () => this.back() });
-    w.push({ x: cx + 82, y: by, w: 76, h: 20, label: () => (this.busy ? '…' : '刷新'), enabled: !this.busy, onClick: () => this.load() });
-    if (this.page > 0) w.push({ x: cx - 80, y: by, w: 76, h: 20, label: '上一页', onClick: () => { this.page--; this.load(); } });
-    if (this.page + 1 < this.pages()) w.push({ x: cx + 2, y: by, w: 76, h: 20, label: '下一页', onClick: () => { this.page++; this.load(); } });
-    this.widgets = w;
+    const by = u.h - 42, nar = u.w < 320;
+    if (nar) {
+      const hw = Math.floor((u.w - 12) / 2), b0 = 4, b1 = u.w - 4 - hw;
+      w.push({ x: b0, y: by, w: hw, h: 20, label: '返回', onClick: () => this.back() });
+      w.push({ x: b1, y: by, w: hw, h: 20, label: () => (this.busy ? '…' : '刷新'), enabled: !this.busy, onClick: () => this.load() });
+      if (this.page > 0) w.push({ x: b0, y: by - 22, w: hw, h: 20, label: '上一页', onClick: () => { this.page--; this.load(); } });
+      if (this.page + 1 < this.pages()) w.push({ x: b1, y: by - 22, w: hw, h: 20, label: '下一页', onClick: () => { this.page++; this.load(); } });
+    } else {
+      w.push({ x: cx - 158, y: by, w: 76, h: 20, label: '返回', onClick: () => this.back() });
+      w.push({ x: cx + 82, y: by, w: 76, h: 20, label: () => (this.busy ? '…' : '刷新'), enabled: !this.busy, onClick: () => this.load() });
+      if (this.page > 0) w.push({ x: cx - 80, y: by, w: 76, h: 20, label: '上一页', onClick: () => { this.page--; this.load(); } });
+      if (this.page + 1 < this.pages()) w.push({ x: cx + 2, y: by, w: 76, h: 20, label: '下一页', onClick: () => { this.page++; this.load(); } });
+    }
+    this.narrowFB = nar; this.widgets = w;
   }
   back() { this.game.ui.open(this.parent || new TitleScreen(this.game)); }
   onEsc() { this.back(); }
@@ -80,7 +88,7 @@ class AdminFeedbackScreen extends MenuScreen {
     }
     let y = 62;
     for (const it of this.items) { if (y + 38 > ui.h - 50) break; this.drawRow(ui, it, this.x0, y, this.W); y += 38; }
-    Font.center(c, `第 ${this.page + 1} / ${this.pages()} 页，共 ${this.total} 条`, cx, ui.h - 56, '#808080');
+    if (!this.narrowFB || this.pages() <= 1) Font.center(c, `第 ${this.page + 1} / ${this.pages()} 页，共 ${this.total} 条`, cx, this.narrowFB ? ui.h - 50 : ui.h - 56, '#808080');
   }
   drawRow(ui, it, x0, y, W) {
     const c = ui.ctx, box = { x: x0, y: y - 2, w: W, h: 36 };

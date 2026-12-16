@@ -78,6 +78,9 @@ class Game {
     // 标题世界先起来，存档读写自己等 DB.wait()，启动页不会卡在 98%。
     const dbOpening = DB.open();
     this.resize();
+    // 手机竖着拿时的转屏（Stage.want）要等 game 建好、设置读出来才判断得准：load 那会儿 game 还没有，
+    // 以前要等下一次 resize（浏览器地址栏收起之类）才转过去，在转之前界面一直按竖屏小尺寸排版。
+    if (typeof Stage !== 'undefined' && Stage.el) Stage.update();
     // (with the phone stage up - mobile.js Stage - its own listener resizes, once a frame; this one made each resize
     // event two, and an on-screen keyboard sends a run of them)
     window.addEventListener('resize', () => { if (!(typeof Stage !== 'undefined' && Stage.el)) this.resize(); });

@@ -318,13 +318,15 @@ class LoginScreen extends MenuScreen {
   say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#A0A0A0'; }
   done() { const n = this.next; this.next = null; if (n) n(); else this.game.ui.open(new TitleScreen(this.game)); }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, y = Math.max(70, Math.floor(u.h / 2 - 40));
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320, y = Math.max(nar ? 64 : 70, Math.floor(u.h / 2 - 40));
+    const bx = nar ? 4 : cx - 110, bw = nar ? u.w - 8 : 220;
+    this.narrow = nar;
     this.widgets = [];
     this.widgets.push(
       { x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => this.game.ui.open(new TitleScreen(this.game)) },
-      { x: cx - 110, y, w: 220, h: 24, gold: true, label: () => (this.busy ? '正在登录…' : '账号登录 / 注册'), enabled: !this.busy, onClick: () => this.game.ui.open(new AccountAuthScreen(this.game, this)) },
-      { x: cx - 60, y: y + 34, w: 120, h: 16, label: '离线游玩', enabled: !this.busy, tip: ['只能玩单人游戏，存档只在这台设备上', '之后随时可以在 选项 → 账号 里登录'], onClick: () => { Account.chooseOffline(); if (this.offline) { this.next = null; this.offline(); } else this.done(); } },
-      { x: cx - 60, y: y + 54, w: 120, h: 16, label: '用识别码登录', enabled: !this.busy, tip: ['换设备、忘了密码时用', '第一次用 B站 登录时，游戏给过你 16 位识别码'], onClick: () => this.game.ui.open(new CodeLoginScreen(this.game, this)) },
+      { x: bx, y, w: bw, h: 24, gold: true, label: () => (this.busy ? '正在登录…' : '账号登录 / 注册'), enabled: !this.busy, onClick: () => this.game.ui.open(new AccountAuthScreen(this.game, this)) },
+      { x: bx, y: y + 34, w: bw, h: 16, label: '离线游玩', enabled: !this.busy, tip: ['只能玩单人游戏，存档只在这台设备上', '之后随时可以在 选项 → 账号 里登录'], onClick: () => { Account.chooseOffline(); if (this.offline) { this.next = null; this.offline(); } else this.done(); } },
+      { x: bx, y: y + 54, w: bw, h: 16, label: '用识别码登录', enabled: !this.busy, tip: ['换设备、忘了密码时用', '第一次用 B站 登录时，游戏给过你 16 位识别码'], onClick: () => this.game.ui.open(new CodeLoginScreen(this.game, this)) },
     );
   }
   async bili() {
@@ -340,11 +342,11 @@ class LoginScreen extends MenuScreen {
     }
   }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2, y = Math.max(70, Math.floor(ui.h / 2 - 40));
+    const c = ui.ctx, cx = ui.w / 2, y = Math.max(this.narrow ? 64 : 70, Math.floor(ui.h / 2 - 40));
     const lines = ['登录后可以：和朋友联机、存档同步到云端、换皮肤和披风', '账号和存档换设备也在'];
-    lines.forEach((t, i) => Font.center(c, fitText(t, ui.w - 8), cx, y - 34 + i * 11, i ? '#A0A0A0' : '#FFFFFF'));
-    if (this.inToy === false) Font.center(c, fitText(this.mobileOutside ? '手机浏览器里不能用 B站一键登录：可以用本站账号密码，或用识别码登录' : '不在 B站 Toy 页面里：可以用本站账号密码，或用识别码登录', ui.w - 8), cx, y - 12, '#FFD24A');
-    if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, y + 96, this.noteColor);
+    lines.forEach((t, i) => Font.center(c, fitText(t, ui.w - 8), cx, (this.narrow && ui.h < 300 ? y - 26 : y - 34) + i * 11, i ? '#A0A0A0' : '#FFFFFF'));
+    if (this.inToy === false) Font.center(c, fitText(this.mobileOutside ? '手机浏览器里不能用 B站一键登录：可以用本站账号密码，或用识别码登录' : '不在 B站 Toy 页面里：可以用本站账号密码，或用识别码登录', ui.w - 8), cx, this.narrow && ui.h < 300 ? y - 6 : y - 12, '#FFD24A');
+    if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, this.narrow && ui.h < 300 ? y + 80 : y + 96, this.noteColor);
     if (typeof GAME_BUILD !== 'undefined') Font.center(c, '版本 ' + GAME_BUILD, cx, ui.h - 12, '#707070'); // (which build a screenshot is from)
   }
   onEsc() { this.game.ui.open(new TitleScreen(this.game)); }
@@ -357,19 +359,21 @@ class CodeShowScreen extends MenuScreen {
   }
   base() { return Math.max(0, Math.floor((this.game.ui.h - 150) / 2)); }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, y = this.base() + 110;
+    const u = this.game.ui, cx = u.w / 2, y = this.base() + 110, nar = u.w < 320;
+    const bx = nar ? 4 : cx - 110, bw = nar ? Math.floor((u.w - 8 - 4) / 2) : 108;
     this.titleY = this.base() + 10;
     this.widgets = [
-      { x: cx - 110, y, w: 108, h: 20, label: () => (this.copied ? '已复制' : this.copied === false ? '复制不了，请抄下来' : '复制识别码'), onClick: async () => { this.copied = await copyText(this.code); } },
-      { x: cx + 2, y, w: 108, h: 20, label: () => { const s = Math.ceil(3 - (performance.now() - this.t0) / 1000); return s > 0 ? `我记下了（${s}）` : '我记下了'; }, enabled: true,
+      { x: bx, y: Math.min(y, u.h - 26), w: bw, h: 20, label: () => (this.copied ? '已复制' : this.copied === false ? '复制不了，请抄下来' : '复制识别码'), onClick: async () => { this.copied = await copyText(this.code); } },
+      { x: bx + bw + 4, y: Math.min(y, u.h - 26), w: bw, h: 20, label: () => { const s = Math.ceil(3 - (performance.now() - this.t0) / 1000); return s > 0 ? `我记下了（${s}）` : '我记下了'; }, enabled: true,
         onClick: () => { if (performance.now() - this.t0 < 3000) return; const n = this.next; this.next = null; n && n(); } },
     ];
   }
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, y = this.base() + 76;
-    const w = Font.width(this.code) * 2 + 24;
+    const nar = ui.w < 320, sc = nar ? 1.3 : 2;
+    const w = Font.width(this.code) * sc + 16;
     drawCard(c, Math.floor(cx - w / 2), y - 8, w, 30, true);
-    c.save(); c.translate(cx, y); c.scale(2, 2); Font.center(c, this.code, 0, 0, '#FFD24A'); c.restore();
+    c.save(); c.translate(cx, y); c.scale(sc, sc); Font.center(c, this.code, 0, 0, '#FFD24A'); c.restore();
     const lines = this.fresh
       ? [['只显示这一次，请抄下来或复制保存', '#FFFFFF'], ['用它可以在任何设备上登录你的账号：请保密，别发给别人', '#FF8080'], ['忘了可以登录后在 选项 → 账号 里重新生成', '#A0A0A0']]
       : [['用它可以在任何设备上登录你的账号：请保密，别发给别人', '#FF8080'], ['忘了带账号密码时，登录界面也能用它登录', '#A0A0A0'], ['在 选项 → 账号 里可以随时复制或重设', '#A0A0A0']];
@@ -384,8 +388,25 @@ class AccountAuthScreen extends FormScreen {
     this.name = ''; this.pass = ''; this.busy = false; this.register = false;
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
-    this.fields = {};
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320 || u.h < 220;
+    this.fields = {}; this.narrow = nar;
+    if (nar) {
+      const W = u.w - 8, hw = Math.floor((W - 4) / 2), sh = u.h < 260;
+      const ny = sh ? 44 : 60, py = sh ? 70 : 88, by = sh ? 96 : 116, sy = sh ? 118 : 140, ry = sh ? 138 : 158, cy = sh ? 158 : 178;
+      this.shortN = sh;
+      this.addField('name', 4, ny, W, '用户名（3–16 位字母/数字/下划线）', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
+      this.addField('pass', 4, py, W, '密码（4–32 位）', 32, (v) => v.slice(0, 32));
+      this.widgets = [
+        { x: 4, y: by, w: hw, h: 20, gold: true, label: () => (this.busy ? '正在…' : this.register ? '注册' : '登录'), enabled: !this.busy, onClick: () => this.submit() },
+        { x: 8 + hw, y: by, w: hw, h: 20, label: () => (this.register ? '去登录' : '去注册'), enabled: !this.busy, onClick: () => { this.register = !this.register; this.title = this.register ? '注册新账号' : '账号登录'; this.layout(); } },
+        { x: 4, y: sy, w: hw, h: 17, gold: Account.store === 'cloud', label: () => '云端服务器', tip: ['账号存在 mc-xiaopingzai.netlify.app'], enabled: !this.busy, onClick: () => this.useStore('cloud') },
+        { x: 8 + hw, y: sy, w: hw, h: 17, gold: Account.store === 'local', label: () => '本站服务器', tip: ['账号存在这台机器的 api/ 目录', '云端注册不了时用这个'], enabled: !this.busy, onClick: () => this.useStore('local') },
+        { x: 4, y: ry, w: W, h: 18, label: '返回', onClick: () => this.back() },
+        { x: 4, y: cy, w: W, h: 16, label: '用识别码登录', tip: ['换个设备、或者忘了密码时用'], onClick: () => this.game.ui.open(new CodeLoginScreen(this.game, this.parent)) },
+      ];
+      return;
+    }
+    this.shortN = false;
     this.addField('name', cx - 110, 60, 220, '用户名（3–16 位字母/数字/下划线）', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
     this.addField('pass', cx - 110, 88, 220, '密码（4–32 位）', 32, (v) => v.slice(0, 32));
     this.widgets = [
@@ -421,6 +442,10 @@ class AccountAuthScreen extends FormScreen {
   drawExtra(ui) {
     this.drawFields(ui);
     const c = ui.ctx;
+    if (this.narrow) {
+      if (!this.shortN) Font.center(c, fitText('上面两个服务器都能注册、都能联机', ui.w - 8), ui.w / 2, 202, '#9AD0FF');
+      return;
+    }
     Font.draw(c, '存储位置：', ui.w / 2 - 110, 144, '#B0B0B0');
     const cloud = Account.store === 'cloud';
     Font.center(c, '账号存哪边由这里切换：两个都能注册、都能联机', ui.w / 2, 202, '#9AD0FF');
@@ -429,12 +454,13 @@ class AccountAuthScreen extends FormScreen {
 class CodeLoginScreen extends FormScreen {
   constructor(game, parent) { super(game, '用识别码登录', parent); this.code = ''; this.busy = false; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
+    const bx = nar ? 4 : cx - 110, bw = nar ? u.w - 8 : 220, hw = nar ? Math.floor((bw - 4) / 2) : 108;
     this.fields = {};
-    this.addField('code', cx - 110, 80, 220, '个人识别码（XXXX-XXXX-XXXX-XXXX）', 19, (v) => { const s = v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16); return s.replace(/(.{4})(?=.)/g, '$1-'); });
+    this.addField('code', bx, nar ? 60 : 80, bw, '个人识别码（XXXX-XXXX-XXXX-XXXX）', 19, (v) => { const s = v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16); return s.replace(/(.{4})(?=.)/g, '$1-'); });
     this.widgets = [
-      { x: cx - 110, y: 110, w: 108, h: 20, label: () => (this.busy ? '正在登录…' : '登录'), enabled: !this.busy, onClick: () => this.submit() },
-      { x: cx + 2, y: 110, w: 108, h: 20, label: '返回', onClick: () => this.back() },
+      { x: bx, y: nar ? 90 : 110, w: hw, h: 20, label: () => (this.busy ? '正在登录…' : '登录'), enabled: !this.busy, onClick: () => this.submit() },
+      { x: bx + hw + 4, y: nar ? 90 : 110, w: hw, h: 20, label: '返回', onClick: () => this.back() },
     ];
     this.focus('code');
   }
@@ -456,8 +482,49 @@ class CodeLoginScreen extends FormScreen {
 // ---- 账号 (选项): the game name, unlocks, the identity code, logging out, deleting ----
 class AccountScreen extends FormScreen {
   constructor(game, parent) { super(game, '账号', parent); this.newName = Account.name; this.confirm = null; Account.refresh().then(() => { this.newName = Account.name; if (this.game.ui.screen === this) this.layout(); }).catch(() => { }); Account.loadGate(); }
+  layoutNarrow() {
+    const u = this.game.ui, W = u.w - 8, hw = Math.floor((W - 4) / 2), g = this.game;
+    this.fields = {}; this.widgets = [];
+    if (!Account.loggedIn) {
+      this.titleY = 10;
+      this.widgets.push(
+        { x: 4, y: 60, w: W, h: 24, gold: true, label: '登录', onClick: () => g.ui.open(new LoginScreen(g, () => g.ui.open(new AccountScreen(g, this.parent)))) },
+        { x: 4, y: u.h - 30, w: W, h: 20, label: '完成', onClick: () => this.back() },
+      );
+      this.narrowOn = true; this.compact = true;
+      return;
+    }
+    const ultra = u.h < 230, stepY = ultra ? 9 : 10, cy = ultra ? 14 : 24, textBottom = cy + stepY * 3 + 9;
+    this.titleY = ultra ? 0 : 8;
+    const rows = [];
+    const confirmDel = this.confirm === 'del';
+    rows.push([{ label: '皮肤和装饰…', gold: true, onClick: () => g.ui.open(new WardrobeScreen(g, this)) },
+      { label: () => Account.allUnlocked() ? '已全部解锁' : '解锁…', gold: !Account.allUnlocked(), onClick: () => g.ui.open(new UnlockScreen(g, this)) }]);
+    if (Account.isLocal) rows.push([{ label: '登录 / 注册本站账号', gold: true, full: true, tip: ['登录后云存档跨设备同步、联机、签到领奖', '当前是本地游客：外观与存档只存在这台浏览器'], onClick: () => g.ui.open(new AccountAuthScreen(g, () => g.ui.open(new AccountScreen(g, this.parent)))) }, null]);
+    else rows.push([{ label: '退出登录', onClick: async () => { await Account.logout(); this.say('已退出登录'); this.layout(); } },
+      { label: confirmDel ? '再点一次：删除' : '删除账号', color: confirmDel ? '#FF6060' : undefined, tip: ['删除账号、云存档、解锁记录，不能恢复', '这台设备上的存档不受影响'], onClick: () => this.del() }]);
+    rows.push([{ label: '诊断', tip: ['显示 B站 返回的原始数据（排查问题用）'], onClick: () => g.ui.open(new ToyDiagScreen(g, this)) },
+      Account.isAdmin ? { label: '管理员…', gold: true, tip: ['临时昵称、全服公告、昵称颜色、管理员披风'], onClick: () => g.ui.open(new AdminScreen(g, this)) } : null]);
+    rows.push([{ label: '识别码…', tip: ['个人识别码：换设备、忘记密码时在登录界面用它登录', '只给自己用，不要发给别人'], onClick: () => this.showCode() },
+      { label: '重设识别码', tip: ['生成新的识别码，旧的立刻作废'], onClick: () => this.reset() }]);
+    if (Companion.shown) rows.push([{ label: 'AI 伙伴…', full: true, tip: ['会聊天、懂你在游戏里做什么的 AI 小伙伴（全服免费，每天有次数）'], onClick: () => g.ui.open(new CompanionScreen(g, this)) }, null]);
+    const footH = ultra ? 16 : 20, footY = u.h - 4 - footH, n = rows.length, gap = ultra ? 1 : 2;
+    const bh = clamp(Math.floor((footY - 2 - textBottom - (n - 1) * gap) / n), 8, ultra ? 13 : 20);
+    let ry = textBottom + 2;
+    for (const [left, right] of rows) {
+      if (right) {
+        if (left) this.widgets.push({ x: 4, y: ry, w: hw, h: bh, ...left });
+        this.widgets.push({ x: 8 + hw, y: ry, w: hw, h: bh, ...right });
+      } else if (left) this.widgets.push({ x: 4, y: ry, w: W, h: bh, ...left });
+      ry += bh + gap;
+    }
+    this.widgets.push({ x: 4, y: footY, w: W, h: footH, label: '完成', onClick: () => this.back() });
+    this.compact = true; this.ultra = ultra; this.textCY = cy; this.textStep = stepY; this.narrowOn = true; this.rowBH = bh; this.rowGap = gap; this.rowY0 = textBottom + 2;
+  }
   layout() {
     const u = this.game.ui, cx = u.w / 2, g = this.game;
+    if (u.w < 320) { this.layoutNarrow(); return; }
+    this.narrowOn = false;
     this.fields = {}; this.widgets = [];
     if (Account.loggedIn && !Account.isLocal && Account.codeText === undefined) {
       Account.resetCode(false).then((c) => { if (this.game.ui.screen === this) this.layout(); }).catch(() => { Account.codeText = ''; });
@@ -544,6 +611,23 @@ class AccountScreen extends FormScreen {
   }
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2;
+    if (ui.w < 320) {
+      if (!Account.loggedIn) { Font.center(c, Account.offline ? '现在是离线游玩：只能玩单人游戏' : '还没有登录', cx, 40, '#A0A0A0'); return; }
+      const W = ui.w - 8, cy = this.textCY ?? 24, stepY = this.textStep ?? 10;
+      Font.draw(c, fitText('游戏名：' + Account.name, W), 4, cy, '#FFFFFF');
+      if (Account.isLocal) {
+        Font.draw(c, fitText('本地账号 · 外观与存档存在本浏览器', W), 4, cy + stepY, '#808080');
+        Font.draw(c, fitText('✓ 全部皮肤、披风、帽子、宠物、前缀已解锁', W), 4, cy + stepY * 2, '#A0A0A0');
+      } else {
+        const d = Account.data, u = Account.unlocks;
+        Font.draw(c, fitText(`B站：${d.nick || '（识别码登录）'}　${new Date(d.created).toLocaleDateString()}`, W), 4, cy + stepY, '#A0A0A0');
+        const st = (ok, t) => (ok ? '✓ ' : '✗ ') + t;
+        Font.draw(c, fitText([st(Account.tripleOk(), '三连'), st(u.follow, '关注'), st(Account.has('online'), '联机')].join('　'), W), 4, cy + stepY * 2, '#E0E0E0');
+      }
+      if (Account.codeText) Font.draw(c, fitText('识别码：' + Account.codeText, W), 4, cy + stepY * 3, '#FFD24A');
+      if (this.note) Font.center(c, fitText(this.note, W), cx, ui.h - 46, this.noteColor);
+      return;
+    }
     if (!Account.loggedIn) { Font.center(c, Account.offline ? '现在是离线游玩：只能玩单人游戏' : '还没有登录', cx, 40, '#A0A0A0'); return; }
     this.drawFields(ui);
     const d = Account.data, u = Account.unlocks, cy = this.textCY ?? (this.compact ? 28 : 52), stepY = this.textStep ?? (this.compact ? 10 : 12);
@@ -583,10 +667,21 @@ class FrozenScreen extends MenuScreen {
     if (this.game.ui.screen === this) this.layout();
   }
   say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#80FF80'; }
-  rows() { return Math.max(2, Math.floor((this.game.ui.h - 90) / 30)); }
+  rows() { const u = this.game.ui; return Math.max(2, Math.floor((u.h - (u.w < 320 ? 122 : 90)) / 30)); }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, L = this.list || [], n = this.rows(), pages = Math.max(1, Math.ceil(L.length / n));
+    const u = this.game.ui, cx = u.w / 2, L = this.list || [], n = this.rows(), pages = Math.max(1, Math.ceil(L.length / n)), nar = u.w < 320;
+    this.narrowFR = nar;
     this.page = clamp(this.page, 0, pages - 1);
+    if (nar) {
+      this.widgets = L.slice(this.page * n, this.page * n + n).map((f, i) => ({ x: u.w - 4 - 44, y: 30 + i * 30, w: 44, h: 18, label: '解冻', onClick: () => this.unfreeze(f) }));
+      const hw = Math.floor((u.w - 12) / 2), y2 = u.h - 24, y1 = y2 - 22;
+      if (pages > 1) this.widgets.push(
+        { x: 4, y: y1, w: hw, h: 18, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+        { x: u.w - 4 - hw, y: y1, w: hw, h: 18, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
+      );
+      this.widgets.push({ x: 4, y: y2, w: u.w - 8, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) });
+      return;
+    }
     this.widgets = L.slice(this.page * n, this.page * n + n).map((f, i) => ({ x: cx + 116, y: 34 + i * 30, w: 44, h: 18, label: '解冻', onClick: () => this.unfreeze(f) }));
     if (pages > 1) this.widgets.push(
       { x: cx - 160, y: u.h - 30, w: 50, h: 20, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
@@ -604,12 +699,13 @@ class FrozenScreen extends MenuScreen {
     if (!L) { Font.center(c, '正在读取…', cx, 60, '#A0A0A0'); return; }
     if (!L.length) Font.center(c, '没有被冻结的账号', cx, 60, '#A0A0A0');
     const t2 = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}-${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+    const nar = !!this.narrowFR, bx = nar ? 4 : cx - 160, bw = nar ? ui.w - 8 : 320, yb = nar ? 30 : 34, tw = bw - (nar ? 52 : 50);
     L.slice(this.page * n, this.page * n + n).forEach((f, i) => {
-      const y = 34 + i * 30;
-      c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 160, y - 2, 320, 28);
-      Font.draw(c, fitText(f.name || f.id, 140), cx - 157, y + 1, '#FFFFFF');
-      Font.draw(c, fitText(`${t2(f.at)} · ${f.why}${f.banned ? ' · IP 封禁中' : ''}`, 270), cx - 157, y + 12, '#A0A0A0');
-      if (f.text) Font.draw(c, fitText('原话：' + f.text, 270), cx - 157, y + 21, '#FF8080');
+      const y = yb + i * 30;
+      c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(bx, y - 2, bw, 28);
+      Font.draw(c, fitText(f.name || f.id, nar ? tw - 12 : 140), bx + 3, y + 1, '#FFFFFF');
+      Font.draw(c, fitText(`${t2(f.at)} · ${f.why}${f.banned ? ' · IP 封禁中' : ''}`, tw), bx + 3, y + 12, '#A0A0A0');
+      if (f.text) Font.draw(c, fitText('原话：' + f.text, tw), bx + 3, y + 21, '#FF8080');
     });
     if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, ui.h - 42, this.noteColor);
   }
@@ -618,14 +714,52 @@ class FrozenScreen extends MenuScreen {
 class AdminScreen extends FormScreen {
   constructor(game, parent) { super(game, '管理员', parent); this.nick = Account.data.tempNick || ''; this.notice = ''; this.busy = null; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, g = this.game;
+    const u = this.game.ui, cx = u.w / 2, g = this.game, nar = u.w < 320, sh = u.h < 260;
+    this.compact = nar || sh; this.narrowAdmin = nar;
     this.fields = {}; this.widgets = [];
-    this.addField('nick', cx - 150, 52, 196, '临时昵称（联机时用这个名字；留空：用 B站名）', 16, (v) => v.replace(/[\s"'\\§]/g, '').slice(0, 16));
+    const fAdd = (k, x, y, w, label, max, filter) => this.addField(k, x, y, w, label, max, filter);
+    if (nar) {
+      this.titleY = 2;
+      const bw = u.w - 8, hw = Math.floor((bw - 4) / 2), bx = 4;
+      fAdd('nick', bx, 22, bw, '临时昵称（联机时用这个名字；留空：用 B站名）', 16, (v) => v.replace(/[\s"'\\§]/g, '').slice(0, 16));
+      this.widgets.push({ x: bx, y: 46, w: hw, h: 18, gold: true, label: () => (this.busy === 'nick' ? '…' : '使用'), enabled: !this.busy, onClick: () => this.setNick(this.nick) });
+      this.widgets.push({ x: bx + hw + 4, y: 46, w: hw, h: 18, label: '清除', enabled: !this.busy && !!Account.data.tempNick, onClick: () => this.setNick('') });
+      fAdd('notice', bx, 78, bw, '全服公告（单人和联机的所有人都会在聊天框看到）', 100, (v) => v.slice(0, 100));
+      this.widgets.push({ x: bx, y: 102, w: hw, h: 18, gold: true, label: () => (this.busy === 'notice' ? '…' : '发布'), enabled: !this.busy, onClick: () => this.announce() });
+      this.colorY = 134;
+      const sw = Math.floor((bw - 6 * 2) / 7);
+      this.swatches = ADMIN_COLORS.map((col, i) => ({ x: bx + (i % 7) * (sw + 2), y: this.colorY + Math.floor(i / 7) * 21, w: sw, h: 19, label: '', col, tip: [col ? '昵称颜色 ' + col : '不用颜色（白色）'], enabled: !this.busy, onClick: () => this.setColor(col) }));
+      this.widgets.push(...this.swatches);
+      const by = this.colorY + 2 * 21 + 2;
+      this.widgets.push({ x: bx, y: by, w: bw, h: 18, gold: true, label: '管理员披风（动态）…', tip: ['在 皮肤和装饰 里选「管理员」'], onClick: () => g.ui.open(new WardrobeScreen(g, this)) });
+      this.widgets.push({ x: bx, y: by + 21, w: bw, h: 18, label: '冻结名单…', tip: ['写了严重违规内容被自动冻结的账号', '可以看原话和时间，误伤了可以解冻'], onClick: () => g.ui.open(new FrozenScreen(g, this)) });
+      this.widgets.push({ x: bx, y: u.h - 24, w: bw, h: 20, label: '完成', onClick: () => this.back() });
+      return;
+    }
+    if (sh) {
+      // 横屏但很矮（手机转横，逻辑高约 195）：所有行距压紧，提示挪到按钮上方
+      this.titleY = 1;
+      fAdd('nick', cx - 150, 26, 196, '临时昵称（联机时用这个名字；留空：用 B站名）', 16, (v) => v.replace(/[\s"'\\§]/g, '').slice(0, 16));
+      this.widgets.push({ x: cx + 50, y: 26, w: 48, h: 18, gold: true, label: () => (this.busy === 'nick' ? '…' : '使用'), enabled: !this.busy, onClick: () => this.setNick(this.nick) });
+      this.widgets.push({ x: cx + 102, y: 26, w: 48, h: 18, label: '清除', enabled: !this.busy && !!Account.data.tempNick, onClick: () => this.setNick('') });
+      fAdd('notice', cx - 150, 56, 248, '全服公告（单人和联机的所有人都会在聊天框看到）', 100, (v) => v.slice(0, 100));
+      this.widgets.push({ x: cx + 102, y: 56, w: 48, h: 18, gold: true, label: () => (this.busy === 'notice' ? '…' : '发布'), enabled: !this.busy, onClick: () => this.announce() });
+      this.colorY = 90;
+      this.swatches = ADMIN_COLORS.map((col, i) => ({ x: cx - 150 + i * 21, y: this.colorY, w: 19, h: 19, label: '', col, tip: [col ? '昵称颜色 ' + col : '不用颜色（白色）'], enabled: !this.busy, onClick: () => this.setColor(col) }));
+      this.widgets.push(...this.swatches);
+      this.widgets.push({ x: cx - 150, y: this.colorY + 24, w: 300, h: 18, gold: true, label: '管理员披风（动态）…', tip: ['在 皮肤和装饰 里选「管理员」'], onClick: () => g.ui.open(new WardrobeScreen(g, this)) });
+      this.widgets.push({ x: cx - 150, y: this.colorY + 45, w: 300, h: 18, label: '冻结名单…', tip: ['写了严重违规内容被自动冻结的账号', '可以看原话和时间，误伤了可以解冻'], onClick: () => g.ui.open(new FrozenScreen(g, this)) });
+      this.widgets.push({ x: cx - 150, y: u.h - 23, w: 300, h: 19, label: '完成', onClick: () => this.back() });
+      return;
+    }
+    this.titleY = 20;
+    fAdd('nick', cx - 150, 52, 196, '临时昵称（联机时用这个名字；留空：用 B站名）', 16, (v) => v.replace(/[\s"'\\§]/g, '').slice(0, 16));
     this.widgets.push({ x: cx + 50, y: 52, w: 48, h: 20, gold: true, label: () => (this.busy === 'nick' ? '…' : '使用'), enabled: !this.busy, onClick: () => this.setNick(this.nick) });
     this.widgets.push({ x: cx + 102, y: 52, w: 48, h: 20, label: '清除', enabled: !this.busy && !!Account.data.tempNick, onClick: () => this.setNick('') });
-    this.addField('notice', cx - 150, 96, 248, '全服公告（单人和联机的所有人都会在聊天框看到）', 100, (v) => v.slice(0, 100));
+    fAdd('notice', cx - 150, 96, 248, '全服公告（单人和联机的所有人都会在聊天框看到）', 100, (v) => v.slice(0, 100));
     this.widgets.push({ x: cx + 102, y: 96, w: 48, h: 20, gold: true, label: () => (this.busy === 'notice' ? '…' : '发布'), enabled: !this.busy, onClick: () => this.announce() });
     // the name's colour: a row of swatches (the first: none)
+    this.colorY = 136;
     this.swatches = ADMIN_COLORS.map((col, i) => ({ x: cx - 150 + i * 21, y: 136, w: 19, h: 19, label: '', col, tip: [col ? '昵称颜色 ' + col : '不用颜色（白色）'], enabled: !this.busy, onClick: () => this.setColor(col) }));
     this.widgets.push(...this.swatches);
     this.widgets.push({ x: cx - 150, y: 166, w: 300, h: 20, gold: true, label: '管理员披风（动态）…', tip: ['在 皮肤和装饰 里选「管理员」'], onClick: () => g.ui.open(new WardrobeScreen(g, this)) });
@@ -652,10 +786,21 @@ class AdminScreen extends FormScreen {
     }, '公告已发布');
   }
   drawExtra(ui) {
-    this.drawFields(ui);
-    const c = ui.ctx, cx = ui.w / 2, cur = Account.data.nameColor || '';
-    Font.draw(c, '昵称颜色', cx - 150, 125, '#A0A0A0');
-    Font.draw(c, '现在：' + (Account.data.tempNick || Account.name), cx + 50, 125, cur || '#FFFFFF');
+    const c = ui.ctx, cx = ui.w / 2, cur = Account.data.nameColor || '', nar = !!this.narrowAdmin, sh = this.compact && !nar;
+    if (sh) {
+      const keep = this.note; this.note = ''; this.drawFields(ui); this.note = keep;
+      if (keep) Font.center(c, fitText(keep, ui.w - 16), cx, ui.h - 41, this.noteColor);
+    } else this.drawFields(ui);
+    const colY = this.colorY !== undefined ? this.colorY : 136;
+    const t = '现在：' + (Account.data.tempNick || Account.name);
+    if (nar) {
+      Font.draw(c, '昵称颜色', 4, colY - 11, '#A0A0A0');
+      const ts = fitText(t, ui.w - 8 - 44);
+      Font.draw(c, ts, ui.w - 4 - Font.width(ts), colY - 11, cur || '#FFFFFF');
+    } else {
+      Font.draw(c, '昵称颜色', cx - 150, colY - 11, '#A0A0A0');
+      Font.draw(c, t, cx + 50, colY - 11, cur || '#FFFFFF');
+    }
   }
   draw(ui) {
     super.draw(ui);
@@ -687,7 +832,7 @@ class UnlockScreen extends MenuScreen {
   onEsc() { this.back(); }
   say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#A0A0A0'; }
   cards() {
-    const u = this.game.ui, cx = u.w / 2, w = Math.min(170, Math.floor((u.w - 24) / 2)), h = 132, y = 46;
+    const u = this.game.ui, cx = u.w / 2, w = Math.min(170, Math.floor((u.w - 24) / 2)), sh = u.h < 260 && u.w >= 320, h = sh ? Math.max(92, u.h - 26 - 32 - 22) : 132, y = sh ? 32 : 46;
     const g = Account.gate || {}, hasVideo = !!(g.videos && g.videos.length);
     return [
       { x: cx - w - 4, y, w, h, kind: 'triple', on: hasVideo, done: Account.tripleOk(), title: '给新视频三连', sub: hasVideo ? '点赞+投币+收藏（老视频不算）' : '视频发布后开放', gives: ['4 款静态披风', '自定义皮肤（正版玩家皮肤）'] },
@@ -695,10 +840,12 @@ class UnlockScreen extends MenuScreen {
     ];
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, g = this.game;
+    const u = this.game.ui, cx = u.w / 2, g = this.game, nar = u.w < 320, sh = u.h < 260 && !nar;
+    this.shortUnlock = sh;
+    const hw = Math.floor((u.w - 12) / 2), b0 = 4, b1 = u.w - 4 - hw, yB = nar ? Math.min(196, u.h - 28) : sh ? u.h - 26 : 196;
     this.widgets = [];
     if (!Account.loggedIn) {
-      this.widgets.push({ x: cx - 100, y: 196, w: 200, h: 24, gold: true, label: '先登录', onClick: () => g.ui.open(new LoginScreen(g, () => g.ui.open(new UnlockScreen(g, this.parent, this.reason, this.then)), () => offlineBack(g, this.parent))) });
+      this.widgets.push({ x: nar ? b0 : cx - 100, y: yB, w: nar ? u.w - 8 : 200, h: 24, gold: true, label: '先登录', onClick: () => g.ui.open(new LoginScreen(g, () => g.ui.open(new UnlockScreen(g, this.parent, this.reason, this.then)), () => offlineBack(g, this.parent))) });
     } else for (const k of this.cards()) {
       if (k.done || !k.on) continue;
       this.widgets.push({ x: k.x + 10, y: k.y + k.h - 28, w: k.w - 20, h: 20, gold: true, enabled: this.inToy === true,
@@ -709,9 +856,10 @@ class UnlockScreen extends MenuScreen {
     const canStart = Account.has('online') && (this.then || g.state !== 'play');
     if (!canStart) { this.goldFrom = 0; this.startOn = false; }
     else if (!this.startOn && !this.goldFrom) this.goldFrom = performance.now();
-    if (canStart) this.widgets.push({ x: cx - 100, y: 196, w: 98, h: 20, gold: true, goldFrom: this.goldFrom, fromLabel: '我完成了，检查', label: '开始联机', onClick: () => this.start() });
-    else if (Account.loggedIn) this.widgets.push({ x: cx - 100, y: 196, w: 98, h: 20, label: () => (Account.checking ? '正在检查…' : '我完成了，检查'), enabled: this.inToy === true && !Account.checking, onClick: () => this.check() });
-    this.widgets.push({ x: Account.loggedIn ? cx + 2 : cx - 100, y: Account.loggedIn ? 196 : 224, w: Account.loggedIn ? 98 : 200, h: 20, label: '返回', onClick: () => this.back() });
+    const bw1 = nar ? hw : 98, bx1 = nar ? b0 : cx - 100, bx2 = nar ? b1 : cx + 2;
+    if (canStart) this.widgets.push({ x: bx1, y: yB, w: bw1, h: 20, gold: true, goldFrom: this.goldFrom, fromLabel: '我完成了，检查', label: '开始联机', onClick: () => this.start() });
+    else if (Account.loggedIn) this.widgets.push({ x: bx1, y: yB, w: bw1, h: 20, label: () => (Account.checking ? '正在检查…' : '我完成了，检查'), enabled: this.inToy === true && !Account.checking, onClick: () => this.check() });
+    this.widgets.push({ x: Account.loggedIn ? bx2 : (nar ? b0 : cx - 100), y: Account.loggedIn ? yB : (nar ? yB + 26 : 224), w: Account.loggedIn ? bw1 : (nar ? u.w - 8 : 200), h: 20, label: '返回', onClick: () => this.back() });
   }
   start() {
     const g = this.game, t = this.then;
@@ -755,9 +903,9 @@ class UnlockScreen extends MenuScreen {
     if (this.game.ui.screen === this) this.layout();
   }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2;
-    if (this.reason) Font.center(c, fitText(this.reason, ui.w - 8), cx, 26, '#FFD24A');
-    else Font.center(c, fitText('支持一下 UP 主，就能解锁披风、皮肤和联机', ui.w - 8), cx, 26, '#E0E0E0');
+    const c = ui.ctx, cx = ui.w / 2, sh = !!this.shortUnlock;
+    if (this.reason) Font.center(c, fitText(this.reason, ui.w - 8), cx, sh ? 20 : 26, '#FFD24A');
+    else Font.center(c, fitText('支持一下 UP 主，就能解锁披风、皮肤和联机', ui.w - 8), cx, sh ? 20 : 26, '#E0E0E0');
     for (const k of this.cards()) {
       drawCard(c, k.x, k.y, k.w, k.h, !k.done && k.on);
       if (k.kind === 'triple') { drawIcon(c, 'like', k.x + 8, k.y + 8, 1, '#FB7299'); drawIcon(c, 'coin', k.x + 18, k.y + 8, 1, '#FFD24A'); drawIcon(c, 'star', k.x + 28, k.y + 8, 1, '#FFD24A'); }
@@ -775,6 +923,13 @@ class UnlockScreen extends MenuScreen {
       else if (!k.on) Font.draw(c, '敬请期待', k.x + 10, k.y + k.h - 22, '#808080');
     }
     const on = Account.has('online');
+    if (sh) {
+      // 手机横屏（很矮）：说明只留一行，放在卡片和按钮之间
+      const y2 = this.layoutYBy ? this.layoutYBy() : (ui.h - 26 - 12);
+      const msg = this.note || (!Account.loggedIn ? '' : (on ? (Account.has('jing') ? '✓ 联机和鲸鲸已解锁' : '✓ 联机已解锁') : (Account.gate && Account.gate.triple ? '三连 + 关注 = 解锁联机和鲸鲸' : '关注 = 解锁联机')));
+      if (msg) Font.center(c, fitText(msg, ui.w - 8), cx, y2, this.note ? this.noteColor : (on ? '#55FF55' : '#FFD24A'));
+      return;
+    }
     const y = 46 + 132 + 5;
     if (Account.loggedIn) Font.center(c, fitText(on ? (Account.has('jing') ? '✓ 联机和鲸鲸已解锁' : '✓ 联机已解锁') : (Account.gate && Account.gate.triple ? '三连 + 关注 = 解锁联机和鲸鲸' : '关注 = 解锁联机'), ui.w - 8), cx, y - 1, on ? '#55FF55' : '#FFD24A');
     if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, ui.h - 22 + (Account.loggedIn ? 0 : -6), this.noteColor);
@@ -795,7 +950,7 @@ class ToyDiagScreen extends MenuScreen {
     try { L.push('能力：' + j(await Toy.abilities())); } catch (e) { L.push('能力：' + e.type); }
     this.lines = L; if (this.game.ui.screen === this) this.layout();
   }
-  layout() { const u = this.game.ui; this.widgets = [{ x: u.w / 2 - 100, y: u.h - 28, w: 200, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) }]; }
+  layout() { const u = this.game.ui, nar = u.w < 320; this.widgets = [{ x: nar ? 4 : u.w / 2 - 100, y: nar ? u.h - 24 : u.h - 28, w: nar ? u.w - 8 : 200, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) }]; }
   drawExtra(ui) {
     let y = 30;
     for (const t of this.lines) for (let s = String(t); s.length && y < ui.h - 36; y += 10) { let n = s.length; while (n > 1 && Font.width(s.slice(0, n)) > ui.w - 16) n--; Font.draw(ui.ctx, s.slice(0, n), 8, y, '#E0E0E0'); s = s.slice(n); }
