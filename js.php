@@ -20,16 +20,34 @@ if (is_file($src) && filesize($src) > 0) {
 $size = filesize($file);
 $mtime = filemtime($file);
 $etag = '"' . md5($file . '|' . $size . '|' . $mtime) . '"';
+$accept = isset($_SERVER['HTTP_ACCEPT_ENCODING']) ? $_SERVER['HTTP_ACCEPT_ENCODING'] : '';
 header('Content-Type: application/javascript; charset=utf-8');
-header('Cache-Control: public, max-age=31536000, immutable');
+header('Cache-Control: no-cache, must-revalidate, max-age=0');
 header('ETag: ' . $etag);
+header('Vary: Accept-Encoding');
 if (isset($_SERVER['HTTP_IF_NONE_MATCH']) && trim($_SERVER['HTTP_IF_NONE_MATCH']) === $etag) {
     http_response_code(304);
     exit;
 }
+// .dat 可能本身已经是 gzip（为了绕过主机对 .js 的大小限制）；这种情况不能再压一次
+$isGz = false;
+$fh = @fopen($file, 'rb');
+if ($fh) { $magic = fread($fh, 2); fclose($fh); $isGz = ($magic === "\x1f\x8b"); }
+if ($isGz) {
+    if (stripos($accept, 'gzip') !== false && function_exists('gzdecode')) {
+        header('Content-Encoding: gzip');
+        header('Content-Length: ' . $size);
+        readfile($file);
+        exit;
+    }
+    $raw = function_exists('gzdecode') ? @gzdecode(@file_get_contents($file)) : false;
+    if ($raw === false) { http_response_code(500); exit; }
+    header('Content-Length: ' . strlen($raw));
+    echo $raw;
+    exit;
+}
 // 三个大分片裸传 20 MB，中国访问国外免费主机要几十秒。这里压成 6 MB 左右：
 // 压缩好的副本放在临时目录，文件没变就不再重复压。
-$accept = isset($_SERVER['HTTP_ACCEPT_ENCODING']) ? $_SERVER['HTTP_ACCEPT_ENCODING'] : '';
 if (stripos($accept, 'gzip') !== false && function_exists('gzencode')) {
     $cache = rtrim(sys_get_temp_dir(), '/\\') . '/mcjs-' . substr(md5($etag), 0, 16) . '.gz';
     if (!is_file($cache) || filemtime($cache) < $mtime) {

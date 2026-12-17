@@ -224,6 +224,25 @@ else{W.addEventListener("load",arm,false);}
 <meta http-equiv="Expires" content="0">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<script>
+  function bootReloadFresh() {
+    try { var u = new URL(location.href); u.searchParams.set('nocache', '1'); u.searchParams.set('_ts', String(Date.now())); location.replace(u.toString()); }
+    catch (e) { location.reload(); }
+  }
+  // 从往返缓存（bfcache）恢复时强制重新走页面加载，避免旧界面/旧脚本被直接恢复
+  window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+  // 给页面 URL 固定带上当前版本号；和 .htaccess 的 no-store 配合，避免旧 index.html 被长期复用
+  (function () {
+    if (location.protocol === 'file:') return;
+    var V = '20261217g';
+    try {
+      var u = new URL(location.href);
+      if (u.searchParams.get('v') === V) return;
+      u.searchParams.set('v', V);
+      location.replace(u.toString());
+    } catch (e) { }
+  })();
+</script>
 <title>OpusMC</title>
 <style>
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000;
@@ -309,7 +328,7 @@ else{W.addEventListener("load",arm,false);}
     <button id="safereload" type="button">重新加载（跳过旧缓存）</button>
   </div>
 </div>
-<div id="boot"><video id="bootvideo" muted playsinline loop preload="none" controlslist="nodownload" disablepictureinpicture></video><div id="bootplay"><i>▶</i><em>点击播放启动动画</em></div><b>OpusMC</b><div id="bootbar"><i></i></div><div id="boottext">正在加载… 0%</div><button id="bootretry" type="button" onclick="location.reload()">重新加载</button><div id="boothint">默认开启声音 · 加载完成后点「点击开始」进入主菜单</div><button id="bootcontinue" type="button">点击开始</button><div id="bootnote">原作：OpusMC（B站 Toy 平台）· 二创部署：xiaopingzai · 仅供学习交流</div></div>
+<div id="boot"><video id="bootvideo" muted playsinline loop preload="none" controlslist="nodownload" disablepictureinpicture></video><div id="bootplay"><i>▶</i><em>点击播放启动动画</em></div><b>OpusMC</b><div id="bootbar"><i></i></div><div id="boottext">正在加载… 0%</div><button id="bootretry" type="button" onclick="bootReloadFresh()">重新加载</button><div id="boothint">默认开启声音 · 加载完成后点「点击开始」进入主菜单</div><button id="bootcontinue" type="button">点击开始</button><div id="bootnote">原作：OpusMC（B站 Toy 平台）· 二创部署：xiaopingzai · 仅供学习交流</div></div>
 <noscript><div id="nojs">JavaScript 被关闭或当前内置浏览器禁止运行脚本，游戏无法加载。<br>请用 Safari / Chrome 打开本页，并允许 JavaScript。</div></noscript>
 <script>
 /* 早期 WebGL2 探测：游戏渲染器深度依赖 WebGL2（#version 300 es / 数组纹理 / fenceSync 等），
@@ -642,23 +661,23 @@ else{W.addEventListener("load",arm,false);}
   })();
 </script>
 <script>
-  // 低网速加载器：三个大包用 fetch 流式读取，显示真实 MB / 速度 / 预计时间；
-  // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
-  // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
+  // 低网速加载器：三个大包用 fetch 流式读取，显示真实 MB / 速度 / 预计时间。
+  // 改为「网络优先、缓存兜底」：每次打开先向线路取当前版本（同版本由浏览器 HTTP 条件请求/304 加速），
+  // 只有所有线路都失败（离线）才使用 Cache API 的上一份可用分片；网络返回的代码执行失败会自动清掉缓存重下。
   (function () {
-    var VERSION = '20261217f';
+    var VERSION = '20261217g';
     var FILES = [
-      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217f.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217f.js?v=' + VERSION, local: 'js/min/pages-part1-20261217f.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1-20261217f.js?v=' + VERSION, size: 4312806, net: 1999921 },
-      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217f.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217f.js?v=' + VERSION, local: 'js/min/pages-part2-20261217f.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2-20261217f.js?v=' + VERSION, size: 12696835, net: 3176642 },
-      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217f.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217f.js?v=' + VERSION, local: 'js/min/pages-part3-20261217f.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3-20261217f.js?v=' + VERSION, size: 8331534, net: 2504171 },
+      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217g.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217g.js?v=' + VERSION, local: 'js/min/pages-part1-20261217g.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1-20261217g.js?v=' + VERSION, size: 4312806, net: 1999921 },
+      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217g.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217g.js?v=' + VERSION, local: 'js/min/pages-part2-20261217g.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2-20261217g.js?v=' + VERSION, size: 12696835, net: 3176642 },
+      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217g.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217g.js?v=' + VERSION, local: 'js/min/pages-part3-20261217g.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3-20261217g.js?v=' + VERSION, size: 8331534, net: 2504171 },
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
     var BYPASS_CACHE = /(?:^|[?&])nocache=1(?:&|$)/.test(location.search);
-    // 只缓存三个脚本，不缓存 index.html；换版本时清掉旧版本缓存，避免旧脚本/旧界面被复用。
-    if ('caches' in window && !BYPASS_CACHE) {
+    // 只缓存三个脚本，不缓存 index.html；换版本/强制重载时清掉旧版本缓存。
+    if ('caches' in window) {
       caches.keys().then(function (keys) {
         keys.forEach(function (k) {
-          if (k.indexOf('mcjs-scripts-') === 0 && k !== CACHE_NAME) { caches.delete(k); }
+          if (k.indexOf('mcjs-scripts-') === 0 && (BYPASS_CACHE || k !== CACHE_NAME)) { caches.delete(k); }
         });
       }).catch(function () { });
     }
@@ -671,7 +690,7 @@ else{W.addEventListener("load",arm,false);}
     };
     var total = FILES.reduce(function (n, f) { return n + f.size; }, 0);
     var netTotal = FILES.reduce(function (n, f) { return n + f.net; }, 0);
-    var loaded = 0, started = Date.now(), cache = null, cachedFiles = 0;
+    var loaded = 0, fileLoaded = FILES.map(function () { return 0; }), started = Date.now(), cache = null, cacheHits = 0;
     var cacheReady = ('caches' in window && !BYPASS_CACHE) ? caches.open(CACHE_NAME).then(function (c) { cache = c; return c; }).catch(function () { return null; }) : Promise.resolve(null);
     window.__scriptTotal = total;
     window.__scriptTotalNet = netTotal;
@@ -686,7 +705,7 @@ else{W.addEventListener("load",arm,false);}
     window.__scriptsReady = false;
     window.__scriptCacheHit = false;
     window.__scriptError = '';
-    
+
     function tick() {
       var elapsed = Math.max(1, (Date.now() - started) / 1000);
       var speed = loaded / elapsed;
@@ -700,6 +719,12 @@ else{W.addEventListener("load",arm,false);}
       window.__scriptNetSpeed = netSpeed;
       window.__scriptNetEta = netSpeed > 0 ? Math.max(0, (netTotal - loadedNet) / netSpeed) : 0;
       if (elapsed > 10000 && netSpeed > 0 && netSpeed < 30 * 1024) window.__scriptSlow = true;
+    }
+    function setLoaded(idx, bytes) {
+      bytes = Math.max(0, bytes || 0);
+      loaded += bytes - fileLoaded[idx];
+      fileLoaded[idx] = bytes;
+      tick();
     }
     function fail(msg) {
       window.__scriptError = msg || '游戏脚本加载失败';
@@ -716,14 +741,16 @@ else{W.addEventListener("load",arm,false);}
         return h.indexOf('<?php') === 0 || h.indexOf('<!doctype') === 0 || h.indexOf('<html') === 0;
       });
     }
-    function readResponse(resp, file) {
+    function readResponse(resp, file, idx) {
       return new Promise(function (resolve, reject) {
-        if (!resp.ok) return reject(new Error('HTTP ' + resp.status));
-        var body = resp.body, done = false, last = performance.now(), watchdog = null;
+        if (!resp || !resp.ok) return reject(new Error('HTTP ' + (resp && resp.status || 0)));
+        var body = resp.body, done = false, last = performance.now(), watchdog = null, got = 0;
+        setLoaded(idx, 0);
         function finish(err, blob) {
           if (done) return; done = true;
           if (watchdog) { clearInterval(watchdog); watchdog = null; }
-          if (err) { try { if (body && body.getReader) { } } catch (e) { } reject(err); return; }
+          if (err) { try { if (body && body.cancel) body.cancel(); } catch (e) { } reject(err); return; }
+          if (blob) setLoaded(idx, blob.size);
           if (blob && blob.text) {
             looksLikePage(blob).then(function (bad) {
               if (bad) reject(new Error('返回的不是脚本')); else resolve(blob);
@@ -745,7 +772,8 @@ else{W.addEventListener("load",arm,false);}
           var timer = setTimeout(function () { finish(new Error('下载超时')); }, 20000);
           resp.arrayBuffer().then(function (buf) {
             clearTimeout(timer); last = performance.now();
-            loaded += buf.byteLength; tick(); finish(null, new Blob([buf], { type: 'application/javascript' }));
+            got = buf.byteLength; setLoaded(idx, got);
+            finish(null, new Blob([buf], { type: 'application/javascript' }));
           }).catch(function (e) { clearTimeout(timer); finish(e); });
           return;
         }
@@ -757,41 +785,53 @@ else{W.addEventListener("load",arm,false);}
             last = performance.now();
             if (r.done) {
               var blob = new Blob(chunks, { type: 'application/javascript' });
-              // 每个分片已经累加过，不要再把整块大小加一次（否则启动页速度和进度都会翻倍）。
-              tick(); finish(null, blob); return;
+              setLoaded(idx, blob.size); tick(); finish(null, blob); return;
             }
-            chunks.push(r.value); loaded += r.value.byteLength; tick(); pump();
+            chunks.push(r.value); got += r.value.byteLength; setLoaded(idx, got); pump();
           }).catch(function (e) { if (!done) { try { reader.cancel(); } catch (x) { } finish(e); } });
         }
         pump();
       });
     }
-    function getFile(file) {
-      if (cache) {
-        return cache.match(file.cdn).then(function (hit) {
-          if (!hit) return null;
-          cachedFiles++;
-          return readResponse(hit, file);
-        }).catch(function () { return null; });
-      }
-      return Promise.resolve(null);
+    function getCached(file, idx) {
+      if (!cache) return Promise.resolve(null);
+      return cache.match(file.cdn).then(function (hit) {
+        if (!hit) return null;
+        // 旧版加载器写进去的缓存没有版本头或大小不符：直接丢弃，避免旧脚本被执行
+        if (hit.headers.get('X-Opus-Version') !== VERSION) { cache.delete(file.cdn); return null; }
+        return hit.blob().then(function (b) {
+          if (!b || b.size !== file.size) { cache.delete(file.cdn); return null; }
+          setLoaded(idx, b.size);
+          return b;
+        }, function () { return null; });
+      }).catch(function () { return null; });
+    }
+    function storeCache(file, blob) {
+      if (!cache) return;
+      try {
+        var put = cache.put(file.cdn, new Response(blob, { headers: { 'Content-Type': 'application/javascript', 'X-Opus-Version': VERSION } }));
+        if (put && put.catch) put.catch(function () { });
+      } catch (e) { }
     }
     // 本地和 CDN 同时探测，谁先返回可用的响应就走谁；另一个立刻中止。
-    // 之前固定先等 CDN，jsDelivr 在部分网络一直只有几 KB/s 或直接挂起，页面就永远停在 0%。
-    function fetchOne(url, timeoutMs) {
+    function fetchOne(url, timeoutMs, cacheMode) {
       return new Promise(function (resolve, reject) {
         var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         var timer = setTimeout(function () { if (ctrl) ctrl.abort(); reject(new Error('timeout')); }, timeoutMs);
-        fetch(url, { cache: 'default', signal: ctrl ? ctrl.signal : undefined }).then(function (resp) {
+        fetch(url, { cache: cacheMode || 'default', signal: ctrl ? ctrl.signal : undefined }).then(function (resp) {
           clearTimeout(timer);
           if (!resp.ok) { if (ctrl) ctrl.abort(); reject(new Error('HTTP ' + resp.status)); return; }
           resolve({ resp: resp, ctrl: ctrl });
         }, function (err) { clearTimeout(timer); reject(err); });
       });
     }
-    // Every mirror is started together; the first response that is really usable wins, the rest are aborted.
-    // GitHub Pages, raw.githubusercontent.com and jsDelivr sit on different routes, so a block/slow line on one
-    // does not leave the boot page at 0% (China Mobile networks hit each of them differently).
+    function bustHref(href) {
+      try {
+        var u = new URL(href, location.href);
+        u.searchParams.set('_r', Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8));
+        return u.href;
+      } catch (e) { return href + (href.indexOf('?') >= 0 ? '&' : '?') + '_r=' + Date.now(); }
+    }
     function fileUrls(file) {
       var out = [], seen = {};
       var order = [file.local, file.cdn, file.cdn2, file.alt];
@@ -814,12 +854,12 @@ else{W.addEventListener("load",arm,false);}
           }).catch(reject); return;
         }
         if (choices.length === 1) {
-          fetchOne(choices[0].url, 15000).then(function (x) { resolve({ resp: x.resp, url: choices[0].url }); }, reject);
+          fetchOne(choices[0].url, 15000, 'default').then(function (x) { resolve({ resp: x.resp, url: choices[0].url }); }, reject);
           return;
         }
         var done = false, pending = choices.length, lastErr = null, controllers = [];
         function attempt(url) {
-          fetchOne(url, 15000).then(function (x) {
+          fetchOne(url, 15000, 'default').then(function (x) {
             if (done) { if (x.ctrl) x.ctrl.abort(); return; }
             done = true;
             controllers.forEach(function (c) { if (c && c !== x.ctrl) { try { c.abort(); } catch (e) { } } });
@@ -833,43 +873,97 @@ else{W.addEventListener("load",arm,false);}
         choices.forEach(function (c) { attempt(c.url); });
       });
     }
-    async function loadOne(file) {
-      if (!cache && cacheReady) await cacheReady;
-      var hit = await getFile(file);
-      if (hit) { window.__scriptCacheHit = true; return hit; }
-      var pick = await loadResponse(file), blob;
-      try { blob = await readResponse(pick.resp, file); }
+    async function readWithFallback(pick, file, idx) {
+      var lastErr = null;
+      try { return await readResponse(pick.resp, file, idx); }
       catch (e) {
-        // 一条线路中途卡死：换另一条还没试过的镜像接着下，不让页面停在 0%。
-        var tried = pick.url, choices = fileUrls(file), other = null;
-        for (var ci = 0; ci < choices.length; ci++) {
-          if (choices[ci].href !== new URL(tried, location.href).href) { other = choices[ci].url; break; }
-        }
-        if (!other) throw e;
-        var fb = await fetchOne(other, 15000);
-        blob = await readResponse(fb.resp, file);
+        lastErr = e;
+        if (pick.ctrl) { try { pick.ctrl.abort(); } catch (x) { } }
       }
-      if (cache) {
-        try { cache.put(file.cdn, new Response(blob, { headers: { 'Content-Type': 'application/javascript' } })).catch(function () { }); } catch (e) { }
+      // 一条线路中途卡死/返回错误内容：把其余线路都强制绕过 HTTP 缓存试一遍
+      var tried = '';
+      try { tried = new URL(pick.url, location.href).href; } catch (e) { }
+      var choices = fileUrls(file);
+      for (var i = 0; i < choices.length; i++) {
+        if (choices[i].href === tried) continue;
+        try {
+          var x = await fetchOne(bustHref(choices[i].href), 15000, 'reload');
+          return await readResponse(x.resp, file, idx);
+        } catch (e) { lastErr = e; }
       }
-      return blob;
+      throw lastErr || new Error(file.key + ' 下载失败');
     }
-    function appendScript(blob, file) {
-      return new Promise(function (resolve, reject) {
-        var s = document.createElement('script'), url = URL.createObjectURL(blob);
-        s.src = url;
-        s.onload = function () { URL.revokeObjectURL(url); resolve(); };
-        s.onerror = function () { URL.revokeObjectURL(url); reject(new Error(file.key + ' 执行失败')); };
-        document.body.appendChild(s);
+    async function fetchFresh(file, idx) {
+      var choices = fileUrls(file), lastErr = null;
+      for (var i = 0; i < choices.length; i++) {
+        try {
+          var x = await fetchOne(bustHref(choices[i].href), 15000, 'reload');
+          return await readResponse(x.resp, file, idx);
+        } catch (e) { lastErr = e; }
+      }
+      throw lastErr || new Error(file.key + ' 重新下载失败');
+    }
+    async function loadOne(file, idx) {
+      if (!cache && cacheReady) await cacheReady;
+      var offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
+      if (offline) {
+        var cachedOffline = await getCached(file, idx);
+        if (cachedOffline) { cacheHits++; window.__scriptCacheHit = true; return { blob: cachedOffline, fromCache: true }; }
+      }
+      var netErr = null, blob = null;
+      try {
+        var pick = await loadResponse(file);
+        blob = await readWithFallback(pick, file, idx);
+      } catch (e) { netErr = e; }
+      if (blob) return { blob: blob, fromCache: false };
+      // 所有线路都失败：才回退到本机缓存（离线可用）；缓存必须版本、大小都匹配
+      var cached = await getCached(file, idx);
+      if (cached) { cacheHits++; window.__scriptCacheHit = true; return { blob: cached, fromCache: true }; }
+      throw netErr || new Error(file.key + ' 下载失败');
+    }
+    function appendScript(blob, file, idx) {
+      return blob.text().then(function (code) {
+        return new Promise(function (resolve, reject) {
+          var token = 'p' + idx + '_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+          var wrapped = new Blob([code, '\n;window.__opusPartLoaded=' + JSON.stringify(token) + ';\n'], { type: 'application/javascript' });
+          var s = document.createElement('script'), url = URL.createObjectURL(wrapped);
+          var done = false, timer = setTimeout(function () { finish(false, new Error(file.key + ' 执行超时')); }, 30000);
+          function finish(ok, err) {
+            if (done) return; done = true; clearTimeout(timer);
+            try { s.onload = s.onerror = null; } catch (e) { }
+            try { URL.revokeObjectURL(url); } catch (e) { }
+            if (ok) resolve(); else reject(err);
+          }
+          s.async = false;
+          s.src = url;
+          // 语法/顶层执行错误时，脚本末尾的哨兵不会执行：此时判定失败并重下，而不是停在旧脚本上
+          s.onload = function () { if (window.__opusPartLoaded === token) finish(true); else finish(false, new Error(file.key + ' 脚本执行出错')); };
+          s.onerror = function () { finish(false, new Error(file.key + ' 执行失败')); };
+          document.body.appendChild(s);
+        });
       });
+    }
+    async function runOne(item, idx) {
+      var file = FILES[idx], blob = item.blob;
+      try {
+        await appendScript(blob, file, idx);
+        if (!item.fromCache) storeCache(file, blob);
+        return;
+      } catch (e) {
+        if (item.fromCache && cache) { try { await cache.delete(file.cdn); } catch (x) { } }
+        // 旧缓存或坏响应执行失败：强制绕过缓存重新下载一次，再执行
+        var fresh = await fetchFresh(file, idx);
+        await appendScript(fresh, file, idx);
+        storeCache(file, fresh);
+      }
     }
     function finishLoader() {
       window.__scriptsReady = true;
       window.__scriptProgress = 1;
+      window.__scriptError = '';
       // 游戏脚本执行后 NET_CONFIG 才存在；GitHub Pages 的 POST 会 405，必须在账号请求前改到 Netlify 后端。
       if (location.hostname === 'xiaopingzai.github.io') {
         window.NET_CONFIG = window.NET_CONFIG || {};
-        // 自己的联机服务器（OpusBridge 插件同端口的 /api）优先；没设置才用云端后端
         var ownApi = '';
         try { ownApi = localStorage.getItem('mcjs-api') || ''; } catch (e) { }
         window.NET_CONFIG.api = ownApi || 'https://mc-xiaopingzai-backend.netlify.app/api';
@@ -882,18 +976,18 @@ else{W.addEventListener("load",arm,false);}
       }
       earlyLoad = [];
     }
-    window.__scriptLoader = { files: FILES, version: VERSION };
+    window.__scriptLoader = { files: FILES, version: VERSION, networkFirst: true };
     // 双击本地 index.html（file://）时浏览器禁止 fetch 本地文件（CORS），
     // 之前会卡在 0% 或被迫走外网镜像；file:// 下直接用 <script src> 依次加载同目录的离线分片。
     if (location.protocol === 'file:') {
       var fileChain = Promise.resolve();
-      FILES.forEach(function (file) {
+      FILES.forEach(function (file, idx) {
         fileChain = fileChain.then(function () {
           return new Promise(function (resolve, reject) {
             var s = document.createElement('script');
             s.async = false;
             s.src = file.local.split('?')[0];
-            s.onload = function () { loaded += file.size; tick(); resolve(); };
+            s.onload = function () { setLoaded(idx, file.size); resolve(); };
             s.onerror = function () { reject(new Error(file.key + ' 本地脚本加载失败，请确认完整解压了压缩包')); };
             document.body.appendChild(s);
           });
@@ -904,9 +998,10 @@ else{W.addEventListener("load",arm,false);}
       });
       return;
     }
-    Promise.all(FILES.map(loadOne)).then(function (blobs) {
+    Promise.all(FILES.map(loadOne)).then(function (items) {
+      window.__scriptCacheHit = cacheHits > 0 && cacheHits === FILES.length;
       var chain = Promise.resolve();
-      blobs.forEach(function (blob, i) { chain = chain.then(function () { return appendScript(blob, FILES[i]); }); });
+      items.forEach(function (item, idx) { chain = chain.then(function () { return runOne(item, idx); }); });
       return chain.then(finishLoader);
     }).catch(function (e) {
       fail(e && e.message ? e.message : '网络中断');
