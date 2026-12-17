@@ -646,11 +646,11 @@ else{W.addEventListener("load",arm,false);}
   // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
   // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
   (function () {
-    var VERSION = '20261217d';
+    var VERSION = '20261217e';
     var FILES = [
-      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217d.js?v=' + VERSION, local: 'js/min/pages-part1-20261217d.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1-20261217d.js?v=' + VERSION, size: 4312957, net: 1999978 },
-      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217d.js?v=' + VERSION, local: 'js/min/pages-part2-20261217d.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2-20261217d.js?v=' + VERSION, size: 12696719, net: 3176621 },
-      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217d.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217d.js?v=' + VERSION, local: 'js/min/pages-part3-20261217d.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3-20261217d.js?v=' + VERSION, size: 8331506, net: 2504163 },
+      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217e.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217e.js?v=' + VERSION, local: 'js/min/pages-part1-20261217e.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1-20261217e.js?v=' + VERSION, size: 4312957, net: 1999978 },
+      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217e.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217e.js?v=' + VERSION, local: 'js/min/pages-part2-20261217e.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2-20261217e.js?v=' + VERSION, size: 12696719, net: 3176621 },
+      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217e.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217e.js?v=' + VERSION, local: 'js/min/pages-part3-20261217e.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3-20261217e.js?v=' + VERSION, size: 8331506, net: 2504163 },
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
     var BYPASS_CACHE = /(?:^|[?&])nocache=1(?:&|$)/.test(location.search);
@@ -863,29 +863,51 @@ else{W.addEventListener("load",arm,false);}
         document.body.appendChild(s);
       });
     }
-    window.__scriptLoader = { files: FILES, version: VERSION };
-    Promise.all(FILES.map(loadOne)).then(function (blobs) {
+    function finishLoader() {
       window.__scriptsReady = true;
       window.__scriptProgress = 1;
+      // 游戏脚本执行后 NET_CONFIG 才存在；GitHub Pages 的 POST 会 405，必须在账号请求前改到 Netlify 后端。
+      if (location.hostname === 'xiaopingzai.github.io') {
+        window.NET_CONFIG = window.NET_CONFIG || {};
+        // 自己的联机服务器（OpusBridge 插件同端口的 /api）优先；没设置才用云端后端
+        var ownApi = '';
+        try { ownApi = localStorage.getItem('mcjs-api') || ''; } catch (e) { }
+        window.NET_CONFIG.api = ownApi || 'https://mc-xiaopingzai-backend.netlify.app/api';
+      }
+      window.addEventListener = realAddEventListener;
+      window.__scriptReplayDone = true;
+      var ev = new Event('load');
+      for (var i = 0; i < earlyLoad.length; i++) {
+        try { earlyLoad[i][0].call(window, ev); } catch (e) { setTimeout(function () { throw e; }, 0); }
+      }
+      earlyLoad = [];
+    }
+    window.__scriptLoader = { files: FILES, version: VERSION };
+    // 双击本地 index.html（file://）时浏览器禁止 fetch 本地文件（CORS），
+    // 之前会卡在 0% 或被迫走外网镜像；file:// 下直接用 <script src> 依次加载同目录的离线分片。
+    if (location.protocol === 'file:') {
+      var fileChain = Promise.resolve();
+      FILES.forEach(function (file) {
+        fileChain = fileChain.then(function () {
+          return new Promise(function (resolve, reject) {
+            var s = document.createElement('script');
+            s.async = false;
+            s.src = file.local.split('?')[0];
+            s.onload = function () { loaded += file.size; tick(); resolve(); };
+            s.onerror = function () { reject(new Error(file.key + ' 本地脚本加载失败，请确认完整解压了压缩包')); };
+            document.body.appendChild(s);
+          });
+        });
+      });
+      fileChain.then(finishLoader).catch(function (e) {
+        fail(e && e.message ? e.message : '脚本加载失败');
+      });
+      return;
+    }
+    Promise.all(FILES.map(loadOne)).then(function (blobs) {
       var chain = Promise.resolve();
       blobs.forEach(function (blob, i) { chain = chain.then(function () { return appendScript(blob, FILES[i]); }); });
-      return chain.then(function () {
-        // 游戏脚本执行后 NET_CONFIG 才存在；GitHub Pages 的 POST 会 405，必须在账号请求前改到 Netlify 后端。
-        if (location.hostname === 'xiaopingzai.github.io') {
-          window.NET_CONFIG = window.NET_CONFIG || {};
-          // 自己的联机服务器（OpusBridge 插件同端口的 /api）优先；没设置才用云端后端
-          var ownApi = '';
-          try { ownApi = localStorage.getItem('mcjs-api') || ''; } catch (e) { }
-          window.NET_CONFIG.api = ownApi || 'https://mc-xiaopingzai-backend.netlify.app/api';
-        }
-        window.addEventListener = realAddEventListener;
-        window.__scriptReplayDone = true;
-        var ev = new Event('load');
-        for (var i = 0; i < earlyLoad.length; i++) {
-          try { earlyLoad[i][0].call(window, ev); } catch (e) { setTimeout(function () { throw e; }, 0); }
-        }
-        earlyLoad = [];
-      });
+      return chain.then(finishLoader);
     }).catch(function (e) {
       fail(e && e.message ? e.message : '网络中断');
     });
