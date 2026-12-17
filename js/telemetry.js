@@ -375,6 +375,11 @@ class FeedbackScreen extends FormScreen {
     this.addField('text', fx, y + 32, fw, '描述（最多 500 字）', 500);
     const shotY = y + 64, half = Math.floor((fw - 6) / 2);
     const by = compact ? u.h - 28 : y + 126;
+    const admin = typeof Account !== 'undefined' && Account.isAdmin;
+    const aw = Math.min(108, u.w - 16);
+    const abtn = admin ? { x: u.w - 8 - aw, y: 2, w: aw, h: 16, label: '反馈管理', gold: true,
+      tip: ['只有管理员（xpz）能看到：全部反馈、上下文和截图，标记状态、回复'],
+      onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new AdminFeedbackScreen(this.game, this)); } } : null;
     this.widgets = this.done ? [
       { x: cx - 100, y: u.h - 52, w: 200, h: 20, label: '查看我的反馈', onClick: () => this.game.ui.open(new MyFeedbackScreen(this.game, this.parent)) },
       { x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '完成', onClick: () => this.back() },
@@ -386,6 +391,7 @@ class FeedbackScreen extends FormScreen {
       { x: fx, y: by, w: half, h: 20, label: () => this.sending ? '发送中…' : '发送', enabled: !this.sending, onClick: () => this.submit() },
       { x: fx + half + 6, y: by, w: half, h: 20, label: '取消', onClick: () => this.back() },
     ];
+    if (abtn) this.widgets.push(abtn);
     // 手机上不要自动弹键盘：键盘会盖住发送按钮；点输入框再弹出
     if (!this.done && !(typeof TouchDevice !== 'undefined' && TouchDevice.kind === 'phone')) this.focus('text');
   }
@@ -562,16 +568,14 @@ class TelemetryScreen extends MenuScreen {
     this.widgets = [
       { x: narrow ? 6 : cx - 155, y: ty, w: narrow ? u.w - 12 : 310, h: 20, label: () => '匿名统计上传（自动）：' + (s.telemetry !== false ? '开' : '关'), onClick: () => { s.telemetry = s.telemetry === false; g.saveSettings(); } },
     ];
-    // 管理员多一个「反馈管理」（列表 / 详情 / 回复），四个按钮平分一行
-    const admin = Account.isAdmin, gap = 5, n = admin ? 4 : 3, bw = Math.floor((Math.min(310, u.w - 12) - (n - 1) * gap) / n);
+    // 三个按钮平分一行；管理员入口在「反馈问题」界面里
+    const gap = 5, n = 3, bw = Math.floor((Math.min(310, u.w - 12) - (n - 1) * gap) / n);
     const row = [['反馈问题…', false, () => g.ui.open(new FeedbackScreen(g, this, null))],
-      ['我的反馈…', false, () => g.ui.open(new MyFeedbackScreen(g, this))]];
-    if (admin) row.push(['反馈管理…', true, () => g.ui.open(new AdminFeedbackScreen(g, this))]);
-    row.push(['完成', false, () => g.ui.open(this.parent)]);
+      ['我的反馈…', false, () => g.ui.open(new MyFeedbackScreen(g, this))],
+      ['完成', false, () => g.ui.open(this.parent)]];
     const total = row.length * bw + (row.length - 1) * gap;
     row.forEach((b, i) => {
-      this.widgets.push({ x: Math.round(cx - total / 2 + i * (bw + gap)), y: u.h - 55, w: bw, h: 20, label: b[0], gold: b[1], onClick: b[2],
-        tip: b[0] === '反馈管理…' ? ['只有管理员（xpz）能看到：全部反馈、上下文和截图，标记状态、回复'] : undefined });
+      this.widgets.push({ x: Math.round(cx - total / 2 + i * (bw + gap)), y: u.h - 55, w: bw, h: 20, label: b[0], gold: b[1], onClick: b[2] });
     });
   }
   drawExtra(ui) {

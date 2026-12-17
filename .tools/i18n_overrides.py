@@ -152,5 +152,8 @@ OV.update({
 OV.update({
  '本复刻版暂不支持': ['Not supported in this remake yet','このリメイク版では未対応です','이 리메이크 버전에서는 아직 지원되지 않습니다','In dieser Neuauflage noch nicht unterstützt','Pas encore pris en charge dans ce remake','Aún no es compatible con esta versión','Ainda não suportado nesta recriação','Non ancora supportato in questo remake','Пока не поддерживается в этой версии','Ta wersja jeszcze tego nie obsługuje','Nog niet ondersteund in deze remake','Bu yeniden yapımda henüz desteklenmiyor','У цій версії ще не підтримується','Bản làm lại này chưa hỗ trợ','Belum didukung di versi buatan ulang ini'],
 })
+OV.update({
+ '反馈管理': ['Feedback Admin','フィードバック管理','피드백 관리','Feedback-Admin','Admin retours','Admin. avisos','Admin. feedback','Admin feedback','Админ отзывов','Admin opinii','Feedbackbeheer','Geri bildirim','Адмін відгуків','Quản lý phản hồi','Admin masukan'],
+})
 for _k, _v in OV.items():
     assert len(_v) == 15, (_k, len(_v))
