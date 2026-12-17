@@ -646,11 +646,11 @@ else{W.addEventListener("load",arm,false);}
   // 读完的脚本同时写入 Cache API，下一次打开直接从本机缓存加载，不再走网络。
   // 之前直接用 <script src> 时，网速慢只会看到 0% 或 98% 停住，没有任何可判断的信息。
   (function () {
-    var VERSION = '20261217a';
+    var VERSION = '20261217b';
     var FILES = [
-      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217a.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217a.js?v=' + VERSION, local: 'js/min/pages-part1-20261217a.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1-20261217a.js?v=' + VERSION, size: 4312385, net: 1999766 },
-      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217a.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217a.js?v=' + VERSION, local: 'js/min/pages-part2-20261217a.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2-20261217a.js?v=' + VERSION, size: 12695301, net: 3176130 },
-      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217a.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217a.js?v=' + VERSION, local: 'js/min/pages-part3-20261217a.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3-20261217a.js?v=' + VERSION, size: 8323799, net: 2502868 },
+      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217b.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261217b.js?v=' + VERSION, local: 'js/min/pages-part1-20261217b.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1-20261217b.js?v=' + VERSION, size: 4312452, net: 1999861 },
+      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217b.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261217b.js?v=' + VERSION, local: 'js/min/pages-part2-20261217b.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2-20261217b.js?v=' + VERSION, size: 12696005, net: 3176370 },
+      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217b.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261217b.js?v=' + VERSION, local: 'js/min/pages-part3-20261217b.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3-20261217b.js?v=' + VERSION, size: 8327008, net: 2503344 },
     ];
     var CACHE_NAME = 'mcjs-scripts-' + VERSION;
     var BYPASS_CACHE = /(?:^|[?&])nocache=1(?:&|$)/.test(location.search);

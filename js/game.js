@@ -241,9 +241,10 @@ class Game {
     const preset = wt === 'legacy999' ? 'normal' : wt;
     if (preset === 'debug') mode = 'spectator';
     const isFlat = preset === 'flat' || preset === 'flat_all';
-    // 非默认世界类型走本地生成器（gen 1）：完整生成器（gen 2 的 worker）不认世界类型，
-    // 之前调试模式、放大化、大型生物群系都被它接管，选了等于没选
-    const gen = preset === 'normal' && !legacy ? 2 : 1;
+    // 默认世界与单一群系世界走完整生成器（gen 2）：单一群系用 FixedBiomeSource 固定群系，
+    // 因此 26.3 斑驳森林、26.4 冰洞和原版「虚空」（the_void）都能真正生成。
+    // 其余特殊世界类型（超平坦、放大化、大型生物群系、调试模式等）仍走本地生成器（gen 1）。
+    const gen = (preset === 'normal' || preset === 'single_biome') && !legacy ? 2 : 1;
     let seed;
     if (gen === 2) seed = parseSeed(seedStr);
     else { seed = parseInt(seedStr, 10); if (!seedStr) seed = (Math.random() * 2 ** 31) | 0; else if (isNaN(seed) || String(seed) !== seedStr.trim()) seed = hashStr(seedStr); }
@@ -287,7 +288,7 @@ class Game {
     this.entities = []; this.particles.list = []; this.sleeping = null; this.portalOverlay = 0;
     this.welcome = true;
     setWorldFormat(meta.gen || 1);
-    if (meta.gen === 2) this.genSetup(meta.seed);
+    if (meta.gen === 2) this.genSetup(meta.seed, meta.worldType === 'single_biome' ? (meta.biome || 'plains') : '');
     await this.initDims(meta);
     this.mode = meta.mode;
     // 玩家名字：开发者菜单改的名字优先；联机客人用房主在欢迎消息里确认的名字；其余用账号名

@@ -1752,7 +1752,7 @@ window.VF_DATA = {"states":["air","chest[facing=north,type=SINGLE,waterlogged=fa
 // structures. Runs as a Web Worker; when the page cannot start workers (opened from file://, where
 // Chrome / Edge refuse them) the same core runs inside the page (see GenPool in terrain2.js).
 // Messages:
-//   {type:'init', seed, palette, smap}        -> builds the generator
+//   {type:'init', seed, palette, smap, fixedBiome} -> builds the generator
 //   {type:'gen', cx, cz, dim, height, id}     -> {type:'chunk', cx, cz, id, blocks, qb, hm, sb, [meta, sx]}
 //   {type:'locate', name, cx, cz, dim, id}    -> {type:'locate', id, r}
 //   {type:'spawn', id}                        -> {type:'spawn', id, x, z}
@@ -1775,7 +1775,7 @@ window.VF_DATA = {"states":["air","chest[facing=north,type=SINGLE,waterlogged=fa
         if (m.type === 'init') {
           seed = m.seed; palette = m.palette;
           if (m.smap && self.SG) { SG.setStateMap(m.smap, m.swl); SG.setPalette(m.palette); }
-          gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette);
+          gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette, 'overworld', m.fixedBiome ? { fixedBiome: m.fixedBiome } : null);
           gens.overworld = gen;
           post({ type: 'ready' });
         } else if (m.type === 'gen') {
@@ -3823,7 +3823,7 @@ const WORLD_TYPE_LIST = [
   { key: 'debug', label: '调试模式', desc: ['全部方块状态排成 y=70 的一张网格（方块之间空一格，世界其余部分是空的）', 'y=60 有一层屏障；游戏模式锁定旁观，可以飞但不能互动'] },
 ];
 const FLAT_BLOCK_LIST = ['bedrock', 'stone', 'dirt', 'grass_block', 'sand', 'sandstone', 'gravel', 'end_stone', 'obsidian', 'netherrack', 'basalt', 'water', 'lava', 'air'];
-const FLAT_BIOME_LIST = [['plains', '平原'], ['forest', '森林'], ['birch', '桦木森林'], ['taiga', '针叶林'], ['snowy', '雪原'], ['desert', '沙漠'], ['mountain', '山地'], ['ocean', '海洋']];
+const FLAT_BIOME_LIST = [['plains', '平原'], ['forest', '森林'], ['birch', '桦木森林'], ['taiga', '针叶林'], ['snowy', '雪原'], ['desert', '沙漠'], ['mountain', '山地'], ['ocean', '海洋'], ['void', '虚空']];
 // 原版 1.21.2 起的三个实验性内容（顺序与游戏内一致）
 const EXPERIMENT_LIST = [
   { key: 'minecart_improvements', label: '矿车改进', desc: '最高速度由 minecartMaxSpeed 控制（默认 8 格/秒，最大 1000）' },
@@ -3899,7 +3899,7 @@ class CreateWorldScreen extends MenuScreen {
       // 26.3 preview builds carry the Experiments button on the Game tab as well as under More
       const nExp0 = EXPERIMENT_LIST.filter(e => this.experiments[e.key]).length;
       W.push({ x: cw, y: btnY + 3 * (rH + rowGap), w: bw0, h: rH, label: () => '实验性内容' + (nExp0 ? '（已开 ' + nExp0 + ' 项）' : ''),
-        tip: ['红石实验、交易重平衡、矿车改进，以及 26.3 测试内容'], onClick: () => this.game.ui.open(new ExperimentsScreen(this.game, this)) });
+        tip: ['红石实验、交易重平衡、矿车改进'], onClick: () => this.game.ui.open(new ExperimentsScreen(this.game, this)) });
       u.showInput(this.field.x + 4, this.field.y + 6, this.field.w - 8, 10, this.name, () => this.create(), { onInput: (v) => { this.name = v; }, onEsc: () => this.back(), max: 32 });
     } else if (this.tab === 1 && narrow) {
       // 窄屏：世界类型 / 自定义 / 种子 / 生成结构 / 奖励箱 一列排开
@@ -4371,21 +4371,104 @@ class FlatCustomizeScreen extends MenuScreen {
   onEsc() { this.game.ui.open(this.parent); }
 }
 
-// 原版 single_biome_surface：选择唯一生物群系
+// 原版 single_biome_surface：选择唯一生物群系（全部 68 种，含 26.3 斑驳森林、26.4 冰洞与虚空）
+function allBiomeChoices() {
+  const D = self.WG_DATA || {}, cn = D.biome_cn || {}, order = D.biome_order || [];
+  const out = [{ key: 'the_void', label: cn.the_void || '虚空' }];
+  for (const k of order) if (k !== 'the_void') out.push({ key: k, label: cn[k] || k });
+  // 没有加载到世界生成数据时的保底（至少保留旧版 8 种群系与虚空）
+  if (out.length === 1) for (const [key, label] of FLAT_BIOME_LIST) if (key !== 'void' && key !== 'the_void') out.push({ key, label });
+  return out;
+}
 class SingleBiomeScreen extends MenuScreen {
-  constructor(game, parent) { super(game, '单一生物群系'); this.parent = parent; }
-  layout() {
-    const u = this.game.ui, cx = u.w / 2, p = this.parent, W = [], n = FLAT_BIOME_LIST.length, foot = u.h - 27, y0 = 44;
-    const gap = u.h >= 300 ? 4 : 2, h = clamp(Math.floor((foot - y0 - 6 - (n - 1) * gap) / n), 12, 20);
-    FLAT_BIOME_LIST.forEach((b, i) => {
-      W.push({ x: cx - 154, y: y0 + i * (h + gap), w: 308, h, label: (p.biome === b[0] ? '● ' : '○ ') + b[1], tip: ['整个世界只会生成这种生物群系'],
-        onClick: () => { p.biome = b[0]; this.layout(); } });
-    });
-    W.push({ x: cx - 154, y: foot, w: 150, h: 20, label: '完成', onClick: () => this.game.ui.open(p) });
-    W.push({ x: cx + 4, y: foot, w: 150, h: 20, label: '取消', onClick: () => this.game.ui.open(p) });
-    this.widgets = W;
+  constructor(game, parent) {
+    super(game, '单一生物群系'); this.parent = parent; this.titleY = 8;
+    this.list = allBiomeChoices();
+    const cur = (parent && parent.biome) || 'plains';
+    this.sel = this.list.some(x => x.key === cur) ? cur : 'plains';
+    const si = Math.max(0, this.list.findIndex(x => x.key === this.sel));
+    this._selIndex = si; this.scroll = 0; this._scrollInit = false; this.drag = null;
   }
+  layout() {
+    const u = this.game.ui, narrow = u.w < 320, short = u.h < 220;
+    this.narrow = narrow; this.short = short;
+    this.hintY = short ? 19 : 27;
+    this.rowH = short ? 15 : 18; this.rowGap = short ? 1 : 2;
+    this.listTop = short ? 28 : 38;
+    const bh = short ? 16 : 20, by = u.h - 20 - 5, bw = narrow ? Math.floor((u.w - 12) / 2) : 150;
+    const bx0 = narrow ? 6 : Math.floor(u.w / 2 - 154), bx1 = narrow ? bx0 + bw + 4 : Math.floor(u.w / 2 + 4);
+    this.widgets = [
+      { x: bx0, y: by, w: bw, h: bh, label: '完成', onClick: () => { const p = this.parent; if (p) p.biome = this.sel; this.game.ui.open(p); } },
+      { x: bx1, y: by, w: bw, h: bh, label: '取消', onClick: () => this.game.ui.open(this.parent) }
+    ];
+    this.listBot = by - 3;
+    const step = this.rowH + this.rowGap;
+    this.visCount = Math.max(1, Math.floor((this.listBot - this.listTop - 2) / step));
+    this.maxScroll = Math.max(0, this.list.length - this.visCount);
+    if (!this._scrollInit) {
+      this.scroll = Math.max(0, Math.min(this._selIndex - Math.floor(this.visCount / 2), this.maxScroll));
+      this._scrollInit = true;
+    }
+    this.scroll = clamp(this.scroll || 0, 0, this.maxScroll);
+  }
+  rowAt(ui, mx, my) {
+    if (mx < 6 || mx > ui.w - 6 || my < this.listTop + 2 || my >= this.listBot) return -1;
+    const step = this.rowH + this.rowGap, i = Math.floor((my - this.listTop - 2) / step);
+    if (i < 0 || i >= this.visCount) return -1;
+    const li = (this.scroll || 0) + i;
+    return li >= 0 && li < this.list.length ? li : -1;
+  }
+  mouseDown(ui, mx, my, b) {
+    if (b !== 0) return;
+    const li = this.rowAt(ui, mx, my);
+    if (li >= 0) { this.drag = { y: my, scroll: this.scroll, moved: false, li }; return; }
+    super.mouseDown(ui, mx, my, b);
+  }
+  mouseMove(ui, mx, my) {
+    if (!this.drag) return;
+    const dy = my - this.drag.y;
+    if (Math.abs(dy) > 4) this.drag.moved = true;
+    if (this.drag.moved) this.scroll = clamp(this.drag.scroll - dy, 0, this.maxScroll || 0);
+  }
+  mouseUp(ui, mx, my) {
+    if (this.drag && !this.drag.moved) {
+      const li = this.drag.li;
+      if (li >= 0 && li < this.list.length) {
+        Sound.click(); this.sel = this.list[li].key; if (this.parent) this.parent.biome = this.sel;
+        const si = this.list.findIndex(x => x.key === this.sel); this._selIndex = si < 0 ? 0 : si;
+        this.layout();
+      }
+    }
+    this.drag = null;
+  }
+  wheel(ui, dy) { this.scroll = clamp((this.scroll || 0) + Math.sign(dy), 0, this.maxScroll || 0); }
   onEsc() { this.game.ui.open(this.parent); }
+  drawExtra(ui) {
+    const c = ui.ctx, W = ui.w;
+    Font.center(c, this.narrow ? '选择生物群系' : '选择本世界唯一的生物群系（共 ' + this.list.length + ' 种）', W / 2, this.hintY, '#A0A0A0');
+    const x = 6, w = W - 12;
+    c.fillStyle = 'rgba(0,0,0,0.38)'; c.fillRect(x, this.listTop, w, this.listBot - this.listTop);
+    c.strokeStyle = 'rgba(160,160,160,0.35)'; c.lineWidth = 1; c.strokeRect(x + 0.5, this.listTop + 0.5, w - 1, this.listBot - this.listTop - 1);
+    const step = this.rowH + this.rowGap;
+    c.save(); c.beginPath(); c.rect(x + 1, this.listTop + 1, w - 2, this.listBot - this.listTop - 2); c.clip();
+    for (let i = 0; i < this.visCount; i++) {
+      const li = (this.scroll || 0) + i; if (li >= this.list.length) break;
+      const r = this.list[li], y = this.listTop + 2 + i * step, on = r.key === this.sel;
+      c.fillStyle = on ? 'rgba(255,235,120,0.22)' : (i % 2 ? 'rgba(0,0,0,0.28)' : 'rgba(0,0,0,0.14)');
+      c.fillRect(x + 2, y, w - 4, this.rowH);
+      if (on) { c.fillStyle = '#FFE45C'; c.fillRect(x + 2, y, 2, this.rowH); }
+      Font.draw(c, fitText(r.label, w - 34), x + 9, y + Math.max(3, Math.floor((this.rowH - 8) / 2)), on ? '#FFFFA0' : '#FFFFFF');
+      if (on) Font.draw(c, '✓', x + w - 16, y + Math.max(3, Math.floor((this.rowH - 8) / 2)), '#55FF55');
+    }
+    c.restore();
+    if (this.maxScroll > 0) {
+      const sx = W - 7, sh = this.listBot - this.listTop;
+      const bh = Math.max(18, Math.round(sh * this.visCount / this.list.length));
+      const by = this.listTop + Math.round((sh - bh) * (this.scroll || 0) / this.maxScroll);
+      c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(sx, this.listTop, 5, sh);
+      c.fillStyle = 'rgba(210,210,210,0.75)'; c.fillRect(sx, by, 5, bh);
+    }
+  }
 }
 
 // 原版 ExperimentsScreen（1.21.2+）：勾选框列表 + 「实验性内容可能会破坏世界」警告
@@ -23978,14 +24061,15 @@ function flatBiomeId(name) {
     snowy_plains: 'snowy', ice_spikes: 'snowy', snowy_beach: 'snowy', frozen_river: 'snowy', frozen_ocean: 'snowy', snowy_slopes: 'snowy',
     desert: 'desert', badlands: 'desert', eroded_badlands: 'desert', wooded_badlands: 'desert', savanna: 'desert', savanna_plateau: 'desert',
     windswept_hills: 'mountain', windswept_gravelly_hills: 'mountain', windswept_forest: 'mountain', jagged_peaks: 'mountain', frozen_peaks: 'mountain', stony_peaks: 'mountain', stony_shore: 'mountain',
-    ocean: 'ocean', deep_ocean: 'ocean', warm_ocean: 'ocean', lukewarm_ocean: 'ocean', cold_ocean: 'ocean', deep_cold_ocean: 'ocean', deep_frozen_ocean: 'ocean', river: 'ocean', beach: 'ocean'
+    ocean: 'ocean', deep_ocean: 'ocean', warm_ocean: 'ocean', lukewarm_ocean: 'ocean', cold_ocean: 'ocean', deep_cold_ocean: 'ocean', deep_frozen_ocean: 'ocean', river: 'ocean', beach: 'ocean',
+    the_void: 'void', void: 'void'
   };
-  return map[n] || (['plains','forest','birch','taiga','snowy','desert','mountain','ocean'].includes(n) ? n : 'plains');
+  return map[n] || (['plains','forest','birch','taiga','snowy','desert','mountain','ocean','void'].includes(n) ? n : 'plains');
 }
 
 // 本引擎的 8 种超平坦群系 → 原版群系 ID（导出数据包给 Java 用时必须是原版 ID）
 function flatBiomeVanilla(name) {
-  return ({ plains: 'plains', forest: 'forest', birch: 'birch_forest', taiga: 'taiga', snowy: 'snowy_plains', desert: 'desert', mountain: 'windswept_hills', ocean: 'ocean' })[name] || name || 'plains';
+  return ({ plains: 'plains', forest: 'forest', birch: 'birch_forest', taiga: 'taiga', snowy: 'snowy_plains', desert: 'desert', mountain: 'windswept_hills', ocean: 'ocean', void: 'the_void', the_void: 'the_void' })[name] || name || 'plains';
 }
 
 function dpFlatPreset(obj, key) {

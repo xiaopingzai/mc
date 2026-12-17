@@ -3,7 +3,7 @@
 // structures. Runs as a Web Worker; when the page cannot start workers (opened from file://, where
 // Chrome / Edge refuse them) the same core runs inside the page (see GenPool in terrain2.js).
 // Messages:
-//   {type:'init', seed, palette, smap}        -> builds the generator
+//   {type:'init', seed, palette, smap, fixedBiome} -> builds the generator
 //   {type:'gen', cx, cz, dim, height, id}     -> {type:'chunk', cx, cz, id, blocks, qb, hm, sb, [meta, sx]}
 //   {type:'locate', name, cx, cz, dim, id}    -> {type:'locate', id, r}
 //   {type:'spawn', id}                        -> {type:'spawn', id, x, z}
@@ -26,7 +26,7 @@
         if (m.type === 'init') {
           seed = m.seed; palette = m.palette;
           if (m.smap && self.SG) { SG.setStateMap(m.smap, m.swl); SG.setPalette(m.palette); }
-          gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette);
+          gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette, 'overworld', m.fixedBiome ? { fixedBiome: m.fixedBiome } : null);
           gens.overworld = gen;
           post({ type: 'ready' });
         } else if (m.type === 'gen') {

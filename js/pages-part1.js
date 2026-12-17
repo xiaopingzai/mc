@@ -1452,7 +1452,7 @@ const WG = {};
 
   class Generator {
     // data: bundled worldgen JSON; palette: block name -> id; seed: world seed (number/string/BigInt)
-    constructor(seed, data, palette, dim = 'overworld') {
+    constructor(seed, data, palette, dim = 'overworld', opts = null) {
       this.data = data; this.dim = dim;
       this.rs = new WG.RandomState(seed, data, dim);
       this.biomes = new WG.BiomeSource(this.rs, dim === 'nether' ? WG.netherParameters() : null);
@@ -1461,6 +1461,10 @@ const WG = {};
       this.minY = this.set.noise.min_y; this.height = this.set.noise.height; this.sea = this.set.sea_level;
       this.biomeList = data.biome_order;            // index -> name
       this.biomeIdx = new Map(this.biomeList.map((n, i) => [n, i]));
+      // 原版 single_biome_surface：FixedBiomeSource 把主世界群系源固定为选中的那一种
+      // （包括 26.3 斑驳森林、26.4 冰洞与原版 the_void 虚空；下界/末地不受影响）
+      const fb = opts && opts.fixedBiome && dim === 'overworld' && this.biomeIdx.has(opts.fixedBiome) ? opts.fixedBiome : null;
+      if (fb) { this.fixedBiome = fb; this.biomes = { at: () => fb }; }
       this.biomeDef = this.biomeList.map(n => data.biome[n]);
       this.pal = palette;
       const P = (n) => { const v = palette[n]; return v === undefined ? palette.stone : v; };
@@ -3588,18 +3592,18 @@ function propagateFlat(B, L, q, shift) {
   }
 }
 
-const BIOMES = ['海洋', '沙滩', '平原', '森林', '桦木森林', '针叶林', '雪原', '沙漠', '山地', '河流', '雪山', '冻洋', '下界荒地', '末地'];
+const BIOMES = ['海洋', '沙滩', '平原', '森林', '桦木森林', '针叶林', '雪原', '沙漠', '山地', '河流', '雪山', '冻洋', '下界荒地', '末地', '虚空'];
 // vanilla temperatures of the matching biomes (sky colour, etc.)
 // vanilla water colours by biome (default #3F76E4; frozen ocean #3938C9)
 const BIOME_WATER_DEFAULT = [63, 118, 228];
 const BIOME_WATER = [];
 BIOME_WATER[11] = [57, 56, 201];
-const BIOME_TEMP = [0.5, 0.8, 0.8, 0.7, 0.6, 0.25, 0.0, 2.0, 0.2, 0.5, -0.7, 0.0, 2.0, 0.5];
+const BIOME_TEMP = [0.5, 0.8, 0.8, 0.7, 0.6, 0.25, 0.0, 2.0, 0.2, 0.5, -0.7, 0.0, 2.0, 0.5, 0.5];
 function hsv2rgb(h, s, v) {
   const i = Math.floor(h * 6), f = h * 6 - i, p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
   return [[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]][((i % 6) + 6) % 6];
 }
-const BI = { OCEAN: 0, BEACH: 1, PLAINS: 2, FOREST: 3, BIRCH: 4, TAIGA: 5, SNOWY: 6, DESERT: 7, MOUNTAIN: 8, RIVER: 9, SNOWPEAK: 10, FROZEN_OCEAN: 11, NETHER: 12, END: 13 };
+const BI = { OCEAN: 0, BEACH: 1, PLAINS: 2, FOREST: 3, BIRCH: 4, TAIGA: 5, SNOWY: 6, DESERT: 7, MOUNTAIN: 8, RIVER: 9, SNOWPEAK: 10, FROZEN_OCEAN: 11, NETHER: 12, END: 13, VOID: 14 };
 
 // Collects structure blocks into per-chunk buckets so each chunk can apply its own part
 class StructBuilder {
@@ -4158,8 +4162,7 @@ class World {
         const ly = 63 - (this.minY || 0);
         if (ly >= 0 && ly < HEIGHT) for (let z = 0; z < 3; z++) for (let x = 0; x < 3; x++) B[(ly << 8) | (z << 4) | x] = BED;
       }
-      const FLAT_BIOMES0 = { plains: BI.PLAINS, forest: BI.FOREST, desert: BI.DESERT, taiga: BI.TAIGA, snowy: BI.SNOWY, birch: BI.BIRCH, mountain: BI.MOUNTAIN, ocean: BI.OCEAN };
-      const biomeId0 = FLAT_BIOMES0[this.flatBiome] != null ? FLAT_BIOMES0[this.flatBiome] : BI.PLAINS;
+      const biomeId0 = BI.VOID; // 原版 Void 预设固定使用 minecraft:the_void（虚空）群系
       for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
         ch.biome[z * 16 + x] = biomeId0;
         this.tintFor(this.grassMap, 0.3, 0.2, ch.grass, (z * 16 + x) * 3);
@@ -4182,7 +4185,7 @@ class World {
       fy++;
     }
     const topY = fy - 1;
-    const FLAT_BIOMES = { plains: BI.PLAINS, forest: BI.FOREST, desert: BI.DESERT, taiga: BI.TAIGA, snowy: BI.SNOWY, birch: BI.BIRCH, mountain: BI.MOUNTAIN, ocean: BI.OCEAN };
+    const FLAT_BIOMES = { plains: BI.PLAINS, forest: BI.FOREST, desert: BI.DESERT, taiga: BI.TAIGA, snowy: BI.SNOWY, birch: BI.BIRCH, mountain: BI.MOUNTAIN, ocean: BI.OCEAN, void: BI.VOID, the_void: BI.VOID };
     const biomeId = FLAT_BIOMES[this.flatBiome] != null ? FLAT_BIOMES[this.flatBiome] : BI.PLAINS;
     for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
       ch.biome[z * 16 + x] = biomeId;
@@ -5497,7 +5500,7 @@ class World {
   // 原版 WorldPresets 落到各生成器上的唯一入口：dims.js 建维度时调用，测试也调用它
   applyPreset(wt, m) {
     m = m || {};
-    const SINGLE = { plains: BI.PLAINS, forest: BI.FOREST, desert: BI.DESERT, taiga: BI.TAIGA, snowy: BI.SNOWY, birch: BI.BIRCH, mountain: BI.MOUNTAIN, ocean: BI.OCEAN };
+    const SINGLE = { plains: BI.PLAINS, forest: BI.FOREST, desert: BI.DESERT, taiga: BI.TAIGA, snowy: BI.SNOWY, birch: BI.BIRCH, mountain: BI.MOUNTAIN, ocean: BI.OCEAN, void: BI.VOID, the_void: BI.VOID };
     this.worldType = wt;
     this.voidWorld = wt === 'void';
     this.flatAll = wt === 'flat_all' || this.voidWorld;
@@ -5507,7 +5510,7 @@ class World {
     // 全维度超平坦：自定义层只属于主世界；下界固定下界岩、末地固定末地石，
     // 避免把主世界的草方块层原样铺到下界/末地。
     this.flatLayers = this.voidWorld || (wt === 'flat_all' && this.dim !== 'overworld') ? [] : (m.flatLayers || null);
-    this.flatBiome = m.flatBiome || 'plains';
+    this.flatBiome = this.voidWorld ? 'void' : (m.flatBiome || 'plains');
     this.flatStructures = this.voidWorld ? false : (m.structures !== false);
     this.flatOpts = m.flatOpts || null;
     // 全维度超平坦的末地没有中央岛和黑曜石柱，清掉普通末地初始化留下的 10 根柱，

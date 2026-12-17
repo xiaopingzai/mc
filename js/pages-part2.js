@@ -9498,9 +9498,10 @@ class Game {
     const preset = wt === 'legacy999' ? 'normal' : wt;
     if (preset === 'debug') mode = 'spectator';
     const isFlat = preset === 'flat' || preset === 'flat_all';
-    // 非默认世界类型走本地生成器（gen 1）：完整生成器（gen 2 的 worker）不认世界类型，
-    // 之前调试模式、放大化、大型生物群系都被它接管，选了等于没选
-    const gen = preset === 'normal' && !legacy ? 2 : 1;
+    // 默认世界与单一群系世界走完整生成器（gen 2）：单一群系用 FixedBiomeSource 固定群系，
+    // 因此 26.3 斑驳森林、26.4 冰洞和原版「虚空」（the_void）都能真正生成。
+    // 其余特殊世界类型（超平坦、放大化、大型生物群系、调试模式等）仍走本地生成器（gen 1）。
+    const gen = (preset === 'normal' || preset === 'single_biome') && !legacy ? 2 : 1;
     let seed;
     if (gen === 2) seed = parseSeed(seedStr);
     else { seed = parseInt(seedStr, 10); if (!seedStr) seed = (Math.random() * 2 ** 31) | 0; else if (isNaN(seed) || String(seed) !== seedStr.trim()) seed = hashStr(seedStr); }
@@ -9544,7 +9545,7 @@ class Game {
     this.entities = []; this.particles.list = []; this.sleeping = null; this.portalOverlay = 0;
     this.welcome = true;
     setWorldFormat(meta.gen || 1);
-    if (meta.gen === 2) this.genSetup(meta.seed);
+    if (meta.gen === 2) this.genSetup(meta.seed, meta.worldType === 'single_biome' ? (meta.biome || 'plains') : '');
     await this.initDims(meta);
     this.mode = meta.mode;
     // 玩家名字：开发者菜单改的名字优先；联机客人用房主在欢迎消息里确认的名字；其余用账号名
@@ -12994,8 +12995,8 @@ const newGenWorker = () => {
 };
 
 class GenPool {
-  constructor(seed) {
-    this.seed = String(seed);
+  constructor(seed, fixedBiome = '') {
+    this.seed = String(seed); this.fixedBiome = fixedBiome || '';
     if (location.protocol === 'file:') GenPool.inline = true;
     const n = GenPool.inline ? 1 : genWorkerCount();
     const palette = { air: 0 };
@@ -13007,6 +13008,7 @@ class GenPool {
     this.keys = new Map();
     this.okN = 0; this.errRun = 0; this.errSeen = new Set(); // chunks made, errors in a row, error kinds reported
     this.init = { type: 'init', seed: this.seed, palette, smap: structStateMap(), swl: structStateMap.wl };
+    if (this.fixedBiome) this.init.fixedBiome = this.fixedBiome;
     // ready once a worker has built its generator (jobs sent before that wait in it)
     this.ready = new Promise((res) => { this.readyRes = res; });
     for (let i = 0; i < n; i++) this.spawn(0);
@@ -13131,12 +13133,13 @@ class GenPool {
   terminate() { this.dead = true; for (const w of this.workers) w.terminate(); this.workers = []; }
 }
 
-Game.prototype.genSetup = function (seed) {
-  if (this.genPool && this.genPool.seed === String(seed)) return this.genPool.ready;
+Game.prototype.genSetup = function (seed, fixedBiome) {
+  fixedBiome = fixedBiome || '';
+  if (this.genPool && this.genPool.seed === String(seed) && (this.genPool.fixedBiome || '') === fixedBiome) return this.genPool.ready;
   if (this.genPool) this.genPool.terminate();
   if (!this.chunkWorker) this.chunkWorker = new ChunkWorker(this);
   initVanillaBiomes(this.renderer.grassMap, this.renderer.foliageMap);
-  this.genPool = new GenPool(seed);
+  this.genPool = new GenPool(seed, fixedBiome);
   this.genPending = new Set();
   return this.genPool.ready;
 };
@@ -15067,6 +15070,8 @@ const Features = (() => {
     // possible biomes in parameter-list order, as MultiNoiseBiomeSource.possibleBiomes()
     const biomes = [];
     for (const [, b] of (dim === 'nether' ? WG.netherParameters() : WG.overworldParameters())) if (!biomes.includes(b)) biomes.push(b);
+    // 原版 the_void 不在多噪声群系参数表里，只由单一群系/虚空预设使用；它的 void_start_platform 特征也要进特征顺序
+    if (dim !== 'nether' && D.biome && D.biome.the_void && !biomes.includes('the_void')) biomes.push('the_void');
     BIOME_FEATS = {};
     // FeatureSorter.buildFeaturesPerStep: a DFS topological order of (step, feature) nodes
     const ids = new Map(); let nextId = 0, steps = 0;
@@ -15284,6 +15289,25 @@ const Features = (() => {
       try { iceCaves(ctx, ch, rand); } catch (e) { if (!decorate.iceWarned) { decorate.iceWarned = true; console.warn('ice caves', e); } }
     }
   }
+  // 原版 VoidStartPlatformFeature：the_void（虚空）群系在世界中心 (8, -61, 8) 生成 48×48 的
+  // 石头平台，中心 3×3 为圆石（1.17+ 的尺寸）；只在区块 (0,0) 执行一次，并覆盖该处原有的方块。
+  FEATURE.void_start_platform = (ctx, cfg, r, x, y, z) => {
+    // 平台跨 2×2+ 区块（-16..31 覆盖 3×3 区块）；每个覆盖到的区块各写自己那一块，
+    // 否则邻居区块还没进入 proto 阶段时，R.set 会丢掉跨区块的部分。
+    const cx = x >> 4, cz = z >> 4;
+    if (cx < -1 || cx > 1 || cz < -1 || cz > 1 || ((x & 15) || (z & 15))) return false;
+    const R = ctx.R, stone = BID.stone, cob = BID.cobblestone;
+    if (stone === undefined || cob === undefined) return false;
+    const py = R.minY + 3;
+    const x0 = Math.max(-16, cx * 16), x1 = Math.min(31, cx * 16 + 15);
+    const z0 = Math.max(-16, cz * 16), z1 = Math.min(31, cz * 16 + 15);
+    let any = false;
+    for (let px = x0; px <= x1; px++) for (let pz = z0; pz <= z1; pz++) {
+      if (px >= 7 && px <= 9 && pz >= 7 && pz <= 9) { if (R.set(px, py, pz, cob, 0)) any = true; continue; }
+      if (R.set(px, py, pz, stone, 0)) any = true;
+    }
+    return any;
+  };
   const api = { decorate, WRand, Region, stateOf, provider, predicate, intProvider, placePF, placeCF: (ctx, cf, r, p) => { if (!LEAVES) initTags(); return placeCF(ctx, cf, r, p); }, FEATURE, canSurvive, tagSet, withProp, msin, mcos, propOf };
   api.helpers = () => ({ LEAVES, LOGS, DIRT, REPLACE_TREES, DIR6, once });
   return api;

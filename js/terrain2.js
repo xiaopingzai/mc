@@ -189,8 +189,8 @@ const newGenWorker = () => {
 };
 
 class GenPool {
-  constructor(seed) {
-    this.seed = String(seed);
+  constructor(seed, fixedBiome = '') {
+    this.seed = String(seed); this.fixedBiome = fixedBiome || '';
     if (location.protocol === 'file:') GenPool.inline = true;
     const n = GenPool.inline ? 1 : genWorkerCount();
     const palette = { air: 0 };
@@ -202,6 +202,7 @@ class GenPool {
     this.keys = new Map();
     this.okN = 0; this.errRun = 0; this.errSeen = new Set(); // chunks made, errors in a row, error kinds reported
     this.init = { type: 'init', seed: this.seed, palette, smap: structStateMap(), swl: structStateMap.wl };
+    if (this.fixedBiome) this.init.fixedBiome = this.fixedBiome;
     // ready once a worker has built its generator (jobs sent before that wait in it)
     this.ready = new Promise((res) => { this.readyRes = res; });
     for (let i = 0; i < n; i++) this.spawn(0);
@@ -326,12 +327,13 @@ class GenPool {
   terminate() { this.dead = true; for (const w of this.workers) w.terminate(); this.workers = []; }
 }
 
-Game.prototype.genSetup = function (seed) {
-  if (this.genPool && this.genPool.seed === String(seed)) return this.genPool.ready;
+Game.prototype.genSetup = function (seed, fixedBiome) {
+  fixedBiome = fixedBiome || '';
+  if (this.genPool && this.genPool.seed === String(seed) && (this.genPool.fixedBiome || '') === fixedBiome) return this.genPool.ready;
   if (this.genPool) this.genPool.terminate();
   if (!this.chunkWorker) this.chunkWorker = new ChunkWorker(this);
   initVanillaBiomes(this.renderer.grassMap, this.renderer.foliageMap);
-  this.genPool = new GenPool(seed);
+  this.genPool = new GenPool(seed, fixedBiome);
   this.genPending = new Set();
   return this.genPool.ready;
 };

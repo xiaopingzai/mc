@@ -1117,7 +1117,7 @@ const WG = {};
 
   class Generator {
     // data: bundled worldgen JSON; palette: block name -> id; seed: world seed (number/string/BigInt)
-    constructor(seed, data, palette, dim = 'overworld') {
+    constructor(seed, data, palette, dim = 'overworld', opts = null) {
       this.data = data; this.dim = dim;
       this.rs = new WG.RandomState(seed, data, dim);
       this.biomes = new WG.BiomeSource(this.rs, dim === 'nether' ? WG.netherParameters() : null);
@@ -1126,6 +1126,10 @@ const WG = {};
       this.minY = this.set.noise.min_y; this.height = this.set.noise.height; this.sea = this.set.sea_level;
       this.biomeList = data.biome_order;            // index -> name
       this.biomeIdx = new Map(this.biomeList.map((n, i) => [n, i]));
+      // 原版 single_biome_surface：FixedBiomeSource 把主世界群系源固定为选中的那一种
+      // （包括 26.3 斑驳森林、26.4 冰洞与原版 the_void 虚空；下界/末地不受影响）
+      const fb = opts && opts.fixedBiome && dim === 'overworld' && this.biomeIdx.has(opts.fixedBiome) ? opts.fixedBiome : null;
+      if (fb) { this.fixedBiome = fb; this.biomes = { at: () => fb }; }
       this.biomeDef = this.biomeList.map(n => data.biome[n]);
       this.pal = palette;
       const P = (n) => { const v = palette[n]; return v === undefined ? palette.stone : v; };

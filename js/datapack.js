@@ -147,14 +147,15 @@ function flatBiomeId(name) {
     snowy_plains: 'snowy', ice_spikes: 'snowy', snowy_beach: 'snowy', frozen_river: 'snowy', frozen_ocean: 'snowy', snowy_slopes: 'snowy',
     desert: 'desert', badlands: 'desert', eroded_badlands: 'desert', wooded_badlands: 'desert', savanna: 'desert', savanna_plateau: 'desert',
     windswept_hills: 'mountain', windswept_gravelly_hills: 'mountain', windswept_forest: 'mountain', jagged_peaks: 'mountain', frozen_peaks: 'mountain', stony_peaks: 'mountain', stony_shore: 'mountain',
-    ocean: 'ocean', deep_ocean: 'ocean', warm_ocean: 'ocean', lukewarm_ocean: 'ocean', cold_ocean: 'ocean', deep_cold_ocean: 'ocean', deep_frozen_ocean: 'ocean', river: 'ocean', beach: 'ocean'
+    ocean: 'ocean', deep_ocean: 'ocean', warm_ocean: 'ocean', lukewarm_ocean: 'ocean', cold_ocean: 'ocean', deep_cold_ocean: 'ocean', deep_frozen_ocean: 'ocean', river: 'ocean', beach: 'ocean',
+    the_void: 'void', void: 'void'
   };
-  return map[n] || (['plains','forest','birch','taiga','snowy','desert','mountain','ocean'].includes(n) ? n : 'plains');
+  return map[n] || (['plains','forest','birch','taiga','snowy','desert','mountain','ocean','void'].includes(n) ? n : 'plains');
 }
 
 // 本引擎的 8 种超平坦群系 → 原版群系 ID（导出数据包给 Java 用时必须是原版 ID）
 function flatBiomeVanilla(name) {
-  return ({ plains: 'plains', forest: 'forest', birch: 'birch_forest', taiga: 'taiga', snowy: 'snowy_plains', desert: 'desert', mountain: 'windswept_hills', ocean: 'ocean' })[name] || name || 'plains';
+  return ({ plains: 'plains', forest: 'forest', birch: 'birch_forest', taiga: 'taiga', snowy: 'snowy_plains', desert: 'desert', mountain: 'windswept_hills', ocean: 'ocean', void: 'the_void', the_void: 'the_void' })[name] || name || 'plains';
 }
 
 function dpFlatPreset(obj, key) {
