@@ -913,6 +913,7 @@ const CREATIVE_TABS = [
   ['spawn_eggs', '刷怪蛋', 'pig_spawn_egg'],
 ].map(([id, name, icon]) => ({ id, name, icon, get items() { return creativeTabItems(id); } }));
 function experimentalOn(key) {
+  if (key === 'c263_test') return true; // 26.3 已是正式内容，不再需要实验开关
   const g = window.game; const ex = g && g.worldMeta && g.worldMeta.experiments;
   return !key || !!(ex && ex[key]);
 }

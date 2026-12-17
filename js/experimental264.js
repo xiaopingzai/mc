@@ -84,13 +84,27 @@
     defBlock(3233, 'snow_brick_wall', '雪砖墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true, tex: 'snow' }, SB));
   }
 
-  // calcite set (slab, stairs, wall, chiseled)
+  // calcite set: pillar, slab, stairs, wall + polished calcite set + polished calcite bricks set (official 26.4)
   if (!has('calcite_slab')) {
     const CA = { hardness: 0.75, tool: 'pickaxe', needsTool: true, sound: 'stone', tex: 'calcite' };
+    const PC = { hardness: 0.75, tool: 'pickaxe', needsTool: true, sound: 'stone', tex: 'calcite', tintRGB: [242, 243, 237] };
+    const PB = { hardness: 0.75, tool: 'pickaxe', needsTool: true, sound: 'stone', tex: 'calcite', tintRGB: [228, 231, 224] };
     defBlock(3240, 'calcite_slab', '方解石台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, drops: slabDrop('calcite_slab') }, CA));
     defBlock(3241, 'calcite_stairs', '方解石楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true }, CA));
     defBlock(3242, 'calcite_wall', '方解石墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true }, CA));
-    defBlock(3243, 'chiseled_calcite', '雕纹方解石', Object.assign({ tintRGB: [232, 234, 228] }, CA));
+    defBlock(3243, 'calcite_pillar', '方解石柱', Object.assign({}, CA, { tex: { top: 'calcite', side: 'calcite' }, axis: true, texFn: logTex, tintRGB: [236, 238, 232] }));
+    defBlock(3244, 'polished_calcite', '磨制方解石', Object.assign({}, PC));
+    defBlock(3245, 'polished_calcite_slab', '磨制方解石台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, drops: slabDrop('polished_calcite_slab') }, PC));
+    defBlock(3246, 'polished_calcite_stairs', '磨制方解石楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true }, PC));
+    defBlock(3247, 'polished_calcite_wall', '磨制方解石墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true }, PC));
+    defBlock(3248, 'polished_calcite_bricks', '磨制方解石砖', Object.assign({}, PB));
+    defBlock(3249, 'polished_calcite_brick_slab', '磨制方解石砖台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, drops: slabDrop('polished_calcite_brick_slab') }, PB));
+    defBlock(3250, 'polished_calcite_brick_stairs', '磨制方解石砖楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true }, PB));
+    defBlock(3251, 'polished_calcite_brick_wall', '磨制方解石砖墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true }, PB));
+  }
+  // 霜冰 (Frosted Ice)：寒冰硫方怪经过水面时生成，也会被冰霜行者踩出来；不自然掉落
+  if (!has('frosted_ice')) {
+    defBlock(3252, 'frosted_ice', '霜冰', { tex: 'ice', tintRGB: [196, 232, 255], render: 'translucent', opaque: false, opacity: 2, hardness: 0.5, tool: 'pickaxe', sound: 'glass', drops: nothing, cullSame: true, slip: 0.98 });
   }
 
   // ---- items + creative tabs ------------------------------------------------------------------------------------------
@@ -100,7 +114,7 @@
   PUSH('ice_crystal', TAB_N, '冰晶'); PUSH('icicle', TAB_N, '冰柱'); PUSH('brittle_ice', TAB_N, '脆冰');
   ['packed_ice_bricks', 'chiseled_packed_ice', 'packed_ice_brick_slab', 'packed_ice_brick_stairs', 'packed_ice_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
   ['snow_bricks', 'snow_brick_slab', 'snow_brick_stairs', 'snow_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
-  ['calcite_slab', 'calcite_stairs', 'calcite_wall', 'chiseled_calcite'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
+  ['calcite_slab', 'calcite_stairs', 'calcite_wall', 'calcite_pillar', 'polished_calcite', 'polished_calcite_slab', 'polished_calcite_stairs', 'polished_calcite_wall', 'polished_calcite_bricks', 'polished_calcite_brick_slab', 'polished_calcite_brick_stairs', 'polished_calcite_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
   // items that are not blocks go through defItem (it resolves the texture through the atlas and hands out an id)
   const MK = (key, cn, o) => { if (typeof defItem === 'function' && ITEM_KEY[key] === undefined) defItem(key, cn, o); PUSH(key, o.tab, cn); };
   MK('ice_ball', '冰球', { tab: 'misc', stack: 16, texKey: 'snowball' });
@@ -118,10 +132,14 @@
     sh('snow_bricks', 4, ['##', '##'], { '#': [K('snow_block')] });
     sh('chiseled_packed_ice', 1, ['#', '#'], { '#': [K('packed_ice_brick_slab')] });
     sh('chiseled_soulshale', 1, ['#', '#'], { '#': [K('soulshale')] });
-    sh('chiseled_calcite', 1, ['#', '#'], { '#': [K('calcite_slab')] });
+    sh('calcite_pillar', 2, ['#', '#'], { '#': [K('calcite')] });
+    sh('polished_calcite', 4, ['##', '##'], { '#': [K('calcite')] });
+    sh('polished_calcite_bricks', 4, ['##', '##'], { '#': [K('polished_calcite')] });
     sl('packed_ice_brick_slab', 6, 'packed_ice_bricks'); st('packed_ice_brick_stairs', 4, 'packed_ice_bricks'); wl('packed_ice_brick_wall', 6, 'packed_ice_bricks');
     sl('snow_brick_slab', 6, 'snow_bricks'); st('snow_brick_stairs', 4, 'snow_bricks'); wl('snow_brick_wall', 6, 'snow_bricks');
     sl('calcite_slab', 6, 'calcite'); st('calcite_stairs', 4, 'calcite'); wl('calcite_wall', 6, 'calcite');
+    sl('polished_calcite_slab', 6, 'polished_calcite'); st('polished_calcite_stairs', 4, 'polished_calcite'); wl('polished_calcite_wall', 6, 'polished_calcite');
+    sl('polished_calcite_brick_slab', 6, 'polished_calcite_bricks'); st('polished_calcite_brick_stairs', 4, 'polished_calcite_bricks'); wl('polished_calcite_brick_wall', 6, 'polished_calcite_bricks');
     for (const r of R) if (!RECIPES.some((x) => x.type === 'shaped' && x.out === r.out && x.count === r.count)) RECIPES.push(r);
   } catch (e) { console.warn('26.4 recipes', e); }
   // stonecutter: the packed ice bricks and the calcite set can be cut, the snow bricks cannot
@@ -130,8 +148,11 @@
       const add = (input, out, n) => { const k = String(K(input)); (STONECUTTING[k] = STONECUTTING[k] || []).push({ result: out, count: n }); };
       add('packed_ice', 'packed_ice_brick_slab', 2); add('packed_ice', 'packed_ice_brick_stairs', 1); add('packed_ice', 'packed_ice_brick_wall', 1);
       add('packed_ice_bricks', 'packed_ice_brick_slab', 2); add('packed_ice_bricks', 'packed_ice_brick_stairs', 1); add('packed_ice_bricks', 'packed_ice_brick_wall', 1); add('packed_ice_bricks', 'chiseled_packed_ice', 1);
-      add('calcite', 'calcite_slab', 2); add('calcite', 'calcite_stairs', 1); add('calcite', 'calcite_wall', 1); add('calcite', 'chiseled_calcite', 1);
-      add('calcite_slab', 'chiseled_calcite', 1);
+      add('calcite', 'calcite_slab', 2); add('calcite', 'calcite_stairs', 1); add('calcite', 'calcite_wall', 1); add('calcite', 'calcite_pillar', 1); add('calcite', 'polished_calcite', 1);
+      add('calcite', 'polished_calcite_slab', 2); add('calcite', 'polished_calcite_stairs', 1); add('calcite', 'polished_calcite_wall', 1);
+      add('polished_calcite', 'polished_calcite_slab', 2); add('polished_calcite', 'polished_calcite_stairs', 1); add('polished_calcite', 'polished_calcite_wall', 1); add('polished_calcite', 'polished_calcite_bricks', 1);
+      add('calcite', 'polished_calcite_bricks', 1);
+      add('polished_calcite_bricks', 'polished_calcite_brick_slab', 2); add('polished_calcite_bricks', 'polished_calcite_brick_stairs', 1); add('polished_calcite_bricks', 'polished_calcite_brick_wall', 1);
       add('soulshale', 'chiseled_soulshale', 1);
     }
   } catch (e) { console.warn('26.4 stonecutter', e); }
@@ -144,6 +165,32 @@
 // =====================================================================================================================
 (function () {
   if (typeof EFFECTS === 'undefined' || typeof EFFECT_LIST === 'undefined') return;
+
+  // ---- 26.4 data: Flurry disc song, igloo / ancient city loot, Potion of Freezing --------------------------------
+  try {
+    const JD = self.ENTITY_DATA && self.ENTITY_DATA.extra && self.ENTITY_DATA.extra.jukebox_song;
+    if (JD && !JD.flurry) JD.flurry = { comparator_output: 7, length_in_seconds: 154, description: { translate: 'jukebox_song.minecraft.flurry' } };
+  } catch (e) {}
+  try {
+    const L = self.STRUCT_DATA && self.STRUCT_DATA.loot;
+    const addLoot = (key, item, weight, emptyWeight, count) => {
+      const t = L && L[key]; if (!t || t._f264) return;
+      t.pools.push({ rolls: 1, entries: [
+        { type: 'minecraft:item', name: item, weight: weight, ...(count > 1 ? { functions: [{ function: 'minecraft:set_count', count: count }] } : {}) },
+        ...(emptyWeight ? [{ type: 'minecraft:empty', weight: emptyWeight }] : []),
+      ] });
+    };
+    addLoot('chests/igloo_chest', 'minecraft:music_disc_flurry', 3, 7, 1);
+    addLoot('chests/ancient_city', 'minecraft:chiseled_soulshale', 23, 77, 1);
+    addLoot('chests/ancient_city_ice_box', 'minecraft:chiseled_soulshale', 23, 77, 1);
+    if (L) ['chests/igloo_chest', 'chests/ancient_city', 'chests/ancient_city_ice_box'].forEach((k) => { if (L[k]) L[k]._f264 = true; });
+  } catch (e) { console.warn('26.4 loot', e); }
+  try {
+    if (typeof POTIONS !== 'undefined' && !POTIONS.freezing) POTIONS.freezing = [['freezing', 900, 0]];
+    if (typeof BREW_MIXES !== 'undefined' && typeof BREW_INGREDIENTS !== 'undefined' && !BREW_MIXES.some((m) => m[2] === 'freezing')) {
+      BREW_MIXES.push(['awkward', 'ice_ball', 'freezing']); BREW_INGREDIENTS.add('ice_ball');
+    }
+  } catch (e) { console.warn('26.4 potion', e); }
 
   // ---- Freezing: a new bad effect, slower feet and a little damage while it lasts --------------------------------
   if (!EFFECTS.freezing) {
@@ -162,16 +209,36 @@
   }
 
   // ---- per-tick: freezing damage, and brittle ice cracking under the player's feet ------------------------------
+  function leatherWorn(e) {
+    const sl = e && e.inv && e.inv.slots; if (!sl) return false;
+    for (let i = 36; i < 40; i++) {
+      const it = sl[i], d = it && ITEMS && ITEMS[it.id];
+      if (d && d.armor && (d.armor.mat === 'leather' || String(d.key || '').indexOf('leather_') === 0)) return true;
+    }
+    return false;
+  }
+  function freezeImmuneMob(e) {
+    const k = String(e && (e.type || e.key || '')).toLowerCase();
+    return /zombie|drowned|husk|frostbite|stray/.test(k);
+  }
   function freezeAndBrittle(p) {
     const g = p.game; if (!g) return;
     if (p.effectAmp && p.effectAmp('freezing') >= 0 && !p.dead) {
       p._frzT = (p._frzT || 0) + 1;
-      if (p._frzT % 40 === 0 && typeof p.damage === 'function') p.damage(1, { freeze: true });
+      if (p._frzT % 40 === 0) {
+        if (p === g.player) {
+          // 玩家：着火或穿戴任意皮革盔甲时免疫冰冻伤害（效果仍保留）
+          if (!(p.fire > 0 || leatherWorn(p)) && typeof p.damage === 'function') p.damage(1, { freeze: true });
+        } else if (!freezeImmuneMob(p)) {
+          if (typeof p.hurt === 'function') p.hurt(1, { type: 'freeze', freeze: true });
+          else if (typeof p.damage === 'function') p.damage(1, { freeze: true });
+        }
+      }
     } else p._frzT = 0;
     const w = g.world; if (!w || BID.brittle_ice === undefined) return;
     if (!p.onGround || p.dead || p.inWater) { g._brk = null; return; }
     const minY = w.minY || 0;
-    const x = Math.floor(p.pos[0]), z = Math.floor(p.pos[2]), iy = Math.floor(p.pos[1] - 0.08) - minY;
+    const x = Math.floor(p.pos[0]), z = Math.floor(p.pos[2]), iy = Math.floor(p.pos[1] - 0.08);
     if (iy < 0) return;
     if (w.getBlock(x, iy, z) !== BID.brittle_ice) { g._brk = null; return; }
     const k = x + ',' + iy + ',' + z;
@@ -193,6 +260,21 @@
       try { freezeAndBrittle(this); } catch (e) { if (!this.__frzWarn) { this.__frzWarn = true; console.warn('26.4 freeze tick', e); } }
     };
     Player.prototype.tick.__frz264 = true;
+  }
+
+  // 生物同样受冰冻伤害：每 40 tick 掉 1 点，僵尸/溺尸/尸壳/霜咬免疫
+  if (typeof VMob !== 'undefined' && VMob.prototype.tick && !VMob.prototype.tick.__frz264) {
+    const mt = VMob.prototype.tick;
+    VMob.prototype.tick = function (...args) {
+      mt.apply(this, args);
+      try {
+        if (this.dead || !this.effectAmp || this.effectAmp('freezing') < 0) { this._frzT = 0; return; }
+        if (freezeImmuneMob(this)) { this._frzT = 0; return; }
+        this._frzT = (this._frzT || 0) + 1;
+        if (this._frzT % 40 === 0 && typeof this.hurt === 'function') this.hurt(1, { type: 'freeze', freeze: true });
+      } catch (e) {}
+    };
+    VMob.prototype.tick.__frz264 = true;
   }
 
   // ---- Frostbite: the zombie that froze solid ------------------------------------------------------------------
@@ -262,101 +344,6 @@
         return true;
       }
       return useEq.call(this, held, def);
-    };
-  }
-
-  // ---- Jukebox playlists ---------------------------------------------------------------------------------------
-  const DISC_RE = /^music_disc_/;
-  const isDisc = (st) => !!(st && ITEMS[st.id] && DISC_RE.test(ITEMS[st.id].key || ''));
-  if (BID.jukebox !== undefined && BLOCKS[BID.jukebox]) {
-    const use = BLOCKS[BID.jukebox].onUse;
-    BLOCKS[BID.jukebox].onUse = (g, x, y, z) => {
-      const be = g.getBlockEntity(x, y, z, 'jukebox');
-      const held = g.player.inv.slots[g.player.inv.sel];
-      if (g.player.sneaking && isDisc(held)) {          // sneak + disc: put it on the playlist
-        (be.playlist = be.playlist || []).push({ id: held.id });
-        if (be.playlist.length > 12) be.playlist.length = 12;
-        if (g.mode !== 'creative') { held.count--; if (!held.count) g.player.inv.slots[g.player.inv.sel] = null; }
-        g.ui.message('已加入播放列表（' + be.playlist.length + '/12）：' + ITEMS[held.id].cn, '#55FF55');
-        Sound.click(); return true;
-      }
-      if (g.player.sneaking && !isDisc(held)) {         // sneak empty-handed: the playlist screen
-        g.ui.open(new JukeboxPlaylistScreen(g, x, y, z));
-        return true;
-      }
-      if (isDisc(held) && !be.disc) {                   // a disc into the slot also starts the playlist
-        be.disc = held; g.player.inv.slots[g.player.inv.sel] = null;
-        be.plIdx = -1; be.discT = 0; be.playing = true;
-        g.ui.message('正在播放：' + ITEMS[held.id].cn, '#55FF55'); Sound.click(); return true;
-      }
-      return use ? use(g, x, y, z) : true;
-    };
-    // the playlist advances by itself: each disc "plays" 60 s, then the next one is taken from the list
-    const tick = Game.prototype.tick;
-    Game.prototype.tick = function (dt) {
-      const r = tick.call(this, dt);
-      try {
-        if (this.entities && this.blockEntities && !this.__plTick) this.__plTick = 0;
-        if ((this.__plTick = (this.__plTick || 0) + 1) % 20 !== 0) return r;
-        const list = this.blockEntities;
-        for (const key in list) {
-          const be = list[key]; if (!be || be.type !== 'jukebox' || !be.playing) continue;
-          be.discT = (be.discT || 0) + 20;
-          if (be.discT < 1200) continue;
-          be.discT = 0;
-          const pl = be.playlist || [];
-          if (!pl.length) { be.playing = false; be.disc = null; continue; }
-          be.plIdx = ((be.plIdx | 0) + 1) % pl.length;
-          be.disc = { id: pl[be.plIdx].id, count: 1, dmg: 0 };
-          try { this.ui.message('正在播放：' + ITEMS[be.disc.id].cn, '#AAAAAA'); } catch (e) {}
-        }
-      } catch (e) { if (!this.__plWarn) { this.__plWarn = true; console.warn('26.4 playlist', e); } }
-      return r;
-    };
-  }
-
-  // the playlist screen: the discs queued in this jukebox, click one to take it out
-  if (typeof MenuScreen === 'function') {
-    self.JukeboxPlaylistScreen = class JukeboxPlaylistScreen extends MenuScreen {
-      constructor(game, x, y, z) {
-        super(game, '唱片机播放列表');
-        this.x = x; this.y = y; this.z = z; this.be = game.getBlockEntity(x, y, z, 'jukebox');
-        this.pauses = game.state === 'play';
-        this.layout();
-      }
-      back() { this.game.ui.open(null); }
-      onEsc() { this.back(); }
-      layout() {
-        const u = this.game.ui, cx = u.w / 2;
-        const bw = 120, x0 = Math.round(cx - bw / 2), by = u.h - 38;
-        this.widgets = [{ x: x0, y: by, w: bw, h: 20, label: '关闭', onClick: () => this.back() }];
-        this.rowH = 18; this.top = 46;
-      }
-      drawExtra(ui) {
-        const c = ui.ctx, W = Math.min(380, ui.w - 30), x0 = Math.round((ui.w - W) / 2);
-        const pl = (this.be && this.be.playlist) || [];
-        Font.draw(c, pl.length ? '点击一张唱片把它取下来；播放中每 60 秒自动换下一张' : '播放列表是空的：潜行 + 手里拿唱片右键把它加进来', x0, 38, '#A0A0A0');
-        for (let i = 0; i < pl.length; i++) {
-          const y = this.top + i * this.rowH;
-          const cur = this.be && this.be.disc && pl[i] && this.be.disc.id === pl[i].id && i === (this.be.plIdx | 0);
-          Font.draw(c, (i + 1) + '. ' + (ITEMS[pl[i].id] ? ITEMS[pl[i].id].cn : '唱片') + (cur ? '（播放中）' : ''), x0 + 6, y, cur ? '#55FF55' : '#FFFFFF');
-        }
-      }
-      mouseDown(mx, my, btn) {
-        if (super.mouseDown && super.mouseDown(mx, my, btn)) return true;
-        const ui = this.game.ui, W = Math.min(380, ui.w - 30), x0 = Math.round((ui.w - W) / 2);
-        const pl = this.be.playlist || [];
-        for (let i = 0; i < pl.length; i++) {
-          const y = this.top + i * this.rowH - 12;
-          if (mx >= x0 && mx <= x0 + W && my >= y && my <= y + this.rowH) {
-            const [d] = pl.splice(i, 1);
-            if (this.game.dropItem) this.game.dropItem(this.x + 0.5, this.y + 1, this.z + 0.5, d.id, 1);
-            if (this.be.plIdx >= pl.length) this.be.plIdx = pl.length - 1;
-            Sound.click(); return true;
-          }
-        }
-        return false;
-      }
     };
   }
 

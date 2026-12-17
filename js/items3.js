@@ -540,13 +540,65 @@ Game.prototype.jukeboxStop = function (pos) {
   this.jukeboxes.delete(k);
 };
 (() => {
+  // 官方 26.4 唱片机歌单：唱片机正上方放单个箱子（普通/陷阱/铜箱），按槽位顺序播放箱内唱片，
+  // 一张播完自动与箱中下一张交换（上一张回到箱内原槽位）；循环播放。
+  // 空唱片机右键会自动从上方箱子里取第一张唱片播放；播放中空手右键停止并弹出唱片。
+  const chestKeyRe = /^(?:chest|trapped_chest|copper_chest|exposed_copper_chest|weathered_copper_chest|oxidized_copper_chest|waxed_copper_chest|waxed_exposed_copper_chest|waxed_weathered_copper_chest|waxed_oxidized_copper_chest)$/;
+  const playlistChestAt = (g, pos) => {
+    const w = g.world, x = pos[0], y = pos[1] + 1, z = pos[2];
+    const b = BLOCKS[w.getBlock(x, y, z)];
+    if (!b || !chestKeyRe.test(b.key)) return null;
+    if (typeof chestSeam === 'function' && chestSeam(w.getMeta(x, y, z))) return null; // 只认单箱
+    const be = g.getBlockEntity(x, y, z, 'chest');
+    if (!be || !Array.isArray(be.slots)) return null;
+    return be;
+  };
+  const findDiscSlot = (slots, from) => {
+    const n = slots.length;
+    for (let i = 0; i < n; i++) { const idx = (from + i) % n, st = slots[idx]; if (st && discSong(st)) return idx; }
+    return -1;
+  };
+  Game.prototype.jukeboxStartFromChest = function (pos, be) {
+    const chest = playlistChestAt(this, pos);
+    if (!chest) return false;
+    const idx = findDiscSlot(chest.slots, 0);
+    if (idx < 0) return false;
+    const st = chest.slots[idx];
+    chest.slots[idx] = null;
+    be.disc = { id: st.id, count: 1, dmg: st.dmg || 0, ...(st.pot ? { pot: st.pot } : {}) };
+    be.plSlot = idx; be.plDone = false;
+    this.jukeboxPlay(pos, be.disc);
+    return true;
+  };
+  Game.prototype.jukeboxAdvance = function (j, be) {
+    const pos = [j.x, j.y, j.z], chest = playlistChestAt(this, pos);
+    be.plDone = true;
+    if (!chest) return;
+    const cur = be.disc;
+    const from = (be.plSlot == null ? -1 : be.plSlot + 1);
+    const idx = findDiscSlot(chest.slots, from);
+    if (idx < 0) { // 箱内没有别的唱片：原地重播
+      this.jukeboxPlay(pos, cur); be.plDone = false; return;
+    }
+    const nxt = chest.slots[idx];
+    chest.slots[idx] = cur ? { id: cur.id, count: 1, dmg: cur.dmg || 0, ...(cur.pot ? { pot: cur.pot } : {}) } : null;
+    be.disc = { id: nxt.id, count: 1, dmg: nxt.dmg || 0, ...(nxt.pot ? { pot: nxt.pot } : {}) };
+    be.plSlot = idx; be.plDone = false;
+    this.jukeboxPlay(pos, be.disc);
+  };
   const _use = Game.prototype.use;
   Game.prototype.use = function () {
     const p = this.player, t = this.target, held = p.inv.held;
     if (t && !this.targetEntity && BLOCKS[t.id].key === 'jukebox' && !this.net) {
       const be = this.getBlockEntity(...t.pos, 'jukebox');
-      if (be.disc) { this.dropItem(t.pos[0] + 0.5, t.pos[1] + 1.1, t.pos[2] + 0.5, be.disc); be.disc = null; this.jukeboxStop(t.pos); p.swing(); return; }
-      if (held && discSong(held) && !p.sneaking) { be.disc = { ...held, count: 1 }; useOne(this, p); this.jukeboxPlay(t.pos, be.disc); p.swing(); return; }
+      if (be.disc) { this.dropItem(t.pos[0] + 0.5, t.pos[1] + 1.1, t.pos[2] + 0.5, be.disc); be.disc = null; be.plSlot = null; be.plDone = true; this.jukeboxStop(t.pos); p.swing(); return; }
+      if (held && discSong(held) && !p.sneaking) {
+        be.disc = { id: held.id, count: 1, dmg: held.dmg || 0, ...(held.pot ? { pot: held.pot } : {}) }; useOne(this, p);
+        be.plSlot = null; be.plDone = true; this.jukeboxPlay(t.pos, be.disc); p.swing(); return;
+      }
+      if (!held || !held.id) { // 空手：从上方箱子自动取唱片
+        if (this.jukeboxStartFromChest(t.pos, be)) { p.swing(); return; }
+      }
     }
     return _use.call(this);
   };
@@ -562,11 +614,17 @@ Game.prototype.jukeboxStop = function (pos) {
   Game.prototype.tick = function (...args) {
     const r = _t.apply(this, args);
     if (!this.jukeboxes || !this.player) return r;
-    for (const [k, j] of this.jukeboxes) {
+    for (const [k, j] of [...this.jukeboxes]) {
       if (BLOCKS[this.world.getBlock(j.x, j.y, j.z)].key !== 'jukebox') { this.jukeboxStop([j.x, j.y, j.z]); continue; }
       const d = Math.hypot(this.player.pos[0] - j.x - 0.5, this.player.pos[1] - j.y, this.player.pos[2] - j.z - 0.5);
-      if ((this.tickCount - j.t0) / 20 > j.song.length_in_seconds) j.playing = false;
-      if (j.playing && this.tickCount % 20 === 0 && d < 32) this.particles.spawn('note', j.x + 0.5, j.y + 1.2, j.z + 0.5, 0, 0.05, 0, { col: [Math.random() * 255 | 0, Math.random() * 255 | 0, Math.random() * 255 | 0] });
+      if (!j.playing) continue;
+      if ((this.tickCount - j.t0) / 20 > j.song.length_in_seconds) {
+        j.playing = false;
+        const be = this.blockEntities && this.blockEntities.get(k);
+        if (be && be.disc && !be.plDone) this.jukeboxAdvance(j, be);
+        continue;
+      }
+      if (this.tickCount % 20 === 0 && d < 32) this.particles.spawn('note', j.x + 0.5, j.y + 1.2, j.z + 0.5, 0, 0.05, 0, { col: [Math.random() * 255 | 0, Math.random() * 255 | 0, Math.random() * 255 | 0] });
     }
     return r;
   };

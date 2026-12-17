@@ -2926,6 +2926,7 @@ const CREATIVE_TABS = [
   ['spawn_eggs', '刷怪蛋', 'pig_spawn_egg'],
 ].map(([id, name, icon]) => ({ id, name, icon, get items() { return creativeTabItems(id); } }));
 function experimentalOn(key) {
+  if (key === 'c263_test') return true; // 26.3 已是正式内容，不再需要实验开关
   const g = window.game; const ex = g && g.worldMeta && g.worldMeta.experiments;
   return !key || !!(ex && ex[key]);
 }
@@ -4155,12 +4156,20 @@ class World {
     const ch = new Chunk(cx, cz).beginFlat(), B = ch.blocks;
     const BED = BID.bedrock ?? 6, GRASS = BID.grass_block ?? 2, DIRT = BID.dirt ?? 3;
     if (this.voidWorld) {
-      // 原版 Void 预设：整个世界没有地形方块，只有空气。
-      // 这里在出生点区块 0,0 留一个 3×3 基岩平台，避免玩家一出生直接掉进虚空；
-      // 平台之外仍然是纯虚空，可以搭桥或直接飞出去。
-      if (this.dim === 'overworld' && cx === 0 && cz === 0) {
-        const ly = 63 - (this.minY || 0);
-        if (ly >= 0 && ly < HEIGHT) for (let z = 0; z < 3; z++) for (let x = 0; x < 3; x++) B[(ly << 8) | (z << 4) | x] = BED;
+      // 虚空世界（原版 Void 预设 / 单一群系选虚空）：整个世界只有空气，
+      // 出生点生成原版 48×48 石头起始平台（中心 3×3 圆石），平台位于世界最低点上方 3 格（y=-61）。
+      // 平台跨 3×3 个区块（x/z ∈ [-16..31]），按各自区块裁切写入。
+      if (this.dim === 'overworld') {
+        const STONE = BID.stone ?? 1, COB = BID.cobblestone ?? 4, ly = 3; // 内部 3 = minY + 3
+        if (ly >= 0 && ly < HEIGHT) {
+          const x0 = cx * 16, z0 = cz * 16;
+          for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+            const x = x0 + lx, z = z0 + lz;
+            if (x < -16 || x > 31 || z < -16 || z > 31) continue;
+            const center = x >= 7 && x <= 9 && z >= 7 && z <= 9;
+            B[(ly << 8) | (lz << 4) | lx] = center ? COB : STONE;
+          }
+        }
       }
       const biomeId0 = BI.VOID; // 原版 Void 预设固定使用 minecraft:the_void（虚空）群系
       for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
@@ -5502,7 +5511,9 @@ class World {
     m = m || {};
     const SINGLE = { plains: BI.PLAINS, forest: BI.FOREST, desert: BI.DESERT, taiga: BI.TAIGA, snowy: BI.SNOWY, birch: BI.BIRCH, mountain: BI.MOUNTAIN, ocean: BI.OCEAN, void: BI.VOID, the_void: BI.VOID };
     this.worldType = wt;
-    this.voidWorld = wt === 'void';
+    // 原版 Void 预设，以及单一生物群系里选「虚空」(the_void)：真正的空世界 + 起始平台
+    // （原版 1.18+ 单一群系 the_void 仍会跑噪声地形，这里按网页版/用户预期做成纯虚空）
+    this.voidWorld = wt === 'void' || (wt === 'single_biome' && (m.biome === 'the_void' || m.biome === 'void'));
     this.flatAll = wt === 'flat_all' || this.voidWorld;
     // flat_all 的每个维度都按超平坦处理：这样出生点、群系、地形装饰与 F3 坐标
     // 不会在下界/末地退回普通世界逻辑。纯 flat 仍然只作用于主世界。
@@ -5987,6 +5998,12 @@ class World {
     if (!IS_FLUID[id]) return;
     let meta = wl ? 0 : this.getMeta(x, y, z);
     const water = id === WATER, drop = water || this.dim === 'nether' ? 1 : 2, other = water ? LAVA : WATER;
+    // 26.4：与蓝冰水平相邻的水会变成脆冰 (Brittle Ice)
+    if (water && !wl && BID.brittle_ice !== undefined && BID.blue_ice !== undefined && this.getBlock(x, y, z) === WATER) {
+      if (this.getBlock(x + 1, y, z) === BID.blue_ice || this.getBlock(x - 1, y, z) === BID.blue_ice || this.getBlock(x, y, z + 1) === BID.blue_ice || this.getBlock(x, y, z - 1) === BID.blue_ice) {
+        this.setBlock(x, y, z, BID.brittle_ice, 0); return;
+      }
+    }
     // fluid contact
     if (!water) {
       for (let d = 0; d < 6; d++) {

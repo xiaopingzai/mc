@@ -239,9 +239,13 @@ VMOB.slime.loot = 'slime';
 const SULFUR_ARCHETYPES = (() => {
   const out = {};
   const tags = (typeof RECIPE_DATA !== 'undefined' && RECIPE_DATA.tags) || {};
-  for (const a of ['bouncy', 'regular', 'slow_flat', 'fast_flat', 'light', 'fast_sliding', 'slow_sliding', 'sticky', 'high_resistance', 'explosive', 'hot', 'slow_bouncy']) {
+  for (const a of ['bouncy', 'regular', 'slow_flat', 'fast_flat', 'light', 'fast_sliding', 'cold', 'slow_sliding', 'sticky', 'high_resistance', 'explosive', 'hot', 'slow_bouncy']) {
     out[a] = new Set(tags['sulfur_cube_archetype/' + a] || []);
   }
+  // 26.4：蓝冰从 fast_sliding 挪到新原型 cold（同速滑属性但会漂浮、移动时冻结下方水面）
+  out.fast_sliding.delete('blue_ice'); out.cold.add('blue_ice');
+  for (const k of ['packed_ice_bricks', 'chiseled_packed_ice', 'packed_ice_brick_slab', 'packed_ice_brick_stairs', 'packed_ice_brick_wall', 'snow_bricks', 'chiseled_snow_bricks', 'snow_brick_slab', 'snow_brick_stairs', 'snow_brick_wall']) out.fast_sliding.add(k);
+  for (const k of ['calcite', 'calcite_pillar', 'polished_calcite', 'polished_calcite_bricks']) out.slow_bouncy.add(k);
   return out;
 })();
 const sulfurArchetypeOf = (key) => {
@@ -256,6 +260,7 @@ const SULFUR_PROFILE = {
   fast_flat: { jump: 1.05, slip: 0.92, speed: 1.15, kbResist: -1, hpMul: 1, air: 0.3 },
   light: { jump: 1.25, slip: 0.9, speed: 1, kbResist: -1, hpMul: 1, air: 0.25, buoyant: true },
   fast_sliding: { jump: 0.9, slip: 0.98, speed: 1.3, kbResist: 0.5, hpMul: 1, air: 0.2 },
+  cold: { jump: 0.9, slip: 0.98, speed: 1.3, kbResist: 0.5, hpMul: 1, air: 0.2, cold: true, buoyant: true },
   slow_sliding: { jump: 0.8, slip: 0.95, speed: 0.85, kbResist: 0.8, hpMul: 2, air: 0.2 },
   sticky: { jump: 0.6, slip: 0.15, speed: 0.85, kbResist: -2, hpMul: 1, air: 1 },
   high_resistance: { jump: 0.85, slip: 0.7, speed: 0.9, kbResist: 0.7, hpMul: 3, air: 1 },
@@ -338,8 +343,26 @@ class SulfurCube extends Slime {
     // archetype jump strength: slime sets the hop velocity the moment squish turns 1
     if (this.squish === 1 && squishBefore !== 1 && f.jump !== 1) this.vel[1] *= f.jump;
   }
+  freezeWaterDisc() {
+    const g = this.game, w = g && g.world; if (!w || BID.frosted_ice === undefined) return;
+    const cx = Math.floor(this.pos[0]), cy = Math.floor(this.pos[1] - 0.05), cz = Math.floor(this.pos[2]);
+    let changed = false;
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+      if (dx * dx + dz * dz > 5) continue;
+      const x = cx + dx, z = cz + dz;
+      if (w.getBlock(x, cy, z) !== BID.water) continue;
+      if (w.getBlock(x, cy + 1, z) !== 0) continue; // 水上方必须是空气
+      w.setBlock(x, cy, z, BID.frosted_ice, 0); changed = true;
+    }
+    if (changed && g.flushMesh) g.flushMesh();
+  }
   afterMove() {
     const g = this.game, t = this.target, f = this.profile();
+    // 26.4 cold：在地面移动时把下方水面冻成霜冰圆盘
+    if (f.cold && this.onGround) {
+      if (this._iceCd === undefined) this._iceCd = 0;
+      if (--this._iceCd <= 0) { this._iceCd = 6; this.freezeWaterDisc(); }
+    }
     // hot archetype: touching it burns (magma)
     if (f.hot && t && this.distTo(t) < this.w * 0.6 + t.w * 0.5 + 0.3) {
       if (t.hurt(1, { type: 'sulfurCubeHot', attacker: this, knockFrom: this.pos })) { t.fire = Math.max(t.fire || 0, 60); }

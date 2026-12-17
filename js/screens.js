@@ -510,7 +510,7 @@ const WORLD_TYPE_LIST = [
   { key: 'normal', label: '默认', desc: ['标准的世界生成：生物群系、结构与地形'] },
   { key: 'flat', label: '超平坦', desc: ['只有几层方块，可以自定义层、生物群系、湖、岩浆湖、植被、地牢与奖励箱'] },
   { key: 'flat_all', label: '超平坦（全维度）', desc: ['主世界、下界、末地全部是超平坦（下界用下界岩、末地用末地石铺底）'] },
-  { key: 'void', label: '虚空', desc: ['没有地形，整个世界只有空气；出生点保留 3×3 基岩平台，其余位置掉下去会进入虚空'] },
+  { key: 'void', label: '虚空', desc: ['没有地形，整个世界只有空气；出生点保留原版 48×48 石头平台（中心 3×3 圆石），其余位置掉下去会进入虚空'] },
   { key: 'large_biomes', label: '大型生物群系', desc: ['生物群系的范围是默认的四倍'] },
   { key: 'amplified', label: '放大化', desc: ['地形起伏放大，山峰更高、峡谷更深'] },
   { key: 'single_biome', label: '单一生物群系', desc: ['整个世界只有一种生物群系'] },
@@ -523,8 +523,6 @@ const EXPERIMENT_LIST = [
   { key: 'minecart_improvements', label: '矿车改进', desc: '最高速度由 minecartMaxSpeed 控制（默认 8 格/秒，最大 1000）' },
   { key: 'redstone_experiments', label: '红石实验', desc: '红石线分叉时左侧优先更新，时钟和脉冲的先后与原版实验一致' },
   { key: 'trade_rebalance', label: '村民交易重平衡', desc: '图书管理员按生物群系出售不同的附魔书：沼泽卖经验修补，沙漠卖效率' },
-  // 26.3 preview content, kept behind an experiment like vanilla's "Chaos" drop items
-  { key: 'c263_test', label: '26.3 测试内容', desc: '杨木全套、三色杨树叶、彩色羊毛与混凝土台阶楼梯、草编床、红色灌木、架生蘑菇' },
 ];
 const LOADING_TIPS = [
   '末地的十根黑曜石柱，位置和高度都由世界种子的一个随机数决定。',
@@ -1559,6 +1557,10 @@ class OptionsListScreen extends MenuScreen {
         if (this.note !== undefined) this.note = '已' + (s.smoothLight !== false ? '打开' : '关闭') + '平滑光照，重建了 ' + n + ' 个区块';
         g.ui.message((s.smoothLight !== false ? '平滑光照：开' : '平滑光照：关（更省性能）') + (n ? '（重建 ' + n + ' 个区块）' : ''), '#FFFF55');
       }, { tip: ['开：原版的平滑光照（角落变暗、方块间过渡自然）', '关：每个面只用面中心一点的光照，没有阴影过渡，省性能'] }),
+      bt(() => '改进雾：' + onoff(s.improvedFog !== false), () => {
+        s.improvedFog = s.improvedFog === false; g.saveSettings();
+        g.ui.message(s.improvedFog ? '改进雾：开' : '改进雾：关', '#FFFF55');
+      }, { tip: ['26.4 原版新雾效：远处雾气更早融入天空，过渡更柔和', '关：恢复旧版的远景雾'] }),
       bt('复制性能报告', () => copyText(PerfMon.report(g, null, 0)).then(ok => g.ui.message(ok ? '性能报告已复制到剪贴板' : '无法写入剪贴板，报告已输出到浏览器控制台', '#FFFF55')),
         { tip: ['复制最近 240 帧的帧时间、内存和设备信息', '游戏中按 F3 + L 记录 10 秒的完整报告'] }),
     ];

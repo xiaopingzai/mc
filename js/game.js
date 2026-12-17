@@ -21,7 +21,7 @@ class Game {
   constructor() {
     const saved = this.loadSettings();
     this.hadSettings = Object.keys(saved).length > 0;
-    this.settings = Object.assign({ fov: 70, renderDist: 8, sens: 0.5, volume: 0.8, musicVolume: 0.5, gamma: 0.5, guiScale: 0, clouds: true, bobbing: true, advTooltips: false, resScale: 1, shaders: 0,
+    this.settings = Object.assign({ fov: 70, renderDist: 8, sens: 0.5, volume: 0.8, musicVolume: 0.5, gamma: 0.5, guiScale: 0, clouds: true, bobbing: true, improvedFog: true, advTooltips: false, resScale: 1, shaders: 0,
       maxFps: 0, vsync: true, graphics: 'fancy', dynRes: false, rotatePortrait: true, rotatePortraitUiVersion: 5,
       // 语言（简繁字形转换）与聊天显示设置（原版“聊天设置”页）
       lang: 'zh_cn', chatVisibility: 'full', chatOpacity: 0.5, chatWidth: 1, chatHeight: 10, chatFocusHeight: 20, chatColors: true,
@@ -217,6 +217,7 @@ class Game {
   }
   findSpawn() {
     const w = this.world;
+    if (w.voidWorld) return [8, 4, 8]; // 起始平台中心（内部 y 4 = 世界最低点上方 4 格）
     if (w.flat) return [0, w.flatTopY() + 1, 0];
     for (let r = 0; r < 400; r += 8) {
       for (let a = 0; a < 16; a++) {
@@ -241,17 +242,20 @@ class Game {
     const preset = wt === 'legacy999' ? 'normal' : wt;
     if (preset === 'debug') mode = 'spectator';
     const isFlat = preset === 'flat' || preset === 'flat_all';
+    // 单一生物群系选虚空：走本地超平坦生成器的空世界分支（真正的虚空，不是噪声地形）
+    const singleVoid = preset === 'single_biome' && (opts.biome === 'the_void' || opts.biome === 'void');
+    const isVoid = preset === 'void' || singleVoid;
     // 默认世界与单一群系世界走完整生成器（gen 2）：单一群系用 FixedBiomeSource 固定群系，
-    // 因此 26.3 斑驳森林、26.4 冰洞和原版「虚空」（the_void）都能真正生成。
-    // 其余特殊世界类型（超平坦、放大化、大型生物群系、调试模式等）仍走本地生成器（gen 1）。
-    const gen = (preset === 'normal' || preset === 'single_biome') && !legacy ? 2 : 1;
+    // 因此 26.3 斑驳森林、26.4 冰洞都能真正生成。
+    // 其余特殊世界类型（超平坦、虚空、放大化、大型生物群系、调试模式等）仍走本地生成器（gen 1）。
+    const gen = (preset === 'normal' || preset === 'single_biome') && !legacy && !singleVoid ? 2 : 1;
     let seed;
     if (gen === 2) seed = parseSeed(seedStr);
     else { seed = parseInt(seedStr, 10); if (!seedStr) seed = (Math.random() * 2 ** 31) | 0; else if (isNaN(seed) || String(seed) !== seedStr.trim()) seed = hashStr(seedStr); }
     const id = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const meta = { id, name: name || '新的世界', seed, gen, mode, flat: isFlat, created: Date.now(), lastPlayed: Date.now(), time: preset === 'debug' ? 6000 : 1000, player: null,
       hardcore: !!opts.hardcore, difficulty: opts.difficulty ?? 2, cheats: opts.cheats ?? mode === 'creative', structures: opts.structures !== false, bonus: !!opts.bonus,
-      worldType: preset, flatLayers: opts.flatLayers || null, flatBottom: isFlat ? -64 : null, flatBiome: opts.flatBiome || 'plains', flatOpts: opts.flatOpts || null, bonusChest: !!opts.bonus,
+      worldType: preset, flatLayers: opts.flatLayers || null, flatBottom: (isFlat || isVoid) ? -64 : null, flatBiome: opts.flatBiome || 'plains', flatOpts: opts.flatOpts || null, bonusChest: !!opts.bonus,
       biome: opts.biome || 'plains', experiments: opts.experiments || {}, gameRules: opts.gameRules || null,
       legacyBedrock: !!legacy, legacySize: legacy ? (opts.legacySize || 256) : 0 };
     await DB.putWorld(meta);
@@ -281,6 +285,12 @@ class Game {
     if (this.ui) { this.ui.chat.length = 0; this.ui.chatOff = 0; this.ui.pinned = null; }
     this.ui.open(new LoadingScreen(this, '正在载入世界…'));
     this.worldMeta = meta;
+    // 旧版「单一生物群系：虚空」建成了 gen2 普通噪声地形；载入旧存档时改回真空世界生成器
+    // （必须在 initDims 建维度之前改好，出生点和区块都按新生成器来）
+    if (meta.worldType === 'single_biome' && (meta.biome === 'the_void' || meta.biome === 'void') && meta.gen === 2) {
+      meta.gen = 1; meta.flatBottom = -64; meta._voidFix = true;
+      meta.spawn = null; meta.player = null;
+    }
     // 旧版基岩彩蛋：±128 的有限世界边界（256×256），进入后把玩家限制在边界内
     this.legacyBorder = meta.legacyBedrock ? Math.max(32, Math.floor((meta.legacySize || 256) / 2)) : 0;
     this.legacyBedrock = !!meta.legacyBedrock;
@@ -2682,6 +2692,13 @@ class Game {
       const sl = this.world.skyAt(Math.floor(p.pos[0]), Math.floor(p.pos[1] + 1.6), Math.floor(p.pos[2]));
       const k = clamp(sl / 10, 0.25, 1);
       fog = fog.map(v => v * k + (1 - k) * 0.02);
+    }
+    // 26.4 改进雾 (Improved Fog)：雾更早、更柔和地融入天空颜色（水下/岩浆/细雪/失明不受影响）
+    if (this.settings.improvedFog !== false && !this.headInWater && !this.headInLava && !this.headInPowder && !(p && p.effects && (p.hasEffect('blindness') || p.hasEffect('darkness')))) {
+      const nearK = 0.72 + 0.18 * clamp(rd / 16, 0, 1);
+      fogNear = Math.max(2, fogNear * nearK); fogFar = Math.max(24, fogFar * (0.86 + 0.1 * clamp(rd / 16, 0, 1)));
+      const mk = 0.14 + 0.1 * clamp(1 - rd / 32, 0, 1);
+      fog = fog.map((v, i) => v + ((sky[i] ?? v) - v) * mk);
     }
     // stars and clouds (vanilla getStarBrightness / getCloudColor)
     let stars = 1 - (c * 2 + 0.25); stars = clamp(stars, 0, 1); stars = stars * stars * 0.5 * (1 - rain);

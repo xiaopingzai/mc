@@ -386,7 +386,7 @@ RS.analog = function (g, x, y, z) {
   if (k === 'end_portal_frame') return prop(id, m, 'eye') === 'true' ? 15 : 0;
   if (k === 'respawn_anchor') return Math.floor((+prop(id, m, 'charges') || 0) * 15 / 4);
   if (k === 'beehive' || k === 'bee_nest') return +prop(id, m, 'honey_level') || 0;
-  if (k === 'jukebox') { const be = g.blockEntities.get(rsKey(x, y, z)); return be && be.disc ? 1 : 0; }
+  if (k === 'jukebox') { const be = g.blockEntities.get(rsKey(x, y, z)); const sg = be && be.disc && typeof discSong === 'function' ? discSong(be.disc) : null; return sg ? (sg.comparator_output || 1) : 0; }
   return null;
 };
 
