@@ -393,7 +393,8 @@ class DragonFireball extends Entity {
       const p = g.player, b = p.box();
       const hitP = nx > b[0] - 0.5 && nx < b[3] + 0.5 && ny > b[1] - 0.5 && ny < b[4] + 0.5 && nz > b[2] - 0.5 && nz < b[5] + 0.5;
       const id = this.world.getBlock(Math.floor(nx), Math.floor(ny), Math.floor(nz));
-      if (hitP || (id && BLOCKS[id].solid) || ny < 0) { this.burst(); return; }
+      if (ny < -64) { this.dead = true; return; } // 原版 Entity.checkBelowWorld：低于 minY-64 直接 discard
+      if (hitP || (id && BLOCKS[id].solid)) { this.burst(); return; }
       this.pos[0] = nx; this.pos[1] = ny; this.pos[2] = nz;
     }
     const pp = g.particles.spawn('breath', this.pos[0], this.pos[1], this.pos[2], (Math.random() - 0.5) * 0.05, 0, (Math.random() - 0.5) * 0.05);
@@ -437,7 +438,9 @@ class ThrownPearl extends Entity {
         if (nx > b[0] && nx < b[3] && ny > b[1] && ny < b[4] && nz > b[2] && nz < b[5]) { hit = e; break; }
       }
       const id = this.world.getBlock(Math.floor(nx), Math.floor(ny), Math.floor(nz));
-      if (hit || (id && BLOCKS[id].solid) || ny < -60) {
+      // 原版非生物实体低于 level.getMinY() - 64（内部 -64）直接 discard，不传送玩家
+      if (ny < -64) { this.dead = true; return; }
+      if (hit || (id && BLOCKS[id].solid)) {
         if (hit) hit.hurt(0.01, { type: 'pearl', attacker: this.owner });
         this.land(); return;
       }
@@ -450,7 +453,7 @@ class ThrownPearl extends Entity {
     this.dead = true;
     const g = this.game, p = this.owner;
     particleBurst(g, 'portal', this.pos[0], this.pos[1], this.pos[2], 32, 1);
-    if (p !== g.player || p.deathTime > 0 || this.pos[1] < -60) return;
+    if (p !== g.player || p.deathTime > 0 || this.pos[1] < -64) return;
     // back off from the surface a little so the player doesn't end up inside a block
     p.pos = [this.pos[0] - this.vel[0] * 0.3, this.pos[1] - Math.max(0, this.vel[1]) * 0.3, this.pos[2] - this.vel[2] * 0.3];
     let guard = 0;

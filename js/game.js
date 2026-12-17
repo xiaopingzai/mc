@@ -942,6 +942,9 @@ class Game {
   // one entity's tick: an entity whose tick keeps failing (5 ticks in a row) is taken out of the world, so
   // one broken mob can't stop everything else
   tickEntity(e) {
+    // 原版 Entity.baseTick → onBelowWorld：非生物实体低于 level.getMinY() - 64（内部坐标 < -64）直接 discard。
+    // 生物（Living）不在这里丢弃，由 Living.baseTick 按原版每 tick 受 4 点 fellOutOfWorld 伤害直至死亡。
+    if (!(e instanceof Living) && e.pos[1] < -64) { e.dead = true; return; }
     try { e.tick(); e.tickErrs = 0; }
     catch (err) {
       e.tickErrs = (e.tickErrs || 0) + 1;

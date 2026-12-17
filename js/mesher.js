@@ -181,7 +181,8 @@ const Mesher = {
         const out = !ch || y < 0 || y >= HEIGHT;
         const B = out ? null : ch.bs[s], M = out ? null : ch.ms[s], L = out ? null : ch.ls[s];
         const P = B && B.p, D = B && B.d;
-        const fid = y < 0 && world.dim !== 'end' ? 6 : 0; // below the world: bedrock (the End: void)
+        // 原版 26.3：低于 level.getMinY() 的全部是空气（虚空），所有维度统一；不再在主世界/下界下方虚构基岩层。
+        const fid = 0;
         const fl = out ? (y < 0 ? 0 : skyDef) : ch.lu[s];
         for (let lz = za; lz <= zb; lz++) {
           const pb = ((py + 1) * 18 + (lz + dcz * 16 + 1)) * 18 + dcx * 16 + 1, cb = row | (lz << 4);

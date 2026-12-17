@@ -3676,28 +3676,16 @@ class World {
   // ---- access -------------------------------------------------------------
   getChunk(cx, cz) { return this.chunks.get(ckey(cx, cz)); }
   getBlock(x, y, z) {
-    // 原版主世界负高度：内部 0 层对应世界 y=-64。负 y 查询在这里换算到内部层，
-    // 所以 getBlock(0,-64,0) 是基岩，getBlock(0,-65,0) 才是虚空；y>=0 仍走内部坐标。
-    let iy = y;
-    if (y < 0) {
-      const base = this.minY || 0;
-      if (base >= 0 || y < base) return 0;
-      iy = y - base;
-    }
-    if (iy < 0 || iy >= HEIGHT) return 0;
+    // 全部使用内部坐标（内部 0 = 维度最低层，世界负高度由命令解析/存档读写处先换算）。
+    // 原版 26.3：低于 level.getMinY() 的方块状态是空气（虚空），不能用内部负 y 去反查世界负高度层。
+    if (y < 0 || y >= HEIGHT) return 0;
     const c = this.chunks.get(ckey(x >> 4, z >> 4));
-    return c ? c.getB((iy << 8) | ((z & 15) << 4) | (x & 15)) : 0;
+    return c ? c.getB((y << 8) | ((z & 15) << 4) | (x & 15)) : 0;
   }
   getMeta(x, y, z) {
-    let iy = y;
-    if (y < 0) {
-      const base = this.minY || 0;
-      if (base >= 0 || y < base) return 0;
-      iy = y - base;
-    }
-    if (iy < 0 || iy >= HEIGHT) return 0;
+    if (y < 0 || y >= HEIGHT) return 0;
     const c = this.chunks.get(ckey(x >> 4, z >> 4));
-    return c ? c.getM((iy << 8) | ((z & 15) << 4) | (x & 15)) : 0;
+    return c ? c.getM((y << 8) | ((z & 15) << 4) | (x & 15)) : 0;
   }
   // waterlogged blocks (vanilla's waterlogged=true: a stair, slab, fence ... with water in its cell): a set of block
   // indices per chunk (chunk.wl), saved with it; the block keeps its own id and meta
@@ -7160,7 +7148,8 @@ const Mesher = {
         const out = !ch || y < 0 || y >= HEIGHT;
         const B = out ? null : ch.bs[s], M = out ? null : ch.ms[s], L = out ? null : ch.ls[s];
         const P = B && B.p, D = B && B.d;
-        const fid = y < 0 && world.dim !== 'end' ? 6 : 0; // below the world: bedrock (the End: void)
+        // 原版 26.3：低于 level.getMinY() 的全部是空气（虚空），所有维度统一；不再在主世界/下界下方虚构基岩层。
+        const fid = 0;
         const fl = out ? (y < 0 ? 0 : skyDef) : ch.lu[s];
         for (let lz = za; lz <= zb; lz++) {
           const pb = ((py + 1) * 18 + (lz + dcz * 16 + 1)) * 18 + dcx * 16 + 1, cb = row | (lz << 4);

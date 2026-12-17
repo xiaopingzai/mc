@@ -4763,10 +4763,10 @@ class Living extends Entity {
         if (Math.abs(mx) >= 0.003 || Math.abs(mz) >= 0.003) this.hurt(1, { type: 'berry' });
       }
     }
-    // 实体坐标是内部坐标（内部 0 对应维度最低点：主世界 -64，下界/末地 0）。
-    // 原版 Entity.checkBelowWorld：脚底低于世界最低高度就进入虚空并持续受伤，
-    // 而不是等落到内部 -64（世界 y=-128）才受伤。
-    if (this.pos[1] < 0) this.hurt(4, { type: 'void' });
+    // 原版 26.3 Entity.checkBelowWorld：getY() < level.getMinY() - 64 才进入虚空（onBelowWorld）。
+    // 本工程实体用内部坐标（内部 0 = 维度最低点），所以阈值统一是内部 -64：
+    // 主世界 minY=-64 → 世界 y=-128；下界/末地 minY=0 → 世界 y=-64。低于阈值时 LivingEntity 每次判定受 4 点虚空伤害。
+    if (this.pos[1] < -64) this.hurt(4, { type: 'void' });
   }
   onLand(d) {
     if (this.slowFall) return;
@@ -5015,9 +5015,9 @@ class Player extends Living {
       } else if (this.food <= 0) {
         if (this.foodTimer >= 80) { const d = this.game.difficulty; if (this.health > 10 || d === 3 || (this.health > 1 && d === 2)) this.hurt(1, { type: 'starve' }); this.foodTimer = 0; }
       } else this.foodTimer = 0;
-    // (not topped up below the world: the void hurts creative players too, and refilled every tick they never died -
-    // players' feedback 2026-10-31)
-    } else { this.food = 20; if (this.pos[1] >= 0) this.health = this.maxHealth; this.air = 300; this.fire = 0; }
+    // (not topped up below the world: out_of_world bypasses invulnerability, so the void hurts creative players too;
+    // stop refilling at the same internal -64 threshold as checkBelowWorld)
+    } else { this.food = 20; if (this.pos[1] >= -64) this.health = this.maxHealth; this.air = 300; this.fire = 0; }
     if (this.swingT > 0) this.swingT--;
   }
   tick(input) {
@@ -6297,7 +6297,8 @@ class DragonFireball extends Entity {
       const p = g.player, b = p.box();
       const hitP = nx > b[0] - 0.5 && nx < b[3] + 0.5 && ny > b[1] - 0.5 && ny < b[4] + 0.5 && nz > b[2] - 0.5 && nz < b[5] + 0.5;
       const id = this.world.getBlock(Math.floor(nx), Math.floor(ny), Math.floor(nz));
-      if (hitP || (id && BLOCKS[id].solid) || ny < 0) { this.burst(); return; }
+      if (ny < -64) { this.dead = true; return; } // 原版 Entity.checkBelowWorld：低于 minY-64 直接 discard
+      if (hitP || (id && BLOCKS[id].solid)) { this.burst(); return; }
       this.pos[0] = nx; this.pos[1] = ny; this.pos[2] = nz;
     }
     const pp = g.particles.spawn('breath', this.pos[0], this.pos[1], this.pos[2], (Math.random() - 0.5) * 0.05, 0, (Math.random() - 0.5) * 0.05);
@@ -6341,7 +6342,9 @@ class ThrownPearl extends Entity {
         if (nx > b[0] && nx < b[3] && ny > b[1] && ny < b[4] && nz > b[2] && nz < b[5]) { hit = e; break; }
       }
       const id = this.world.getBlock(Math.floor(nx), Math.floor(ny), Math.floor(nz));
-      if (hit || (id && BLOCKS[id].solid) || ny < -60) {
+      // 原版非生物实体低于 level.getMinY() - 64（内部 -64）直接 discard，不传送玩家
+      if (ny < -64) { this.dead = true; return; }
+      if (hit || (id && BLOCKS[id].solid)) {
         if (hit) hit.hurt(0.01, { type: 'pearl', attacker: this.owner });
         this.land(); return;
       }
@@ -6354,7 +6357,7 @@ class ThrownPearl extends Entity {
     this.dead = true;
     const g = this.game, p = this.owner;
     particleBurst(g, 'portal', this.pos[0], this.pos[1], this.pos[2], 32, 1);
-    if (p !== g.player || p.deathTime > 0 || this.pos[1] < -60) return;
+    if (p !== g.player || p.deathTime > 0 || this.pos[1] < -64) return;
     // back off from the surface a little so the player doesn't end up inside a block
     p.pos = [this.pos[0] - this.vel[0] * 0.3, this.pos[1] - Math.max(0, this.vel[1]) * 0.3, this.pos[2] - this.vel[2] * 0.3];
     let guard = 0;
@@ -10200,6 +10203,9 @@ class Game {
   // one entity's tick: an entity whose tick keeps failing (5 ticks in a row) is taken out of the world, so
   // one broken mob can't stop everything else
   tickEntity(e) {
+    // 原版 Entity.baseTick → onBelowWorld：非生物实体低于 level.getMinY() - 64（内部坐标 < -64）直接 discard。
+    // 生物（Living）不在这里丢弃，由 Living.baseTick 按原版每 tick 受 4 点 fellOutOfWorld 伤害直至死亡。
+    if (!(e instanceof Living) && e.pos[1] < -64) { e.dead = true; return; }
     try { e.tick(); e.tickErrs = 0; }
     catch (err) {
       e.tickErrs = (e.tickErrs || 0) + 1;

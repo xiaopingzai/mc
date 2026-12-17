@@ -302,10 +302,10 @@ class Living extends Entity {
         if (Math.abs(mx) >= 0.003 || Math.abs(mz) >= 0.003) this.hurt(1, { type: 'berry' });
       }
     }
-    // 实体坐标是内部坐标（内部 0 对应维度最低点：主世界 -64，下界/末地 0）。
-    // 原版 Entity.checkBelowWorld：脚底低于世界最低高度就进入虚空并持续受伤，
-    // 而不是等落到内部 -64（世界 y=-128）才受伤。
-    if (this.pos[1] < 0) this.hurt(4, { type: 'void' });
+    // 原版 26.3 Entity.checkBelowWorld：getY() < level.getMinY() - 64 才进入虚空（onBelowWorld）。
+    // 本工程实体用内部坐标（内部 0 = 维度最低点），所以阈值统一是内部 -64：
+    // 主世界 minY=-64 → 世界 y=-128；下界/末地 minY=0 → 世界 y=-64。低于阈值时 LivingEntity 每次判定受 4 点虚空伤害。
+    if (this.pos[1] < -64) this.hurt(4, { type: 'void' });
   }
   onLand(d) {
     if (this.slowFall) return;
@@ -554,9 +554,9 @@ class Player extends Living {
       } else if (this.food <= 0) {
         if (this.foodTimer >= 80) { const d = this.game.difficulty; if (this.health > 10 || d === 3 || (this.health > 1 && d === 2)) this.hurt(1, { type: 'starve' }); this.foodTimer = 0; }
       } else this.foodTimer = 0;
-    // (not topped up below the world: the void hurts creative players too, and refilled every tick they never died -
-    // players' feedback 2026-10-31)
-    } else { this.food = 20; if (this.pos[1] >= 0) this.health = this.maxHealth; this.air = 300; this.fire = 0; }
+    // (not topped up below the world: out_of_world bypasses invulnerability, so the void hurts creative players too;
+    // stop refilling at the same internal -64 threshold as checkBelowWorld)
+    } else { this.food = 20; if (this.pos[1] >= -64) this.health = this.maxHealth; this.air = 300; this.fire = 0; }
     if (this.swingT > 0) this.swingT--;
   }
   tick(input) {

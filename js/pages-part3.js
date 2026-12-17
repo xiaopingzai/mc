@@ -8348,7 +8348,9 @@ class ThrownPotion extends Entity {
         if (nx > b[0] && nx < b[3] && ny > b[1] && ny < b[4] && nz > b[2] && nz < b[5]) { hit = true; break; }
       }
       const id = this.world.getBlock(Math.floor(nx), Math.floor(ny), Math.floor(nz));
-      if (hit || (id && BLOCKS[id].solid) || ny < -60) { this.splash(); return; }
+      // 原版非生物实体低于 level.getMinY() - 64（内部 -64）直接 discard；虚空里不喷溅
+      if (ny < -64) { this.dead = true; return; }
+      if (hit || (id && BLOCKS[id].solid)) { this.splash(); return; }
       this.pos[0] = nx; this.pos[1] = ny; this.pos[2] = nz;
     }
     v[0] *= 0.99; v[1] = v[1] * 0.99 - 0.05; v[2] *= 0.99;
