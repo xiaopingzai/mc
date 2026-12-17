@@ -17654,21 +17654,21 @@ function checkWitherBuild(g, x, y, z) {
   // a small invisible seat entity, so the existing riding animation and the
   // sneak-to-leave behaviour are reused instead of inventing a second pose
   class CushionSeat extends Vehicle {
-    constructor(g, x, y, z, blockId, blockY) {
-      // x, y, z are world positions (the player's frame); blockY is the block's internal y
-      super(g, x + 0.5, y, z + 0.5, 0.6, 0.2);
+    constructor(g, x, y, z, blockId) {
+      // 坐标全部用实体/方块的内部坐标（内部 0 = 主世界 y=-64）；之前错误地额外加了 minY，
+      // 导致主世界右键坐垫会把玩家传送到世界底部以下 64 格（掉进虚空）。
+      super(g, x + 0.5, y + 0.20, z + 0.5, 0.6, 0.2);
       this.isVehicle = false; this.hittable = false; this.keepSaved = false;
-      this.cushionId = blockId; this.blockY = blockY;
-      this.cushionKey = x + ',' + blockY + ',' + z;
+      this.cushionId = blockId; this.blockY = y;
+      this.cushionKey = x + ',' + y + ',' + z;
       this.seatY = y + 0.20;
-      this.exitPos = [x + 0.5, y + 0.19, z + 0.5];
+      this.exitPos = [x + 0.5, y, z + 0.5];
     }
     seat() { return [this.pos[0], this.seatY, this.pos[2]]; }
     tick() {
       if (!this.rider) { this.dead = true; return; }
       const w = this.game.world, bx = Math.floor(this.pos[0]), bz = Math.floor(this.pos[2]);
-      const by = this.blockY !== undefined ? this.blockY : Math.floor(this.seatY - 0.2) - ((w && w.minY) || 0);
-      if (w.getBlock(bx, by, bz) !== this.cushionId) { this.rider.dismount(); this.dead = true; }
+      if (w.getBlock(bx, this.blockY, bz) !== this.cushionId) { this.rider.dismount(); this.dead = true; }
     }
     drawSelf() { /* invisible */ }
   }
@@ -17677,8 +17677,7 @@ function checkWitherBuild(g, x, y, z) {
   Game.prototype.sitCushion = function (x, y, z, id) {
     const p = this.player, key = x + ',' + y + ',' + z;
     if (p.vehicle && p.vehicle.cushionKey === key) { p.dismount(); return true; }
-    const minY = (this.world && this.world.minY) || 0;
-    const seat = new CushionSeat(this, x, y + minY, z, id, y);
+    const seat = new CushionSeat(this, x, y, z, id);
     this.entities.push(seat); p.mount(seat); return true;
   };
 

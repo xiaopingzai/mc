@@ -367,6 +367,11 @@ const Features = (() => {
       const face = propOf(id, meta, 'face');
       return face === 'floor' ? full(below) : face === 'ceiling' ? full(R.id(x, y + 1, z)) : full(behind());
     }
+    // 26.3 坐垫：像地毯一样可以放在任何完整方块面/台阶/楼梯/树叶上，而不是只能放在草方块类植被支撑上
+    if (/_cushion$/.test(k)) {
+      const nb = BLOCKS[below];
+      return !!nb && nb.solid && !IS_FLUID[below] && (full(below) || !!nb.slab || !!nb.stairs || nb.key === 'farmland' || nb.key === 'dirt_path' || /_leaves$/.test(nb.key));
+    }
     if (WATERLOGGED.has(id)) return (!!SOLIDCUBE[below] && below !== BID.magma_block) || below === id || ((k === 'kelp' || k === 'kelp_plant') && below === BID.kelp_plant);
     if (DRY.has(k)) return sup('supports_dry_vegetation').has(below);
     if (b.shape === SH_CROSS || b.needsSupport || k.endsWith('_sapling') || k.endsWith('_tulip') || ['short_grass', 'fern', 'tall_grass', 'large_fern', 'bush', 'sweet_berry_bush', 'firefly_bush', 'open_eyeblossom', 'closed_eyeblossom', 'pink_petals', 'wildflowers', 'leaf_litter', 'sunflower', 'lilac', 'rose_bush', 'peony'].includes(k))

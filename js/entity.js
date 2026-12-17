@@ -6,7 +6,7 @@
 // same answers without a map lookup for every block: the entity tick asked ~32 blocks a mob a tick, most of them in
 // the column or two it stands in (2026-11-03: ~24 ns a getBlock, ~7 from the chunk in hand)
 const chunkOf = (w, x, z) => w.chunks.get(ckey(x >> 4, z >> 4));
-function cellB(w, c, x, y, z) { return y < 0 ? (w.dim === 'end' ? 0 : 6) : y >= HEIGHT ? 0 : c ? c.getB((y << 8) | ((z & 15) << 4) | (x & 15)) : 0; }
+function cellB(w, c, x, y, z) { return y < 0 ? 0 : y >= HEIGHT ? 0 : c ? c.getB((y << 8) | ((z & 15) << 4) | (x & 15)) : 0; }
 function cellWet(c, x, y, z) { return y >= 0 && y < HEIGHT && !!(c && c.wl && c.wl.has((y << 8) | ((z & 15) << 4) | (x & 15))); }
 // World.getBlock with the chunk of column (fx, fz) in hand: from it for a block in the same chunk, else looked up
 function blockBy(w, c, fx, fz, x, y, z) { return ((x ^ fx) | (z ^ fz)) >> 4 ? w.getBlock(x, y, z) : cellB(w, c, x, y, z); }
@@ -302,9 +302,10 @@ class Living extends Entity {
         if (Math.abs(mx) >= 0.003 || Math.abs(mz) >= 0.003) this.hurt(1, { type: 'berry' });
       }
     }
-    // 原版 Entity.checkBelowWorld：低于维度最低建造高度才进入虚空，不是固定 -40。
-    // 主世界 -64，下界/末地 0；虚空预设同样按维度最低点判定。
-    if (this.pos[1] < ((this.world && this.world.minY) ?? 0)) this.hurt(4, { type: 'void' });
+    // 实体坐标是内部坐标（内部 0 对应维度最低点：主世界 -64，下界/末地 0）。
+    // 原版 Entity.checkBelowWorld：脚底低于世界最低高度就进入虚空并持续受伤，
+    // 而不是等落到内部 -64（世界 y=-128）才受伤。
+    if (this.pos[1] < 0) this.hurt(4, { type: 'void' });
   }
   onLand(d) {
     if (this.slowFall) return;
@@ -555,7 +556,7 @@ class Player extends Living {
       } else this.foodTimer = 0;
     // (not topped up below the world: the void hurts creative players too, and refilled every tick they never died -
     // players' feedback 2026-10-31)
-    } else { this.food = 20; if (this.pos[1] >= -40) this.health = this.maxHealth; this.air = 300; this.fire = 0; }
+    } else { this.food = 20; if (this.pos[1] >= 0) this.health = this.maxHealth; this.air = 300; this.fire = 0; }
     if (this.swingT > 0) this.swingT--;
   }
   tick(input) {
