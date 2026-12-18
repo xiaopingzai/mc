@@ -448,7 +448,14 @@ class LocalHost {
         break;
       }
       case 'state': {
-        p.state = m; if (!p.joined || !Array.isArray(m.pos) || !m.pos.slice(0, 3).every(Number.isFinite)) return;
+        if (!p.joined || !Array.isArray(m.pos) || !m.pos.slice(0, 3).every(Number.isFinite)) return;
+        if (p.tpGuard && p.tpGuard.until > performance.now()) {
+          const gp = p.tpGuard.pos;
+          const d = Math.hypot(m.pos[0] - gp[0], m.pos[1] - gp[1], m.pos[2] - gp[2]);
+          if (d > 2.5) return; // a state sent before the guest received its tp: don't pull the avatar back
+          p.tpGuard = null;
+        }
+        p.state = m;
         const a = this.avatarOf(p);
         a.netPos = m.pos.slice(0, 3); a.lerpN = 2; a.netYaw = m.yaw; a.netHead = m.yaw; a.netPitch = m.pitch; a.sneaking = !!m.sneak;
         if (m.swing) a.swingT = 6; a.heldId = p2pItem(m.held); a.armorItems = (Array.isArray(m.armor) ? m.armor : []).map((id) => (p2pItem(id) == null ? null : { id, count: 1 }));
@@ -525,6 +532,29 @@ class LocalHost {
       case 'modperm': break; // 房客不能改权限：这条消息只由房主发出
       case 'mark': if (Array.isArray(m.pos)) { Marks.add(p.name, m.pos.map((v) => v | 0)); g.ui.message(`${p.name} 标记了一个位置`, '#FFD24A'); this.toAll({ t: 'mark', name: p.name, pos: m.pos }, p); } break;
       case 'pstate': { const M = g.worldMeta; if (M && m.data) { (M.guests || (M.guests = {}))[p.name.toLowerCase()] = m.data; } break; }
+      case 'tpreq': {
+        if (!p.joined || !Array.isArray(m.targets) || !m.dest) break;
+        const bad = (text) => { try { p.link.send({ t: 'tpmsg', text, color: '#FF5555' }); } catch (e) { } };
+        const ts = [];
+        for (const ref of m.targets) { const e = p2pTpHostResolve(this, ref, p); if (e && !ts.includes(e)) ts.push(e); }
+        if (!ts.length) { bad('未找到目标玩家或实体'); break; }
+        let dest;
+        if (m.dest.k === 'player') {
+          const e = p2pTpHostResolve(this, m.dest.ref, p);
+          if (!e) { bad('未找到传送目的地'); break; }
+          dest = { pos: e.pos.slice(0, 3), yaw: e.yaw, pitch: e.pitch };
+        } else if (m.dest.k === 'pos') {
+          const pos = Array.isArray(m.dest.pos) ? m.dest.pos.slice(0, 3).map(Number) : null;
+          if (!pos || !pos.every(Number.isFinite)) { bad('传送坐标无效'); break; }
+          dest = { pos };
+          if (Array.isArray(m.dest.rot) && m.dest.rot.some((v) => v !== undefined && v !== null)) {
+            if (m.dest.rot.length < 2 || !m.dest.rot.slice(0, 2).every((v) => typeof v === 'string')) { bad('传送朝向无效'); break; }
+            dest.rot = [m.dest.rot[0], m.dest.rot[1]];
+          } else if (Number.isFinite(m.dest.yaw) && Number.isFinite(m.dest.pitch)) { dest.yaw = m.dest.yaw; dest.pitch = m.dest.pitch; }
+        } else { bad('无效的传送请求'); break; }
+        try { p2pTpHostApplyTargets(g, ts, dest); } catch (e) { bad(e && e.message ? e.message : '传送失败'); }
+        break;
+      }
     }
   }
   // every tick: block changes out; every other tick: what each guest sees; every half second: block entities that changed
@@ -579,7 +609,7 @@ class LocalHost {
       if (dx * dx + dz * dz > R2 && !(e instanceof GuestAvatar)) continue;
       if (!e.p2pId) e.p2pId = this.nextEnt++;
       const r = [e.p2pId, 0, +e.pos[0].toFixed(2), +e.pos[1].toFixed(2), +e.pos[2].toFixed(2), +(e.yaw || 0).toFixed(2)];
-      if (e instanceof GuestAvatar) { r[1] = 'player'; r.push({ name: e.name, look: e.look || null, held: e.heldId ?? null, armor: (e.armorItems || []).map((s) => s && s.id), sneak: !!e.sneaking, swing: e.swingT > 0, pitch: e.netPitch || 0, swim: !!e.netSwim }); }
+      if (e instanceof GuestAvatar) { r[1] = 'player'; r.push({ pid: e.peer && e.peer.id != null ? String(e.peer.id) : null, name: e.name, look: e.look || null, held: e.heldId ?? null, armor: (e.armorItems || []).map((s) => s && s.id), sneak: !!e.sneaking, swing: e.swingT > 0, pitch: e.netPitch || 0, swim: !!e.netSwim }); }
       else if (e instanceof ItemEntity) { if (!e.stack) continue; r[1] = 'item'; r.push({ id: e.stack.id, n: e.stack.count }); }
       else if (e instanceof ExperienceOrb) { r[1] = 'xp'; r.push({ v: e.value || e.v || 1 }); }
       else if (e instanceof Mob && e.type) {
@@ -591,7 +621,7 @@ class LocalHost {
     }
     // the host itself, as a player
     const hp = g.player;
-    ents.push([-1, 'player', +hp.pos[0].toFixed(2), +hp.pos[1].toFixed(2), +hp.pos[2].toFixed(2), +hp.yaw.toFixed(2), { name: this.hostName(), look: Skins.portable(g), held: hp.inv.held ? hp.inv.held.id : null, armor: hp.inv.slots.slice(36, 40).map((s) => s && s.id), sneak: !!hp.sneaking, swing: hp.swingT > 0, pitch: hp.pitch, swim: !!hp.swimming }]);
+    ents.push([-1, 'player', +hp.pos[0].toFixed(2), +hp.pos[1].toFixed(2), +hp.pos[2].toFixed(2), +hp.yaw.toFixed(2), { pid: 'host', name: this.hostName(), look: Skins.portable(g), held: hp.inv.held ? hp.inv.held.id : null, armor: hp.inv.slots.slice(36, 40).map((s) => s && s.id), sneak: !!hp.sneaking, swing: hp.swingT > 0, pitch: hp.pitch, swim: !!hp.swimming }]);
     return { t: 'E', list: ents };
   }
   // a block changed in the host's world (game play, not generation): to the guests, and the chunk marked changed
@@ -878,6 +908,17 @@ class LocalGuest {
       case 'xp': g.addXp(m.n | 0); Sound.ev && Sound.ev('entity.experience_orb.pickup', null, 0.1, 1); break;
       case 'chat': g.ui.message(m.sys ? m.text : `<${m.name}> ${m.text}`, m.sys ? '#FFFF55' : '#FFFFFF'); break;
       case 'mark': Marks.add(String(m.name).slice(0, 16), (m.pos || []).map((v) => v | 0)); g.ui.message(`${m.name} 标记了一个位置`, '#FFD24A'); break;
+      case 'tp': {
+        const p = g.player; if (!p || !Array.isArray(m.pos) || m.pos.length < 3) break;
+        const to = m.pos.slice(0, 3).map(Number); if (!to.every(Number.isFinite)) break;
+        if (p.vehicle && p.dismount) p.dismount();
+        p.pos = [...to]; p.prev = [...to]; if (p.vel) p.vel = [0, 0, 0]; p.fallDist = 0;
+        if (Number.isFinite(m.yaw)) p.yaw = m.yaw;
+        if (Number.isFinite(m.pitch)) p.pitch = m.pitch;
+        this.sendState(true);
+        break;
+      }
+      case 'tpmsg': g.ui.message(String(m.text || '传送失败'), m.color || '#FF5555'); break;
       case 'kicked': this.lost(m.reason || '房主请你离开了房间'); break;
       case 'closed': this.lost('房主关闭了房间'); break;
     }
@@ -911,7 +952,7 @@ class LocalGuest {
         g.entities.push(e); this.mirrors.set(id, e);
       }
       e.netPos = [x, y, z]; e.lerpN = 3; e.netYaw = yaw;
-      if (type === 'player') { e.name = String(d.name || '?').slice(0, 32); e.look = p2pLook(d.look) || this.looks.get(e.name) || null; e.heldId = p2pItem(d.held); e.armorItems = (Array.isArray(d.armor) ? d.armor : []).map((i) => (p2pItem(i) == null ? null : { id: i, count: 1 })); e.sneaking = d.sneak; if (d.swing && !(e.swingT > 0)) e.swingT = 6; e.netPitch = d.pitch; e.netHead = yaw; e.netSwim = d.swim; }
+      if (type === 'player') { e.name = String(d.name || '?').slice(0, 32); e.p2pPeer = d.pid != null ? String(d.pid) : (id === -1 ? 'host' : e.p2pPeer || null); e.look = p2pLook(d.look) || this.looks.get(e.name) || null; e.heldId = p2pItem(d.held); e.armorItems = (Array.isArray(d.armor) ? d.armor : []).map((i) => (p2pItem(i) == null ? null : { id: i, count: 1 })); e.sneaking = d.sneak; if (d.swing && !(e.swingT > 0)) e.swingT = 6; e.netPitch = d.pitch; e.netHead = yaw; e.netSwim = d.swim; }
       else if (d && type !== 'item' && type !== 'xp') {
         e.netHead = yaw + (d.h || 0); e.netPitch = d.p; e.limbSwing = d.ls; e.limbAmt = d.la; e.prevLimb = d.ls;
         if (d.baby) e.baby = true; e.sheared = !!d.sh; e.woolColor = d.wc; if (d.sz !== undefined) e.size = d.sz; if (d.fuse !== undefined) e.fuse = d.fuse;
@@ -984,6 +1025,160 @@ class LocalGuest {
     promise.then(() => this.chunkPending.delete(key), () => this.chunkPending.delete(key));
     return promise;
   }
+}
+
+// ---- /tp in a local room: the host is the authority for every player's position -------------------------------
+// A guest's world only has mirrors of the host and the other guests; changing a mirror there did nothing (the next
+// snapshot put it back) and teleporting a guest on the host changed its avatar without moving the guest itself.
+// Parse the command where it was typed (relative ~ / local ^ coordinates and selectors use the issuer's position),
+// turn the selected entities into stable room references, and let the host move the real entities:
+//  - the host player moves immediately; guest avatars are moved on the host and the guest is sent {t:'tp'};
+//  - a guest sends {t:'tpreq'} to the host, which resolves the references (self/host/guest/mirror), applies the
+//    teleport and sends {t:'tp'} back to every guest that was moved.
+function p2pTpParse(g, ctx, a) {
+  let ts, dest;
+  const isPos = (w) => w !== undefined && /^[~^]?-?[\d.]*$/.test(w);
+  if (a.length === 1) { ts = [ctx.entity || g.player]; dest = { ent: needTargets(cmdTargets(ctx, a[0]))[0] }; }
+  else if (a.length >= 3 && isPos(a[0]) && isPos(a[1]) && isPos(a[2])) { ts = [ctx.entity || g.player]; dest = { pos: cmdPos(ctx, a[0], a[1], a[2], true), rot: a[3] !== undefined ? [a[3], a[4]] : null }; }
+  else if (a.length === 2) { ts = needTargets(cmdTargets(ctx, a[0])); dest = { ent: needTargets(cmdTargets(ctx, a[1]))[0] }; }
+  else if (a.length >= 4) { ts = needTargets(cmdTargets(ctx, a[0])); dest = { pos: cmdPos(ctx, a[1], a[2], a[3], true), rot: a[4] !== undefined ? [a[4], a[5]] : null }; }
+  else cmdFail('用法：/tp <目标> | <x> <y> <z>');
+  return { ts, dest };
+}
+// apply yaw/pitch arguments to a target's current rotation (same convention as the single-player tp)
+function p2pTpRot(curYaw, curPitch, r) {
+  let yaw = curYaw, pitch = curPitch;
+  if (r && r[0] !== undefined) {
+    const y = r[0][0] === '~' ? curYaw - (parseFloat(r[0].slice(1)) || 0) * Math.PI / 180 : Math.PI - (parseFloat(r[0]) || 0) * Math.PI / 180;
+    if (Number.isFinite(y)) yaw = y;
+  }
+  if (r && r[1] !== undefined) {
+    const q = r[1][0] === '~' ? (-curPitch * 180 / Math.PI) + (parseFloat(r[1].slice(1)) || 0) : parseFloat(r[1]);
+    if (Number.isFinite(q)) pitch = -q * Math.PI / 180;
+  }
+  return [yaw, pitch];
+}
+// move one authoritative host-side entity. A teleported guest also receives its new place immediately.
+function p2pTpMoveEntity(g, e, to, yaw, pitch) {
+  if (!e || e.dead) return false;
+  if (e.vehicle && e.dismount) e.dismount();
+  const pos = [to[0], to[1], to[2]];
+  if (!pos.every(Number.isFinite)) return false;
+  if (e === g.player) {
+    e.pos = pos.slice(); e.prev = pos.slice(); if (e.vel) e.vel = [0, 0, 0]; e.fallDist = 0;
+    if (Number.isFinite(yaw)) e.yaw = yaw;
+    if (Number.isFinite(pitch)) e.pitch = pitch;
+    return true;
+  }
+  if (typeof GuestAvatar !== 'undefined' && e instanceof GuestAvatar) {
+    e.pos = pos.slice(); e.prev = pos.slice(); e.netPos = pos.slice(); e.lerpN = 0;
+    if (e.vel) e.vel = [0, 0, 0]; e.fallDist = 0;
+    if (Number.isFinite(yaw)) { e.yaw = yaw; e.netYaw = yaw; e.bodyYaw = yaw; e.prevBodyYaw = yaw; e.netHead = yaw; }
+    if (Number.isFinite(pitch)) { e.pitch = pitch; e.netPitch = pitch; }
+    if (e.peer) {
+      // ignore the guest's still-in-flight old state for the next few snapshots (it would pull the avatar back)
+      e.peer.tpGuard = { pos: pos.slice(), until: performance.now() + 3000 };
+      if (e.peer.link && e.peer.joined) e.peer.link.send({ t: 'tp', pos: pos.slice(), yaw: e.netYaw, pitch: e.netPitch });
+    }
+    return true;
+  }
+  e.pos = pos.slice(); e.prev = pos.slice(); if (e.vel) e.vel = [0, 0, 0]; e.fallDist = 0;
+  if (Number.isFinite(yaw) && e.yaw !== undefined) e.yaw = yaw;
+  if (Number.isFinite(pitch) && e.pitch !== undefined) e.pitch = pitch;
+  return true;
+}
+// dest: { pos:[x,y,z], rot:[yawWord,pitchWord]|null, yaw?, pitch? } - a fixed yaw/pitch (destination entity) wins
+function p2pTpHostApplyTargets(g, targets, dest) {
+  if (!dest || !Array.isArray(dest.pos) || !dest.pos.slice(0, 3).every(Number.isFinite)) cmdFail('传送目标坐标无效');
+  const to = dest.pos.slice(0, 3).map(Number);
+  const fixed = Number.isFinite(dest.yaw) && Number.isFinite(dest.pitch), rot = dest.rot || null;
+  let n = 0;
+  for (const e of targets) {
+    if (!e || e.dead) continue;
+    let yaw = e.yaw, pitch = e.pitch;
+    if (fixed) { yaw = dest.yaw; pitch = dest.pitch; }
+    else if (rot) { const r = p2pTpRot(e.yaw || 0, e.pitch || 0, rot); yaw = r[0]; pitch = r[1]; }
+    if (p2pTpMoveEntity(g, e, to, yaw, pitch)) n++;
+  }
+  return n;
+}
+function p2pTpFeedback(g, ctx, ts, dest) {
+  const to = dest.ent ? dest.ent.pos : dest.pos;
+  const shown = to.map((v, i) => (v + (i === 1 ? vanillaY(g) : 0)).toFixed(2)).join(', ');
+  const targetText = dest.ent ? cmdName(g, dest.ent) : shown;
+  ctx.say(ts.length === 1 ? `已将 ${cmdName(g, ts[0])} 传送至 ${targetText}` : `已将 ${ts.length} 个实体传送至 ${targetText}`);
+}
+// a player as the room knows it: self = the player issuing the command on this page; host; guest id; or a name
+function p2pTpPlayerRef(g, e) {
+  if (e === g.player) return { k: 'self' };
+  if (e.type === 'player') {
+    if (g.p2pGuest && (e.p2pId === -1 || e.p2pPeer === 'host' || (!e.p2pPeer && e.name && e.name === g.p2pGuest.hostName))) return { k: 'host' };
+    if (e.p2pPeer) return { k: 'guest', id: String(e.p2pPeer), name: e.name || '' };
+    if (e.peer && e.peer.id != null) return { k: 'guest', id: String(e.peer.id), name: e.name || '' };
+    return { k: 'name', name: e.name || '' };
+  }
+  return null;
+}
+function p2pTpTargetRef(g, e) {
+  if (!e) return null;
+  if (e === g.player || e.type === 'player') return p2pTpPlayerRef(g, e);
+  // a guest's non-player entities are the host's mirrors: use the host's entity id
+  if (g.p2pGuest && e.p2pId != null) return { k: 'mirror', id: e.p2pId };
+  return null;
+}
+function p2pTpHostResolve(H, ref, sender) {
+  const g = H.g;
+  if (!ref || typeof ref !== 'object') return null;
+  if (ref.k === 'self') return sender ? (sender.avatar || H.avatarOf(sender)) : g.player;
+  if (ref.k === 'host') return g.player;
+  if (ref.k === 'guest') {
+    const q = H.peers.get(String(ref.id));
+    return q && q.joined ? (q.avatar || H.avatarOf(q)) : null;
+  }
+  if (ref.k === 'name') {
+    const n = String(ref.name || '').toLowerCase(); if (!n) return null;
+    if (n === H.hostName().toLowerCase()) return g.player;
+    for (const q of H.peers.values()) if (q.joined && String(q.name).toLowerCase() === n) return q.avatar || H.avatarOf(q);
+    return null;
+  }
+  if (ref.k === 'mirror') return g.entities.find((e) => !e.dead && e.p2pId === ref.id) || null;
+  return null;
+}
+// entry from CMD_RUN.tp (cmdrun.js) when this game is a local room's host or guest
+function p2pTpExec(g, ctx, a) {
+  const { ts, dest } = p2pTpParse(g, ctx, a);
+  if (g.p2pHost) {
+    let d;
+    if (dest.ent) {
+      if (!Array.isArray(dest.ent.pos)) cmdFail('传送目的地无效');
+      d = { pos: dest.ent.pos.slice(0, 3), yaw: dest.ent.yaw, pitch: dest.ent.pitch };
+    } else d = { pos: dest.pos, rot: dest.rot || null };
+    const n = p2pTpHostApplyTargets(g, ts, d);
+    if (!n) cmdFail('未找到可传送的实体');
+    p2pTpFeedback(g, ctx, ts, dest);
+    return;
+  }
+  const G = g.p2pGuest;
+  if (!G || G.state !== 'joined' || !G.link) cmdFail('尚未进入联机房间，无法传送');
+  const targets = [];
+  for (const e of ts) { const r = p2pTpTargetRef(g, e); if (r) targets.push(r); }
+  if (!targets.length) cmdFail('未找到可传送的玩家或实体');
+  let d;
+  if (dest.ent) {
+    const de = dest.ent;
+    if (de === g.player || de.type === 'player') {
+      d = { k: 'player', ref: p2pTpPlayerRef(g, de) };
+    } else {
+      if (!Array.isArray(de.pos) || !de.pos.slice(0, 3).every(Number.isFinite)) cmdFail('传送目的地无效');
+      // a mirrored mob: the host moves the real mob from the place the guest sees (and its facing)
+      d = { k: 'pos', pos: de.pos.slice(0, 3).map(Number), rot: null, yaw: de.yaw, pitch: de.pitch };
+    }
+  } else {
+    if (!Array.isArray(dest.pos) || !dest.pos.slice(0, 3).every(Number.isFinite)) cmdFail('传送目标坐标无效');
+    d = { k: 'pos', pos: dest.pos.slice(0, 3).map(Number), rot: dest.rot ? [dest.rot[0], dest.rot[1]] : null };
+  }
+  if (!G.send({ t: 'tpreq', targets, dest: d })) cmdFail('联机连接正忙，无法发送传送请求');
+  p2pTpFeedback(g, ctx, ts, dest);
 }
 
 // ---- the game around them ----

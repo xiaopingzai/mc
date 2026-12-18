@@ -135,13 +135,13 @@ function cmdItem(w) {
 }
 // the type name selectors use
 function cmdType(e) {
-  if (e instanceof Player) return 'player';
+  if (e instanceof Player || (e && e.type === 'player')) return 'player';
   if (typeof ItemEntity !== 'undefined' && e instanceof ItemEntity) return 'item';
   if (typeof ExperienceOrb !== 'undefined' && e instanceof ExperienceOrb) return 'experience_orb';
   if (e.type) return String(e.type);
   return e.constructor.name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
 }
-const cmdName = (g, e) => e === g.player ? (g.playerName || '玩家') : (e.customName || (e.T && e.T.cn) || (typeof ItemEntity !== 'undefined' && e instanceof ItemEntity && e.stack ? ITEMS[e.stack.id].cn : cmdType(e)));
+const cmdName = (g, e) => e === g.player ? (g.playerName || (g.p2pGuest && g.p2pGuest.name) || '玩家') : (e.type === 'player' && e.name ? e.name : (e.customName || (e.T && e.T.cn) || (typeof ItemEntity !== 'undefined' && e instanceof ItemEntity && e.stack ? ITEMS[e.stack.id].cn : cmdType(e))));
 // a selector's arguments: split at the commas outside {} [] and quotes
 function cmdSplitArgs(s) {
   const out = []; let cur = '', depth = 0, q = false;
@@ -169,11 +169,12 @@ function cmdTargets(ctx, w, opts = {}) {
   const g = ctx.g, p = g.player;
   if (w === undefined) cmdFail('缺少目标');
   if (w[0] !== '@') {
-    // a name: the player's, or an entity with that custom name / UUID-less id
-    const byName = g.entities.filter((e) => !e.dead && e.customName === w);
+    // a name: the player's (the local player, a guest avatar on the host, or a player mirror on a guest),
+    // or an entity with that custom name / UUID-less id
+    if (w === cmdName(g, p)) return [p];
+    const byName = g.entities.filter((e) => !e.dead && (e.customName === w || (e.type === 'player' && e.name === w)));
     if (byName.length) return byName;
-    if (opts.entities === false || w === (g.playerName || '') || /^[A-Za-z0-9_]{1,16}$/.test(w)) return [p];
-    cmdFail('未找到实体');
+    cmdFail('未找到实体：' + w);
   }
   const m = /^@([parse])(?:\[(.*)\])?$/.exec(w);
   if (!m) cmdFail('无效的选择器：' + w);
@@ -185,7 +186,11 @@ function cmdTargets(ctx, w, opts = {}) {
   }
   const one = (k) => args[k] && args[k][0];
   if (kind === 's') { const s = ctx.src ? ctx.entity : ctx.entity || p; return s ? filterTargets(ctx, [s], args) : []; }
-  let list = kind === 'e' ? [p, ...g.entities.filter((e) => !e.dead && !(e.deathTime > 0))] : [p];
+  // @a / @p / @r are all players in the world: on a guest those are the host and the other guests' mirrors;
+  // on the host its guest avatars (@e already includes everything)
+  const all = [p, ...g.entities.filter((e) => e !== p && !e.dead && !(e.deathTime > 0))];
+  const players = all.filter((e) => e === p || e.type === 'player' || (typeof Player !== 'undefined' && e instanceof Player));
+  let list = kind === 'e' ? all : players;
   list = filterTargets(ctx, list, args);
   const org = ['x', 'y', 'z'].map((k, i) => one(k) !== undefined ? (i === 1 ? parseFloat(one(k)) - vanillaY(g) : parseFloat(one(k))) : ctx.pos[i]);
   const dist = (e) => Math.hypot(e.pos[0] - org[0], e.pos[1] - org[1], e.pos[2] - org[2]);
@@ -354,6 +359,8 @@ const CMD_RUN = {
     ctx.say(max === 0 ? `在 ${cmdName(this, p)} 身上找到了 ${n} 个匹配的物品` : `已从 ${cmdName(this, p)} 移除 ${n} 个物品`);
   },
   tp(ctx, a) {
+    // 联机房间：传送由房主世界权威执行（包括跨玩家目标），房客不能只改本地镜像
+    if (typeof p2pTpExec === 'function' && (this.p2pHost || this.p2pGuest)) return p2pTpExec(this, ctx, a);
     // /tp <destination> | <x y z> [yaw pitch] | <targets> <destination> | <targets> <x y z> [yaw pitch]
     let ts, dest = null, rot = null;
     const isPos = (w) => w !== undefined && /^[~^]?-?[\d.]*$/.test(w);
