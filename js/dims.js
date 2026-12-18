@@ -541,7 +541,9 @@ Game.prototype.leaveEnd = function () {
       p.prev = [...p.pos];
     });
   };
-  if (end.dragonKilled && !end.credits) { end.credits = true; this.ui.open(new CreditsScreen(this, go)); }
+  // （联机房间里不放片尾名单：否则房主停在名单页，所有客人跟着干等他点按钮）
+  const inRoom = !!(this.p2pHost && this.p2pHost.peers && this.p2pHost.peers.size);
+  if (end.dragonKilled && !end.credits && !inRoom) { end.credits = true; this.ui.open(new CreditsScreen(this, go)); }
   else go();
 };
 

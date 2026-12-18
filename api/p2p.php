@@ -20,7 +20,7 @@ $ICE = [
     'relayOnly' => false, // false = 优先直连，直连不通才走中继；true = 强制全部走中继
 ];
 
-$TIMEOUT = 30; // 秒：无心跳视为离开
+$TIMEOUT = 300; // 秒：无心跳视为离开（前端信令已改走 MQTT，这是 HTTP 兜底；后台标签页轮询被节流时 30 秒太短会误踢）
 $in = input();
 
 function room_path($code) { return ROOMS_DIR . '/' . $code . '.json'; }

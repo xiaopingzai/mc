@@ -16,7 +16,7 @@ const DEFAULT_OWNED = [
 const CLOUD_QUOTA = 50 * 1024 * 1024;
 const CLOUD_TOTAL = 5 * 1024 * 1024 * 1024;
 const CLOUD_EXPIRE_DAYS = 5;
-const P2P_TIMEOUT = 30;
+const P2P_TIMEOUT = 300; // (HTTP 信令兜底；前台信令走 MQTT，后台节流下 30 秒会把在线房客误判成离开)
 const MAX_CHUNK = 5 * 1024 * 1024;
 const ICE = {
   iceServers: [

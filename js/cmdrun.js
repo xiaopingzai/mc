@@ -412,11 +412,19 @@ const CMD_RUN = {
   tpdim(ctx, a) {
     const d = { overworld: 'overworld', nether: 'nether', the_nether: 'nether', end: 'end', the_end: 'end' }[String(a[0] || '').replace(/^minecraft:/, '')];
     if (!d) cmdFail('用法：/tpdim overworld|nether|end');
-    if (this.p2pGuest) cmdFail('联机房间里客人不能去其他维度');
-    if (this.p2pHost && this.p2pHost.peers.size) cmdFail('房间里有朋友时不能去其他维度（先关掉联机房间）');
-    if (this.state !== 'play') cmdFail('正在切换维度，请稍候再试');
     if (d === this.dim) { ctx.say('已经在这个维度里了', '#AAAAAA', true); return; }
+    // 联机房间：全员同行 —— 客人请房主统一切，房主带着所有朋友一起过去
+    if (this.p2pGuest) {
+      const G = this.p2pGuest;
+      if (G.state !== 'joined') cmdFail('还没有连上房间');
+      const now = performance.now();
+      if (now - (G.lastDimReq || 0) > 2500) { G.lastDimReq = now; G.send({ t: 'dimreq', target: d }); ctx.say('已请房主切换到' + ({ overworld: '主世界', nether: '下界', end: '末地' }[d]), '#AAAAAA'); }
+      else ctx.say('正在切换维度，请稍候…', '#AAAAAA', true);
+      return;
+    }
+    if (this.state !== 'play') cmdFail('正在切换维度，请稍候再试');
     if (d === 'end') { ctx.say('正在进入末地…', '#AAAAAA'); this.enterEndPortal(); return; }
+    if (this.dim === 'end') { ctx.say('正在返回主世界…', '#AAAAAA'); this.leaveEnd(); return; }
     if (d === 'nether' || this.dim === 'nether') { ctx.say(d === 'nether' ? '正在进入下界…' : '正在返回主世界…', '#AAAAAA'); this.useNetherPortal(); return; }
     ctx.say('正在返回主世界…', '#AAAAAA'); this.leaveEnd();
   },
