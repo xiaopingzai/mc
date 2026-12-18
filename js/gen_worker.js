@@ -91,6 +91,28 @@
               out[k * n + (qy * 4 + qz) * 4 + qx] = G.biomeIdx.get(G.biomes.at(cx * 4 + qx, (G.minY >> 2) + qy, cz * 4 + qz));
           });
           post({ type: 'biomes', id: m.id, qy: QY, data: out }, [out.buffer]);
+        } else if (m.type === 'seedmap') {
+          // 种子地图：一块 cols × rows 的区域，每个格子取一个方块坐标（步长 step），返回群系索引和地表高度
+          const G = genFor(m.dim || 'overworld'), cols = Math.max(1, m.cols | 0), rows = Math.max(1, m.rows | 0), step = Math.max(1, +m.step || 1);
+          const x0 = Math.round(+m.x0 || 0), z0 = Math.round(+m.z0 || 0), dim = G.dim;
+          const bio = new Uint8Array(cols * rows), hgt = m.heights ? new Int16Array(cols * rows) : null;
+          const isNether = dim === 'nether', isEnd = dim === 'end';
+          G.rs.endChunk();
+          for (let j = 0; j < rows; j++) {
+            const z = z0 + Math.round(j * step);
+            for (let i = 0; i < cols; i++) {
+              const x = x0 + Math.round(i * step), k = j * cols + i;
+              let h;
+              // 预览用初步地表高度（preliminary surface level：一次噪声采样，比逐方块密度快几百倍，足够画出地形起伏）
+              if (isNether || isEnd) h = 64; else h = G.prelim(x, z);
+              if (hgt) hgt[k] = Math.max(-32768, Math.min(32767, h));
+              const sy = isNether ? 40 : (isEnd ? 64 : Math.max(G.minY + 1, h));
+              bio[k] = G.biomeIdx.get(G.biomeAt(x, sy, z)) ?? 0;
+            }
+          }
+          const msg = { type: 'seedmap', id: m.id, cols, rows, step, x0, z0, dim, biomes: bio, heights: hgt, query: m.query || null, key: m.key || null };
+          const tr = hgt ? [bio.buffer, hgt.buffer] : [bio.buffer];
+          post(msg, tr);
         } else if (m.type === 'spawn') {
           const r = WG.findSpawn(genFor('overworld'));
           post({ type: 'spawn', id: m.id, x: r[0], z: r[1] });

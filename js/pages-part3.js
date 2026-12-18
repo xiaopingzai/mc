@@ -1840,6 +1840,28 @@ window.VF_DATA = {"states":["air","chest[facing=north,type=SINGLE,waterlogged=fa
               out[k * n + (qy * 4 + qz) * 4 + qx] = G.biomeIdx.get(G.biomes.at(cx * 4 + qx, (G.minY >> 2) + qy, cz * 4 + qz));
           });
           post({ type: 'biomes', id: m.id, qy: QY, data: out }, [out.buffer]);
+        } else if (m.type === 'seedmap') {
+          // 种子地图：一块 cols × rows 的区域，每个格子取一个方块坐标（步长 step），返回群系索引和地表高度
+          const G = genFor(m.dim || 'overworld'), cols = Math.max(1, m.cols | 0), rows = Math.max(1, m.rows | 0), step = Math.max(1, +m.step || 1);
+          const x0 = Math.round(+m.x0 || 0), z0 = Math.round(+m.z0 || 0), dim = G.dim;
+          const bio = new Uint8Array(cols * rows), hgt = m.heights ? new Int16Array(cols * rows) : null;
+          const isNether = dim === 'nether', isEnd = dim === 'end';
+          G.rs.endChunk();
+          for (let j = 0; j < rows; j++) {
+            const z = z0 + Math.round(j * step);
+            for (let i = 0; i < cols; i++) {
+              const x = x0 + Math.round(i * step), k = j * cols + i;
+              let h;
+              // 预览用初步地表高度（preliminary surface level：一次噪声采样，比逐方块密度快几百倍，足够画出地形起伏）
+              if (isNether || isEnd) h = 64; else h = G.prelim(x, z);
+              if (hgt) hgt[k] = Math.max(-32768, Math.min(32767, h));
+              const sy = isNether ? 40 : (isEnd ? 64 : Math.max(G.minY + 1, h));
+              bio[k] = G.biomeIdx.get(G.biomeAt(x, sy, z)) ?? 0;
+            }
+          }
+          const msg = { type: 'seedmap', id: m.id, cols, rows, step, x0, z0, dim, biomes: bio, heights: hgt, query: m.query || null, key: m.key || null };
+          const tr = hgt ? [bio.buffer, hgt.buffer] : [bio.buffer];
+          post(msg, tr);
         } else if (m.type === 'spawn') {
           const r = WG.findSpawn(genFor('overworld'));
           post({ type: 'spawn', id: m.id, x: r[0], z: r[1] });
@@ -6248,6 +6270,7 @@ const KEYBIND_CATS = [
   ['物品栏', [['drop', '丢弃所选物品', 'KeyQ'], ['inventory', '开启/关闭物品栏', 'KeyE'], ['swapOffhand', '与副手交换物品', 'KeyF'],
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['hotbar.' + n, '快捷栏' + n, 'Digit' + n])]],
   ['多人游戏', [['chat', '打开聊天栏', 'KeyT'], ['command', '输入命令', 'Slash']]],
+  ['开发者', [['devmenu', '开发者调试菜单', 'F8'], ['netdebug', '联机调试（连接诊断）', 'F9'], ['minimap', '开关小地图', 'KeyM'], ['seedmap', '种子地图查看器', 'F7']]],
   ['杂项', [['advancements', '进度', 'KeyL'], ['screenshot', '截图', 'F2'], ['togglePerspective', '切换视角', 'F5'],
     ['toggleGui', '切换界面', 'F1'], ['fullscreen', '切换全屏显示', 'F11'], ['help', '游戏说明', 'KeyH'], ['companion', 'AI 伙伴', 'KeyV'], ['jei', 'JEI 物品配方', 'KeyJ'], ['zoom', '缩放', 'KeyC']]],
 ];
@@ -6295,6 +6318,13 @@ function pressAction(g, act, e) {
     case 'togglePerspective': g.perspective = (g.perspective + 1) % 3; return false;
     case 'fullscreen': toggleFullscreen(); return false;
     case 'screenshot': g.wantScreenshot = true; return false;
+    case 'devmenu':
+      if (typeof DeveloperScreen !== 'undefined' && DeveloperScreen.allowed()) ui.open(new DeveloperScreen(g, null));
+      else ui.message('开发者调试菜单仅管理员可用（普通调试可在 选项 → 客户端功能 里找到）', '#FFAA00');
+      return true;
+    case 'netdebug': if (typeof NetDebugScreen !== 'undefined') ui.open(new NetDebugScreen(g, null)); return true;
+    case 'minimap': s.minimap = s.minimap === false; g.saveSettings(); ui.message('小地图：' + (s.minimap === false ? '关' : '开'), '#FFFF55'); return false;
+    case 'seedmap': if (typeof SeedMapScreen !== 'undefined') ui.open(new SeedMapScreen(g, null)); return true;
     case 'pickItem': g.pickBlock(); return false;
     case 'swapOffhand': if (g.mode !== 'spectator') g.swapOffhand(); return false;
     case 'drop':
@@ -26770,7 +26800,7 @@ function bindInput(g) {
     Sound.init();
     const code = e.code;
     if (code === 'Escape' && !e.repeat) g.escHeld = performance.now();
-    if (['Space', 'Tab', 'F1', 'F3', 'F5', 'Slash', 'KeyQ'].includes(code) || (e.ctrlKey && ['KeyS', 'KeyD', 'KeyW', 'KeyA'].includes(code))) e.preventDefault();
+    if (['Space', 'Tab', 'F1', 'F3', 'F5', 'F7', 'F8', 'F9', 'KeyM', 'Slash', 'KeyQ'].includes(code) || (e.ctrlKey && ['KeyS', 'KeyD', 'KeyW', 'KeyA'].includes(code))) e.preventDefault();
     if (ui.screen) {
       if (ui.key(e)) return;
       if (code === 'Escape' || (bindingsFor(g, code).includes('inventory') && ui.screen instanceof ContainerScreen)) {
@@ -37360,49 +37390,7 @@ Extras.drawDeath = function (ui) {
   hudMarker(ui, L.pos, '死亡点', '#FF6060');
 };
 
-// ---- the minimap: the top blocks around the player, north up, one pixel a block, made twice a second ----
-const Minimap = {
-  N: 64, cv: null, img: null, at: 0,
-  on(g) { const s = g.settings; return s.minimap === true || (s.minimap === undefined && s.playerKind === 'new'); },
-  rect(ui) { const s = this.N, sf = ui.safe ? ui.safe() : { l: 0, t: 0 }; return { x: 4 + sf.l, y: 4 + sf.t, w: s, h: s }; },
-  update(g) {
-    const N = this.N, w = g.world, p = g.player;
-    if (!this.cv) { this.cv = document.createElement('canvas'); this.cv.width = this.cv.height = N; this.ctx = this.cv.getContext('2d'); this.img = this.ctx.createImageData(N, N); }
-    const d = this.img.data, px = Math.floor(p.pos[0]), pz = Math.floor(p.pos[2]), slice = g.dim !== 'overworld', py = Math.floor(p.pos[1]);
-    let prev = new Int16Array(N);
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const wx = px - N / 2 + i, wz = pz - N / 2 + j, o = (j * N + i) * 4;
-      if (!w.isLoaded(wx, wz)) { d[o] = d[o + 1] = d[o + 2] = 0; d[o + 3] = 120; prev[i] = 0; continue; }
-      let y = slice ? Math.min(py + 1, HEIGHT - 1) : w.surfaceY(wx, wz) + 1, id = 0, n = 0;
-      if (slice) { while (y > 0 && n++ < 40 && (id = w.getBlock(wx, y, wz)) !== 0) y--; } // (under a roof: from the player's height down)
-      do { y--; id = w.getBlock(wx, y, wz); } while (y > 0 && (id === 0 || mapColorOf(id, 0) === 0));
-      const col = mapColorOf(id, w.getMeta(wx, y, wz)), dh = j ? y - prev[i] : 0; prev[i] = y;
-      const br = id === WATER ? 1 : dh > 0 ? 2 : dh < 0 ? 0 : 1, c = MAP_PAL[col * 4 + br] || [0, 0, 0, 0];
-      d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
-    }
-    this.ctx.putImageData(this.img, 0, 0);
-  },
-  draw(ui) {
-    const g = ui.game;
-    if (!this.on(g) || ui.hideHud || g.state !== 'play') return;
-    const now = performance.now();
-    if (now - this.at > 500) { this.at = now; try { this.update(g); } catch (e) { return; } }
-    const c = ui.ctx, R = this.rect(ui), N = this.N, p = g.player;
-    c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(R.x - 1, R.y - 1, R.w + 2, R.h + 2);
-    c.drawImage(this.cv, R.x, R.y, R.w, R.h);
-    const at = (x, z) => [R.x + (x - Math.floor(p.pos[0]) + N / 2), R.y + (z - Math.floor(p.pos[2]) + N / 2)];
-    // waypoints, the death point
-    for (const wp of Waypoints.list(g)) { const [mx, my] = at(wp.pos[0], wp.pos[2]); if (mx >= R.x && mx < R.x + N && my >= R.y && my < R.y + N) { c.fillStyle = wp.color; c.fillRect(Math.round(mx) - 1, Math.round(my) - 1, 3, 3); } }
-    if (g.lastDeath && g.lastDeath.at && g.lastDeath.dim === g.dim) { const [mx, my] = at(g.lastDeath.pos[0], g.lastDeath.pos[2]); if (mx >= R.x && mx < R.x + N && my >= R.y && my < R.y + N) { c.fillStyle = '#FF4040'; c.fillRect(Math.round(mx) - 1, Math.round(my) - 1, 3, 3); } }
-    // the player: an arrow facing where they look
-    const a = p.yaw, cx = R.x + N / 2, cy = R.y + N / 2;
-    c.fillStyle = '#FFFFFF'; c.beginPath();
-    c.moveTo(cx - Math.sin(a) * 4, cy - Math.cos(a) * 4); c.lineTo(cx + Math.cos(a) * 2.5 + Math.sin(a) * 2, cy - Math.sin(a) * 2.5 + Math.cos(a) * 2); c.lineTo(cx - Math.cos(a) * 2.5 + Math.sin(a) * 2, cy + Math.sin(a) * 2.5 + Math.cos(a) * 2); c.fill();
-    Font.draw(c, '北', R.x + N / 2 - 4, R.y + 1, '#FFFFFF');
-    Font.draw(c, `${Math.floor(p.pos[0])}, ${Math.floor(p.pos[2])}`, R.x, R.y + N + 3, '#E0E0E0');
-  },
-};
-
+// ---- 小地图已改由 js/minimap.js 提供（HUD 小地图 + 种子地图查看器）；这里保留路标与其它 HUD 组件 ----
 // ---- waypoints: per world and dimension ----
 const WP_COLORS = ['#55FFFF', '#FFFF55', '#FF55FF', '#55FF55', '#FFAA00', '#FFFFFF'];
 const Waypoints = {
@@ -37477,7 +37465,7 @@ const Marks = {
     const g = this.game;
     if (g.state !== 'play' || this.hideHud) return;
     try {
-      Minimap.draw(this); Extras.drawDeath(this);
+      Extras.drawDeath(this);
       for (const wp of Waypoints.list(g)) if (Math.hypot(wp.pos[0] - g.player.pos[0], wp.pos[2] - g.player.pos[2]) > 4) hudMarker(this, wp.pos, wp.name, wp.color, true);
       Marks.draw(this); Extras.drawNet(this); Extras.drawPlayerList(this);
     } catch (e) { }
@@ -40180,7 +40168,7 @@ class P2PSigBase {
     let lastErr = null;
     for (let i = 0; i < p2pMqttUrls.length; i++) {
       const idx = (this.urlIdx + i) % p2pMqttUrls.length, c = new P2PMqttConn(p2pMqttUrls[idx]);
-      try { await c.connect(4500); this.urlIdx = idx; this.conn = c; this.hook(c); return; }
+      try { await c.connect(4500); this.urlIdx = idx; this.conn = c; this.hook(c); p2pEv('信令已连接：' + p2pMqttUrls[idx]); return; }
       catch (e) { lastErr = e; try { c.close(); } catch (x) { } }
     }
     throw lastErr || new Error('连不上联机信令服务器');
@@ -40193,7 +40181,7 @@ class P2PSigBase {
       if (this.handleTopic && this.handleTopic(topic, m)) return;
       if (this.onMsg) { try { this.onMsg(m); } catch (e) { console.warn('p2p sig', e); } }
     };
-    c.onDown = () => { if (!this.closed) this.reconnect(); };
+    c.onDown = () => { if (!this.closed) { p2pEv('信令连接断开，正在重连…'); this.reconnect(); } };
   }
   reconnect() {
     if (this.closed || this.reconnecting) return;
@@ -40206,6 +40194,7 @@ class P2PSigBase {
         this.conn = c; this.hook(c);
         for (const t of this.topics) c.sub(t);
         this.reconnecting = false;
+        p2pEv('信令已重连');
         if (this.onReconnect) { try { this.onReconnect(); } catch (e) { } }
       }).catch(() => { if (!this.closed) this.rtTO = setTimeout(attempt, 1500 + Math.random() * 1500); });
     };
@@ -40308,16 +40297,33 @@ async function p2pMqttPublicRooms(timeoutMs) {
   return [...out.values()].sort((a, b) => (b.players - a.players) || String(a.code).localeCompare(String(b.code))).slice(0, 40);
 }
 
+// ---- 联机事件日志（联机调试面板显示最近事件：连接/掉线/ICE 重启/维度切换/重连）----
+const P2P_LOG = [];
+function p2pEv(text) {
+  try {
+    P2P_LOG.push({ t: Date.now(), s: String(text) });
+    if (P2P_LOG.length > 200) P2P_LOG.splice(0, P2P_LOG.length - 200);
+    if (typeof window !== 'undefined') window.__p2pLog = P2P_LOG;
+  } catch (e) { }
+}
+
 // ---- the matchmaking socket and one peer connection ----
 class P2PLink {
   constructor(ice, onMsg, onState) {
     this.ice = ice || p2pIceDefault; this.onMsg = onMsg; this.onState = onState; this.pending = [];
     this.dc = null; this.bulk = null; this.closedByUs = false; this.dropSince = 0; this.restartTries = 0; this.lastRestartAt = 0; this.stateTO = null; this.canRestart = false; this.sendSignal = null;
+    // 联机调试用统计：收发消息数/字节（分主通道和 bulk 通道）、最近收包时间、候选地址类型
+    this.stat = { txN: 0, rxN: 0, txB: 0, rxB: 0, txBN: 0, rxBN: 0, txBB: 0, rxBB: 0, lastRx: 0, lastTx: 0, start: performance.now() };
+    this.candTypes = {}; this.remoteCandTypes = {}; this.lastState = ''; this.lastReviveAt = 0; this.revives = 0;
   }
   make(sendSignal) {
     this.sendSignal = sendSignal;
     const pc = this.pc = new RTCPeerConnection({ iceServers: this.ice.iceServers || [], iceTransportPolicy: this.ice.relayOnly ? 'relay' : 'all' });
-    pc.onicecandidate = (e) => { if (e.candidate) sendSignal({ cand: e.candidate.toJSON() }); };
+    pc.onicecandidate = (e) => {
+      if (!e.candidate) return;
+      const t = e.candidate.type || '?'; this.candTypes[t] = (this.candTypes[t] || 0) + 1;
+      sendSignal({ cand: e.candidate.toJSON() });
+    };
     pc.onconnectionstatechange = () => this.onPcState();
     pc.oniceconnectionstatechange = () => this.onPcState();
     return pc;
@@ -40327,6 +40333,11 @@ class P2PLink {
     if (this.closedByUs || !this.pc) return;
     clearTimeout(this.stateTO); this.stateTO = null;
     const pc = this.pc, cs = pc.connectionState || '', is = pc.iceConnectionState || '';
+    const st = cs + '/' + is;
+    if (st !== this.lastState) {
+      if (st.includes('failed') || st.includes('disconnected')) p2pEv('连接状态：' + st);
+      this.lastState = st;
+    }
     if (cs === 'connected' || is === 'connected' || is === 'completed') { this.dropSince = 0; this.restartTries = 0; return; }
     if (cs === 'closed') { this.onState('closed'); return; }
     const bad = cs === 'failed' || cs === 'disconnected' || is === 'failed' || is === 'disconnected';
@@ -40339,20 +40350,28 @@ class P2PLink {
   }
   restartIce() {
     const pc = this.pc; if (!pc || !this.sendSignal || this.closedByUs) return;
+    p2pEv('尝试 ICE 重启（第 ' + ((this.restartTries || 0) + 1) + ' 次）');
     this.lastRestartAt = performance.now(); this.restartTries = (this.restartTries || 0) + 1;
     try { if (pc.restartIce) pc.restartIce(); } catch (e) { }
     pc.createOffer({ iceRestart: true }).then((o) => pc.setLocalDescription(o)).then(() => { if (this.sendSignal && pc.localDescription) this.sendSignal({ sdp: pc.localDescription.toJSON() }); }).catch(() => { });
   }
+  _rx(e) {
+    const d = e.data, n = typeof d === 'string' ? d.length : (d && d.byteLength) || 0, t = performance.now();
+    this.stat.rxN++; this.stat.rxB += n; this.stat.lastRx = t;
+    try { this.onMsg(typeof d === 'string' ? JSON.parse(d) : new Uint8Array(d)); } catch (err) { console.warn('p2p message', err); }
+  }
   wire(dc) {
     this.dc = dc; dc.binaryType = 'arraybuffer';
-    dc.onopen = () => { this.dropSince = 0; this.restartTries = 0; this.onState('open'); };
-    dc.onclose = () => { if (this.dc === dc && !this.closedByUs) this.onState('closed'); };
-    dc.onmessage = (e) => { try { this.onMsg(typeof e.data === 'string' ? JSON.parse(e.data) : new Uint8Array(e.data)); } catch (err) { console.warn('p2p message', err); } };
+    dc.onopen = () => { this.dropSince = 0; this.restartTries = 0; this.stat.lastRx = performance.now(); p2pEv('主数据通道已打开'); this.onState('open'); };
+    dc.onclose = () => { if (this.dc === dc && !this.closedByUs) { p2pEv('主数据通道关闭'); this.onState('closed'); } };
+    dc.onmessage = (e) => this._rx(e);
   }
   // 第二条数据通道（bulk）：区块下载和大块补发走这里，不堵主通道上的状态、实体快照和方块改动
   wireBulk(dc) {
     this.bulk = dc; dc.binaryType = 'arraybuffer';
-    dc.onmessage = (e) => { try { this.onMsg(typeof e.data === 'string' ? JSON.parse(e.data) : new Uint8Array(e.data)); } catch (err) { console.warn('p2p bulk message', err); } };
+    dc.onopen = () => { p2pEv('bulk 数据通道已打开'); };
+    dc.onclose = () => { /* 主通道负责报告断开；bulk 自己断开时 sendBulk 会回退主通道 */ };
+    dc.onmessage = (e) => { const d = e.data, n = typeof d === 'string' ? d.length : (d && d.byteLength) || 0; this.stat.rxBN++; this.stat.rxBB += n; this.stat.lastRx = performance.now(); this._rx(e); };
   }
   async signal(d, sendSignal) {
     const pc = this.pc;
@@ -40362,7 +40381,10 @@ class P2PLink {
       for (const c of this.pending) await pc.addIceCandidate(c).catch(() => { });
       this.pending = [];
       if (d.sdp.type === 'offer') { await pc.setLocalDescription(await pc.createAnswer()); sendSignal({ sdp: pc.localDescription.toJSON() }); }
-    } else if (d.cand) { if (pc.remoteDescription) await pc.addIceCandidate(d.cand).catch(() => { }); else this.pending.push(d.cand); }
+    } else if (d.cand) {
+      const m = / typ (\w+)/.exec(String(d.cand.candidate || '')); if (m) this.remoteCandTypes[m[1]] = (this.remoteCandTypes[m[1]] || 0) + 1;
+      if (pc.remoteDescription) await pc.addIceCandidate(d.cand).catch(() => { }); else this.pending.push(d.cand);
+    }
   }
   // the largest message the connection takes (256 KB between two Chromes; 64 KB assumed where the browser doesn't say).
   // A larger one threw out of dc.send ("larger than max-message-size", measured 11-03): out of welcome() the guest never
@@ -40371,13 +40393,60 @@ class P2PLink {
   maxSize() { const s = this.pc && this.pc.sctp; return Math.min(s && s.maxMessageSize > 0 ? s.maxMessageSize : 65536, 262144); }
   backlog() { return (this.dc ? this.dc.bufferedAmount : 0) + (this.bulk ? this.bulk.bufferedAmount : 0); }
   send(o) { return this.sendOn(this.dc, o); }
-  sendBulk(o) { if (this.bulk && this.bulk.readyState === 'open') return this.sendOn(this.bulk, o); return this.sendOn(this.dc, o); }
+  sendBulk(o) { if (this.bulk && this.bulk.readyState === 'open') return this.sendOn(this.bulk, o, true); return this.sendOn(this.dc, o); }
   // o: an object (sent as JSON), its JSON already made, or bytes
-  sendOn(dc, o) {
+  sendOn(dc, o, isBulk) {
     if (!dc || dc.readyState !== 'open') return false; if (dc.bufferedAmount > 8 << 20) return false;
     const data = o instanceof Uint8Array || typeof o === 'string' ? o : JSON.stringify(o);
-    if (p2pBytes(data) > this.maxSize()) { console.warn('p2p: message too large', o && o.t, p2pBytes(data)); return false; }
-    try { dc.send(data); return true; } catch (e) { console.warn('p2p send', e); return false; }
+    const n = p2pBytes(data);
+    if (n > this.maxSize()) { console.warn('p2p: message too large', o && o.t, n); return false; }
+    try {
+      dc.send(data);
+      this.stat.txN++; this.stat.txB += n; this.stat.lastTx = performance.now();
+      if (isBulk || (this.bulk && dc === this.bulk)) { this.stat.txBN++; this.stat.txBB += n; }
+      return true;
+    } catch (e) { console.warn('p2p send', e); return false; }
+  }
+  // 看门狗（每 tick 调一次，很轻量）：数据通道开着但很久没收到任何包，先尝试 ICE 重启换路径；
+  // 再久（45 秒）说明这条连接真的死了，报 disconnected，让上层掉线/重连逻辑处理
+  checkAlive() {
+    if (this.closedByUs || !this.pc) return;
+    const dc = this.dc; if (!dc || dc.readyState !== 'open') return;
+    const now = performance.now(), st = this.stat;
+    const idle = now - (st.lastRx || st.start || now);
+    if (idle > 18000 && now - this.lastReviveAt > 8000) {
+      this.lastReviveAt = now; this.revives = (this.revives || 0) + 1;
+      p2pEv('超过 ' + Math.round(idle / 1000) + ' 秒没收到数据，尝试恢复连接');
+      if (this.canRestart && this.sendSignal) this.restartIce();
+      else if (this.sendSignal) this.sendSignal({ ping: 1 });
+    }
+    if (idle > 45000) { p2pEv('看门狗判定连接超时'); this.onState('disconnected'); }
+  }
+  // 联机调试面板用的完整快照：连接状态、候选路径、RTT、收发统计
+  async diag() {
+    const out = {
+      pc: this.pc ? (this.pc.connectionState || '') : '', ice: this.pc ? (this.pc.iceConnectionState || '') : '', gather: this.pc ? (this.pc.iceGatheringState || '') : '',
+      dc: this.dc ? this.dc.readyState : '无', bulk: this.bulk ? this.bulk.readyState : '无', backlog: this.backlog(), maxSize: this.maxSize(),
+      stat: Object.assign({}, this.stat), idle: this.stat.lastRx ? Math.max(0, Math.round(performance.now() - this.stat.lastRx)) : null,
+      candTypes: Object.assign({}, this.candTypes), remoteCandTypes: Object.assign({}, this.remoteCandTypes),
+      pair: null, selected: null, iceServers: (this.ice && this.ice.iceServers || []).length, relayOnly: !!(this.ice && this.ice.relayOnly),
+    };
+    try {
+      if (this.pc && this.pc.getStats) {
+        const rep = await this.pc.getStats(), all = new Map();
+        if (rep && rep.forEach) rep.forEach((v, k) => all.set(k, v)); else if (rep) for (const k of Object.keys(rep)) all.set(k, rep[k]);
+        let sel = null;
+        for (const v of all.values()) if (v && v.type === 'transport' && v.selectedCandidatePairId) { sel = all.get(v.selectedCandidatePairId) || null; break; }
+        if (!sel) for (const v of all.values()) if (v && v.type === 'candidate-pair' && (v.nominated || v.state === 'succeeded') && v.bytesSent !== undefined) { if (!sel || v.state === 'succeeded') sel = v; }
+        if (sel) {
+          const lc = all.get(sel.localCandidateId) || {}, rc = all.get(sel.remoteCandidateId) || {};
+          out.pair = { state: sel.state || '', rtt: sel.currentRoundTripTime != null ? Math.round(sel.currentRoundTripTime * 1000) : null, sent: sel.bytesSent || 0, recv: sel.bytesReceived || 0, reqSent: sel.requestsSent || 0, respRecv: sel.responsesReceived || 0,
+            outBitrate: sel.availableOutgoingBitrate ? Math.round(sel.availableOutgoingBitrate / 1000) : null };
+          out.selected = { local: lc.candidateType || lc.type || '?', remote: rc.candidateType || rc.type || '?', proto: lc.protocol || rc.protocol || '?', relay: !!(lc.relayProtocol || rc.relayProtocol) };
+        }
+      }
+    } catch (e) { }
+    return out;
   }
   close() {
     this.closedByUs = true; clearTimeout(this.stateTO);
@@ -40461,6 +40530,7 @@ class LocalHost {
       await sig.open(code, Object.assign({}, this.opts || {}, { owner: this.hostName() }));
       this.msig = sig; this.sigMode = 'mqtt'; this.code = code; this.pid = 'host';
       this.ice = p2pIceNow(); this.state = 'open'; this.g.cheats = true;
+      p2pEv('开房成功：' + code + '（公共 MQTT 信令）');
       return;
     } catch (e) { console.warn('p2p mqtt signaling:', e && e.message || e); this.msig = null; this.sigMode = ''; }
     return new Promise((res, rej) => {
@@ -40468,6 +40538,7 @@ class LocalHost {
         .then((j) => {
           this.code = j.code; this.pid = j.peerId; this.ice = j.ice; this.state = 'open'; this.sigMode = 'http';
           this.g.cheats = true;
+          p2pEv('开房成功：' + this.code + '（HTTP 信令，公共 MQTT 不可用）');
           this.startPoll(); res();
         })
         .catch((e) => { this.state = 'closed'; rej(new Error(e.message || '连不上游戏服务器')); });
@@ -40516,6 +40587,7 @@ class LocalHost {
     p.link.wire(pc.createDataChannel('game', { ordered: true }));
     try { p.link.wireBulk(pc.createDataChannel('bulk', { ordered: true })); } catch (e) { }
     this.peers.set(id, p);
+    p2pEv('房客请求加入：' + (p.name || id) + '（' + this.sigMode + ' 信令）');
     await pc.setLocalDescription(await pc.createOffer());
     p.lastOffer = { sdp: pc.localDescription.toJSON() };
     this.sig(id, p.lastOffer);
@@ -40524,6 +40596,7 @@ class LocalHost {
   }
   dropPeer(id, why, silent) {
     const p = this.peers.get(id); if (!p) return;
+    p2pEv('房客离开/掉线：' + (p.name || id) + '（' + why + '）');
     this.peers.delete(id);
     if (p.farBEQ) for (let i = p.farBEI || 0; i < p.farBEQ.length; i++) this.bePendingDone(p.farBEQ[i][0]);
     p.farBEQ = null; p.metaQ = null; clearTimeout(p.metaTO);
@@ -40538,6 +40611,7 @@ class LocalHost {
   // last visit, where to appear
   welcome(p) {
     const g = this.g, w = g.world, m = g.worldMeta;
+    if (!p.joined) p2pEv('房客已连上：' + (p.name || p.id));
     // 房主在任意维度都能开房 / 留房：世界按房主当前所在维度发给客人（以前只允许主世界）
     const curDim = g.dim || 'overworld';
     const keys = new Set(w.savedIndex || []);
@@ -40861,6 +40935,7 @@ class LocalHost {
     const rj = JSON.stringify(g.gameRules || {});
     if (rj !== this.rulesJson) { this.rulesJson = rj; if (this.peers.size) this.toAll({ t: 'rules', rules: g.gameRules || {} }); }
     if (!this.peers.size) { this.blocks.length = 0; return; }
+    for (const p of this.peers.values()) if (p.link) { try { p.link.checkAlive(); } catch (e) { } }
     if (g.tickCount % 100 === 0) this.pingPeers();
     if (this.blocks.length) {
       const list = this.blocks.splice(0);
@@ -40970,7 +41045,8 @@ class LocalHost {
 
 // ================================== the guest ==================================
 class LocalGuest {
-  constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.state = 'connecting'; this.joined = false; this.ready = false; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; this.msig = null; this.sigMode = ''; this.switching = false; this.dimSeq = 0; this.dimKeys = null; }
+  constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.state = 'connecting'; this.joined = false; this.ready = false; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; this.msig = null; this.sigMode = ''; this.switching = false; this.dimSeq = 0; this.dimKeys = null;
+    this.rcTries = 0; this.rcTimer = null; this.userLeft = false; this.pingHist = []; }
   async join() {
     this.state = 'connecting';
     return this.joinSignal();
@@ -40985,7 +41061,7 @@ class LocalGuest {
           this.pid = j.peerId; this.hostName = j.host;
           this.link = G.attach((x) => this.onMsg(x), (st) => {
             if (st === 'open') this.hello();
-            if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.state !== 'left') this.lost(st === 'failed' ? '中继连接失败' : '和房主的中继连接断开了');
+            if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.state !== 'left') this.lost(st === 'failed' ? '中继连接失败' : '和房主的中继连接断开了', true);
           });
           setTimeout(() => { if (this.state === 'connecting') this.lost('连接超时：房主可能不在，或中继服务器繁忙'); }, 30000);
           res();
@@ -41001,6 +41077,7 @@ class LocalGuest {
       sig.onMsg = (m) => this.onSignal(m);
       await sig.join(this.code, this.name, pid);
       this.pid = pid; this.msig = sig; this.sigMode = 'mqtt'; this.ice = p2pIceNow();
+      p2pEv('已通过公共 MQTT 信令找到房间层，等待房主握手');
       return await new Promise((res, rej) => { this.res = res; this.rej = rej; this.setupLink(this.ice, 'mqtt'); res(); });
     } catch (e) { console.warn('p2p mqtt guest:', e && e.message || e); this.msig = null; this.sigMode = ''; }
     return new Promise((res, rej) => {
@@ -41017,9 +41094,10 @@ class LocalGuest {
   setupLink(ice, mode) {
     this.link = new P2PLink(ice, (x) => this.onMsg(x), (st) => {
       if (st === 'open') this.hello();
-      if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.state !== 'left') this.lost(st === 'failed' ? '没连上房主（网络不通：可以换个网络再试，或者让房主开服务器上的公开房间）' : '和房主的连接断开了');
+      if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.state !== 'left') this.lost(st === 'failed' ? '没连上房主（网络不通：可以换个网络再试，或者让房主开服务器上的公开房间）' : '和房主的连接断开了', true);
     });
     const pc = this.link.make((d) => this.sig(d));
+    this.link.canRestart = true;
     pc.ondatachannel = (ev) => { if (ev.channel && ev.channel.label === 'bulk') this.link.wireBulk(ev.channel); else this.link.wire(ev.channel); };
     clearTimeout(this.conTimer);
     this.conTimer = setTimeout(() => { if (this.state === 'connecting') this.lost('连接超时：房主的网络可能不通'); }, 30000);
@@ -41056,7 +41134,31 @@ class LocalGuest {
     else if (m.t === 'closed') this.lost('房主关闭了房间');
     else if (m.t === 'gone') this.lost(this.state === 'connecting' ? '没有找到这个房间（房主可能已经离开）' : '房主把你移出了房间');
   }
-  lost(why) {
+  // 网络掉线（不是房主关房/被踢/自己离开）：自动重连同一个房间，最多 3 次（间隔 0.6s / 1.6s / 3.2s）
+  scheduleReconnect(why) {
+    if (this.userLeft || (this.rcTries || 0) >= 3) return false;
+    clearTimeout(this.rcTimer);
+    this.rcTries = (this.rcTries || 0) + 1;
+    this.state = 'reconnecting'; this.joined = false; this.ready = false;
+    p2pEv('连接中断，准备自动重连（' + this.rcTries + '/3）：' + why);
+    try { this.g.ui.message(`连接中断，正在自动重连（${this.rcTries}/3）…`, '#FFFF55'); } catch (e) { }
+    const wait = [600, 1600, 3200][this.rcTries - 1] || 1600;
+    this.rcTimer = setTimeout(() => { this._reconnectTry().catch((e) => { p2pEv('重连出错：' + (e && e.message || e)); }); }, wait);
+    return true;
+  }
+  async _reconnectTry() {
+    if (this.state !== 'reconnecting') return;
+    this.state = 'connecting';
+    p2pEv('开始自动重连（第 ' + this.rcTries + ' 次）');
+    this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = [];
+    this.roster = null; this.latency = null; this.pingAt = 0;
+    this.wkeys = null; this.wbes = null; this.wkeysD = null; this.wbesD = null; this.lookKey = null; this.switching = false; this.dimKeys = null; this.meta = null;
+    this.msig = null; this.sigMode = ''; this.link = null; this.pieces = null;
+    try { await this.joinSignal(); } catch (e) {
+      if (this.state === 'connecting') this.lost(String(e && e.message || '连不上房主'), true);
+    }
+  }
+  lost(why, netDrop) {
     if (this.state === 'left') return;
     const was = this.state; this.state = 'left';
     clearInterval(this.pollTimer); clearTimeout(this.pollTO); clearTimeout(this.noHostTimer); clearTimeout(this.conTimer);
@@ -41066,11 +41168,21 @@ class LocalGuest {
     if (this.msig && this.sigMode === 'mqtt') { try { this.msig.close(); } catch (e) { } }
     else if (!this.relayGuest && was !== 'connecting' && this.code && this.pid) p2pApi('leave', { code: this.code, peerId: this.pid }).catch(() => { });
     const g = this.g;
-    if (was === 'connecting') { this.rej && this.rej(new Error(why)); return; }
+    p2pEv('连接断开（' + was + '）：' + why);
+    // 房客的网络抖动：不断开世界，后台重连同一个房间
+    const rcActive = (this.rcTries || 0) > 0;
+    if (!this.userLeft && (netDrop || rcActive)) {
+      if (this.scheduleReconnect(why)) {
+        if (was === 'connecting' && !rcActive) { this.rej && this.rej(new Error(why)); }
+        return;
+      }
+    }
+    if (was === 'connecting' && !rcActive) { this.rej && this.rej(new Error(why)); return; }
     if (g.p2pGuest === this) { g.p2pGuest = null; g.worldMeta = null; g.startTitle(); g.ui.open(new ConfirmScreen(g, '离开了联机房间', why, '返回标题画面', () => g.ui.open(new TitleScreen(g)))); }
   }
   leave() {
     if (this.state === 'left') return;
+    this.userLeft = true; clearTimeout(this.rcTimer);
     this.sendState(true);
     this.state = 'left';
     clearInterval(this.pollTimer); clearTimeout(this.pollTO); clearTimeout(this.noHostTimer); clearTimeout(this.conTimer);
@@ -41115,7 +41227,9 @@ class LocalGuest {
     if (Array.isArray(m.looks)) for (const x of m.looks) { const l = p2pLook(x && x.look); if (l && x.name) this.looks.set(String(x.name), l); }
     if (m.hostLook) { const l = p2pLook(m.hostLook); if (l) this.looks.set(m.host || '房主', l); }
     if (this.helloTimer) { clearInterval(this.helloTimer); this.helloTimer = null; }
+    this.rcTries = 0;
     g.p2pGuest = this; this.joined = true; this.state = 'joined';
+    p2pEv('已进入房间：' + (m.host || '房主') + '（' + (this.sigMode || '?') + ' 信令）');
     await g.loadWorld(id);
     // 房客的页面往往不是从世界里的点击开始音效上下文；进房间后必须再初始化一次，否则整套 Sound.ctx 为空、
     // 连自己的走路/挖掘都没有声音（2026-11-23 房客反馈）。
@@ -41309,7 +41423,11 @@ class LocalGuest {
   // the guest's own tick: the player and the mirrors; the host simulates the world
   tick() {
     const g = this.g, p = g.player;
-    if (this.switching) return;
+    if (this.switching || this.state === 'reconnecting') return;
+    if (this.state === 'joined' && this.link) { try { this.link.checkAlive(); } catch (e) { } }
+    if (this.state === 'joined' && (g.tickCount % 20 === 0) && typeof this.latency === 'number') {
+      this.pingHist.push(this.latency); if (this.pingHist.length > 60) this.pingHist.shift();
+    }
     // 房的传送门 / 末地传送门方块 / 折跃门：客人本地也检测，门那边由 Game.prototype.changeDimension 的拦截转给房主
     if (this.state === 'joined' && g.dimData) g.guard('portals', () => g.tickPortals());
     if (this.state === 'joined' && g.tickCount % 100 === 0) {
@@ -42456,6 +42574,972 @@ class LocalGuestRoomScreen extends MenuScreen {
 
 ;
 
+/* ===== js/minimap.js ===== */
+'use strict';
+// ---------------------------------------------------------------------------
+// 小地图（HUD，参考 Xaero's Minimap 的网页实现）+ 种子地图查看器（2D / 3D）
+//  - 小地图只读取本机已加载的区块：表面方块 → 原版地图配色（mapColorOf / MAP_PAL）+ 高度坡面明暗
+//  - 种子地图查看器用世界生成器（GenPool 的 seedmap 任务）按种子直接算群系和地表高度：
+//    可输种子、拖动平移、滚轮缩放、切换主世界/下界/末地、切 2D/3D、定位结构
+// ---------------------------------------------------------------------------
+
+// 群系配色（按群系名）
+const MM_BIOME_COLORS = {
+  ocean: '#2f55a3', deep_ocean: '#213f80', cold_ocean: '#3a4f8e', deep_cold_ocean: '#283a6e', frozen_ocean: '#4b6bb0', deep_frozen_ocean: '#2b3d70',
+  lukewarm_ocean: '#2f5fae', deep_lukewarm_ocean: '#2b4a96', warm_ocean: '#3378c2', river: '#3a66b6', frozen_river: '#5c7cbf',
+  beach: '#e2d8a4', snowy_beach: '#e1e9e1', stony_shore: '#9b9a92',
+  plains: '#7aad49', sunflower_plains: '#92b84c', forest: '#4f923b', flower_forest: '#70b248', birch_forest: '#88b25e', old_growth_birch_forest: '#7ca750',
+  dark_forest: '#2f6d2b', taiga: '#507c5c', snowy_taiga: '#829c8d', old_growth_pine_taiga: '#4f6f49', old_growth_spruce_taiga: '#405e3c',
+  jungle: '#318c2d', sparse_jungle: '#4f9136', bamboo_jungle: '#519f3c',
+  savanna: '#aaa250', savanna_plateau: '#9e9648', windswept_savanna: '#8d8b50', windswept_hills: '#69845f', windswept_forest: '#58885c',
+  windswept_gravelly_hills: '#908f87', stony_peaks: '#a4a39e', jagged_peaks: '#cbd6df', frozen_peaks: '#d9e5f0', snowy_slopes: '#d7e4eb',
+  meadow: '#80b24d', cherry_grove: '#e8a9c6', grove: '#9cb5a7', snowy_plains: '#eaf2f4', ice_spikes: '#d0e7f6', pale_garden: '#8f9c8c', dappled_forest: '#5c9646',
+  desert: '#ddb45d', badlands: '#c87c46', wooded_badlands: '#a6693d', eroded_badlands: '#b6683e',
+  swamp: '#3f5b35', mangrove_swamp: '#507c4d', mushroom_fields: '#8b708f',
+  nether_wastes: '#7b2c20', soul_sand_valley: '#5b3b35', crimson_forest: '#8d2f4b', warped_forest: '#2d817a', basalt_deltas: '#4b4349',
+  the_end: '#dedba8', end_barrens: '#d9d6a4', end_highlands: '#e3e0af', end_midlands: '#d8d59e', small_end_islands: '#dcd9a6', the_void: '#101018',
+  deep_dark: '#17464c', dripstone_caves: '#8b6b5b', lush_caves: '#3d8c47', sulfur_caves: '#9c8c3e', ice_caves: '#a0c1d7',
+};
+const MM_COL_CACHE = new Map();
+function mmBiomeRGB(name) {
+  let v = MM_COL_CACHE.get(name);
+  if (v) return v;
+  const hex = MM_BIOME_COLORS[name];
+  if (hex) { const n = parseInt(hex.slice(1), 16); v = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  else {
+    // 未知群系：用名字哈希出一个稳定但偏自然的颜色（偏绿/土色）
+    let h = 0; for (let i = 0; i < String(name).length; i++) h = (Math.imul(h, 31) + String(name).charCodeAt(i)) | 0;
+    v = [90 + ((h >> 8) & 63), 110 + ((h >> 16) & 63), 70 + ((h >> 4) & 47)];
+  }
+  MM_COL_CACHE.set(name, v);
+  return v;
+}
+function mmShadeStr(rgb, shade) {
+  // shade: -1..1 → 明暗倍率 0.62..1.38
+  const f = 1 + shade * 0.38;
+  const r = Math.max(0, Math.min(255, Math.round(rgb[0] * f))), g = Math.max(0, Math.min(255, Math.round(rgb[1] * f))), b = Math.max(0, Math.min(255, Math.round(rgb[2] * f)));
+  return 'rgb(' + r + ',' + g + ',' + b + ')';
+}
+
+// ============================== HUD 小地图 =================================
+const MM_N = 128;
+const Minimap = {
+  cv: null, ctx: null, img: null, data: null, order: null,
+  on(g) { if (!g || !g.settings) return false; return g.settings.minimap !== false; },
+  rect(ui) { return mmRect(ui); },
+  rowsDone: 0, ready: false, dirty: true, pendingPut: false,
+  anchorX: 0, anchorZ: 0, step: 1, zoom: 0, dim: '', worldId: '', rev: -1, lastBuildAt: 0, lastPut: 0, putDirty: false,
+  init() {
+    if (this.cv) return;
+    this.cv = document.createElement('canvas'); this.cv.width = this.cv.height = MM_N;
+    this.ctx = this.cv.getContext('2d');
+    this.img = this.ctx.createImageData(MM_N, MM_N);
+    this.data = this.img.data;
+    this.order = [];
+    for (let d = 0; d < MM_N / 2; d++) { this.order.push(MM_N / 2 + d); this.order.push(MM_N / 2 - 1 - d); }
+  },
+  begin(g, ax, az, zoom, step, worldId) {
+    this.init();
+    this.anchorX = ax; this.anchorZ = az; this.zoom = zoom; this.step = step; this.dim = g.dim || 'overworld'; this.worldId = worldId;
+    this.rowsDone = 0; this.ready = false; this.dirty = false; this.lastBuildAt = performance.now();
+    this.rev = g.world.__mmRev | 0;
+    const d = this.data; for (let i = 3; i < d.length; i += 4) d[i] = 0; // 透明（未加载/未探索）
+  },
+  // 单个方块柱的颜色（原版地图配色 + 坡面明暗），返回 [r,g,b,a] 写入
+  colOf(g, wx, wz, prevH) {
+    const w = g.world;
+    if (!w.isLoaded(wx, wz)) return null;
+    let y = w.surfaceY(wx, wz), id = 0, meta = 0;
+    const nether = this.dim === 'nether';
+    let guard = 0;
+    do {
+      id = w.getBlock(wx, y, wz); meta = w.getMeta(wx, y, wz);
+      if (nether && id && BLOCKS[id] && BLOCKS[id].key === 'bedrock') { id = 0; y--; guard++; continue; }
+      if (!id || mapColorOf(id, 0) === 0) { y--; guard++; continue; }
+      break;
+    } while (y > 0 && guard < 160);
+    if (y <= 0 || !id) return null;
+    const col = mapColorOf(id, meta);
+    if (!col) return null;
+    const isWater = typeof WATER !== 'undefined' && id === WATER;
+    let br;
+    if (isWater) br = 2;
+    else { const dd = (y - prevH) * 4 / (this.step + 4); br = dd > 0.6 ? 2 : dd < -0.6 ? 0 : 1; }
+    const src = MAP_PAL && MAP_PAL[col * 4 + br];
+    if (!src) return { c: [110, 110, 110, 255], y };
+    return { c: [src[0], src[1], src[2], 255], y };
+  },
+  buildStep(g, budgetMs) {
+    if (this.rowsDone >= MM_N || !g.world) return;
+    const t0 = performance.now(), d = this.data, N = MM_N, step = this.step;
+    const wx0 = Math.round(this.anchorX) - (N >> 1) * step, wz0 = Math.round(this.anchorZ) - (N >> 1) * step;
+    let changed = false;
+    while (this.rowsDone < N && performance.now() - t0 < budgetMs) {
+      const py = this.order[this.rowsDone++], wz = wz0 + py * step;
+      let prevH = 0;
+      for (let px = 0; px < N; px++) {
+        const wx = wx0 + px * step;
+        const r = this.colOf(g, wx, wz, prevH);
+        const k = (py * N + px) * 4;
+        if (!r) { d[k + 3] = 0; }
+        else { prevH = r.y; const c = r.c; d[k] = c[0]; d[k + 1] = c[1]; d[k + 2] = c[2]; d[k + 3] = 255; }
+        changed = true;
+      }
+    }
+    if (changed) this.putDirty = true;
+    if (this.rowsDone >= N) this.ready = true;
+    const now = performance.now();
+    if (this.putDirty && (now - this.lastPut > 40 || this.rowsDone >= N)) { this.ctx.putImageData(this.img, 0, 0); this.lastPut = now; this.putDirty = false; }
+  },
+};
+
+// 小地图在 HUD 上的位置与尺寸（右上角；F3 调试开启时右下角）——手机端点击判定、其它 HUD 避让也用这个
+function mmRect(ui) {
+  const s = ui.game.settings || {};
+  const sw = ui.w, sh = ui.h;
+  const size = Math.round(Math.max(36, Math.min(72, Math.min(sw, sh) * 0.30)) * Math.max(0.7, Math.min(1.6, Number(s.minimapSize) || 1)));
+  const margin = 4;
+  let x = sw - size - margin, y = margin;
+  if (ui.debug) { x = sw - size - margin; y = sh - size - margin - 2; }
+  if (x < 2) x = 2; if (y < 2) y = 2;
+  const sf = ui.safe ? ui.safe() : null;
+  if (sf) { if (sf.r) x = Math.min(x, sw - size - (sf.r || 0) - 2); if (sf.t) y = Math.max(y, (sf.t || 0) + 2); if (sf.b) y = Math.min(y, sh - size - (sf.b || 0) - 2); }
+  return { x: Math.round(x), y: Math.round(y), w: size, h: size };
+}
+
+function mmShape(c, x, y, s, round) {
+  c.beginPath();
+  if (round) c.arc(x + s / 2, y + s / 2, s / 2, 0, Math.PI * 2);
+  else {
+    const r = Math.min(4, s / 8);
+    c.moveTo(x + r, y); c.lineTo(x + s - r, y); c.quadraticCurveTo(x + s, y, x + s, y + r);
+    c.lineTo(x + s, y + s - r); c.quadraticCurveTo(x + s, y + s, x + s - r, y + s);
+    c.lineTo(x + r, y + s); c.quadraticCurveTo(x, y + s, x, y + s - r);
+    c.lineTo(x, y + r); c.quadraticCurveTo(x, y, x + r, y); c.closePath();
+  }
+}
+
+function mmDrawHud(ui) {
+  const g = ui.game, p = g.player, s = g.settings, c = ui.ctx;
+  if (!p || !g.world || !p.pos) return;
+  if (s.minimap === false) return;
+  if (ui.hideHud || (ui.screen && !ui.screen.isChat)) return;
+  try {
+    Minimap.init();
+    const zoom = Math.max(1, Math.min(4, Math.round(Number(s.minimapZoom) || 2))), step = 1 << (zoom - 1);
+    const wmeta = g.worldMeta || {};
+    const worldId = String(wmeta.id || '') + '|' + String((g.world && g.world.seed) || '') + '|' + (g.world.gen2 ? 'g2' : 'g1');
+    const ax = Math.floor(p.pos[0]), az = Math.floor(p.pos[2]);
+    const now = performance.now();
+    const far = Math.abs(ax - Minimap.anchorX) > step * 2 || Math.abs(az - Minimap.anchorZ) > step * 2;
+    const changed = !Minimap.cv || Minimap.dim !== (g.dim || 'overworld') || Minimap.zoom !== zoom || Minimap.worldId !== worldId || far
+      || Minimap.rev !== (g.world.__mmRev | 0) || (Minimap.ready && now - Minimap.lastBuildAt > 1500);
+    if (changed) Minimap.begin(g, ax, az, zoom, step, worldId);
+    Minimap.buildStep(g, 2.2);
+
+    const sw = ui.w, sh = ui.h;
+    const round = !!s.minimapRound;
+    const R0 = mmRect(ui), size = R0.w, x = R0.x, y = R0.y;
+
+    c.save();
+    mmShape(c, x, y, size, round);
+    c.save(); c.clip();
+    c.fillStyle = 'rgba(14,18,26,0.72)'; c.fillRect(x, y, size, size);
+    const cxS = x + size / 2, cyS = y + size / 2, pscale = size / MM_N, rot = !!s.minimapRotate;
+    const ox = ((p.pos[0] - (Minimap.anchorX + 0.5)) / step) * pscale;
+    const oz = ((p.pos[2] - (Minimap.anchorZ + 0.5)) / step) * pscale;
+    c.save();
+    c.translate(cxS, cyS); if (rot) c.rotate(p.yaw || 0);
+    c.imageSmoothingEnabled = false;
+    c.drawImage(Minimap.cv, -size / 2 - ox, -size / 2 - oz, size, size);
+    // 实体雷达：敌对红、被动绿、其他玩家青白
+    if (s.minimapEntities !== false && g.entities && g.entities.length) {
+      const lim = size / 2 + 4;
+      for (const e of g.entities) {
+        if (!e || e.dead || e === p || !e.pos) continue;
+        if (typeof ItemEntity !== 'undefined' && (e instanceof ItemEntity || (typeof ExperienceOrb !== 'undefined' && e instanceof ExperienceOrb))) continue;
+        const dx = ((e.pos[0] - p.pos[0]) / step) * pscale, dz = ((e.pos[2] - p.pos[2]) / step) * pscale;
+        if (Math.abs(dx) > lim || Math.abs(dz) > lim) continue;
+        let col = '#7CFC5A', r = 1.2;
+        const isPlayer = (typeof NetPlayer !== 'undefined' && e instanceof NetPlayer) || (typeof GuestAvatar !== 'undefined' && e instanceof GuestAvatar) || (e.remote && e.name);
+        if (isPlayer) { col = '#6FE6FF'; r = 1.8; }
+        else {
+          const t = (typeof MOB_TYPES !== 'undefined' && e.type && MOB_TYPES[e.type]) || e.T;
+          if (t && t.hostile) { col = '#FF5A4A'; r = 1.4; }
+          else if (e.type === 'ender_dragon' || e.type === 'wither' || e.type === 'elder_guardian') { col = '#FF35C8'; r = 2; }
+        }
+        c.fillStyle = '#000'; c.beginPath(); c.arc(dx, dz, r + 0.6, 0, 6.3); c.fill();
+        c.fillStyle = col; c.beginPath(); c.arc(dx, dz, r, 0, 6.3); c.fill();
+      }
+    }
+    c.restore();
+    // 玩家箭头（始终在中心，指向前方）
+    c.save(); c.translate(cxS, cyS); c.rotate(rot ? 0 : -(p.yaw || 0));
+    c.beginPath(); c.moveTo(0, -3.8); c.lineTo(2.7, 2.9); c.lineTo(0, 1.5); c.lineTo(-2.7, 2.9); c.closePath();
+    c.fillStyle = '#FFFFFF'; c.fill(); c.lineWidth = 1; c.strokeStyle = 'rgba(0,0,0,0.85)'; c.stroke();
+    c.restore();
+    // 方位 N（旋转小地图时跟着转）
+    const yaw = p.yaw || 0, nx = rot ? Math.sin(yaw) : 0, ny = rot ? -Math.cos(yaw) : -1;
+    const nxp = cxS + nx * (size / 2 - 6), nyp = cyS + ny * (size / 2 - 6);
+    Font.center(c, 'N', nxp + 1, nyp + 1, '#000000', false);
+    Font.center(c, 'N', nxp, nyp, '#FF6B6B', false);
+    c.restore(); // clip
+    // 边框
+    mmShape(c, x + 0.5, y + 0.5, size - 1, round);
+    c.lineWidth = 1; c.strokeStyle = 'rgba(0,0,0,0.9)'; c.stroke();
+    mmShape(c, x + 1.5, y + 1.5, size - 3, round);
+    c.strokeStyle = 'rgba(200,210,225,0.35)'; c.stroke();
+    c.restore();
+    // 坐标
+    if (s.minimapCoords !== false) {
+      const yy = Math.floor(p.pos[1] + (g.world.minY || 0));
+      const txt = Math.floor(p.pos[0]) + ' / ' + yy + ' / ' + Math.floor(p.pos[2]);
+      const ty = (y + size + 2 + 9 <= sh) ? y + size + 2 : Math.max(2, y - 11);
+      const tw = Font.width(txt) + 4, tx = Math.max(1, Math.min(sw - tw - 1, x + size / 2 - tw / 2));
+      c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(tx, ty - 1, tw, 10);
+      Font.center(c, txt, x + size / 2, ty, '#E8ECF2', false);
+    }
+  } catch (err) {
+    // 小地图出错不能影响游戏主画面
+    try { if (!mmDrawHud.warned) { mmDrawHud.warned = true; console.warn('minimap:', err); } } catch (e) { }
+  }
+}
+
+// 接入 HUD 绘制（放在原 drawHUD 之后）
+(() => {
+  if (typeof UI === 'undefined' || UI.__mmHud) return;
+  UI.__mmHud = true;
+  const hud = UI.prototype.drawHUD;
+  UI.prototype.drawHUD = function () {
+    const r = hud.apply(this, arguments);
+    try { if (this.game && this.game.state === 'play' && this.game.player && !this.hideHud) mmDrawHud(this); } catch (e) { }
+    return r;
+  };
+})();
+// 方块改动后让小地图尽快重画
+(() => {
+  if (typeof World === 'undefined' || World.__mmRevHook) return;
+  World.__mmRevHook = true;
+  const sb = World.prototype.setBlock;
+  World.prototype.setBlock = function () {
+    this.__mmRev = (this.__mmRev | 0) + 1;
+    return sb.apply(this, arguments);
+  };
+})();
+
+// ============================== 种子地图查看器 ==============================
+const SM_DIMS = ['overworld', 'nether', 'end'];
+const SM_DIM_CN = { overworld: '主世界', nether: '下界', end: '末地' };
+const SM_LOCATE = {
+  overworld: [['village', '村庄'], ['pillager_outpost', '前哨站'], ['ancient_city', '远古城市'], ['trial_chambers', '试炼密室'], ['monument', '海底神殿'], ['mansion', '林地府邸'], ['ruined_portal', '废弃传送门'], ['desert_pyramid', '沙漠神殿'], ['jungle_pyramid', '丛林神庙'], ['swamp_hut', '女巫小屋'], ['igloo', '雪屋']],
+  nether: [['fortress', '下界要塞'], ['bastion_remnant', '堡垒遗迹'], ['ruined_portal', '废弃传送门']],
+  end: [['end_city', '末地城']],
+};
+const SM_MARK_COLORS = ['#FFD24A', '#FF6B4A', '#6FD3FF', '#9CFF5A', '#FF7AD9', '#FFE97A', '#B98CFF', '#FFA24A'];
+
+class SeedMapScreen extends MenuScreen {
+  constructor(game, parent, opts) {
+    super(game, '');
+    opts = opts || {};
+    this.parent = parent || null;
+    this.pauses = game.state === 'play';
+    this.blurBg = false; this.bgDim = 0.86; this.bgDirt = false;
+    const s = game.settings || {};
+    const wm = game.worldMeta;
+    let seed = opts.seed;
+    if (seed === undefined) {
+      if (game.state === 'play' && (wm && wm.seed !== undefined)) seed = String(wm.seed);
+      else if (game.world && game.world.seedStr) seed = String(game.world.seedStr);
+      else seed = s.seedMapSeed || '12345';
+    }
+    this.seed = String(seed === '' || seed === undefined ? '12345' : seed);
+    this.seedNum = parseSeed(this.seed || '0');
+    this.dim = (opts.dim && SM_DIMS.includes(opts.dim)) ? opts.dim : (SM_DIMS.includes(s.seedMapDim) ? s.seedMapDim : 'overworld');
+    this.mode = (opts.mode || (s.seedMap3d ? '3d' : '2d')) === '3d' ? '3d' : '2d';
+    const p = game.player;
+    this.view = { cx: 0, cz: 0 };
+    if (game.state === 'play' && p && p.pos) { this.view.cx = Math.floor(p.pos[0]); this.view.cz = Math.floor(p.pos[2]); }
+    else if (wm && wm.spawn) { this.view.cx = Math.floor(wm.spawn[0] || 0); this.view.cz = Math.floor(wm.spawn[2] || 0); }
+    this.ppb = this.mode === '3d' ? 1.5 : 1.8; // 每方块占多少逻辑像素
+    this.yaw3 = -0.65; this.tilt3 = 0.62;
+    this.grid = null; this.gkey = ''; this.inflight = false; this.lastKey = ''; this.lastReq = 0;
+    this.pool = null; this.poolSeed = '';
+    this.markers = []; this.locIdx = 0; this.locBusy = false;
+    this.note = ''; this.noteAt = 0; this.drag = null;
+    this.s3d = null; this.s3dDirty = true; this.s3dKey = '';
+    this.R = { x: 4, y: 26, w: 300, h: 150 };
+    this.t0 = performance.now();
+    this.closed = false;
+  }
+  layout() {
+    const u = this.game.ui, w = u.w, h = u.h;
+    const bh = 18, gap = 2, y2 = h - bh - 3, y1 = y2 - bh - gap;
+    this.R = { x: 4, y: 26, w: Math.max(40, w - 8), h: Math.max(40, y1 - 28) };
+    const bw = Math.floor((w - 8 - 3 * gap) / 4);
+    const bx = (i) => 4 + i * (bw + gap);
+    const fit = (t, n) => (typeof fitText === 'function' ? fitText(t, n) : t);
+    const b = (i, row, label, fn, tip) => ({ x: bx(i), y: row === 1 ? y1 : y2, w: bw, h: bh, label: typeof label === 'function' ? () => fit(label(), bw - 4) : fit(label, bw - 4), onClick: fn, tip });
+    this.widgets = [
+      b(0, 1, () => '种子:' + this.seed, () => this.promptSeed(), ['点击输入世界种子（数字或文字都可以，文字会按原版一样哈希）']),
+      b(1, 1, () => '维度:' + SM_DIM_CN[this.dim], () => this.cycleDim(), ['主世界 / 下界 / 末地 循环切换']),
+      b(2, 1, () => this.mode === '3d' ? '视图:3D' : '视图:2D', () => this.toggleMode(), ['2D 平面群系图 / 3D 立体高度图', '3D 里左键拖动旋转，右键拖动平移']),
+      b(3, 1, () => '找:' + this.locLabel(), () => this.locateNext(), ['定位最近的结构并在地图上标出来（点一次换一种）']),
+      b(0, 2, '缩小 -', () => this.zoomBy(1 / 1.3), ['缩小地图（也可用鼠标滚轮）']),
+      b(1, 2, '放大 +', () => this.zoomBy(1.3), ['放大地图（也可用鼠标滚轮）']),
+      b(2, 2, '回中', () => this.recenter(), ['回到玩家位置（标题画面下回到 0, 0）']),
+      b(3, 2, '关闭', () => this.closeScreen(), ['关闭种子地图（Esc）']),
+    ];
+  }
+  closeScreen() {
+    const g = this.game;
+    if (this.parent) g.ui.open(this.parent); else g.ui.close();
+  }
+  onEsc() { if (this.game.ui.inputBox) { this.game.ui.hideInput(); return; } this.closeScreen(); }
+  close() {
+    this.closed = true;
+    try { this.game.ui.hideInput(); } catch (e) { }
+    if (this.pool) { try { this.pool.terminate(); } catch (e) { } this.pool = null; }
+  }
+  say(text) { this.note = String(text || ''); this.noteAt = performance.now(); }
+  // ---- 状态切换 ----
+  promptSeed() {
+    const u = this.game.ui, w = u.w;
+    const bw = Math.min(170, w - 8), x = Math.max(4, Math.floor(w / 2 - bw / 2));
+    this.seedDraft = this.seed;
+    u.showInput(x, 5, bw, 12, this.seed, () => this.applySeed(this.seedDraft), { onInput: (v) => { this.seedDraft = v; }, onEsc: () => { u.hideInput(); }, max: 32 });
+  }
+  applySeed(v) {
+    this.game.ui.hideInput();
+    const raw = String(v == null ? '' : v).trim();
+    this.seed = raw || '0';
+    const s = this.game.settings || (this.game.settings = {});
+    s.seedMapSeed = this.seed; try { this.game.saveSettings(); } catch (e) { }
+    this.seedNum = parseSeed(this.seed);
+    if (this.pool) { try { this.pool.terminate(); } catch (e) { } this.pool = null; this.poolSeed = ''; }
+    this.grid = null; this.gkey = ''; this.lastKey = ''; this.inflight = false;
+    this.markers = []; this.s3dDirty = true; this.s3dKey = '';
+    this.say('种子已设为 ' + this.seed + '（' + this.seedNum + '）');
+  }
+  cycleDim() {
+    this.dim = SM_DIMS[(SM_DIMS.indexOf(this.dim) + 1) % SM_DIMS.length];
+    const s = this.game.settings || (this.game.settings = {}); s.seedMapDim = this.dim; try { this.game.saveSettings(); } catch (e) { }
+    this.markers = []; this.locIdx = 0; this.lastKey = ''; this.s3dDirty = true;
+    this.say('已切换到' + SM_DIM_CN[this.dim]);
+  }
+  toggleMode() {
+    this.mode = this.mode === '3d' ? '2d' : '3d';
+    const s = this.game.settings || (this.game.settings = {}); s.seedMap3d = this.mode === '3d'; try { this.game.saveSettings(); } catch (e) { }
+    this.ppb = this.mode === '3d' ? 1.5 : 1.8;
+    this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
+  }
+  zoomBy(f) {
+    const min = this.mode === '3d' ? 0.35 : 0.25, max = this.mode === '3d' ? 8 : 16;
+    this.ppb = Math.max(min, Math.min(max, this.ppb * f));
+    this.s3dDirty = true;
+  }
+  recenter() {
+    const g = this.game, p = g.player;
+    if (g.state === 'play' && p && p.pos && (g.dim || 'overworld') === this.dim) { this.view.cx = Math.floor(p.pos[0]); this.view.cz = Math.floor(p.pos[2]); }
+    else { const wm = g.worldMeta; this.view.cx = wm && wm.spawn ? Math.floor(wm.spawn[0] || 0) : 0; this.view.cz = wm && wm.spawn ? Math.floor(wm.spawn[2] || 0) : 0; }
+    this.say('已回到中心 (0, 0)');
+  }
+  locList() { return SM_LOCATE[this.dim] || []; }
+  locLabel() { const l = this.locList(), e = l[this.locIdx % l.length]; return e ? e[1] : '结构'; }
+  locateNext() {
+    const list = this.locList(); if (!list.length) return;
+    const [key, cn] = list[this.locIdx % list.length];
+    this.locIdx = (this.locIdx + 1) % list.length;
+    if (this.locBusy) return;
+    this.ensurePool();
+    this.locBusy = true; this.say('正在找最近的' + cn + '…');
+    const cx = Math.floor(this.view.cx) >> 4, cz = Math.floor(this.view.cz) >> 4;
+    const done = (m) => {
+      this.locBusy = false;
+      if (this.closed) return;
+      if (m && m.type === 'locate' && m.r) {
+        const r = m.r, col = SM_MARK_COLORS[(this.markers.length % SM_MARK_COLORS.length)];
+        this.markers.push({ x: r.x, z: r.z, y: r.y, name: cn, key, col });
+        this.view.cx = Math.round(r.x); this.view.cz = Math.round(r.z);
+        this.lastKey = ''; this.s3dDirty = true;
+        this.say(`找到${cn}：[${r.x}, ~, ${r.z}]（距离 ${Math.round(r.d || 0)} 格）`);
+      } else if (m && m.type === 'error') this.say('定位失败：' + String(m.message || '').split('\n')[0]);
+      else this.say('附近找不到' + cn);
+    };
+    try { this.pool.request({ type: 'locate', name: key, cx, cz, dim: this.dim }, done); }
+    catch (e) { this.locBusy = false; this.say('定位失败：' + (e && e.message || e)); }
+  }
+  ensurePool() {
+    const seed = String(this.seedNum);
+    if (this.pool && this.poolSeed === seed) return;
+    if (this.pool) { try { this.pool.terminate(); } catch (e) { } }
+    this.poolSeed = seed;
+    try { this.pool = new GenPool(seed, ''); }
+    catch (e) { this.pool = null; this.say('生成器不可用：' + (e && e.message || e)); }
+  }
+  // ---- 地图数据请求 ----
+  desired(ui) {
+    const R = this.R;
+    const blocksW = R.w / this.ppb, blocksH = R.h / this.ppb;
+    const maxCells = this.mode === '3d' ? 40 : 72;
+    let step = 1; while (blocksW / step > maxCells || blocksH / step > maxCells) step <<= 1;
+    const cols = Math.max(2, Math.min(90, Math.ceil(blocksW / step) + 2)), rows = Math.max(2, Math.min(90, Math.ceil(blocksH / step) + 2));
+    const x0 = Math.floor((this.view.cx - blocksW / 2) / step) * step, z0 = Math.floor((this.view.cz - blocksH / 2) / step) * step;
+    return { type: 'seedmap', x0, z0, step, cols, rows, dim: this.dim, heights: true, key: [this.seedNum, this.dim, step, x0, z0, cols, rows].join('|') };
+  }
+  tickRequest(ui) {
+    if (this.drag) return;
+    const q = this.desired(ui), now = performance.now();
+    if (q.key === this.gkey || q.key === this.lastKey) return;
+    if (this.inflight) return;
+    if (now - this.lastReq < 140) return;
+    this.ensurePool(); if (!this.pool) return;
+    this.inflight = true; this.lastKey = q.key; this.lastReq = now;
+    const key = q.key;
+    try {
+      this.pool.request(q, (m) => {
+        this.inflight = false;
+        if (this.closed) return;
+        if (m && m.type === 'seedmap') {
+          // 只接受和当前请求同样的；不同（拖动中过时了）也留着画，但下次会立刻再请求新的
+          if (key === this.lastKey) { this.grid = m; this.gkey = key; this.s3dDirty = true; }
+        } else if (m && m.type === 'error') {
+          this.say('地图生成失败：' + String(m.message || '').split('\n')[0]);
+        }
+      });
+    } catch (e) { this.inflight = false; this.say('地图请求失败：' + (e && e.message || e)); }
+  }
+  // ---- 输入 ----
+  inMap(mx, my) { const R = this.R; return mx >= R.x && mx < R.x + R.w && my >= R.y && my < R.y + R.h; }
+  mouseDown(ui, mx, my, button, shift) {
+    if (this.inMap(mx, my) && !ui.inputBox) {
+      const pan = button === 2 || (button === 0 && (this.mode !== '3d' || shift));
+      if (button === 0 || button === 2) {
+        this.drag = { mx, my, cx: this.view.cx, cz: this.view.cz, yaw: this.yaw3, tilt: this.tilt3, pan };
+        return;
+      }
+    }
+    super.mouseDown(ui, mx, my, button, shift);
+  }
+  mouseMove(ui, mx, my) {
+    const d = this.drag;
+    if (d) {
+      const yaw = this.mode === '3d' ? d.yaw : 0;
+      if (!d.pan && this.mode === '3d') {
+        this.yaw3 = d.yaw + (mx - d.mx) * 0.008;
+        this.tilt3 = Math.max(0.3, Math.min(1.15, d.tilt + (my - d.my) * 0.004));
+        this.s3dDirty = true;
+      } else {
+        const sx = -(mx - d.mx) / this.ppb, sy = -(my - d.my) / (this.ppb * (this.mode === '3d' ? Math.max(0.3, this.tilt3) : 1));
+        const cos = Math.cos(yaw), sin = Math.sin(yaw);
+        const dx = sx * cos + sy * sin, dz = -sx * sin + sy * cos;
+        this.view.cx = d.cx + dx; this.view.cz = d.cz + dz;
+        this.s3dDirty = true;
+      }
+      return;
+    }
+    super.mouseMove(ui, mx, my);
+  }
+  mouseUp(ui, mx, my, button) { this.drag = null; super.mouseUp && super.mouseUp(ui, mx, my, button); }
+  wheel(ui, dy) {
+    if (!dy) return;
+    const mx = ui.mouse.x, my = ui.mouse.y;
+    if (this.inMap(mx, my)) { this.zoomBy(dy < 0 ? 1.22 : 1 / 1.22); }
+  }
+  key(ui, ev) {
+    if (ui.inputBox) return false;
+    const k = ev.key;
+    const pan = 60 / this.ppb;
+    if (k === 'ArrowLeft' || k === 'a' || k === 'A') { this.view.cx -= pan; this.s3dDirty = true; return true; }
+    if (k === 'ArrowRight' || k === 'd' || k === 'D') { this.view.cx += pan; this.s3dDirty = true; return true; }
+    if (k === 'ArrowUp' || k === 'w' || k === 'W') { this.view.cz -= pan; this.s3dDirty = true; return true; }
+    if (k === 'ArrowDown' || k === 's' || k === 'S') { this.view.cz += pan; this.s3dDirty = true; return true; }
+    if (k === '+' || k === '=') { this.zoomBy(1.25); return true; }
+    if (k === '-' || k === '_') { this.zoomBy(1 / 1.25); return true; }
+    if (k === 'm' || k === 'M') { this.toggleMode(); return true; }
+    if (k === 'c' || k === 'C') { this.recenter(); return true; }
+    if (k === 'v' || k === 'V') { this.cycleDim(); return true; }
+    if (k === 'r' || k === 'R') { this.locateNext(); return true; }
+    if (k === 'Escape' && this.onEsc) { this.onEsc(); return true; }
+    return super.key ? super.key(ui, ev) : false;
+  }
+  // ---- 绘制 ----
+  draw(ui) { super.draw(ui); }
+  drawExtra(ui) {
+    const g = this.game, c = ui.ctx, R = this.R;
+    this.tickRequest(ui);
+    // 顶栏文字
+    Font.draw(c, fitText('种子地图  ' + this.seed, ui.w - 8), 4, 5, '#FFFF80', false);
+    if (this.note) Font.draw(c, fitText(this.note, ui.w - 8), 4, 14, (performance.now() - this.noteAt < 5000) ? '#A8D8FF' : '#78889A', false);
+    else Font.draw(c, fitText(`${SM_DIM_CN[this.dim]} · 中心 ${Math.round(this.view.cx)}, ${Math.round(this.view.cz)} · ${this.ppb.toFixed(2)} px/格`, ui.w - 8), 4, 14, '#9AA8B8', false);
+    // 地图区域
+    c.save(); c.beginPath(); c.rect(R.x, R.y, R.w, R.h); c.clip();
+    if (this.mode === '3d') this.draw3D(ui, R); else this.draw2D(ui, R);
+    c.restore();
+    c.strokeStyle = 'rgba(150,170,200,0.5)'; c.lineWidth = 1; c.strokeRect(R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1);
+    // 加载提示
+    if (!this.grid || this.grid.dim !== this.dim) Font.center(c, '正在生成地形…', R.x + R.w / 2, R.y + R.h / 2, '#C8D4E4');
+    else if (this.inflight) Font.draw(c, '更新中…', R.x + R.w - Font.width('更新中…') - 4, R.y + R.h - 11, '#8FA8C0', false);
+  }
+  draw2D(ui, R) {
+    const c = ui.ctx, grid = this.grid;
+    c.fillStyle = '#0b1018'; c.fillRect(R.x, R.y, R.w, R.h);
+    const ppx = this.ppb, left = this.view.cx - (R.w / 2) / ppx, top = this.view.cz - (R.h / 2) / ppx;
+    const names = (typeof WG_DATA !== 'undefined' && WG_DATA.biome_order) || [];
+    if (grid && grid.dim === this.dim) {
+      const step = grid.step, H = grid.heights, cellPx = step * ppx;
+      const sx0 = R.x + (grid.x0 - left) * ppx, sy0 = R.y + (grid.z0 - top) * ppx;
+      const i1 = Math.max(0, Math.floor((R.x - sx0) / cellPx) - 1), i2 = Math.min(grid.cols, Math.ceil((R.x + R.w - sx0) / cellPx) + 1);
+      const j1 = Math.max(0, Math.floor((R.y - sy0) / cellPx) - 1), j2 = Math.min(grid.rows, Math.ceil((R.y + R.h - sy0) / cellPx) + 1);
+      const wd = Math.ceil(cellPx) + 1;
+      const cc = this._col2 || (this._col2 = new Map());
+      for (let j = j1; j < j2; j++) for (let i = i1; i < i2; i++) {
+        const k = j * grid.cols + i, bi = grid.biomes[k], name = names[bi] || '';
+        let q = 3;
+        if (H) {
+          const h = H[k], hx = i > 0 ? H[k - 1] : h, hz = j > 0 ? H[k - grid.cols] : h;
+          q = Math.max(0, Math.min(6, Math.round(3 + ((h - hx) + (h - hz)) * 0.035 * 3)));
+        }
+        const ck = bi * 8 + q;
+        let col = cc.get(ck);
+        if (!col) { col = mmShadeStr(mmBiomeRGB(name), (q - 3) / 3 * 0.8); cc.set(ck, col); }
+        c.fillStyle = col;
+        c.fillRect(Math.floor(sx0 + i * cellPx), Math.floor(sy0 + j * cellPx), wd, wd);
+      }
+      // 3D 缓存失效（切回 2D 时 3D 视图数据仍可用）
+    }
+    // 结构标记
+    for (const m of this.markers) {
+      const mx = R.x + (m.x - left) * ppx, my = R.y + (m.z - top) * ppx;
+      if (mx < R.x - 8 || mx > R.x + R.w + 8 || my < R.y - 8 || my > R.y + R.h + 8) continue;
+      c.beginPath(); c.moveTo(mx, my - 4.5); c.lineTo(mx + 4.5, my); c.lineTo(mx, my + 4.5); c.lineTo(mx - 4.5, my); c.closePath();
+      c.fillStyle = m.col || '#FFD24A'; c.fill(); c.lineWidth = 1; c.strokeStyle = '#000'; c.stroke();
+      const label = m.name + ' ' + m.x + ',' + m.z;
+      const lx = Math.max(R.x + 2, Math.min(R.x + R.w - Font.width(label) - 4, mx + 6)), ly = Math.max(R.y + 1, Math.min(R.y + R.h - 10, my - 5));
+      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(lx - 2, ly - 1, Font.width(label) + 4, 10);
+      Font.draw(c, label, lx, ly, '#FFFFFF', false);
+    }
+    // 玩家位置
+    const g = this.game, p = g.player;
+    if (g.state === 'play' && p && p.pos && (g.dim || 'overworld') === this.dim) {
+      const px = R.x + (p.pos[0] - left) * ppx, py = R.y + (p.pos[2] - top) * ppx;
+      if (px > R.x - 6 && px < R.x + R.w + 6 && py > R.y - 6 && py < R.y + R.h + 6) {
+        c.save(); c.translate(px, py); c.rotate(-(p.yaw || 0));
+        c.beginPath(); c.moveTo(0, -4.5); c.lineTo(3.2, 3.4); c.lineTo(0, 1.6); c.lineTo(-3.2, 3.4); c.closePath();
+        c.fillStyle = '#FFFFFF'; c.fill(); c.lineWidth = 1; c.strokeStyle = '#000'; c.stroke(); c.restore();
+      }
+    }
+  }
+  // ---- 3D 视图 ----
+  s3dSig(grid) { return [this.ppb, this.yaw3, this.tilt3, grid.key || '', this.view.cx.toFixed(0), this.view.cz.toFixed(0), this.markers.length, this.game.dim].join('|'); }
+  render3D(grid) {
+    const cw = Math.max(1, Math.floor(this.R.w)), ch = Math.max(1, Math.floor(this.R.h));
+    if (!this.s3d) this.s3d = document.createElement('canvas');
+    const cv = this.s3d; if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+    const c = cv.getContext('2d');
+    c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#0b1018'; c.fillRect(0, 0, cw, ch);
+    const cols = grid.cols, rows = grid.rows, H = grid.heights, names = (typeof WG_DATA !== 'undefined' && WG_DATA.biome_order) || [];
+    if (!H) return;
+    // 顶点高度：格点高度 = 周围格子的平均
+    const VW = cols + 1, VH = rows + 1, VHt = new Float32Array(VW * VH);
+    for (let vj = 0; vj < VH; vj++) for (let vi = 0; vi < VW; vi++) {
+      let s = 0, n = 0;
+      for (let dj = -1; dj <= 0; dj++) for (let di = -1; di <= 0; di++) {
+        const i = vi + di, j = vj + dj;
+        if (i >= 0 && i < cols && j >= 0 && j < rows) { s += H[j * cols + i]; n++; }
+      }
+      VHt[vj * VW + vi] = n ? s / n : 64;
+    }
+    // 平均高度作为基准
+    let sum = 0, cnt = 0; for (let k = 0; k < H.length; k++) { sum += H[k]; cnt++; }
+    const hBase = cnt ? sum / cnt : 64;
+    const k = this.ppb, cos = Math.cos(this.yaw3), sin = Math.sin(this.yaw3), tilt = this.tilt3, hy = Math.max(0.5, k * 0.42);
+    const cx = cw / 2, cy0 = ch * 0.58, step = grid.step;
+    const gx0 = grid.x0, gz0 = grid.z0, vcx = this.view.cx, vcz = this.view.cz;
+    const px = new Float32Array(VW * VH), py = new Float32Array(VW * VH), depth = new Float32Array(VW * VH);
+    for (let vj = 0; vj < VH; vj++) for (let vi = 0; vi < VW; vi++) {
+      const dx = (gx0 + vi * step - vcx) * k, dz = (gz0 + vj * step - vcz) * k;
+      const rx = dx * cos - dz * sin, rz = dx * sin + dz * cos, hrel = (VHt[vj * VW + vi] - hBase) * hy;
+      const idx = vj * VW + vi;
+      px[idx] = cx + rx; py[idx] = cy0 + rz * tilt - hrel; depth[idx] = rz;
+    }
+    // 格子按深度从远到近画
+    const cells = [];
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const idx = j * cols + i, hc = H[idx];
+      const dx = (gx0 + (i + 0.5) * step - vcx) * k, dz = (gz0 + (j + 0.5) * step - vcz) * k;
+      cells.push([dx * sin + dz * cos, i, j]);
+    }
+    cells.sort((a, b) => a[0] - b[0]);
+    this._p3 = { cos, sin, tilt, hy, k, cx, cy0, hBase, gx0, gz0, step, cols, rows, H, cw, ch };
+    const viewH = rows * step;
+    for (const cell of cells) {
+      const i = cell[1], j = cell[2];
+      const a = j * VW + i, b2 = a + 1, d2 = a + VW, e = d2 + 1;
+      // 视口外跳过
+      const minx = Math.min(px[a], px[b2], px[d2], px[e]), maxx = Math.max(px[a], px[b2], px[d2], px[e]);
+      const miny = Math.min(py[a], py[b2], py[d2], py[e]), maxy = Math.max(py[a], py[b2], py[d2], py[e]);
+      if (maxx < -4 || minx > cw + 4 || maxy < -4 || miny > ch + 4) continue;
+      const idx = j * cols + i, bi = grid.biomes[idx], name = names[bi] || '';
+      const rgb = mmBiomeRGB(name), hc = H[idx];
+      // 明暗：西北高则亮（假想光从左上照）
+      const hup = j > 0 ? H[idx - cols] : hc, hlf = i > 0 ? H[idx - 1] : hc;
+      const sh = Math.max(-0.55, Math.min(0.55, ((hc - hup) + (hc - hlf)) * 0.018 + (hc - hBase) * 0.0015));
+      c.fillStyle = mmShadeStr(rgb, sh);
+      c.beginPath(); c.moveTo(px[a], py[a]); c.lineTo(px[b2], py[b2]); c.lineTo(px[e], py[e]); c.lineTo(px[d2], py[d2]); c.closePath(); c.fill();
+      // 正面（离镜头最近的一条边）往下补侧壁，形成台阶感
+      const edges = [[a, b2, -1, 0], [b2, e, 0, 1], [e, d2, 1, 0], [d2, a, 0, -1]];
+      let front = null, fz = -1e9;
+      for (const ed of edges) { const zavg = (depth[ed[0]] + depth[ed[1]]) / 2; if (zavg > fz) { fz = zavg; front = ed; } }
+      if (front) {
+        const ni = i + front[2], nj = j + front[3];
+        const nh = (ni >= 0 && ni < cols && nj >= 0 && nj < rows) ? H[nj * cols + ni] : hc;
+        const drop = Math.max(1.2, Math.min(46, (hc - nh) * hy + 1.2));
+        c.fillStyle = mmShadeStr(rgb, sh - 0.5);
+        c.beginPath(); c.moveTo(px[front[0]], py[front[0]]); c.lineTo(px[front[1]], py[front[1]]);
+        c.lineTo(px[front[1]], py[front[1]] + drop); c.lineTo(px[front[0]], py[front[0]] + drop); c.closePath(); c.fill();
+      }
+    }
+    // 标记与玩家（画在 3D 画布上）
+    const p3 = this._p3;
+    for (const m of this.markers) {
+      const q = this.projectOnGrid(grid, m.x, m.z, 0);
+      if (!q) continue;
+      const mx = q.x, my = q.y;
+      if (mx < -10 || mx > cw + 10 || my < -10 || my > ch + 10) continue;
+      c.beginPath(); c.moveTo(mx, my - 7); c.lineTo(mx + 4, my - 2); c.lineTo(mx, my + 3); c.lineTo(mx - 4, my - 2); c.closePath();
+      c.fillStyle = m.col || '#FFD24A'; c.fill(); c.lineWidth = 1; c.strokeStyle = '#000'; c.stroke();
+      c.lineWidth = 2; c.strokeStyle = '#000'; c.beginPath(); c.moveTo(mx, my + 2); c.lineTo(mx, my + 9); c.stroke();
+    }
+    const g = this.game, pl = g.player;
+    if (g.state === 'play' && pl && pl.pos && (g.dim || 'overworld') === this.dim) {
+      const q = this.projectOnGrid(grid, pl.pos[0], pl.pos[2], 0);
+      if (q && q.x > -8 && q.x < cw + 8 && q.y > -8 && q.y < ch + 8) {
+        c.beginPath(); c.moveTo(q.x, q.y - 7); c.lineTo(q.x + 4.5, q.y); c.lineTo(q.x, q.y + 7); c.lineTo(q.x - 4.5, q.y); c.closePath();
+        c.fillStyle = '#FFFFFF'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke();
+      }
+    }
+    // 方向（N）提示
+    const nx = -sin * (cw / 2 - 10), ny = cy0 + (-cos) * tilt * (ch / 2) - (ch * 0.58 - ch * 0.42) * 0; // 简化：屏幕上方为正北投影
+    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(cw - 16, 3, 13, 12);
+    Font.center(c, 'N', cw - 10, 4, '#FF6B6B', false);
+    c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(3, ch - 13, Math.min(cw - 6, 118), 11);
+    Font.draw(c, '拖动旋转 · 右键平移 · 滚轮缩放', 6, ch - 12, '#A8B8C8', false);
+    this.s3dDirty = false; this.s3dKey = this.s3dSig(grid);
+  }
+  projectOnGrid(grid, wx, wz, yOverride) {
+    const p = this._p3; if (!p) return null;
+    const half = grid.step / 2;
+    const dx = (wx - this.view.cx) * this.ppb, dz = (wz - this.view.cz) * this.ppb;
+    const rx = dx * Math.cos(this.yaw3) - dz * Math.sin(this.yaw3), rz = dx * Math.sin(this.yaw3) + dz * Math.cos(this.yaw3);
+    // 取附近格子高度
+    let i = Math.round((wx - grid.x0) / grid.step), j = Math.round((wz - grid.z0) / grid.step);
+    i = Math.max(0, Math.min(grid.cols - 1, i)); j = Math.max(0, Math.min(grid.rows - 1, j));
+    const h = grid.heights ? grid.heights[j * grid.cols + i] : p.hBase;
+    const hy = Math.max(0.5, this.ppb * 0.42);
+    return { x: p.cw / 2 + rx, y: p.ch * 0.58 + rz * this.tilt3 - (h - p.hBase) * hy };
+  }
+  draw3D(ui, R) {
+    const c = ui.ctx, grid = this.grid;
+    c.fillStyle = '#0b1018'; c.fillRect(R.x, R.y, R.w, R.h);
+    if (!grid || grid.dim !== this.dim) return;
+    const sig = this.s3dSig(grid);
+    if (this.s3dDirty || this.s3dKey !== sig || !this.s3d) this.render3D(grid);
+    if (this.s3d) c.drawImage(this.s3d, R.x, R.y);
+  }
+}
+if (typeof window !== 'undefined') { window.Minimap = Minimap; window.SeedMapScreen = SeedMapScreen; window.mmDrawHud = mmDrawHud; }
+
+
+;
+
+/* ===== js/netdebug.js ===== */
+'use strict';
+// ---------------------------------------------------------------------------
+// 联机调试（连接中调试）：实时显示信令 / PeerConnection / DataChannel / 吞吐 / 延迟 / 房客列表 / 事件日志
+// 快捷键默认 F9（可在 选项 → 按键绑定 → 开发者 里改），也可以从开发者调试菜单打开
+// ---------------------------------------------------------------------------
+class NetDebugScreen extends MenuScreen {
+  constructor(game, parent) {
+    super(game, '联机调试 · 连接中诊断');
+    this.parent = parent || null;
+    this.pauses = game.state === 'play';
+    this.bgDim = 0.72; this.blurBg = true; this.titleY = 5;
+    this.note = ''; this.noteAt = 0;
+    this.diag = new Map();       // link -> 最近一次 diag() 结果
+    this.prevStat = new Map();   // link -> {t, txB, rxB, txN, rxN}
+    this.rates = new Map();      // link -> {tx: B/s, rx: B/s, txN: /s, rxN: /s}
+    this.hist = [];              // 延迟历史（ms），用于画曲线
+    this.lastRefresh = 0; this.refreshing = false; this.lastHist = 0;
+    this.layout();
+  }
+  onEsc() { if (this.parent) this.game.ui.open(this.parent); else this.game.ui.close(); }
+  close() { this.closed = true; }
+  say(t) { this.note = String(t || ''); this.noteAt = performance.now(); }
+  role() {
+    const g = this.game;
+    if (g.p2pHost) return 'host';
+    if (g.p2pGuest) return 'guest';
+    if (g.net && g.net.room) return 'server';
+    return 'offline';
+  }
+  // 当前要监控的连接列表：[{name, link, ping, joined}]
+  links() {
+    const g = this.game, out = [];
+    if (g.p2pHost && g.p2pHost.peers) {
+      g.p2pHost.peers.forEach((p, id) => { if (p && p.link) out.push({ id: 'h:' + id, name: p.name || '房客', link: p.link, ping: p.latency, joined: !!p.joined }); });
+    } else if (g.p2pGuest) {
+      const G = g.p2pGuest;
+      if (G.link && G.link.diag) out.push({ id: 'g', name: G.hostName || '房主', link: G.link, ping: G.latency, joined: G.state === 'joined', relay: !!G.relayGuest });
+    }
+    return out;
+  }
+  refresh() {
+    if (this.refreshing) return;
+    const now = performance.now();
+    if (now - this.lastRefresh < 350) return;
+    this.lastRefresh = now; this.refreshing = true;
+    const ls = this.links();
+    // 速率（同步统计）
+    for (const x of ls) {
+      const st = x.link.stat || {};
+      const pv = this.prevStat.get(x.id);
+      if (pv && now > pv.t + 50) {
+        const dt = (now - pv.t) / 1000;
+        this.rates.set(x.id, {
+          tx: Math.max(0, (st.txB - pv.txB) / dt), rx: Math.max(0, (st.rxB - pv.rxB) / dt),
+          txN: Math.max(0, (st.txN - pv.txN) / dt), rxN: Math.max(0, (st.rxN - pv.rxN) / dt),
+        });
+      }
+      this.prevStat.set(x.id, { t: now, txB: st.txB || 0, rxB: st.rxB || 0, txN: st.txN || 0, rxN: st.rxN || 0 });
+    }
+    // 延迟历史
+    const pings = ls.map((x) => (typeof x.ping === 'number' ? x.ping : null)).filter((v) => v !== null);
+    const cur = pings.length ? Math.max(...pings) : (this.role() === 'guest' && typeof this.game.p2pGuest.latency === 'number' ? this.game.p2pGuest.latency : null);
+    if (cur !== null && now - this.lastHist > 300) { this.lastHist = now; this.hist.push(cur); if (this.hist.length > 64) this.hist.shift(); }
+    // 异步拿 getStats 的路径信息
+    Promise.all(ls.map((x) => Promise.resolve().then(() => x.link.diag()).catch(() => null).then((d) => [x.id, d]))).then((arr) => {
+      this.refreshing = false;
+      if (this.closed) return;
+      for (const [id, d] of arr) { if (d) this.diag.set(id, d); else this.diag.delete(id); }
+    }).catch(() => { this.refreshing = false; });
+  }
+  layout() {
+    const u = this.game.ui, w = u.w, h = u.h, gap = 3;
+    const narrow = w < 330;
+    const bw = narrow ? Math.floor((w - 8 - 2 * gap) / 3) : Math.floor((w - 8 - 4 * gap) / 5);
+    const bh = 18, y2 = h - bh - 3, y1 = narrow ? y2 - bh - gap : y2;
+    const bx = (i) => 4 + i * (bw + gap);
+    const fit = (t, n) => (typeof fitText === 'function' ? fitText(t, n) : t);
+    const mk = (i, y, label, fn, tip, enabled) => ({ x: bx(i), y, w: bw, h: bh, label: () => fit(typeof label === 'function' ? label() : label, bw - 4), enabled: enabled !== false, onClick: fn, tip });
+    const btns = [
+      mk(0, y1, '重启 ICE', () => this.actRestartIce(), ['让所有连接重新协商网络路径（ICE Restart）', '卡住、延迟突然变高时点一次，不会断开世界']),
+      mk(1, y1, () => this.role() === 'host' ? '刷新公告' : '强制重连', () => this.actReconnect(), ['房主：重新向大厅公告房间，并给没连上的房客补发 offer', '房客：立刻断开重连同一个房间（修复卡住的连接）']),
+      mk(2, y1, '复制诊断', () => this.actCopy(), ['把当前连接状态、统计和最近事件复制到剪贴板', '发给别人排查联机问题时用']),
+    ];
+    if (narrow) {
+      btns.push(mk(0, y2, '清空日志', () => this.actClear(), ['清空事件日志']));
+      btns.push(mk(1, y2, '刷新数据', () => { this.lastRefresh = 0; this.refresh(); }, ['立刻重新读取一次连接统计']));
+      btns.push(mk(2, y2, '关闭', () => this.onEsc(), ['关闭（Esc）']));
+    } else {
+      btns.push(mk(3, y1, '清空日志', () => this.actClear(), ['清空事件日志']));
+      btns.push(mk(4, y1, '关闭', () => this.onEsc(), ['关闭（Esc）']));
+    }
+    this.widgets = btns;
+    this.contentTop = 18; this.contentBottom = y1 - 4;
+  }
+  actRestartIce() {
+    const ls = this.links();
+    if (!ls.length) { this.say('当前没有联机连接可以重启 ICE'); return; }
+    let n = 0;
+    for (const x of ls) { try { if (x.link.restartIce) { x.link.restartIce(); n++; } } catch (e) { } }
+    p2pEv && p2pEv('手动触发 ICE 重启（' + n + ' 条连接）');
+    this.say('已发送 ICE 重启请求（' + n + ' 条连接）');
+  }
+  actReconnect() {
+    const g = this.game, r = this.role();
+    if (r === 'host') {
+      const H = g.p2pHost;
+      try { if (H.msig && H.msig.updateLobby) H.msig.updateLobby(); } catch (e) { }
+      let n = 0;
+      try { H.peers && H.peers.forEach((p, id) => { if (!p.joined && p.lastOffer && H.sig) { H.sig(id, p.lastOffer); n++; } }); } catch (e) { }
+      p2pEv && p2pEv('手动刷新房间公告 / 补发 offer（' + n + '）');
+      this.say('已刷新房间公告' + (n ? ('，并给 ' + n + ' 个房客补发了 offer') : ''));
+    } else if (r === 'guest') {
+      const G = g.p2pGuest;
+      if (!G) { this.say('不在联机房间里'); return; }
+      G.rcTries = 0; G.userLeft = false;
+      if (G.state === 'left') { this.say('连接已经结束，请在标题画面重新加入房间'); return; }
+      p2pEv && p2pEv('手动强制重连房间');
+      try { G.lost('手动重连连接', true); } catch (e) { }
+      this.say('正在重连房间…');
+    } else if (r === 'server') {
+      this.say('服务器房间里由服务器管理连接，无法在本机重连');
+    } else {
+      this.say('当前不在联机房间');
+    }
+  }
+  diagText() {
+    const g = this.game, now = Date.now();
+    const out = {
+      at: new Date(now).toISOString(), version: (typeof VERSION !== 'undefined' ? VERSION : ''), role: this.role(),
+      room: g.p2pHost ? g.p2pHost.code : (g.p2pGuest ? g.p2pGuest.code : (g.net && g.net.room ? g.net.room.code || '' : '')),
+      sigMode: g.p2pHost ? g.p2pHost.sigMode : (g.p2pGuest ? g.p2pGuest.sigMode : ''),
+      state: g.p2pGuest ? g.p2pGuest.state : (g.p2pHost ? g.p2pHost.state : ''),
+      rcTries: g.p2pGuest ? g.p2pGuest.rcTries : undefined,
+      fps: g.fps, tps: g.tps, ua: navigator.userAgent, online: navigator.onLine,
+      links: this.links().map((x) => {
+        const d = this.diag.get(x.id) || null, r = this.rates.get(x.id) || null;
+        return { name: x.name, joined: x.joined, ping: x.ping, rates: r, diag: d };
+      }),
+      events: (typeof P2P_LOG !== 'undefined' ? P2P_LOG : []).slice(-60).map((e) => new Date(e.t).toISOString().slice(11, 19) + ' ' + e.s),
+    };
+    return JSON.stringify(out, null, 1);
+  }
+  async actCopy() {
+    const txt = this.diagText();
+    try {
+      const ok = await copyText(txt);
+      this.say(ok ? '诊断信息已复制到剪贴板' : '复制失败（浏览器不允许剪贴板）');
+    } catch (e) { this.say('复制失败：' + (e && e.message || e)); }
+  }
+  actClear() {
+    if (typeof P2P_LOG !== 'undefined') P2P_LOG.length = 0;
+    this.hist.length = 0;
+    this.say('事件日志已清空');
+  }
+  fmtBps(v) {
+    if (v == null || !isFinite(v)) return '—';
+    if (v < 1024) return Math.round(v) + ' B/s';
+    if (v < 1048576) return (v / 1024).toFixed(v < 10240 ? 1 : 0) + ' KB/s';
+    return (v / 1048576).toFixed(2) + ' MB/s';
+  }
+  fmtKB(v) { v = v || 0; return v < 1048576 ? (v / 1024).toFixed(v < 10240 ? 1 : 0) + ' KB' : (v / 1048576).toFixed(2) + ' MB'; }
+  drawExtra(ui) {
+    const g = this.game, c = ui.ctx, w = ui.w, h = ui.h, s = g.settings;
+    this.refresh();
+    const role = this.role();
+    const roleCN = { host: '本地联机 · 房主', guest: '本地联机 · 房客', server: '服务器房间', offline: '未在联机' }[role];
+    const now = performance.now();
+    // 顶栏（标题由 MenuScreen 统一画在顶部；这里只提示角色）
+    c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(3, this.contentTop - 1, w - 6, this.contentBottom - this.contentTop + 1);
+    Font.draw(c, fitText('当前：' + roleCN, w - 12), 6, this.contentTop + 0.5, '#FFFF80', false);
+    const L = [], R = [];
+    if (role === 'offline' || role === 'server') {
+      if (role === 'offline') {
+        L.push(['当前不在本地联机房间里', '#A0A0A0']);
+        L.push(['这是联机调试面板：会在房主 / 房客联机时实时显示连接状态', '#8899AA']);
+        L.push(['信令服务器：', '#FFFFFF']);
+        try { for (const u of p2pMqttUrls) L.push(['  · ' + u, '#A0C8FF']); } catch (e) { }
+        L.push(['网络：' + (navigator.onLine ? '已连接' : '离线') + '  ·  ICE 服务器：' + ((typeof p2pIceNow === 'function' && (p2pIceNow().iceServers || []).length) || 0) + ' 个', '#C8D4E0']);
+        try { if (localStorage.getItem('omc_ice')) L.push(['ICE 配置：使用自定义（omc_ice）', '#A0C8FF']); } catch (e) { }
+        L.push(['可以在多人游戏 → 创建房间后回来查看数据', '#8899AA']);
+      } else {
+        L.push(['服务器房间：由中继服务器转发', '#A0A0A0']);
+        L.push(['房主：' + (g.net.room.owner || '?'), '#FFFFFF']);
+        L.push(['房间码：' + (g.net.room.code || '?') + '  ·  人数：' + ((g.net.room.players && g.net.room.players.length) || '?'), '#FFFFFF']);
+        try { if (g.net.ws) L.push(['连接：' + ({ 0: '连接中', 1: '已连接', 2: '断开中', 3: '已断开' }[g.net.ws.readyState] || g.net.ws.readyState), '#C8D4E0']); } catch (e) { }
+      }
+    } else {
+      const ls = this.links();
+      const roomCode = role === 'host' ? g.p2pHost.code : g.p2pGuest.code;
+      const sigMode = role === 'host' ? g.p2pHost.sigMode : g.p2pGuest.sigMode;
+      L.push(['房间 ' + roomCode + '  ·  ' + (sigMode === 'http' ? 'HTTP 信令（兜底）' : sigMode === 'mqtt' ? '公共 MQTT 信令' : (sigMode || '连接中')), '#FFFFFF']);
+      if (role === 'guest') {
+        const G = g.p2pGuest;
+        const stCN = { connecting: '连接中…', joined: '已进入房间', left: '已断开', reconnecting: '自动重连中…' }[G.state] || G.state;
+        L.push(['状态：' + stCN + (G.rcTries ? '（第 ' + G.rcTries + '/3 次）' : '') + '  ·  房主：' + (G.hostName || '?'), G.state === 'joined' ? '#7CFC5A' : '#FFB060']);
+      } else {
+        const pn = g.p2pHost.peers ? g.p2pHost.peers.size : 0;
+        L.push(['房间状态：' + (g.p2pHost.state || '?') + '  ·  已连接房客：' + pn + '  ·  延迟采样每 5 秒', '#C8D4E0']);
+      }
+      if (!ls.length) L.push(['还没有建立数据通道（等房客加入，或房客正在握手）', '#A0A0A0']);
+      let idx = 0;
+      for (const x of ls) {
+        const d = this.diag.get(x.id), r = this.rates.get(x.id), st = x.link.stat || {};
+        if (idx > 0) L.push(['— ' + x.name + ' —', '#8899AA']);
+        if (idx === 0) L.push(['对端：' + x.name + (x.joined ? '' : '（未完成加入）'), '#FFFFFF']);
+        const chan = d ? ('主通道 ' + d.dc + ' · bulk ' + d.bulk) : ('主通道 ' + (x.link.dc ? x.link.dc.readyState : '无') + ' · bulk ' + (x.link.bulk ? x.link.bulk.readyState : '无'));
+        L.push([chan + '  ·  ICE ' + ((d && (d.pc || d.ice)) || '—'), (d && d.dc === 'open') ? '#7CFC5A' : '#FFB060']);
+        if (d && d.selected) {
+          const pair = d.pair || {};
+          L.push(['路径：' + d.selected.local + ' → ' + d.selected.remote + ' (' + d.selected.proto + ')' + (pair.rtt != null ? '  RTT ' + pair.rtt + 'ms' : '') + (pair.outBitrate ? '  ' + pair.outBitrate + 'kbps' : ''), '#A8D8FF']);
+        } else if (x.relay) L.push(['路径：中继服务器', '#A8D8FF']);
+        else L.push(['路径：协商中…（ICE ' + ((d && d.ice) || '—') + '）', '#A8A8A8']);
+        const pingTxt = typeof x.ping === 'number' ? x.ping + 'ms' : '—';
+        const hi = this.hist.length ? Math.max(...this.hist) : 0, lo = this.hist.length ? Math.min(...this.hist) : 0;
+        L.push(['延迟 ' + pingTxt + (this.hist.length ? '  (最近 高 ' + hi + ' / 低 ' + lo + ' 毫秒)' : ''), (typeof x.ping === 'number' && x.ping > 200) ? '#FF8A7A' : '#C8F0C0']);
+        const tx = r ? r.tx : 0, rx = r ? r.rx : 0;
+        L.push(['收发速率：↑ ' + this.fmtBps(tx) + '  ↓ ' + this.fmtBps(rx) + (r ? '  (' + Math.round(r.txN) + '/' + Math.round(r.rxN) + ' 包每秒)' : ''), '#E8E8E8']);
+        L.push(['累计：发 ' + (st.txN || 0) + ' 包 ' + this.fmtKB(st.txB) + ' · 收 ' + (st.rxN || 0) + ' 包 ' + this.fmtKB(st.rxB), '#B8C4D0']);
+        if (st.txBN || st.rxBN) L.push(['其中 bulk 通道：发 ' + this.fmtKB(st.txBB) + ' · 收 ' + this.fmtKB(st.rxBB), '#98A8B8']);
+        const wait = d ? d.backlog : x.link.backlog();
+        const waitKB = Math.round(wait / 1024);
+        L.push(['待发队列：' + this.fmtKB(wait) + '  ·  通道上限 ' + Math.round((d ? d.maxSize : x.link.maxSize()) / 1024) + 'KB  ·  无包 ' + ((d && d.idle != null) ? d.idle : '—') + 'ms', wait > 262144 ? '#FFB060' : '#B8C4D0']);
+        if (g.p2pHost) {
+          for (const p of g.p2pHost.peers.values()) if (p.joined) {
+            const pinger = p.latency != null ? p.latency + 'ms' : '—';
+            R.push(['· ' + (p.name || '房客') + '  ' + pinger + (p.dimWait ? '  (切维度中)' : ''), '#C8E8D0']);
+          }
+        }
+        idx++;
+      }
+      if (ls.length > 1) L.push(['（多条连接只显示每条的汇总；速率取第一条）', '#788898']);
+    }
+    R.push(['最近事件：', '#FFFF80']);
+    const evs = (typeof P2P_LOG !== 'undefined' ? P2P_LOG : []).slice(-40);
+    for (const e of evs) {
+      const d = new Date(e.t), ts = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
+      R.push([ts + ' ' + e.s, '#C8D0D8']);
+    }
+    if (!evs.length) R.push(['（暂无事件）', '#8899AA']);
+    // 排布：宽屏两栏，窄屏一栏（右栏事件放到下半部分）
+    const wide = w >= 350, top = this.contentTop + 1, lh = 10.5;
+    const colL = 8, colR = wide ? Math.floor(w / 2) + 2 : 8;
+    const maxL = wide ? Math.floor((w - 24) / 2) - 4 : (w - 16);
+    const maxR = wide ? Math.floor((w - 24) / 2) - 6 : (w - 16);
+    let y = top + 11;
+    const drawCol = (arr, x, maxW, y0, yMax) => {
+      let yy = y0;
+      for (const [t, col] of arr) { if (yy > yMax) break; Font.draw(c, fitText(t, maxW), x, yy, col, false); yy += lh; }
+      return yy;
+    };
+    const bottom = this.contentBottom;
+    if (wide) {
+      const yEnd = drawCol(L, colL, maxL, y, bottom);
+      drawCol(R, colR, maxR, y, bottom);
+      // 延迟曲线画在左栏底部（有空间时）
+      this.drawGraph(c, colL, Math.max(y, bottom - 25), maxL, 22);
+    } else {
+      const mid = Math.min(bottom, y + Math.max(60, Math.floor((bottom - y) * 0.56)));
+      drawCol(L, colL, maxL, y, mid);
+      drawCol(R, colR, maxR, mid + 2, bottom);
+    }
+    // 提示条
+    if (this.note && now - this.noteAt < 6000) {
+      const tw = Font.width(this.note) + 6, tx = Math.max(2, Math.min(w - tw - 2, Math.floor(w / 2 - tw / 2))), ty = bottom - 10;
+      c.fillStyle = 'rgba(20,40,60,0.85)'; c.fillRect(tx, ty - 1, tw, 10);
+      Font.draw(c, this.note, tx + 3, ty, '#B8F0FF', false);
+    }
+  }
+  drawGraph(c, x, y, w, h) {
+    if (this.hist.length < 2 || w < 60) return;
+    c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(x, y, w, h);
+    c.strokeStyle = 'rgba(160,180,200,0.35)'; c.lineWidth = 1; c.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    const hist = this.hist, n = hist.length, maxV = Math.max(50, Math.max(...hist) * 1.15), minV = 0;
+    c.beginPath();
+    for (let i = 0; i < n; i++) {
+      const px = x + 2 + (w - 4) * (i / Math.max(1, n - 1)), py = y + h - 2 - (h - 4) * ((hist[i] - minV) / (maxV - minV));
+      if (i === 0) c.moveTo(px, py); else c.lineTo(px, py);
+    }
+    c.strokeStyle = '#7CFC9A'; c.lineWidth = 1; c.stroke();
+    Font.draw(c, '延迟曲线 最高 ' + Math.round(Math.max(...hist)) + 'ms', x + 3, y + 1, '#A8C8B0', false);
+  }
+}
+if (typeof window !== 'undefined') window.NetDebugScreen = NetDebugScreen;
+
+
+;
+
 /* ===== js/devmods.js ===== */
 'use strict';
 // ---------------------------------------------------------------------------
@@ -42822,6 +43906,41 @@ function devClearHostile(g, radius) {
   };
   self.DevTools = DevTools;
 
+  // 小地图设置：HUD 小地图 / 种子地图入口
+  class DevMinimapScreen extends OptionsListScreen {
+    constructor(game, parent) { super(game, parent, '小地图设置', 'minimap'); this.titleY = 12; }
+    options() {
+      const g = this.game, s = g.settings, onoff = (v) => v ? '开' : '关';
+      const bt = (label, fn, extra) => ({ label, onClick: () => { fn(); g.saveSettings(); }, ...extra });
+      const sl = (label, val, set, tip) => ({ slider: true, wide: true, value: val, label, onChange: (v) => { set(v); g.saveSettings(); }, tip });
+      return [
+        bt(() => '小地图：' + onoff(s.minimap !== false), () => { s.minimap = s.minimap === false; }, { wide: true, tip: ['屏幕角落显示小地图（游戏中按 M 开关）', '只读取本机已加载的区块，不额外发包，不影响联机性能'] }),
+        sl(() => '小地图缩放：' + clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) + ' 级（' + (1 << (clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) - 1)) + ' 格/像素）', (clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) - 1) / 3, (v) => { s.minimapZoom = 1 + Math.round(v * 3); }, ['1 级最近（128 格宽）～ 4 级最远（1024 格宽）']),
+        sl(() => '小地图大小：' + Math.round(clamp(Number(s.minimapSize) || 1, 0.7, 1.6) * 100) + '%', (clamp(Number(s.minimapSize) || 1, 0.7, 1.6) - 0.7) / 0.9, (v) => { s.minimapSize = Math.round((0.7 + v * 0.9) * 20) / 20; }, ['小地图在屏幕上的尺寸：70% ～ 160%']),
+        bt(() => '旋转跟随视角：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { wide: true, tip: ['开：小地图跟着视角转，前方始终朝上（Xaero 的旋转小地图）', '关：北朝上，只有玩家箭头跟着转'] }),
+        bt(() => '生物雷达：' + onoff(s.minimapEntities !== false), () => { s.minimapEntities = s.minimapEntities === false; }, { wide: true, tip: ['显示附近实体：敌对生物红色、动物绿色、其他玩家青色', '末影龙 / 凋灵 / 远古守卫者用粉紫色标出'] }),
+        bt(() => '圆形小地图：' + onoff(!!s.minimapRound), () => { s.minimapRound = !s.minimapRound; }, { wide: true, tip: ['切换圆形 / 圆角方形'] }),
+        bt(() => '显示坐标：' + onoff(s.minimapCoords !== false), () => { s.minimapCoords = s.minimapCoords === false; }, { wide: true, tip: ['在小地图下方显示 X / Y / Z'] }),
+        bt('打开种子地图查看器…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形（可切 3D、定位结构）', '游戏中按 F7 直接打开'] }),
+        bt('恢复小地图默认设置', () => {
+          s.minimap = true; s.minimapZoom = 2; s.minimapSize = 1; s.minimapRotate = false; s.minimapEntities = true; s.minimapRound = false; s.minimapCoords = true;
+          g.ui.message('小地图设置已恢复默认', '#FFFF55');
+        }, { wide: true }),
+      ];
+    }
+    layout() { super.layout(); }
+    drawExtra(ui) {
+      OptionsListScreen.prototype.drawExtra.call(this, ui);
+      Font.center(ui.ctx, fitText('小地图 · 快捷键 M 开关 / F7 种子地图 / F9 联机调试', ui.w - 10), ui.w / 2, 21, '#FFFF80');
+    }
+    place() {
+      super.place();
+      const u = this.game.ui, cx = u.w / 2;
+      this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
+      this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+    }
+  }
+
   class DeveloperScreen extends OptionsListScreen {
     constructor(game, parent) { super(game, parent, '开发者调试', 'dev'); this.titleY = 12; }
     // 调试菜单只给管理员（账号网的 xpz）打开；普通玩家的选项里不显示入口
@@ -42841,6 +43960,9 @@ function devClearHostile(g, radius) {
         return name + '：' + onoff(key === 'chain' ? s.modChain : s.modOre);
       };
       return [
+        bt('联机调试（连接诊断）…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['实时查看连接：信令模式、ICE 路径类型与 RTT、通道状态、延迟曲线、收发包速率', '可一键重启 ICE、强制重连、复制诊断信息；游戏中按 F9 直接打开'] }),
+        bt('种子地图查看器…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形：拖动平移、滚轮缩放、切换维度、2D / 3D 视图、定位结构', '游戏中按 F7 直接打开'] }),
+        bt('小地图设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['开关小地图、缩放级别、大小、旋转跟随、生物雷达、圆形、坐标', '游戏中按 M 开关小地图'] }),
         bt('客户端功能…', () => g.ui.open(new ClientFeaturesScreen(g, this)), { wide: true, tip: ['全亮、缩放、精简 HUD、按键显示等本地手感和显示开关', '下面还有实时客户端调试信息和调试动作'] }),
         bt('世界规则…', () => g.ui.open(new DevRulesScreen(g, this)), { wide: true, tip: ['死亡不掉落、生物生成、摔落与火焰伤害、TNT、随机刻速度等 20 项', '和 /gamerule 完全等价，改完立即生效'] }),
         bt('世界与维度…', () => g.ui.open(new DevWorldScreen(g, this)), { wide: true, tip: ['一键切换主世界 / 下界 / 末地、拖动时间、区块边界、碰撞箱、光照标记', '保存世界、复制种子、把当前位置设为出生点'] }),
@@ -42925,7 +44047,7 @@ function devClearHostile(g, radius) {
     // 顶部提示改成居中画（原来那条 text 项按左边界画，超宽时左边被裁掉）
     drawExtra(ui) {
       ui.listBackground(this.top, this.bottom);
-      Font.center(ui.ctx, '仅本机生效 · 不改存档世界', ui.w / 2, 21, '#FFFF80');
+      Font.center(ui.ctx, fitText('仅本机生效 · F8 本菜单 / F9 联机调试 / M 小地图 / F7 种子地图', ui.w - 10), ui.w / 2, 21, '#FFFF80');
     }
     // OptionsListScreen.place() 会在滚动后重建按钮；上下箭头必须在重建之后补回，否则点一次就消失
     place() {
@@ -42966,7 +44088,12 @@ function devClearHostile(g, radius) {
         bt('给一套调试物品', giveSet, { wide: true, tip: ['工具、火把、方块、水和食物各一组，方便搭测试场地'] }),
         bt('清除附近怪物', clearMobs, { wide: true, tip: ['只删 64 格内普通敌对生物，动物和掉落物不动', '末影龙、凋灵、远古守卫者等Boss不会被清除'] }),
         bt('回满生命和饱食', () => { const p = g.player; p.health = p.maxHealth; p.food = 20; p.saturation = 5; p.exhaustion = 0; g.ui.message('生命和饱食已回满', '#55FF55'); }, { wide: true }),
-        bt('打开开发者调试…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项'] }),
+        bt(() => '小地图：' + onoff(s.minimap !== false), () => { s.minimap = s.minimap === false; }, { tip: ['屏幕角落显示小地图（游戏中按 M 开关）'] }),
+        bt(() => '小地图旋转跟随：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { tip: ['开：小地图跟着视角转，前方朝上'] }),
+        bt('小地图设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['缩放、大小、旋转、生物雷达、圆形、坐标、种子地图入口'] }),
+        bt('种子地图查看器…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子看群系和地形，支持 3D 和结构定位（F7）'] }),
+        bt('联机调试（连接诊断）…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['查看联机状态、延迟、吞吐和事件日志（F9）'] }),
+        bt('打开开发者调试…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项（F8）'] }),
         bt('客户端兼容说明…', () => g.ui.open(new ClientGuideScreen(g, this)), { wide: true, tip: ['网页 / Java / 彗星 / Lunar / 基岩分别能用什么的对照说明'] }),
       ];
     }
@@ -43759,6 +44886,7 @@ function devClearHostile(g, radius) {
   window.DevPlayerScreen = DevPlayerScreen;
   window.DevCmdScreen = DevCmdScreen;
   window.ClientFeaturesScreen = ClientFeaturesScreen;
+  window.DevMinimapScreen = DevMinimapScreen;
   window.ClientGuideScreen = ClientGuideScreen;
   window.ClientCheckScreen = ClientCheckScreen;
   window.ModsScreen = ModsScreen;

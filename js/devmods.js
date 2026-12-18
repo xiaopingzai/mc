@@ -363,6 +363,41 @@ function devClearHostile(g, radius) {
   };
   self.DevTools = DevTools;
 
+  // 小地图设置：HUD 小地图 / 种子地图入口
+  class DevMinimapScreen extends OptionsListScreen {
+    constructor(game, parent) { super(game, parent, '小地图设置', 'minimap'); this.titleY = 12; }
+    options() {
+      const g = this.game, s = g.settings, onoff = (v) => v ? '开' : '关';
+      const bt = (label, fn, extra) => ({ label, onClick: () => { fn(); g.saveSettings(); }, ...extra });
+      const sl = (label, val, set, tip) => ({ slider: true, wide: true, value: val, label, onChange: (v) => { set(v); g.saveSettings(); }, tip });
+      return [
+        bt(() => '小地图：' + onoff(s.minimap !== false), () => { s.minimap = s.minimap === false; }, { wide: true, tip: ['屏幕角落显示小地图（游戏中按 M 开关）', '只读取本机已加载的区块，不额外发包，不影响联机性能'] }),
+        sl(() => '小地图缩放：' + clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) + ' 级（' + (1 << (clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) - 1)) + ' 格/像素）', (clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) - 1) / 3, (v) => { s.minimapZoom = 1 + Math.round(v * 3); }, ['1 级最近（128 格宽）～ 4 级最远（1024 格宽）']),
+        sl(() => '小地图大小：' + Math.round(clamp(Number(s.minimapSize) || 1, 0.7, 1.6) * 100) + '%', (clamp(Number(s.minimapSize) || 1, 0.7, 1.6) - 0.7) / 0.9, (v) => { s.minimapSize = Math.round((0.7 + v * 0.9) * 20) / 20; }, ['小地图在屏幕上的尺寸：70% ～ 160%']),
+        bt(() => '旋转跟随视角：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { wide: true, tip: ['开：小地图跟着视角转，前方始终朝上（Xaero 的旋转小地图）', '关：北朝上，只有玩家箭头跟着转'] }),
+        bt(() => '生物雷达：' + onoff(s.minimapEntities !== false), () => { s.minimapEntities = s.minimapEntities === false; }, { wide: true, tip: ['显示附近实体：敌对生物红色、动物绿色、其他玩家青色', '末影龙 / 凋灵 / 远古守卫者用粉紫色标出'] }),
+        bt(() => '圆形小地图：' + onoff(!!s.minimapRound), () => { s.minimapRound = !s.minimapRound; }, { wide: true, tip: ['切换圆形 / 圆角方形'] }),
+        bt(() => '显示坐标：' + onoff(s.minimapCoords !== false), () => { s.minimapCoords = s.minimapCoords === false; }, { wide: true, tip: ['在小地图下方显示 X / Y / Z'] }),
+        bt('打开种子地图查看器…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形（可切 3D、定位结构）', '游戏中按 F7 直接打开'] }),
+        bt('恢复小地图默认设置', () => {
+          s.minimap = true; s.minimapZoom = 2; s.minimapSize = 1; s.minimapRotate = false; s.minimapEntities = true; s.minimapRound = false; s.minimapCoords = true;
+          g.ui.message('小地图设置已恢复默认', '#FFFF55');
+        }, { wide: true }),
+      ];
+    }
+    layout() { super.layout(); }
+    drawExtra(ui) {
+      OptionsListScreen.prototype.drawExtra.call(this, ui);
+      Font.center(ui.ctx, fitText('小地图 · 快捷键 M 开关 / F7 种子地图 / F9 联机调试', ui.w - 10), ui.w / 2, 21, '#FFFF80');
+    }
+    place() {
+      super.place();
+      const u = this.game.ui, cx = u.w / 2;
+      this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
+      this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+    }
+  }
+
   class DeveloperScreen extends OptionsListScreen {
     constructor(game, parent) { super(game, parent, '开发者调试', 'dev'); this.titleY = 12; }
     // 调试菜单只给管理员（账号网的 xpz）打开；普通玩家的选项里不显示入口
@@ -382,6 +417,9 @@ function devClearHostile(g, radius) {
         return name + '：' + onoff(key === 'chain' ? s.modChain : s.modOre);
       };
       return [
+        bt('联机调试（连接诊断）…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['实时查看连接：信令模式、ICE 路径类型与 RTT、通道状态、延迟曲线、收发包速率', '可一键重启 ICE、强制重连、复制诊断信息；游戏中按 F9 直接打开'] }),
+        bt('种子地图查看器…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形：拖动平移、滚轮缩放、切换维度、2D / 3D 视图、定位结构', '游戏中按 F7 直接打开'] }),
+        bt('小地图设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['开关小地图、缩放级别、大小、旋转跟随、生物雷达、圆形、坐标', '游戏中按 M 开关小地图'] }),
         bt('客户端功能…', () => g.ui.open(new ClientFeaturesScreen(g, this)), { wide: true, tip: ['全亮、缩放、精简 HUD、按键显示等本地手感和显示开关', '下面还有实时客户端调试信息和调试动作'] }),
         bt('世界规则…', () => g.ui.open(new DevRulesScreen(g, this)), { wide: true, tip: ['死亡不掉落、生物生成、摔落与火焰伤害、TNT、随机刻速度等 20 项', '和 /gamerule 完全等价，改完立即生效'] }),
         bt('世界与维度…', () => g.ui.open(new DevWorldScreen(g, this)), { wide: true, tip: ['一键切换主世界 / 下界 / 末地、拖动时间、区块边界、碰撞箱、光照标记', '保存世界、复制种子、把当前位置设为出生点'] }),
@@ -466,7 +504,7 @@ function devClearHostile(g, radius) {
     // 顶部提示改成居中画（原来那条 text 项按左边界画，超宽时左边被裁掉）
     drawExtra(ui) {
       ui.listBackground(this.top, this.bottom);
-      Font.center(ui.ctx, '仅本机生效 · 不改存档世界', ui.w / 2, 21, '#FFFF80');
+      Font.center(ui.ctx, fitText('仅本机生效 · F8 本菜单 / F9 联机调试 / M 小地图 / F7 种子地图', ui.w - 10), ui.w / 2, 21, '#FFFF80');
     }
     // OptionsListScreen.place() 会在滚动后重建按钮；上下箭头必须在重建之后补回，否则点一次就消失
     place() {
@@ -507,7 +545,12 @@ function devClearHostile(g, radius) {
         bt('给一套调试物品', giveSet, { wide: true, tip: ['工具、火把、方块、水和食物各一组，方便搭测试场地'] }),
         bt('清除附近怪物', clearMobs, { wide: true, tip: ['只删 64 格内普通敌对生物，动物和掉落物不动', '末影龙、凋灵、远古守卫者等Boss不会被清除'] }),
         bt('回满生命和饱食', () => { const p = g.player; p.health = p.maxHealth; p.food = 20; p.saturation = 5; p.exhaustion = 0; g.ui.message('生命和饱食已回满', '#55FF55'); }, { wide: true }),
-        bt('打开开发者调试…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项'] }),
+        bt(() => '小地图：' + onoff(s.minimap !== false), () => { s.minimap = s.minimap === false; }, { tip: ['屏幕角落显示小地图（游戏中按 M 开关）'] }),
+        bt(() => '小地图旋转跟随：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { tip: ['开：小地图跟着视角转，前方朝上'] }),
+        bt('小地图设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['缩放、大小、旋转、生物雷达、圆形、坐标、种子地图入口'] }),
+        bt('种子地图查看器…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子看群系和地形，支持 3D 和结构定位（F7）'] }),
+        bt('联机调试（连接诊断）…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['查看联机状态、延迟、吞吐和事件日志（F9）'] }),
+        bt('打开开发者调试…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项（F8）'] }),
         bt('客户端兼容说明…', () => g.ui.open(new ClientGuideScreen(g, this)), { wide: true, tip: ['网页 / Java / 彗星 / Lunar / 基岩分别能用什么的对照说明'] }),
       ];
     }
@@ -1300,6 +1343,7 @@ function devClearHostile(g, radius) {
   window.DevPlayerScreen = DevPlayerScreen;
   window.DevCmdScreen = DevCmdScreen;
   window.ClientFeaturesScreen = ClientFeaturesScreen;
+  window.DevMinimapScreen = DevMinimapScreen;
   window.ClientGuideScreen = ClientGuideScreen;
   window.ClientCheckScreen = ClientCheckScreen;
   window.ModsScreen = ModsScreen;

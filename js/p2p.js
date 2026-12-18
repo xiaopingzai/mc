@@ -265,7 +265,7 @@ class P2PSigBase {
     let lastErr = null;
     for (let i = 0; i < p2pMqttUrls.length; i++) {
       const idx = (this.urlIdx + i) % p2pMqttUrls.length, c = new P2PMqttConn(p2pMqttUrls[idx]);
-      try { await c.connect(4500); this.urlIdx = idx; this.conn = c; this.hook(c); return; }
+      try { await c.connect(4500); this.urlIdx = idx; this.conn = c; this.hook(c); p2pEv('信令已连接：' + p2pMqttUrls[idx]); return; }
       catch (e) { lastErr = e; try { c.close(); } catch (x) { } }
     }
     throw lastErr || new Error('连不上联机信令服务器');
@@ -278,7 +278,7 @@ class P2PSigBase {
       if (this.handleTopic && this.handleTopic(topic, m)) return;
       if (this.onMsg) { try { this.onMsg(m); } catch (e) { console.warn('p2p sig', e); } }
     };
-    c.onDown = () => { if (!this.closed) this.reconnect(); };
+    c.onDown = () => { if (!this.closed) { p2pEv('信令连接断开，正在重连…'); this.reconnect(); } };
   }
   reconnect() {
     if (this.closed || this.reconnecting) return;
@@ -291,6 +291,7 @@ class P2PSigBase {
         this.conn = c; this.hook(c);
         for (const t of this.topics) c.sub(t);
         this.reconnecting = false;
+        p2pEv('信令已重连');
         if (this.onReconnect) { try { this.onReconnect(); } catch (e) { } }
       }).catch(() => { if (!this.closed) this.rtTO = setTimeout(attempt, 1500 + Math.random() * 1500); });
     };
@@ -393,16 +394,33 @@ async function p2pMqttPublicRooms(timeoutMs) {
   return [...out.values()].sort((a, b) => (b.players - a.players) || String(a.code).localeCompare(String(b.code))).slice(0, 40);
 }
 
+// ---- 联机事件日志（联机调试面板显示最近事件：连接/掉线/ICE 重启/维度切换/重连）----
+const P2P_LOG = [];
+function p2pEv(text) {
+  try {
+    P2P_LOG.push({ t: Date.now(), s: String(text) });
+    if (P2P_LOG.length > 200) P2P_LOG.splice(0, P2P_LOG.length - 200);
+    if (typeof window !== 'undefined') window.__p2pLog = P2P_LOG;
+  } catch (e) { }
+}
+
 // ---- the matchmaking socket and one peer connection ----
 class P2PLink {
   constructor(ice, onMsg, onState) {
     this.ice = ice || p2pIceDefault; this.onMsg = onMsg; this.onState = onState; this.pending = [];
     this.dc = null; this.bulk = null; this.closedByUs = false; this.dropSince = 0; this.restartTries = 0; this.lastRestartAt = 0; this.stateTO = null; this.canRestart = false; this.sendSignal = null;
+    // 联机调试用统计：收发消息数/字节（分主通道和 bulk 通道）、最近收包时间、候选地址类型
+    this.stat = { txN: 0, rxN: 0, txB: 0, rxB: 0, txBN: 0, rxBN: 0, txBB: 0, rxBB: 0, lastRx: 0, lastTx: 0, start: performance.now() };
+    this.candTypes = {}; this.remoteCandTypes = {}; this.lastState = ''; this.lastReviveAt = 0; this.revives = 0;
   }
   make(sendSignal) {
     this.sendSignal = sendSignal;
     const pc = this.pc = new RTCPeerConnection({ iceServers: this.ice.iceServers || [], iceTransportPolicy: this.ice.relayOnly ? 'relay' : 'all' });
-    pc.onicecandidate = (e) => { if (e.candidate) sendSignal({ cand: e.candidate.toJSON() }); };
+    pc.onicecandidate = (e) => {
+      if (!e.candidate) return;
+      const t = e.candidate.type || '?'; this.candTypes[t] = (this.candTypes[t] || 0) + 1;
+      sendSignal({ cand: e.candidate.toJSON() });
+    };
     pc.onconnectionstatechange = () => this.onPcState();
     pc.oniceconnectionstatechange = () => this.onPcState();
     return pc;
@@ -412,6 +430,11 @@ class P2PLink {
     if (this.closedByUs || !this.pc) return;
     clearTimeout(this.stateTO); this.stateTO = null;
     const pc = this.pc, cs = pc.connectionState || '', is = pc.iceConnectionState || '';
+    const st = cs + '/' + is;
+    if (st !== this.lastState) {
+      if (st.includes('failed') || st.includes('disconnected')) p2pEv('连接状态：' + st);
+      this.lastState = st;
+    }
     if (cs === 'connected' || is === 'connected' || is === 'completed') { this.dropSince = 0; this.restartTries = 0; return; }
     if (cs === 'closed') { this.onState('closed'); return; }
     const bad = cs === 'failed' || cs === 'disconnected' || is === 'failed' || is === 'disconnected';
@@ -424,20 +447,28 @@ class P2PLink {
   }
   restartIce() {
     const pc = this.pc; if (!pc || !this.sendSignal || this.closedByUs) return;
+    p2pEv('尝试 ICE 重启（第 ' + ((this.restartTries || 0) + 1) + ' 次）');
     this.lastRestartAt = performance.now(); this.restartTries = (this.restartTries || 0) + 1;
     try { if (pc.restartIce) pc.restartIce(); } catch (e) { }
     pc.createOffer({ iceRestart: true }).then((o) => pc.setLocalDescription(o)).then(() => { if (this.sendSignal && pc.localDescription) this.sendSignal({ sdp: pc.localDescription.toJSON() }); }).catch(() => { });
   }
+  _rx(e) {
+    const d = e.data, n = typeof d === 'string' ? d.length : (d && d.byteLength) || 0, t = performance.now();
+    this.stat.rxN++; this.stat.rxB += n; this.stat.lastRx = t;
+    try { this.onMsg(typeof d === 'string' ? JSON.parse(d) : new Uint8Array(d)); } catch (err) { console.warn('p2p message', err); }
+  }
   wire(dc) {
     this.dc = dc; dc.binaryType = 'arraybuffer';
-    dc.onopen = () => { this.dropSince = 0; this.restartTries = 0; this.onState('open'); };
-    dc.onclose = () => { if (this.dc === dc && !this.closedByUs) this.onState('closed'); };
-    dc.onmessage = (e) => { try { this.onMsg(typeof e.data === 'string' ? JSON.parse(e.data) : new Uint8Array(e.data)); } catch (err) { console.warn('p2p message', err); } };
+    dc.onopen = () => { this.dropSince = 0; this.restartTries = 0; this.stat.lastRx = performance.now(); p2pEv('主数据通道已打开'); this.onState('open'); };
+    dc.onclose = () => { if (this.dc === dc && !this.closedByUs) { p2pEv('主数据通道关闭'); this.onState('closed'); } };
+    dc.onmessage = (e) => this._rx(e);
   }
   // 第二条数据通道（bulk）：区块下载和大块补发走这里，不堵主通道上的状态、实体快照和方块改动
   wireBulk(dc) {
     this.bulk = dc; dc.binaryType = 'arraybuffer';
-    dc.onmessage = (e) => { try { this.onMsg(typeof e.data === 'string' ? JSON.parse(e.data) : new Uint8Array(e.data)); } catch (err) { console.warn('p2p bulk message', err); } };
+    dc.onopen = () => { p2pEv('bulk 数据通道已打开'); };
+    dc.onclose = () => { /* 主通道负责报告断开；bulk 自己断开时 sendBulk 会回退主通道 */ };
+    dc.onmessage = (e) => { const d = e.data, n = typeof d === 'string' ? d.length : (d && d.byteLength) || 0; this.stat.rxBN++; this.stat.rxBB += n; this.stat.lastRx = performance.now(); this._rx(e); };
   }
   async signal(d, sendSignal) {
     const pc = this.pc;
@@ -447,7 +478,10 @@ class P2PLink {
       for (const c of this.pending) await pc.addIceCandidate(c).catch(() => { });
       this.pending = [];
       if (d.sdp.type === 'offer') { await pc.setLocalDescription(await pc.createAnswer()); sendSignal({ sdp: pc.localDescription.toJSON() }); }
-    } else if (d.cand) { if (pc.remoteDescription) await pc.addIceCandidate(d.cand).catch(() => { }); else this.pending.push(d.cand); }
+    } else if (d.cand) {
+      const m = / typ (\w+)/.exec(String(d.cand.candidate || '')); if (m) this.remoteCandTypes[m[1]] = (this.remoteCandTypes[m[1]] || 0) + 1;
+      if (pc.remoteDescription) await pc.addIceCandidate(d.cand).catch(() => { }); else this.pending.push(d.cand);
+    }
   }
   // the largest message the connection takes (256 KB between two Chromes; 64 KB assumed where the browser doesn't say).
   // A larger one threw out of dc.send ("larger than max-message-size", measured 11-03): out of welcome() the guest never
@@ -456,13 +490,60 @@ class P2PLink {
   maxSize() { const s = this.pc && this.pc.sctp; return Math.min(s && s.maxMessageSize > 0 ? s.maxMessageSize : 65536, 262144); }
   backlog() { return (this.dc ? this.dc.bufferedAmount : 0) + (this.bulk ? this.bulk.bufferedAmount : 0); }
   send(o) { return this.sendOn(this.dc, o); }
-  sendBulk(o) { if (this.bulk && this.bulk.readyState === 'open') return this.sendOn(this.bulk, o); return this.sendOn(this.dc, o); }
+  sendBulk(o) { if (this.bulk && this.bulk.readyState === 'open') return this.sendOn(this.bulk, o, true); return this.sendOn(this.dc, o); }
   // o: an object (sent as JSON), its JSON already made, or bytes
-  sendOn(dc, o) {
+  sendOn(dc, o, isBulk) {
     if (!dc || dc.readyState !== 'open') return false; if (dc.bufferedAmount > 8 << 20) return false;
     const data = o instanceof Uint8Array || typeof o === 'string' ? o : JSON.stringify(o);
-    if (p2pBytes(data) > this.maxSize()) { console.warn('p2p: message too large', o && o.t, p2pBytes(data)); return false; }
-    try { dc.send(data); return true; } catch (e) { console.warn('p2p send', e); return false; }
+    const n = p2pBytes(data);
+    if (n > this.maxSize()) { console.warn('p2p: message too large', o && o.t, n); return false; }
+    try {
+      dc.send(data);
+      this.stat.txN++; this.stat.txB += n; this.stat.lastTx = performance.now();
+      if (isBulk || (this.bulk && dc === this.bulk)) { this.stat.txBN++; this.stat.txBB += n; }
+      return true;
+    } catch (e) { console.warn('p2p send', e); return false; }
+  }
+  // 看门狗（每 tick 调一次，很轻量）：数据通道开着但很久没收到任何包，先尝试 ICE 重启换路径；
+  // 再久（45 秒）说明这条连接真的死了，报 disconnected，让上层掉线/重连逻辑处理
+  checkAlive() {
+    if (this.closedByUs || !this.pc) return;
+    const dc = this.dc; if (!dc || dc.readyState !== 'open') return;
+    const now = performance.now(), st = this.stat;
+    const idle = now - (st.lastRx || st.start || now);
+    if (idle > 18000 && now - this.lastReviveAt > 8000) {
+      this.lastReviveAt = now; this.revives = (this.revives || 0) + 1;
+      p2pEv('超过 ' + Math.round(idle / 1000) + ' 秒没收到数据，尝试恢复连接');
+      if (this.canRestart && this.sendSignal) this.restartIce();
+      else if (this.sendSignal) this.sendSignal({ ping: 1 });
+    }
+    if (idle > 45000) { p2pEv('看门狗判定连接超时'); this.onState('disconnected'); }
+  }
+  // 联机调试面板用的完整快照：连接状态、候选路径、RTT、收发统计
+  async diag() {
+    const out = {
+      pc: this.pc ? (this.pc.connectionState || '') : '', ice: this.pc ? (this.pc.iceConnectionState || '') : '', gather: this.pc ? (this.pc.iceGatheringState || '') : '',
+      dc: this.dc ? this.dc.readyState : '无', bulk: this.bulk ? this.bulk.readyState : '无', backlog: this.backlog(), maxSize: this.maxSize(),
+      stat: Object.assign({}, this.stat), idle: this.stat.lastRx ? Math.max(0, Math.round(performance.now() - this.stat.lastRx)) : null,
+      candTypes: Object.assign({}, this.candTypes), remoteCandTypes: Object.assign({}, this.remoteCandTypes),
+      pair: null, selected: null, iceServers: (this.ice && this.ice.iceServers || []).length, relayOnly: !!(this.ice && this.ice.relayOnly),
+    };
+    try {
+      if (this.pc && this.pc.getStats) {
+        const rep = await this.pc.getStats(), all = new Map();
+        if (rep && rep.forEach) rep.forEach((v, k) => all.set(k, v)); else if (rep) for (const k of Object.keys(rep)) all.set(k, rep[k]);
+        let sel = null;
+        for (const v of all.values()) if (v && v.type === 'transport' && v.selectedCandidatePairId) { sel = all.get(v.selectedCandidatePairId) || null; break; }
+        if (!sel) for (const v of all.values()) if (v && v.type === 'candidate-pair' && (v.nominated || v.state === 'succeeded') && v.bytesSent !== undefined) { if (!sel || v.state === 'succeeded') sel = v; }
+        if (sel) {
+          const lc = all.get(sel.localCandidateId) || {}, rc = all.get(sel.remoteCandidateId) || {};
+          out.pair = { state: sel.state || '', rtt: sel.currentRoundTripTime != null ? Math.round(sel.currentRoundTripTime * 1000) : null, sent: sel.bytesSent || 0, recv: sel.bytesReceived || 0, reqSent: sel.requestsSent || 0, respRecv: sel.responsesReceived || 0,
+            outBitrate: sel.availableOutgoingBitrate ? Math.round(sel.availableOutgoingBitrate / 1000) : null };
+          out.selected = { local: lc.candidateType || lc.type || '?', remote: rc.candidateType || rc.type || '?', proto: lc.protocol || rc.protocol || '?', relay: !!(lc.relayProtocol || rc.relayProtocol) };
+        }
+      }
+    } catch (e) { }
+    return out;
   }
   close() {
     this.closedByUs = true; clearTimeout(this.stateTO);
@@ -546,6 +627,7 @@ class LocalHost {
       await sig.open(code, Object.assign({}, this.opts || {}, { owner: this.hostName() }));
       this.msig = sig; this.sigMode = 'mqtt'; this.code = code; this.pid = 'host';
       this.ice = p2pIceNow(); this.state = 'open'; this.g.cheats = true;
+      p2pEv('开房成功：' + code + '（公共 MQTT 信令）');
       return;
     } catch (e) { console.warn('p2p mqtt signaling:', e && e.message || e); this.msig = null; this.sigMode = ''; }
     return new Promise((res, rej) => {
@@ -553,6 +635,7 @@ class LocalHost {
         .then((j) => {
           this.code = j.code; this.pid = j.peerId; this.ice = j.ice; this.state = 'open'; this.sigMode = 'http';
           this.g.cheats = true;
+          p2pEv('开房成功：' + this.code + '（HTTP 信令，公共 MQTT 不可用）');
           this.startPoll(); res();
         })
         .catch((e) => { this.state = 'closed'; rej(new Error(e.message || '连不上游戏服务器')); });
@@ -601,6 +684,7 @@ class LocalHost {
     p.link.wire(pc.createDataChannel('game', { ordered: true }));
     try { p.link.wireBulk(pc.createDataChannel('bulk', { ordered: true })); } catch (e) { }
     this.peers.set(id, p);
+    p2pEv('房客请求加入：' + (p.name || id) + '（' + this.sigMode + ' 信令）');
     await pc.setLocalDescription(await pc.createOffer());
     p.lastOffer = { sdp: pc.localDescription.toJSON() };
     this.sig(id, p.lastOffer);
@@ -609,6 +693,7 @@ class LocalHost {
   }
   dropPeer(id, why, silent) {
     const p = this.peers.get(id); if (!p) return;
+    p2pEv('房客离开/掉线：' + (p.name || id) + '（' + why + '）');
     this.peers.delete(id);
     if (p.farBEQ) for (let i = p.farBEI || 0; i < p.farBEQ.length; i++) this.bePendingDone(p.farBEQ[i][0]);
     p.farBEQ = null; p.metaQ = null; clearTimeout(p.metaTO);
@@ -623,6 +708,7 @@ class LocalHost {
   // last visit, where to appear
   welcome(p) {
     const g = this.g, w = g.world, m = g.worldMeta;
+    if (!p.joined) p2pEv('房客已连上：' + (p.name || p.id));
     // 房主在任意维度都能开房 / 留房：世界按房主当前所在维度发给客人（以前只允许主世界）
     const curDim = g.dim || 'overworld';
     const keys = new Set(w.savedIndex || []);
@@ -946,6 +1032,7 @@ class LocalHost {
     const rj = JSON.stringify(g.gameRules || {});
     if (rj !== this.rulesJson) { this.rulesJson = rj; if (this.peers.size) this.toAll({ t: 'rules', rules: g.gameRules || {} }); }
     if (!this.peers.size) { this.blocks.length = 0; return; }
+    for (const p of this.peers.values()) if (p.link) { try { p.link.checkAlive(); } catch (e) { } }
     if (g.tickCount % 100 === 0) this.pingPeers();
     if (this.blocks.length) {
       const list = this.blocks.splice(0);
@@ -1055,7 +1142,8 @@ class LocalHost {
 
 // ================================== the guest ==================================
 class LocalGuest {
-  constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.state = 'connecting'; this.joined = false; this.ready = false; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; this.msig = null; this.sigMode = ''; this.switching = false; this.dimSeq = 0; this.dimKeys = null; }
+  constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.state = 'connecting'; this.joined = false; this.ready = false; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; this.msig = null; this.sigMode = ''; this.switching = false; this.dimSeq = 0; this.dimKeys = null;
+    this.rcTries = 0; this.rcTimer = null; this.userLeft = false; this.pingHist = []; }
   async join() {
     this.state = 'connecting';
     return this.joinSignal();
@@ -1070,7 +1158,7 @@ class LocalGuest {
           this.pid = j.peerId; this.hostName = j.host;
           this.link = G.attach((x) => this.onMsg(x), (st) => {
             if (st === 'open') this.hello();
-            if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.state !== 'left') this.lost(st === 'failed' ? '中继连接失败' : '和房主的中继连接断开了');
+            if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.state !== 'left') this.lost(st === 'failed' ? '中继连接失败' : '和房主的中继连接断开了', true);
           });
           setTimeout(() => { if (this.state === 'connecting') this.lost('连接超时：房主可能不在，或中继服务器繁忙'); }, 30000);
           res();
@@ -1086,6 +1174,7 @@ class LocalGuest {
       sig.onMsg = (m) => this.onSignal(m);
       await sig.join(this.code, this.name, pid);
       this.pid = pid; this.msig = sig; this.sigMode = 'mqtt'; this.ice = p2pIceNow();
+      p2pEv('已通过公共 MQTT 信令找到房间层，等待房主握手');
       return await new Promise((res, rej) => { this.res = res; this.rej = rej; this.setupLink(this.ice, 'mqtt'); res(); });
     } catch (e) { console.warn('p2p mqtt guest:', e && e.message || e); this.msig = null; this.sigMode = ''; }
     return new Promise((res, rej) => {
@@ -1102,9 +1191,10 @@ class LocalGuest {
   setupLink(ice, mode) {
     this.link = new P2PLink(ice, (x) => this.onMsg(x), (st) => {
       if (st === 'open') this.hello();
-      if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.state !== 'left') this.lost(st === 'failed' ? '没连上房主（网络不通：可以换个网络再试，或者让房主开服务器上的公开房间）' : '和房主的连接断开了');
+      if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.state !== 'left') this.lost(st === 'failed' ? '没连上房主（网络不通：可以换个网络再试，或者让房主开服务器上的公开房间）' : '和房主的连接断开了', true);
     });
     const pc = this.link.make((d) => this.sig(d));
+    this.link.canRestart = true;
     pc.ondatachannel = (ev) => { if (ev.channel && ev.channel.label === 'bulk') this.link.wireBulk(ev.channel); else this.link.wire(ev.channel); };
     clearTimeout(this.conTimer);
     this.conTimer = setTimeout(() => { if (this.state === 'connecting') this.lost('连接超时：房主的网络可能不通'); }, 30000);
@@ -1141,7 +1231,31 @@ class LocalGuest {
     else if (m.t === 'closed') this.lost('房主关闭了房间');
     else if (m.t === 'gone') this.lost(this.state === 'connecting' ? '没有找到这个房间（房主可能已经离开）' : '房主把你移出了房间');
   }
-  lost(why) {
+  // 网络掉线（不是房主关房/被踢/自己离开）：自动重连同一个房间，最多 3 次（间隔 0.6s / 1.6s / 3.2s）
+  scheduleReconnect(why) {
+    if (this.userLeft || (this.rcTries || 0) >= 3) return false;
+    clearTimeout(this.rcTimer);
+    this.rcTries = (this.rcTries || 0) + 1;
+    this.state = 'reconnecting'; this.joined = false; this.ready = false;
+    p2pEv('连接中断，准备自动重连（' + this.rcTries + '/3）：' + why);
+    try { this.g.ui.message(`连接中断，正在自动重连（${this.rcTries}/3）…`, '#FFFF55'); } catch (e) { }
+    const wait = [600, 1600, 3200][this.rcTries - 1] || 1600;
+    this.rcTimer = setTimeout(() => { this._reconnectTry().catch((e) => { p2pEv('重连出错：' + (e && e.message || e)); }); }, wait);
+    return true;
+  }
+  async _reconnectTry() {
+    if (this.state !== 'reconnecting') return;
+    this.state = 'connecting';
+    p2pEv('开始自动重连（第 ' + this.rcTries + ' 次）');
+    this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = [];
+    this.roster = null; this.latency = null; this.pingAt = 0;
+    this.wkeys = null; this.wbes = null; this.wkeysD = null; this.wbesD = null; this.lookKey = null; this.switching = false; this.dimKeys = null; this.meta = null;
+    this.msig = null; this.sigMode = ''; this.link = null; this.pieces = null;
+    try { await this.joinSignal(); } catch (e) {
+      if (this.state === 'connecting') this.lost(String(e && e.message || '连不上房主'), true);
+    }
+  }
+  lost(why, netDrop) {
     if (this.state === 'left') return;
     const was = this.state; this.state = 'left';
     clearInterval(this.pollTimer); clearTimeout(this.pollTO); clearTimeout(this.noHostTimer); clearTimeout(this.conTimer);
@@ -1151,11 +1265,21 @@ class LocalGuest {
     if (this.msig && this.sigMode === 'mqtt') { try { this.msig.close(); } catch (e) { } }
     else if (!this.relayGuest && was !== 'connecting' && this.code && this.pid) p2pApi('leave', { code: this.code, peerId: this.pid }).catch(() => { });
     const g = this.g;
-    if (was === 'connecting') { this.rej && this.rej(new Error(why)); return; }
+    p2pEv('连接断开（' + was + '）：' + why);
+    // 房客的网络抖动：不断开世界，后台重连同一个房间
+    const rcActive = (this.rcTries || 0) > 0;
+    if (!this.userLeft && (netDrop || rcActive)) {
+      if (this.scheduleReconnect(why)) {
+        if (was === 'connecting' && !rcActive) { this.rej && this.rej(new Error(why)); }
+        return;
+      }
+    }
+    if (was === 'connecting' && !rcActive) { this.rej && this.rej(new Error(why)); return; }
     if (g.p2pGuest === this) { g.p2pGuest = null; g.worldMeta = null; g.startTitle(); g.ui.open(new ConfirmScreen(g, '离开了联机房间', why, '返回标题画面', () => g.ui.open(new TitleScreen(g)))); }
   }
   leave() {
     if (this.state === 'left') return;
+    this.userLeft = true; clearTimeout(this.rcTimer);
     this.sendState(true);
     this.state = 'left';
     clearInterval(this.pollTimer); clearTimeout(this.pollTO); clearTimeout(this.noHostTimer); clearTimeout(this.conTimer);
@@ -1200,7 +1324,9 @@ class LocalGuest {
     if (Array.isArray(m.looks)) for (const x of m.looks) { const l = p2pLook(x && x.look); if (l && x.name) this.looks.set(String(x.name), l); }
     if (m.hostLook) { const l = p2pLook(m.hostLook); if (l) this.looks.set(m.host || '房主', l); }
     if (this.helloTimer) { clearInterval(this.helloTimer); this.helloTimer = null; }
+    this.rcTries = 0;
     g.p2pGuest = this; this.joined = true; this.state = 'joined';
+    p2pEv('已进入房间：' + (m.host || '房主') + '（' + (this.sigMode || '?') + ' 信令）');
     await g.loadWorld(id);
     // 房客的页面往往不是从世界里的点击开始音效上下文；进房间后必须再初始化一次，否则整套 Sound.ctx 为空、
     // 连自己的走路/挖掘都没有声音（2026-11-23 房客反馈）。
@@ -1394,7 +1520,11 @@ class LocalGuest {
   // the guest's own tick: the player and the mirrors; the host simulates the world
   tick() {
     const g = this.g, p = g.player;
-    if (this.switching) return;
+    if (this.switching || this.state === 'reconnecting') return;
+    if (this.state === 'joined' && this.link) { try { this.link.checkAlive(); } catch (e) { } }
+    if (this.state === 'joined' && (g.tickCount % 20 === 0) && typeof this.latency === 'number') {
+      this.pingHist.push(this.latency); if (this.pingHist.length > 60) this.pingHist.shift();
+    }
     // 房的传送门 / 末地传送门方块 / 折跃门：客人本地也检测，门那边由 Game.prototype.changeDimension 的拦截转给房主
     if (this.state === 'joined' && g.dimData) g.guard('portals', () => g.tickPortals());
     if (this.state === 'joined' && g.tickCount % 100 === 0) {

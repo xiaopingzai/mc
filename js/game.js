@@ -34,7 +34,11 @@ class Game {
       // 内置模组：连锁挖掘 / 矿透视。单机和房主用这两个开关，房客用房间权限
       modChain: false, modOre: false, modChainR: 4, modOreR: 4, modChainMode: 0, modChainMax: 0, modChainSneak: true,
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示
-      modAppleSkin: true }, saved); // maxFps 0 + VSync: the display's own rate
+      modAppleSkin: true,
+      // 小地图（参考 Xaero's Minimap 的网页实现）：只读本地世界数据
+      minimap: true, minimapZoom: 2, minimapRotate: false, minimapEntities: true, minimapRound: false, minimapCoords: true, minimapSize: 1,
+      // 种子地图查看器：上次使用的种子与维度（独立查看时不依赖存档）
+      seedMapSeed: '', seedMapDim: 'overworld', seedMap3d: false }, saved); // maxFps 0 + VSync: the display's own rate
     // 手机默认横屏（旧版行为）：竖着拿手机时把画面转成横屏；玩家仍可在选项里关掉。
     // 用一个迁移版本号只强制一次，之后保留玩家自己的开关。
     if (saved.rotatePortraitUiVersion !== 5) {

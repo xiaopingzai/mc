@@ -44,49 +44,7 @@ Extras.drawDeath = function (ui) {
   hudMarker(ui, L.pos, '死亡点', '#FF6060');
 };
 
-// ---- the minimap: the top blocks around the player, north up, one pixel a block, made twice a second ----
-const Minimap = {
-  N: 64, cv: null, img: null, at: 0,
-  on(g) { const s = g.settings; return s.minimap === true || (s.minimap === undefined && s.playerKind === 'new'); },
-  rect(ui) { const s = this.N, sf = ui.safe ? ui.safe() : { l: 0, t: 0 }; return { x: 4 + sf.l, y: 4 + sf.t, w: s, h: s }; },
-  update(g) {
-    const N = this.N, w = g.world, p = g.player;
-    if (!this.cv) { this.cv = document.createElement('canvas'); this.cv.width = this.cv.height = N; this.ctx = this.cv.getContext('2d'); this.img = this.ctx.createImageData(N, N); }
-    const d = this.img.data, px = Math.floor(p.pos[0]), pz = Math.floor(p.pos[2]), slice = g.dim !== 'overworld', py = Math.floor(p.pos[1]);
-    let prev = new Int16Array(N);
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const wx = px - N / 2 + i, wz = pz - N / 2 + j, o = (j * N + i) * 4;
-      if (!w.isLoaded(wx, wz)) { d[o] = d[o + 1] = d[o + 2] = 0; d[o + 3] = 120; prev[i] = 0; continue; }
-      let y = slice ? Math.min(py + 1, HEIGHT - 1) : w.surfaceY(wx, wz) + 1, id = 0, n = 0;
-      if (slice) { while (y > 0 && n++ < 40 && (id = w.getBlock(wx, y, wz)) !== 0) y--; } // (under a roof: from the player's height down)
-      do { y--; id = w.getBlock(wx, y, wz); } while (y > 0 && (id === 0 || mapColorOf(id, 0) === 0));
-      const col = mapColorOf(id, w.getMeta(wx, y, wz)), dh = j ? y - prev[i] : 0; prev[i] = y;
-      const br = id === WATER ? 1 : dh > 0 ? 2 : dh < 0 ? 0 : 1, c = MAP_PAL[col * 4 + br] || [0, 0, 0, 0];
-      d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
-    }
-    this.ctx.putImageData(this.img, 0, 0);
-  },
-  draw(ui) {
-    const g = ui.game;
-    if (!this.on(g) || ui.hideHud || g.state !== 'play') return;
-    const now = performance.now();
-    if (now - this.at > 500) { this.at = now; try { this.update(g); } catch (e) { return; } }
-    const c = ui.ctx, R = this.rect(ui), N = this.N, p = g.player;
-    c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(R.x - 1, R.y - 1, R.w + 2, R.h + 2);
-    c.drawImage(this.cv, R.x, R.y, R.w, R.h);
-    const at = (x, z) => [R.x + (x - Math.floor(p.pos[0]) + N / 2), R.y + (z - Math.floor(p.pos[2]) + N / 2)];
-    // waypoints, the death point
-    for (const wp of Waypoints.list(g)) { const [mx, my] = at(wp.pos[0], wp.pos[2]); if (mx >= R.x && mx < R.x + N && my >= R.y && my < R.y + N) { c.fillStyle = wp.color; c.fillRect(Math.round(mx) - 1, Math.round(my) - 1, 3, 3); } }
-    if (g.lastDeath && g.lastDeath.at && g.lastDeath.dim === g.dim) { const [mx, my] = at(g.lastDeath.pos[0], g.lastDeath.pos[2]); if (mx >= R.x && mx < R.x + N && my >= R.y && my < R.y + N) { c.fillStyle = '#FF4040'; c.fillRect(Math.round(mx) - 1, Math.round(my) - 1, 3, 3); } }
-    // the player: an arrow facing where they look
-    const a = p.yaw, cx = R.x + N / 2, cy = R.y + N / 2;
-    c.fillStyle = '#FFFFFF'; c.beginPath();
-    c.moveTo(cx - Math.sin(a) * 4, cy - Math.cos(a) * 4); c.lineTo(cx + Math.cos(a) * 2.5 + Math.sin(a) * 2, cy - Math.sin(a) * 2.5 + Math.cos(a) * 2); c.lineTo(cx - Math.cos(a) * 2.5 + Math.sin(a) * 2, cy + Math.sin(a) * 2.5 + Math.cos(a) * 2); c.fill();
-    Font.draw(c, '北', R.x + N / 2 - 4, R.y + 1, '#FFFFFF');
-    Font.draw(c, `${Math.floor(p.pos[0])}, ${Math.floor(p.pos[2])}`, R.x, R.y + N + 3, '#E0E0E0');
-  },
-};
-
+// ---- 小地图已改由 js/minimap.js 提供（HUD 小地图 + 种子地图查看器）；这里保留路标与其它 HUD 组件 ----
 // ---- waypoints: per world and dimension ----
 const WP_COLORS = ['#55FFFF', '#FFFF55', '#FF55FF', '#55FF55', '#FFAA00', '#FFFFFF'];
 const Waypoints = {
@@ -161,7 +119,7 @@ const Marks = {
     const g = this.game;
     if (g.state !== 'play' || this.hideHud) return;
     try {
-      Minimap.draw(this); Extras.drawDeath(this);
+      Extras.drawDeath(this);
       for (const wp of Waypoints.list(g)) if (Math.hypot(wp.pos[0] - g.player.pos[0], wp.pos[2] - g.player.pos[2]) > 4) hudMarker(this, wp.pos, wp.name, wp.color, true);
       Marks.draw(this); Extras.drawNet(this); Extras.drawPlayerList(this);
     } catch (e) { }
