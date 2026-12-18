@@ -598,9 +598,12 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
   // 加载页只需要中心 3×3——但 worker 之前一次性排队 R+4 圈（视距 8 时 25×25 ≈ 600 个），
   // 单 worker 一秒二十几个，排在后面的近处区块要等前面整圈做完，“加载世界太长”。
   // 加载时只请求中心 7×7，进世界后再按原半径预生成；手机上本来就更小。
+  // 加载页要等中心 3×3 能画出来：这需要 5×5 的区块完成 finalise，而 finalise 5×5 又需要装饰到 7×7、
+// proto 铺到 9×9（半径 4）。所以加载阶段排 9×9；进世界后再按视距半径预生成。
   const GR = this.state === 'loading' || this.state === 'switching' ? Math.min(R + 4, 4)
     : R + (this.p2pGuest && this.p2pGuest.state === 'joined' ? 2 : 4);
   const now = performance.now(), fails = w.genFails;
+  const savedNow = [];
   if (pool.inflight() < pool.workers.length * 6) {
     const want = [];
     for (let dx = -GR; dx <= GR; dx++) for (let dz = -GR; dz <= GR; dz++) {
@@ -608,6 +611,13 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
       if (d2 > (R + 4.5) * (R + 4.5)) continue;
       const cx = pcx + dx, cz = pcz + dz, k = ckey(cx, cz);
       if (pending.has(k) || has(cx, cz) || pool.asked(w.dim, k)) continue;
+      if (w.savedIndex && w.savedIndex.has(k)) {
+        this.savedReady(w, k); // start reading its saved data, if any, while other chunks generate
+        const rec = w.savedChunks && w.savedChunks.get(k);
+        if (!rec) continue; // 等存档/房主区块回来，不再同时浪费 CPU 生成一份马上会被覆盖的地形
+        // 新扩展记录自带群系和着色：直接按存档区块载入，跳过 worker 生成和装饰
+        if (this.dim === 'overworld' && (!w.gen2 || rec.bi)) { savedNow.push([cx, cz, d2]); continue; }
+      }
       if (fails) { const f = fails.get(k); if (f && now < f.until) continue; }
       want.push([cx, cz, d2]);
     }
@@ -616,8 +626,19 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
     for (const [cx, cz] of want.slice(0, pool.workers.length * 6 - pool.inflight())) {
       const k = ckey(cx, cz);
       pending.add(k);
-      this.savedReady(w, k); // start reading its saved data, if any, while it generates
       pool.request({ type: 'gen', cx, cz, dim: w.dim, height: HEIGHT, structures: w.structures !== false }, (m) => { pending.delete(k); if (this.genEpoch === epoch && this.world === w) this.genAnswer(w, cx, cz, m); });
+    }
+  }
+  // 存档区块 / 房主直传区块直接载入（不用等在生成队列后面，也不重新生成地形）
+  if (savedNow.length) {
+    savedNow.sort((a, b) => a[2] - b[2]);
+    let loaded = 0;
+    for (const [cx, cz] of savedNow) {
+      if (loaded && !this.workFits(t0, budget * 0.55, 'savedload')) break;
+      if (w.chunks.has(ckey(cx, cz))) continue;
+      const k = ckey(cx, cz); if (pending.has(k) || pool.asked(w.dim, k)) continue;
+      this.timedWork('savedload', () => this.loadChunk(cx, cz));
+      loaded++;
     }
   }
   if (useCW) {

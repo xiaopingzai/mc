@@ -221,15 +221,26 @@ const DB = {
   },
 };
 
-function encodeChunk(ch) {
+function encodeChunk(ch, ext) {
   const r = { b: new Uint16Array(rleEncode(ch.flatBlocks())), m: new Uint16Array(rleEncode(ch.flatMeta())) };
   if (ch.wl && ch.wl.size) r.w = Uint32Array.from(ch.wl); // the waterlogged cells (block indices)
+  // 网络传输 / 房客直载用：附带群系、草叶颜色、三维群系，客人拿到的区块无需再生成地形（仍兼容旧记录）
+  if (ext) {
+    r.bi = new Uint8Array(ch.biome);
+    r.gr = new Uint8Array(ch.grass);
+    r.fo = new Uint8Array(ch.foliage);
+    if (ch.qb) r.qb = new Uint8Array(ch.qb);
+  }
   return r;
 }
 // replaces the chunk's blocks and meta (its light is worked out again)
 function decodeChunk(rec, ch) {
   const n = 256 * HEIGHT;
   ch.packFrom(rleDecode(rec.b, n), rleDecode(rec.m, n));
+  if (rec.bi && rec.bi.length === 256) ch.biome.set(rec.bi);
+  if (rec.gr && rec.gr.length === 256 * 3) ch.grass.set(rec.gr);
+  if (rec.fo && rec.fo.length === 256 * 3) ch.foliage.set(rec.fo);
+  if (rec.qb && rec.qb.length) ch.qb = new Uint8Array(rec.qb);
   ch.wl = rec.w && rec.w.length ? new Set(rec.w) : null;
   ch.lit = false;
 }

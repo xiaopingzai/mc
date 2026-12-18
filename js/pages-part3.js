@@ -39708,24 +39708,68 @@ const p2pApi = (action, body) => fetch(Account.apiBase() + '/p2p.php?action=' + 
   if (!r.ok || j.error) { const e = new Error(j.error || 'HTTP ' + r.status); e.status = r.status; e.fromServer = true; throw e; }
   return j;
 });
-const p2pPollEvery = 1500;
+const p2pPollFast = 300;   // 正在握手（房客连接中 / 房主还有未进房的连接）时快轮询，进房后再放慢省请求
+const p2pPollSlow = 1200;
+const p2pChunkMagic = 0x4f505332; // "OPS2"：扩展区块记录（附带群系 / 草叶颜色 / 三维群系）
 const p2pBlocks = { applying: 0 };
-// the record of a chunk <-> bytes (the save format: RLE blocks and metas, waterlogged cells)
+// the record of a chunk <-> bytes (the save format: RLE blocks and metas, waterlogged cells;
+// OPS2 adds optional biome/tint/3D-biome bytes so a guest can load a host chunk without regenerating terrain)
 function p2pPackChunk(rec) {
-  const b = new Uint8Array(rec.b.buffer, rec.b.byteOffset, rec.b.byteLength), m = new Uint8Array(rec.m.buffer, rec.m.byteOffset, rec.m.byteLength);
-  const w = rec.w ? new Uint8Array(rec.w.buffer, rec.w.byteOffset, rec.w.byteLength) : new Uint8Array(0);
-  const out = new Uint8Array(12 + b.length + m.length + w.length), dv = new DataView(out.buffer);
-  dv.setUint32(0, rec.b.length); dv.setUint32(4, rec.m.length); dv.setUint32(8, rec.w ? rec.w.length : 0);
-  out.set(b, 12); out.set(m, 12 + b.length); out.set(w, 12 + b.length + m.length);
+  const fields = [
+    ['b', rec.b, Uint16Array], ['m', rec.m, Uint16Array], ['w', rec.w || null, Uint32Array],
+    ['bi', rec.bi || null, Uint8Array], ['gr', rec.gr || null, Uint8Array], ['fo', rec.fo || null, Uint8Array], ['qb', rec.qb || null, Uint8Array],
+  ];
+  const parts = fields.map(([, a]) => (a && a.length ? new Uint8Array(a.buffer, a.byteOffset, a.byteLength) : new Uint8Array(0)));
+  const head = 8 + fields.length * 4;
+  let total = head; for (const p of parts) total += p.length;
+  const out = new Uint8Array(total), dv = new DataView(out.buffer);
+  dv.setUint32(0, p2pChunkMagic); dv.setUint32(4, fields.length);
+  let o = head;
+  for (let i = 0; i < fields.length; i++) { dv.setUint32(8 + i * 4, parts[i].length); out.set(parts[i], o); o += parts[i].length; }
   return out;
 }
+// length/format check for a complete payload (a truncated piece must not decode into shifted blocks)
+function p2pChunkValid(u8) {
+  if (u8.length < 12) return false;
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  if (dv.getUint32(0) === p2pChunkMagic) {
+    if (u8.length < 12) return false;
+    const n = dv.getUint32(4); if (!n || n > 16 || u8.length < 8 + n * 4) return false;
+    let total = 8 + n * 4; for (let i = 0; i < n; i++) total += dv.getUint32(8 + i * 4);
+    return total === u8.length;
+  }
+  return 12 + dv.getUint32(0) * 2 + dv.getUint32(4) * 2 + dv.getUint32(8) * 4 === u8.length;
+}
 function p2pUnpackChunk(u8) {
-  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), nb = dv.getUint32(0), nm = dv.getUint32(4), nw = dv.getUint32(8);
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  if (dv.getUint32(0) === p2pChunkMagic) {
+    const n = dv.getUint32(4), sizes = []; let o = 8 + n * 4;
+    for (let i = 0; i < n; i++) { sizes.push(dv.getUint32(8 + i * 4)); }
+    const ty = [Uint16Array, Uint16Array, Uint32Array, Uint8Array, Uint8Array, Uint8Array, Uint8Array];
+    const names = ['b', 'm', 'w', 'bi', 'gr', 'fo', 'qb'], esz = [2, 2, 4, 1, 1, 1, 1], rec = {};
+    for (let i = 0; i < n; i++) {
+      const len = sizes[i], sz = esz[i] || 1, off = o; o += len;
+      if (!len) continue;
+      const a = new (ty[i] || Uint8Array)(len / sz);
+      new Uint8Array(a.buffer).set(u8.subarray(off, off + len));
+      rec[names[i] || ('x' + i)] = a;
+    }
+    return rec;
+  }
+  const nb = dv.getUint32(0), nm = dv.getUint32(4), nw = dv.getUint32(8);
   const copy = (o, n, T, sz) => { const a = new T(n); new Uint8Array(a.buffer).set(u8.subarray(o, o + n * sz)); return a; };
   const rec = { b: copy(12, nb, Uint16Array, 2), m: copy(12 + nb * 2, nm, Uint16Array, 2) };
   if (nw) rec.w = copy(12 + nb * 2 + nm * 2, nw, Uint32Array, 4);
   return rec;
 }
+// 最近玩家的方块实体才需要 2 次/秒检查并同步：远处箱子/牌子改内容不用每半秒把全世界 JSON 一遍
+const p2pNearBE = (k, pts, r) => {
+  const a = k.split(','); if (a.length !== 3) return false;
+  const x = +a[0], z = +a[2]; if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+  const r2 = r * r;
+  for (const p of pts) { const dx = p[0] - x, dz = p[2] - z; if (dx * dx + dz * dz <= r2) return true; }
+  return false;
+};
 // binary frames: [u8 kind][u32 request id][payload] (kind 1: a chunk record)
 function p2pFrame(kind, id, payload) { const out = new Uint8Array(5 + payload.length); out[0] = kind; new DataView(out.buffer).setUint32(1, id); out.set(payload, 5); return out; }
 // what a block entity is worth comparing (JSON without the parts that are only the client's)
@@ -39838,7 +39882,7 @@ class GuestAvatar extends NetPlayer {
 
 // ================================== the host ==================================
 class LocalHost {
-  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.beSent = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; }
+  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; }
   async open() {
     let useRelay = typeof Relay !== 'undefined' && Relay.enabled();
     if (useRelay && Relay.backend) { try { useRelay = await Relay.backend(); } catch (e) { useRelay = true; } }
@@ -39898,20 +39942,28 @@ class LocalHost {
     });
   }
   startPoll() {
-    clearInterval(this.pollTimer);
-    this.pollTimer = setInterval(async () => {
+    clearInterval(this.pollTimer); clearTimeout(this.pollTO);
+    this.fastUntil = Math.max(this.fastUntil || 0, performance.now() + 15000);
+    const tick = async () => {
       if (this.state !== 'open') return;
-      try { const j = await p2pApi('poll', { code: this.code, peerId: this.pid }); (j.messages || []).forEach((m) => this.onSignal(m)); } catch (e) { }
-    }, p2pPollEvery);
+      let ok = true;
+      try { const j = await p2pApi('poll', { code: this.code, peerId: this.pid }); (j.messages || []).forEach((m) => this.onSignal(m)); } catch (e) { ok = false; }
+      if (this.state !== 'open') return;
+      const waiting = [...this.peers.values()].some((p) => !p.joined);
+      const fast = ok && (waiting || performance.now() < (this.fastUntil || 0));
+      this.pollTO = setTimeout(tick, fast ? p2pPollFast : p2pPollSlow);
+    };
+    tick();
   }
   onSignal(m) {
-    if (m.t === 'peer') this.addPeer(m.id, m.name);
+    if (m.t === 'peer') { this.fastUntil = Math.max(this.fastUntil || 0, performance.now() + 30000); this.addPeer(m.id, m.name); }
     else if (m.t === 'signal') { const p = this.peers.get(m.from); if (p) p.link.signal(m.data, (d) => this.sig(p.id, d)).catch((err) => console.warn('p2p signal', err)); }
     else if (m.t === 'gone') this.dropPeer(m.id, '离开了');
   }
   sig(id, data) { p2pApi('signal', { code: this.code, from: this.pid, to: id, data }).catch(() => { }); }
   async addPeer(id, name) {
     if (this.relay) return this.addRelayPeer(id, name);
+    this.fastUntil = Math.max(this.fastUntil || 0, performance.now() + 30000);
     const p = { id, name, avatar: null, state: null, look: null, joined: false, latency: null, pingAt: 0 };
     p.link = new P2PLink(this.ice, (m) => this.onMsg(p, m), (st) => {
       if (st === 'open') this.welcome(p);
@@ -39928,6 +39980,8 @@ class LocalHost {
   dropPeer(id, why) {
     const p = this.peers.get(id); if (!p) return;
     this.peers.delete(id);
+    if (p.farBEQ) for (let i = p.farBEI || 0; i < p.farBEQ.length; i++) this.bePendingDone(p.farBEQ[i][0]);
+    p.farBEQ = null; p.metaQ = null; clearTimeout(p.metaTO);
     p.link.close();
     if (p.avatar) p.avatar.dead = true;
     if (p.joined) { this.g.ui.message(`${p.name} ${why}`, '#FFFF55'); this.toAll({ t: 'chat', sys: true, text: `${p.name} ${why}` }); }
@@ -39947,29 +40001,40 @@ class LocalHost {
     // (left while dead: back at the spawn point, alive)
     if (saved && !(saved.health > 0)) saved = { ...saved, health: 20, food: 20, sat: 5, pos: [...(g.player.spawn || m.spawn || g.player.pos)] };
     const sp = g.player.pos;
-    const bes = [...g.blockEntities].filter(([k]) => beKey(k)).map(([k, be]) => [k, JSON.parse(beJson(be) || 'null')]);
     const arrival = saved && Array.isArray(saved.pos) && saved.pos.length >= 3 && saved.pos.slice(0, 3).every(Number.isFinite) ? saved.pos : sp;
     const acx = Math.floor(arrival[0] / 16), acz = Math.floor(arrival[2] / 16);
     const isNear = (k, r) => { let x, z; if ((typeof k === 'number' || /^-?\d+$/.test(String(k))) && Number.isFinite(+k)) { const n = +k; x = (Math.floor(n / 65536) - 32768) * 16; z = ((n % 65536) - 32768) * 16; } else { const a = String(k).split(','); if (a.length < 2) return false; x = +a[0]; z = +a[a.length - 1]; } return Number.isFinite(x) && Number.isFinite(z) && Math.abs((x >> 4) - acx) <= r && Math.abs((z >> 4) - acz) <= r; };
+    // 客人出生点周围房主已加载的 5×5 区块直接发给客人（不需要重新生成地形，手机进房更快）
+    const preKeys = [];
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+      const pk = ckey(acx + dx, acz + dz), pch = w.chunks.get(pk);
+      if (pch && pch.final !== false) preKeys.push(pk);
+    }
     // 初始只先发客人出生点附近的区块键 / 方块实体；远处数据在进入世界后按低速队列补发。
     // 原先先发全世界 wbes 再发 welcome，方块实体多时会把 8 MB 背压写满，welcome 本身发不出去，
     // 客人就会一直停在“正在连接 / 正在下载世界”。这是 2026-12-04 的反馈复现。
     const nearKeys = [], farKeys = [];
     for (const k of keys) (isNear(k, 12) ? nearKeys : farKeys).push(k);
-    const nearBes = [], farBes = [];
-    for (const b of bes) (isNear(b[0], 12) ? nearBes : farBes).push(b);
+    const nearBesRaw = [], farBes = [];
+    for (const [k, be] of g.blockEntities) {
+      if (!beKey(k)) continue;
+      (isNear(k, 12) ? nearBesRaw : farBes).push([k, be]);
+    }
     const parts = [];
     for (let i = 0; i < nearKeys.length; i += 2000) parts.push({ t: 'wkeys', list: nearKeys.slice(i, i + 2000) });
     let nearBudget = 48 << 10;
     let cur = [], n = 0;
-    for (const b of nearBes) {
-      const size = p2pBytes(JSON.stringify(b)) + 1;
+    for (const [k, be] of nearBesRaw) {
+      const j = beJson(be);
+      if (!j) continue;
+      const b = [k, JSON.parse(j)], size = p2pBytes(JSON.stringify(b)) + 1;
+      if (size > nearBudget) { farBes.push([k, be]); continue; }
       if (cur.length && n + size > nearBudget) { parts.push({ t: 'wbes', list: cur }); cur = []; n = 0; }
-      if (size > nearBudget) { farBes.push(b); continue; }
-      cur.push(b); n += size;
+      cur.push(b); n += size; this.beSent.set(k, j);
     }
     if (cur.length) parts.push({ t: 'wbes', list: cur });
-    for (const q of parts) if (!p.link.send(q)) break;
+    const metaQ = [];
+    for (let i = 0; i < parts.length; i++) if (!p.link.send(parts[i])) { metaQ.push(...parts.slice(i)); break; }
     // (flat and structures: what the guest's world generates from the seed - without them a superflat host's guests
     // walked on normal terrain, feedback 11-01 20:36 / 20:38)
     const hostLook = Skins.share(g), looks = [{ name: this.hostName(), look: hostLook }];
@@ -39980,7 +40045,7 @@ class LocalHost {
       structures: m.structures !== false, mode: g.mode === 'spectator' ? 'survival' : g.mode, difficulty: g.difficulty, hardcore: !!g.hardcore,
       time: g.worldTime, weather: g.weather, rain: g.rainTarget, spawn: g.player.spawn || m.spawn, near: [sp[0], sp[1], sp[2]], host: this.hostName(),
       saved, sponsor: this.sponsor, players: [...this.peers.values()].filter((q) => q.joined).map((q) => q.name), roster: this.roster(),
-      modPerms: this.modPerm(p.name),
+      modPerms: this.modPerm(p.name), preKeys,
       hostLook, looks,
     };
     // welcome 是进房的必需包：自定义皮肤 PNG 等可选字段太大时逐级去掉，绝不让它被背压/大小挡掉。
@@ -39995,26 +40060,54 @@ class LocalHost {
     g.entities.push(p.avatar);
     g.ui.message(`${p.name} 加入了游戏`, '#FFFF55');
     this.toAll({ t: 'chat', sys: true, text: `${p.name} 加入了游戏` }, p);
-    // 远处的区块键和方块实体在 welcome 之后慢慢补，不占用进房的第一时间。
-    const farParts = [];
-    for (let i = 0; i < farKeys.length; i += 2000) farParts.push({ t: 'wkeys', list: farKeys.slice(i, i + 2000) });
-    let farCur = [], farN = 0;
-    for (const b of farBes) {
-      const size = p2pBytes(JSON.stringify(b)) + 1, lim = Math.min(p.link.maxSize(), 65536) - 4096;
-      if (farCur.length && farN + size > lim) { farParts.push({ t: 'wbes', list: farCur }); farCur = []; farN = 0; }
-      farCur.push(b); farN += size;
+    // 远处的区块键和方块实体在 welcome 之后按低速队列补发；方块实体在发送时才序列化，
+    // 不在进房这一刻把全世界的箱子/牌子都 JSON 一遍（否则房主会卡一下，客人的区块请求也跟着等）。
+    for (let i = 0; i < farKeys.length; i += 2000) metaQ.push({ t: 'wkeys', list: farKeys.slice(i, i + 2000) });
+    p.metaQ = metaQ;
+    if (farBes.length) {
+      for (const [k] of farBes) this.bePending.set(k, (this.bePending.get(k) || 0) + 1);
+      p.farBEQ = farBes; p.farBEI = 0;
     }
-    if (farCur.length) farParts.push({ t: 'wbes', list: farCur });
-    p.metaQ = farParts;
     this.pumpMeta(p);
     Telemetry.count && Telemetry.count('p2p_guest');
   }
+  bePendingDone(k) {
+    const n = (this.bePending.get(k) || 0) - 1;
+    if (n > 0) this.bePending.set(k, n); else this.bePending.delete(k);
+  }
   // 低速补发 welcome 之后的远处元数据：连接忙（区块/实体快照优先）就等，不把 8MB 背压写满。
   pumpMeta(p) {
-    if (!p || !p.metaQ || !p.metaQ.length || this.peers.get(p.id) !== p) return;
-    if (!p.link || p.link.backlog() > (64 << 10)) { setTimeout(() => this.pumpMeta(p), 100); return; }
-    if (p.link.send(p.metaQ[0])) { p.metaQ.shift(); setTimeout(() => this.pumpMeta(p), 16); }
-    else setTimeout(() => this.pumpMeta(p), 220);
+    if (!p || this.peers.get(p.id) !== p) return;
+    const hasBE = p.farBEQ && p.farBEI < p.farBEQ.length, hasQ = p.metaQ && p.metaQ.length;
+    if (!hasBE && !hasQ) return;
+    if (!p.link || p.link.backlog() > (64 << 10)) { clearTimeout(p.metaTO); p.metaTO = setTimeout(() => this.pumpMeta(p), 100); return; }
+    let did = false;
+    p.pumpAlt = !p.pumpAlt;
+    if (hasBE && (p.pumpAlt || !hasQ)) {
+      const lim = Math.min(p.link.maxSize(), 65536) - 4096;
+      const batch = []; let n = 0, batchStart = -1;
+      while (p.farBEI < p.farBEQ.length && batch.length < 24) {
+        const idx = p.farBEI, [k, be] = p.farBEQ[idx];
+        const j = beJson(be);
+        if (!j) { this.bePendingDone(k); p.farBEI++; continue; }
+        const item = [k, JSON.parse(j)], size = p2pBytes(JSON.stringify(item)) + 1;
+        if (size > lim && !batch.length) { this.bePendingDone(k); p.farBEI++; continue; }
+        if (batch.length && n + size > lim) break;
+        if (batchStart < 0) batchStart = idx;
+        batch.push([k, item, j]); n += size; p.farBEI++;
+      }
+      if (batch.length) {
+        if (p.link.send({ t: 'wbes', list: batch.map((b) => b[1]) })) {
+          for (const [k, , j] of batch) { this.beSent.set(k, j); this.bePendingDone(k); }
+          did = true;
+        } else p.farBEI = batchStart; // 从这一批重新发（前面已跳过的不会再退回去）
+      }
+    } else if (hasQ) {
+      if (p.link.send(p.metaQ[0])) { p.metaQ.shift(); did = true; }
+    }
+    if (p.farBEQ && p.farBEI >= p.farBEQ.length) p.farBEQ = null;
+    if (did) { clearTimeout(p.metaTO); p.metaTO = setTimeout(() => this.pumpMeta(p), 16); }
+    else { clearTimeout(p.metaTO); p.metaTO = setTimeout(() => this.pumpMeta(p), p.link && p.link.backlog() > (64 << 10) ? 100 : 220); }
   }
   avatarOf(p) {
     const g = this.g, a = p.avatar;
@@ -40072,9 +40165,9 @@ class LocalHost {
         const w = g.world, k = ckey(m.cx, m.cz), ch = w.chunks.get(k);
         // (a piece that didn't go: not the rest either - the guest's request times out, as for a reply that didn't go)
         const reply = (rec) => this.sendChunkFrames(p, p2pFrames(m.id, rec ? p2pPackChunk(rec) : new Uint8Array(0), p.link.maxSize()));
-        if (ch && ch.modified) reply(encodeChunk(ch));
+        if (ch) reply(encodeChunk(ch, true));
         else if (w.savedChunks && w.savedChunks.has(k)) reply(w.savedChunks.get(k));
-        else DB.getChunk(w.savedStore, m.cx, m.cz).then((r) => reply(r || (ch ? encodeChunk(ch) : null)), () => reply(null));
+        else DB.getChunk(w.savedStore, m.cx, m.cz).then((r) => reply(r || null), () => reply(null));
         break;
       }
       case 'b': {
@@ -40138,8 +40231,10 @@ class LocalHost {
     // came down would otherwise have shown that guest nobody at all)
     if (g.tickCount % 2 === 0) for (const p of this.peers.values()) if (p.joined && p.avatar && (p.link.backlog() < 128 << 10 || g.tickCount % 20 === 0)) g.guard('p2p snapshot', () => this.sendSnapshot(p));
     if (g.tickCount % 10 === 0) {
+      const pts = [g.player.pos];
+      for (const p of this.peers.values()) if (p.joined && p.avatar) pts.push(p.avatar.pos);
       for (const [k, be] of g.blockEntities) {
-        if (!beKey(k)) continue;
+        if (!beKey(k) || this.bePending.has(k) || !p2pNearBE(k, pts, 128)) continue;
         const j = beJson(be);
         if (this.beSent.get(k) !== j) { this.beSent.set(k, j); this.toAll({ t: 'be', k, data: JSON.parse(j) }); }
       }
@@ -40226,7 +40321,7 @@ class LocalHost {
 
 // ================================== the guest ==================================
 class LocalGuest {
-  constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.state = 'connecting'; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; }
+  constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.state = 'connecting'; this.joined = false; this.ready = false; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; }
   async join() {
     let useRelay = typeof Relay !== 'undefined' && Relay.enabled();
     if (useRelay && Relay.backend) { try { useRelay = await Relay.backend(); } catch (e) { useRelay = true; } }
@@ -40283,11 +40378,16 @@ class LocalGuest {
   }
   sig(data) { p2pApi('signal', { code: this.code, from: this.pid, to: 'host', data }).catch(() => { }); }
   startPoll() {
-    clearInterval(this.pollTimer);
-    this.pollTimer = setInterval(async () => {
+    clearInterval(this.pollTimer); clearTimeout(this.pollTO);
+    const tick = async () => {
       if (this.state === 'left') return;
-      try { const j = await p2pApi('poll', { code: this.code, peerId: this.pid }); (j.messages || []).forEach((m) => this.onSignal(m)); } catch (e) { }
-    }, p2pPollEvery);
+      let ok = true;
+      try { const j = await p2pApi('poll', { code: this.code, peerId: this.pid }); (j.messages || []).forEach((m) => this.onSignal(m)); } catch (e) { ok = false; }
+      if (this.state === 'left') return;
+      const fast = ok && (this.state === 'connecting' || !this.meta);
+      this.pollTO = setTimeout(tick, fast ? p2pPollFast : p2pPollSlow);
+    };
+    tick();
   }
   onSignal(m) {
     if (m.t === 'signal') this.link && this.link.signal(m.data, (d) => this.sig(d)).catch((err) => console.warn('p2p', err));
@@ -40296,7 +40396,7 @@ class LocalGuest {
   lost(why) {
     if (this.state === 'left') return;
     const was = this.state; this.state = 'left';
-    clearInterval(this.pollTimer);
+    clearInterval(this.pollTimer); clearTimeout(this.pollTO);
     if (this.helloTimer) { clearInterval(this.helloTimer); this.helloTimer = null; }
     try { this.link && this.link.close(); } catch (e) { }
     try { this.relayGuest && this.relayGuest.close(); } catch (e) { }
@@ -40309,7 +40409,7 @@ class LocalGuest {
     if (this.state === 'left') return;
     this.sendState(true);
     this.state = 'left';
-    clearInterval(this.pollTimer);
+    clearInterval(this.pollTimer); clearTimeout(this.pollTO);
     if (this.relayGuest) this.relayGuest.close();
     else if (this.code && this.pid) p2pApi('leave', { code: this.code, peerId: this.pid }).catch(() => { });
     setTimeout(() => { try { this.link && this.link.close(); } catch (e) { } }, 300);
@@ -40337,6 +40437,7 @@ class LocalGuest {
       player: m.saved || null, created: Date.now(), lastPlayed: Date.now(),
     };
     this.keys = new Set(this.wkeys || []);
+    if (Array.isArray(m.preKeys)) for (const k of m.preKeys) this.keys.add(k);
     for (const [k, be] of this.wbes || []) this.beSnap.set(k, beJson(be));
     this.roster = Array.isArray(m.roster) ? m.roster.slice() : [{ name: m.host || '房主', ping: 0, host: true }];
     if (!this.roster.some((p) => p.name === this.name)) this.roster.push({ name: this.name, ping: null });
@@ -40344,7 +40445,7 @@ class LocalGuest {
     if (Array.isArray(m.looks)) for (const x of m.looks) { const l = p2pLook(x && x.look); if (l && x.name) this.looks.set(String(x.name), l); }
     if (m.hostLook) { const l = p2pLook(m.hostLook); if (l) this.looks.set(m.host || '房主', l); }
     if (this.helloTimer) { clearInterval(this.helloTimer); this.helloTimer = null; }
-    g.p2pGuest = this; this.state = 'joined';
+    g.p2pGuest = this; this.joined = true; this.state = 'joined';
     await g.loadWorld(id);
     // 房客的页面往往不是从世界里的点击开始音效上下文；进房间后必须再初始化一次，否则整套 Sound.ctx 为空、
     // 连自己的走路/挖掘都没有声音（2026-11-23 房客反馈）。
@@ -40376,8 +40477,7 @@ class LocalGuest {
         ps.delete(id); this.reqs.delete(id);
         const all = new Uint8Array(l.reduce((s, b) => s + b.length, 0)); let o = 0; for (const b of l) { all.set(b, o); o += b.length; }
         // (its length as its header says, or nothing: a piece lost on the way gave a chunk of shifted blocks)
-        const dv = all.length >= 12 ? new DataView(all.buffer) : null;
-        r(dv && 12 + dv.getUint32(0) * 2 + dv.getUint32(4) * 2 + dv.getUint32(8) * 4 === all.length ? p2pUnpackChunk(all) : null);
+        r(p2pChunkValid(all) ? p2pUnpackChunk(all) : null);
       }
       return;
     }
@@ -40544,7 +40644,7 @@ class LocalGuest {
     if (this.outBlocks.length && this.link) p2pSendList(this.link, 'b', this.outBlocks.splice(0));
     // block entities this player changed (a chest it put things in): to the host
     if (g.tickCount % 10 === 0) for (const [k, be] of g.blockEntities) {
-      if (!beKey(k)) continue;
+      if (!beKey(k) || !p2pNearBE(k, [p.pos], 128)) continue;
       const j = beJson(be);
       if (this.beSnap.get(k) !== j) { this.beSnap.set(k, j); this.send({ t: 'be', k, data: JSON.parse(j) }); }
     }

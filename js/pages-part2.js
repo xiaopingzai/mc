@@ -8889,15 +8889,26 @@ const DB = {
   },
 };
 
-function encodeChunk(ch) {
+function encodeChunk(ch, ext) {
   const r = { b: new Uint16Array(rleEncode(ch.flatBlocks())), m: new Uint16Array(rleEncode(ch.flatMeta())) };
   if (ch.wl && ch.wl.size) r.w = Uint32Array.from(ch.wl); // the waterlogged cells (block indices)
+  // 网络传输 / 房客直载用：附带群系、草叶颜色、三维群系，客人拿到的区块无需再生成地形（仍兼容旧记录）
+  if (ext) {
+    r.bi = new Uint8Array(ch.biome);
+    r.gr = new Uint8Array(ch.grass);
+    r.fo = new Uint8Array(ch.foliage);
+    if (ch.qb) r.qb = new Uint8Array(ch.qb);
+  }
   return r;
 }
 // replaces the chunk's blocks and meta (its light is worked out again)
 function decodeChunk(rec, ch) {
   const n = 256 * HEIGHT;
   ch.packFrom(rleDecode(rec.b, n), rleDecode(rec.m, n));
+  if (rec.bi && rec.bi.length === 256) ch.biome.set(rec.bi);
+  if (rec.gr && rec.gr.length === 256 * 3) ch.grass.set(rec.gr);
+  if (rec.fo && rec.fo.length === 256 * 3) ch.foliage.set(rec.fo);
+  if (rec.qb && rec.qb.length) ch.qb = new Uint8Array(rec.qb);
   ch.wl = rec.w && rec.w.length ? new Set(rec.w) : null;
   ch.lit = false;
 }
@@ -9869,11 +9880,14 @@ class Game {
     if (saved) {
       ch = new Chunk(cx, cz);
       decodeChunk(saved, ch);
-      for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
-        const c = w.flat ? { temp: 0.3, humid: 0.2, h: 60, river: 0, cont: 0.3, mount: 0 } : w.column(cx * 16 + x, cz * 16 + z);
-        ch.biome[z * 16 + x] = w.biomeOf(c);
-        w.tintFor(w.grassMap, c.temp, c.humid, ch.grass, (z * 16 + x) * 3);
-        w.tintFor(w.foliageMap, c.temp, c.humid, ch.foliage, (z * 16 + x) * 3);
+      // 新记录自带群系 / 草叶颜色（联机直传或扩展存档）：不用再逐列算气候；旧记录仍按原逻辑补算
+      if (!saved.bi || !saved.gr || !saved.fo) {
+        for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+          const c = w.flat ? { temp: 0.3, humid: 0.2, h: 60, river: 0, cont: 0.3, mount: 0 } : w.column(cx * 16 + x, cz * 16 + z);
+          if (!saved.bi) ch.biome[z * 16 + x] = w.biomeOf(c);
+          if (!saved.gr) w.tintFor(w.grassMap, c.temp, c.humid, ch.grass, (z * 16 + x) * 3);
+          if (!saved.fo) w.tintFor(w.foliageMap, c.temp, c.humid, ch.foliage, (z * 16 + x) * 3);
+        }
       }
       ch.recount();
     } else {
@@ -9885,6 +9899,7 @@ class Game {
   // a finished chunk enters the world: light it, mark it (and its neighbours) for meshing, restore its mobs
   finishChunk(ch, saved) {
     const w = this.world, cx = ch.cx, cz = ch.cz;
+    ch.final = true;
     w.chunks.set(ckey(cx, cz), ch);
     ch.dirty = ALL_SECTIONS;
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const n = w.getChunk(cx + a, cz + b); if (n && n !== ch) n.dirty |= ALL_SECTIONS; }
@@ -10002,6 +10017,7 @@ class Game {
           }
         }
         this.state = 'play';
+        if (this.p2pGuest) this.p2pGuest.ready = true;
         this._loadT0 = 0;
         this.ui.close();
         // a new world (or dimension) starts at full resolution, whatever the last one had come down to
@@ -13428,9 +13444,12 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
   // 加载页只需要中心 3×3——但 worker 之前一次性排队 R+4 圈（视距 8 时 25×25 ≈ 600 个），
   // 单 worker 一秒二十几个，排在后面的近处区块要等前面整圈做完，“加载世界太长”。
   // 加载时只请求中心 7×7，进世界后再按原半径预生成；手机上本来就更小。
+  // 加载页要等中心 3×3 能画出来：这需要 5×5 的区块完成 finalise，而 finalise 5×5 又需要装饰到 7×7、
+// proto 铺到 9×9（半径 4）。所以加载阶段排 9×9；进世界后再按视距半径预生成。
   const GR = this.state === 'loading' || this.state === 'switching' ? Math.min(R + 4, 4)
     : R + (this.p2pGuest && this.p2pGuest.state === 'joined' ? 2 : 4);
   const now = performance.now(), fails = w.genFails;
+  const savedNow = [];
   if (pool.inflight() < pool.workers.length * 6) {
     const want = [];
     for (let dx = -GR; dx <= GR; dx++) for (let dz = -GR; dz <= GR; dz++) {
@@ -13438,6 +13457,13 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
       if (d2 > (R + 4.5) * (R + 4.5)) continue;
       const cx = pcx + dx, cz = pcz + dz, k = ckey(cx, cz);
       if (pending.has(k) || has(cx, cz) || pool.asked(w.dim, k)) continue;
+      if (w.savedIndex && w.savedIndex.has(k)) {
+        this.savedReady(w, k); // start reading its saved data, if any, while other chunks generate
+        const rec = w.savedChunks && w.savedChunks.get(k);
+        if (!rec) continue; // 等存档/房主区块回来，不再同时浪费 CPU 生成一份马上会被覆盖的地形
+        // 新扩展记录自带群系和着色：直接按存档区块载入，跳过 worker 生成和装饰
+        if (this.dim === 'overworld' && (!w.gen2 || rec.bi)) { savedNow.push([cx, cz, d2]); continue; }
+      }
       if (fails) { const f = fails.get(k); if (f && now < f.until) continue; }
       want.push([cx, cz, d2]);
     }
@@ -13446,8 +13472,19 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
     for (const [cx, cz] of want.slice(0, pool.workers.length * 6 - pool.inflight())) {
       const k = ckey(cx, cz);
       pending.add(k);
-      this.savedReady(w, k); // start reading its saved data, if any, while it generates
       pool.request({ type: 'gen', cx, cz, dim: w.dim, height: HEIGHT, structures: w.structures !== false }, (m) => { pending.delete(k); if (this.genEpoch === epoch && this.world === w) this.genAnswer(w, cx, cz, m); });
+    }
+  }
+  // 存档区块 / 房主直传区块直接载入（不用等在生成队列后面，也不重新生成地形）
+  if (savedNow.length) {
+    savedNow.sort((a, b) => a[2] - b[2]);
+    let loaded = 0;
+    for (const [cx, cz] of savedNow) {
+      if (loaded && !this.workFits(t0, budget * 0.55, 'savedload')) break;
+      if (w.chunks.has(ckey(cx, cz))) continue;
+      const k = ckey(cx, cz); if (pending.has(k) || pool.asked(w.dim, k)) continue;
+      this.timedWork('savedload', () => this.loadChunk(cx, cz));
+      loaded++;
     }
   }
   if (useCW) {

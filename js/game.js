@@ -608,11 +608,14 @@ class Game {
     if (saved) {
       ch = new Chunk(cx, cz);
       decodeChunk(saved, ch);
-      for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
-        const c = w.flat ? { temp: 0.3, humid: 0.2, h: 60, river: 0, cont: 0.3, mount: 0 } : w.column(cx * 16 + x, cz * 16 + z);
-        ch.biome[z * 16 + x] = w.biomeOf(c);
-        w.tintFor(w.grassMap, c.temp, c.humid, ch.grass, (z * 16 + x) * 3);
-        w.tintFor(w.foliageMap, c.temp, c.humid, ch.foliage, (z * 16 + x) * 3);
+      // 新记录自带群系 / 草叶颜色（联机直传或扩展存档）：不用再逐列算气候；旧记录仍按原逻辑补算
+      if (!saved.bi || !saved.gr || !saved.fo) {
+        for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+          const c = w.flat ? { temp: 0.3, humid: 0.2, h: 60, river: 0, cont: 0.3, mount: 0 } : w.column(cx * 16 + x, cz * 16 + z);
+          if (!saved.bi) ch.biome[z * 16 + x] = w.biomeOf(c);
+          if (!saved.gr) w.tintFor(w.grassMap, c.temp, c.humid, ch.grass, (z * 16 + x) * 3);
+          if (!saved.fo) w.tintFor(w.foliageMap, c.temp, c.humid, ch.foliage, (z * 16 + x) * 3);
+        }
       }
       ch.recount();
     } else {
@@ -624,6 +627,7 @@ class Game {
   // a finished chunk enters the world: light it, mark it (and its neighbours) for meshing, restore its mobs
   finishChunk(ch, saved) {
     const w = this.world, cx = ch.cx, cz = ch.cz;
+    ch.final = true;
     w.chunks.set(ckey(cx, cz), ch);
     ch.dirty = ALL_SECTIONS;
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const n = w.getChunk(cx + a, cz + b); if (n && n !== ch) n.dirty |= ALL_SECTIONS; }
@@ -741,6 +745,7 @@ class Game {
           }
         }
         this.state = 'play';
+        if (this.p2pGuest) this.p2pGuest.ready = true;
         this._loadT0 = 0;
         this.ui.close();
         // a new world (or dimension) starts at full resolution, whatever the last one had come down to
