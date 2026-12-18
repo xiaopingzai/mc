@@ -80,8 +80,24 @@ CMD_RUN.scoreboard = function (ctx, a) {
     if (act === 'add') { if (!name) cmdFail('用法：/scoreboard objectives add <名称> <准则>'); if (S.objectives[name]) cmdFail('计分项已存在'); S.objectives[name] = { criterion: a[3] || 'dummy', displayName: a.slice(4).join(' ') || name }; ctx.say('已添加计分项 ' + name); return; }
     if (act === 'remove') { if (!S.objectives[name]) cmdFail('未知计分项'); delete S.objectives[name]; for (const p in S.players) delete S.players[p][name]; if (S.display.sidebar === name) delete S.display.sidebar; ctx.say('已移除计分项 ' + name); return; }
     if (act === 'list' || !act) { ctx.say(Object.keys(S.objectives).length ? '计分项：' + Object.keys(S.objectives).join(', ') : '没有计分项', '#FFFFFF', true); return; }
-    if (act === 'setdisplay') { const slot = a[2], o = objName(a[3]); if (o && !S.objectives[o]) cmdFail('未知计分项'); S.display[slot] = o || undefined; ctx.say(o ? `已将 ${o} 显示在 ${slot}` : `已清除 ${slot} 的显示`); return; }
-    cmdFail('用法：/scoreboard objectives add|remove|list|setdisplay …');
+    if (act === 'setdisplay') {
+      let slot = a[2]; if (slot === 'belowname') slot = 'below_name';
+      if (!['sidebar', 'list', 'below_name'].includes(slot)) cmdFail('用法：/scoreboard objectives setdisplay sidebar|list|below_name [计分项]');
+      const o = objName(a[3]); if (o && !S.objectives[o]) cmdFail('未知计分项');
+      S.display[slot] = o || undefined;
+      // 只有侧边栏会画到屏幕上；另外两个位置网页版没有对应的地方，直说比假装成功好
+      if (o && slot !== 'sidebar') ctx.say(`已将 ${o} 设为 ${slot} 显示（当前版本只有侧边栏会显示出来）`);
+      else ctx.say(o ? `已将 ${o} 显示在 ${slot}` : `已清除 ${slot} 的显示`);
+      return;
+    }
+    if (act === 'modify') {
+      if (!S.objectives[name]) cmdFail('未知计分项');
+      const prop = (a[3] || '').toLowerCase();
+      if (prop === 'displayname') { S.objectives[name].displayName = a.slice(4).join(' ') || name; ctx.say('已修改显示名'); return; }
+      if (prop === 'criterion') { S.objectives[name].criterion = a[4] || 'dummy'; ctx.say('已修改准则'); return; }
+      cmdFail('用法：/scoreboard objectives modify <计分项> displayname|criterion …');
+    }
+    cmdFail('用法：/scoreboard objectives add|remove|list|setdisplay|modify …');
   }
   if (sub === 'players') {
     const act = a[1], ts = a[2] ? targetNames(g, ctx, a[2]) : [];
@@ -93,18 +109,28 @@ CMD_RUN.scoreboard = function (ctx, a) {
     }
     if (act === 'get') { const o = a[3]; obj(g, o); ctx.say(`${ts[0] || ''} 的 ${o}：${scoreOf(g, ts[0], o)}`, '#FFFFFF', true); return; }
     if (act === 'reset') { const o = a[3]; for (const n of ts) if (o) { obj(g, o); delete S.players[n][objName(o)]; } else delete S.players[n]; ctx.say('已重置'); return; }
+    if (act === 'enable') {
+      const o = a[3]; if (!S.objectives[objName(o)]) cmdFail('未知计分项');
+      const trig = S.triggerEnabled || (S.triggerEnabled = {});
+      for (const n of ts) (trig[n] || (trig[n] = new Set())).add(objName(o));
+      ctx.say(`已允许 ${ts.length} 个目标使用 /trigger ${o}`);
+      return;
+    }
     if (act === 'operation') {
       const o = a[3], op = a[4], src = a[5], so = a[6]; obj(g, o); obj(g, so);
       for (const n of ts) { const t = scoreOf(g, n, o), s = scoreOf(g, src, so); setScore(g, n, o, op === '=' ? s : op === '+=' ? t + s : op === '-=' ? t - s : op === '*=' ? t * s : op === '/=' ? (s ? t / s : 0) : op === '%=' ? (s ? t % s : 0) : op === '<' ? Math.min(t, s) : op === '>' ? Math.max(t, s) : op === '><' ? s : t); }
       ctx.say('计分运算完成'); return;
     }
-    cmdFail('用法：/scoreboard players set|add|remove|get|list|reset|operation …');
+    cmdFail('用法：/scoreboard players set|add|remove|get|list|reset|enable|operation …');
   }
   cmdFail('用法：/scoreboard objectives|players …');
 };
 CMD_RUN.trigger = function (ctx, a) {
   const g = this, o = a[0]; if (!o) cmdFail('用法：/trigger <计分项> [add|set] [值]');
-  const S = $(g), name = g.playerName || '玩家'; if (!S.objectives[objName(o)]) cmdFail('未知计分项');
+  const S = $(g), name = g.playerName || '玩家';
+  if (!S.objectives[objName(o)]) cmdFail('未知计分项');
+  const trig = S.triggerEnabled && S.triggerEnabled[name];
+  if (!trig || !trig.has(objName(o))) cmdFail('该计分项没有对你开启 /trigger（需要 /scoreboard players enable @s ' + objName(o) + '）');
   const old = scoreOf(g, name, o), v = a[1] === 'set' ? cmdInt(a[2], '分数') : old + (a[2] !== undefined ? cmdInt(a[2], '分数') : 1);
   setScore(g, name, o, v); ctx.say(`${o}：${v}`); return;
 };
@@ -321,9 +347,29 @@ CMD_RUN.op = function (ctx, a) { const n = a[0] || (this.playerName || '玩家')
 CMD_RUN.deop = function (ctx, a) { const n = a[0] || (this.playerName || '玩家'); this.ops && this.ops.delete(n); ctx.say(n + ' 已取消管理员'); };
 CMD_RUN.kick = function (ctx, a) { const n = a[0]; if (!this.p2pHost || !n) cmdFail('只有本地房间房主可以踢人'); const p = [...this.p2pHost.peers.values()].find((q) => q.name === n); if (!p) cmdFail('房间里没有这个玩家'); p.link.send({ t: 'kicked', reason: '房主把你移出了房间' }); setTimeout(() => this.p2pHost.dropPeer(p.id, '被房主移出'), 300); ctx.say('已移出 ' + n); };
 CMD_RUN.spreadplayers = function (ctx, a) {
-  const g = this, cx = +a[0] || 0, cz = +a[1] || 0, dist = +a[2] || 10, max = +a[3] || 1, targets = a[4] ? cmdTargets(ctx, a[4]) : [g.player];
-  let i = 0; for (const e of targets) { const ang = (i++ / Math.max(1, targets.length)) * Math.PI * 2, r = Math.random() * dist; const x = Math.floor(cx + Math.cos(ang) * r), z = Math.floor(cz + Math.sin(ang) * r); const y = e === g.player ? g.world.surfaceY(x, z) + 1 : (e.pos[1] || 64); e.pos = [x + .5, y, z + .5]; if (e === g.player) g.player.vel = [0, 0, 0]; }
-  ctx.say(`已将 ${targets.length} 个目标分散到 ${cx} ${cz} 周围`); return;
+  // 原版：/spreadplayers <中心 x z> <最小距离> <最大距离> <respectTeams> <目标>
+  // 也接受旧写法 /spreadplayers <x> <z> <距离> <最大> [目标]，中心支持 ~
+  const g = this, w = g.world, isBool = (v) => v === 'true' || v === 'false';
+  let dist, maxRange, targets, respect = false;
+  if (a.length >= 6 && isBool(a[4])) { dist = +a[2] || 0; maxRange = +a[3] || 0; respect = a[4] === 'true'; targets = a[5]; }
+  else if (a.length >= 5 && isBool(a[4])) { dist = +a[2] || 0; maxRange = +a[3] || 0; respect = a[4] === 'true'; targets = a[5]; }
+  else { dist = +a[2] || 0; maxRange = +a[3] || 0; targets = a[4]; }
+  if (!(maxRange > 0)) maxRange = Math.max(dist, dist + 10);
+  const c = cmdPos(ctx, a[0] === undefined ? '~' : a[0], '~', a[1] === undefined ? '~' : a[1]);
+  const cx = Math.floor(c[0]), cz = Math.floor(c[2]);
+  const list = targets ? needTargets(cmdTargets(ctx, targets)) : [g.player];
+  if (maxRange < dist) maxRange = dist;
+  let k = 0;
+  for (const e of list) {
+    const ang = respect ? Math.random() * Math.PI * 2 : (k++ / Math.max(1, list.length)) * Math.PI * 2;
+    const r = dist + Math.random() * Math.max(0, maxRange - dist);
+    const x = Math.floor(cx + Math.cos(ang) * r), z = Math.floor(cz + Math.sin(ang) * r);
+    cmdEnsureChunk(g, x, z);
+    const y = w.isLoaded(x, z) ? w.surfaceY(x, z) + 1 : (e.pos[1] || 64);
+    e.pos = [x + .5, y, z + .5]; if (e.prev) e.prev = [...e.pos]; if (e.vel) e.vel = [0, 0, 0];
+  }
+  this._cmdResult = list.length;
+  ctx.say(`已将 ${list.length} 个目标分散到 ${cx} ${cz} 周围`); return;
 };
 CMD_RUN.fillbiome = function (ctx, a) {
   const g = this, w = g.world, x1 = Math.floor(+a[1]), y1 = Math.floor(+a[2]), z1 = Math.floor(+a[3]), x2 = Math.floor(+a[4]), z2 = Math.floor(+a[5]), biome = String(a[6] || 'plains').replace(/^minecraft:/, '');
@@ -334,7 +380,17 @@ CMD_RUN.fillbiome = function (ctx, a) {
 CMD_RUN.place = function (ctx, a) { cmdFail('本版 /place 只支持结构方块放置；请用结构方块保存/加载，或 /setblock、/fill'); };
 
 if (typeof CMDS_LOCAL !== 'undefined') CMDS_LOCAL.push(
-  ['scoreboard', '/scoreboard objectives|players …', '计分板：添加计分项、设置分数、侧边栏显示', [['objectives', 'players'], ['add', 'remove', 'list', 'setdisplay'], [], ['dummy']]],
+  ['scoreboard', '/scoreboard objectives|players …', '计分板：添加计分项、设置分数、侧边栏显示',
+    [['objectives', 'players'], (g, ws) => {
+      const sub = ws && ws[1];
+      if (sub === 'objectives') return ['add', 'remove', 'list', 'setdisplay', 'modify'];
+      if (sub === 'players') return ['set', 'add', 'remove', 'get', 'reset', 'list', 'enable', 'operation'];
+      return ['objectives', 'players'];
+    }, [], (g, ws) => {
+      const sub = ws && ws[1], act = ws && ws[2];
+      if (sub === 'objectives' && act === 'setdisplay') return ['sidebar', 'list', 'below_name', 'belowname'];
+      return [];
+    }]],
   ['team', '/team add|join|leave|list|modify …', '队伍与成员', [['add', 'remove', 'empty', 'join', 'leave', 'list', 'modify']]],
   ['data', '/data get|merge|modify entity|block|storage …', 'NBT 数据查看与修改', [['get', 'merge', 'modify'], ['entity', 'block', 'storage']]],
   ['item', '/item modify|replace …', '用数据包修改器改物品，或替换物品栏/容器槽位', [['modify', 'replace'], ['entity', 'block'], ['weapon.mainhand', 'weapon.offhand', 'armor.head', 'armor.chest', 'armor.legs', 'armor.feet', 'hotbar.0'], (g) => (typeof DataPacks !== 'undefined' && DataPacks.itemModifiers ? Object.keys(DataPacks.itemModifiers) : [])]],

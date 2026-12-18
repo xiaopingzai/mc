@@ -1927,7 +1927,7 @@ function runCommand(g, text) {
   const p = g.player, ui = g.ui;
   if (!text.startsWith('/')) { ui.message('<玩家> ' + text); return; }
   // (vanilla's syntax and most commands: cmdrun.js; /locate and /tpdim still here)
-  if (typeof cmdExec === 'function' && !/^\/(locate|tpdim|dimension)\b/.test(text)) { cmdExec(g, text); return; }
+  if (typeof cmdExec === 'function' && !/^\/locate\b/.test(text)) { cmdExec(g, text); return; }
   const [cmd, ...a] = text.slice(1).split(/\s+/);
   const err = (m) => ui.message(m, '#FF5555');
   if (!g.cheats && !['help', 'seed', 'me', 'msg', 'tell', 'w', 'list', 'trigger'].includes(cmd)) return err('这个世界没有开启“允许命令”。请在创建世界时打开“允许命令”，或使用已开启命令的存档。');

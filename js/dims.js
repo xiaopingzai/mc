@@ -257,12 +257,17 @@ Game.prototype.useNetherPortal = function () {
   const p = this.player, toNether = this.dim === 'overworld';
   const target = toNether ? 'nether' : 'overworld', scale = toNether ? 1 / 8 : 8;
   const tx = Math.floor(p.pos[0] * scale), tz = Math.floor(p.pos[2] * scale);
-  const list = this.worldMeta.portals[target] || [], range = toNether ? 16 : 128;
+  // 原版链接半径：目标是下界时在 128 格内找（1 下界格 ≈ 8 主世界格），回主世界时在 16 格内找。
+  // 之前这里是反的，导致每次进下界都搜不到已有传送门、又新建一座，来回两趟门就串了。
+  const list = this.worldMeta.portals[target] || [], range = toNether ? 128 : 16;
   let best = null, bd = 1e9;
   for (const q of list) { const d = Math.hypot(q[0] - tx, q[2] - tz); if (d < range && d < bd) { bd = d; best = q; } }
   const dest = best ? [best[0] + 0.5, best[1], best[2] + 0.5] : [tx + 0.5, (this.worldMeta.worldType === 'flat_all') ? (toNether ? 4 : -59) : (toNether ? 70 : 80), tz + 0.5];
   this.changeDimension(target, dest, () => {
     const w = this.world;
+    // 目标区块可能还没生成，先载入再判方块/找地面，否则落点会算在空区块上
+    this.loadChunk(Math.floor((best ? best[0] : tx) / 16), Math.floor((best ? best[2] : tz) / 16));
+    this.loadChunk(Math.floor(tx / 16), Math.floor(tz / 16));
     if (best && w.getBlock(best[0], best[1], best[2]) === 170) this.placeAtPortal(best);
     else this.placeAtPortal(this.buildPortalNear(best ? best[0] : tx, best ? best[2] : tz));
     if (target === 'nether') { advFlag(this, 'netherEnter'); this.grant('nether/root'); this.grant('story/enter_the_nether'); this.checkAdvancements(); }

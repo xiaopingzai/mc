@@ -120,6 +120,10 @@ function cmdBlock(w) {
 // an item: diamond_sword[enchantments={sharpness:5}] -> a stack of 1 (the enchantments and a custom name are read)
 function cmdItem(w) {
   let q = String(w || '').trim();
+  // 原版写法 /give @s diamond_sword{Enchantments:[{id:"sharpness",lvl:3}]}：把尾部 NBT 拆下来单独解析
+  let nbt = null;
+  const nb = q.indexOf('{');
+  if (nb > 0 && q.endsWith('}')) { nbt = q.slice(nb); q = q.slice(0, nb); }
   if (q.includes('[') && !q.endsWith(']')) q += ']';
   const m = /^(?:minecraft:)?([a-z0-9_]+)(?:\[(.*)\])?$/.exec(q);
   if (!m || ITEM_KEY[m[1]] === undefined) cmdFail('未知的物品：' + stripNs(w));
@@ -131,7 +135,38 @@ function cmdItem(w) {
     const nm = /custom_name=(?:"([^"]*)"|'([^']*)')/.exec(m[2]);
     if (nm) st.name = nm[1] || nm[2];
   }
+  if (nbt) cmdItemNbt(st, nbt);
   return st;
+}
+// 物品 NBT 的最小支持：Enchantments / display.Name / Damage / Unbreakable，够 /give 的常见写法用
+function cmdItemNbt(st, nbt) {
+  const ens = /(?:^|[{,\s])Enchantments:\s*\[(.*?)\]/s.exec(nbt);
+  if (ens) {
+    const list = [];
+    for (const one of ens[1].match(/\{[^{}]*\}/g) || []) {
+      const idm = /id:\s*"?([a-z0-9_:]+)"?/i.exec(one), lvm = /lvl:\s*(\d+)/i.exec(one);
+      if (idm) list.push([stripNs(idm[1]), lvm ? +lvm[1] : 1]);
+    }
+    st.e = list.filter(([k]) => typeof ENCH === 'undefined' || ENCH[k]);
+  }
+  const en2 = /(?:^|[{,\s])ench:\s*\[(.*?)\]/s.exec(nbt); // 1.12 及更早的写法
+  if (!st.e && en2) {
+    st.e = (en2[1].match(/\{[^{}]*\}/g) || []).map((one) => {
+      const idm = /id:\s*(\d+)/i.exec(one), lvm = /lvl:\s*(\d+)/i.exec(one);
+      const KEYBY = typeof ENCH !== 'undefined' ? Object.keys(ENCH) : [];
+      return idm ? [KEYBY[+idm[1] - 1] || KEYBY[0], lvm ? +lvm[1] : 1] : null;
+    }).filter(Boolean);
+  }
+  const nm = /display:\s*\{[^}]*?Name:\s*(?:'([^']*)'|"([^"]*)"|([^,}]*))/s.exec(nbt);
+  if (nm) {
+    let t = (nm[1] || nm[2] || nm[3] || '').trim();
+    const j = /\{"?text"?\s*:\s*"([^"]*)"/.exec(t);
+    if (j) t = j[1];
+    t = t.replace(/\{.*\}/g, '').replace(/^"+|"+$/g, '').replace(/§./g, '').replace(/\\"/g, '"');
+    if (t && !/^\s*$/.test(t)) st.name = t;
+  }
+  const dm = /(?:^|[{,\s])Damage:\s*(\d+)/.exec(nbt);
+  if (dm) st.dmg = +dm[1];
 }
 // the type name selectors use
 function cmdType(e) {
@@ -233,6 +268,14 @@ function cmdMode(w) {
   // (adventure mode isn't a mode of its own here: survival)
   return m === 'adventure' ? 'survival' : m;
 }
+// 原版的方块命令会把目标区块加载出来再改。这里同样按需同步生成一次，
+// 否则 /tp 到新地方（或飞进新区块）之后，setblock/fill/clone 全部报“该位置尚未加载”。
+function cmdEnsureChunk(g, x, z) {
+  const w = g.world;
+  if (w.isLoaded(x, z)) return true;
+  try { g.loadChunk(x >> 4, z >> 4); } catch (e) { if (g.reportError) g.reportError('cmd chunk', e, true); }
+  return w.isLoaded(x, z);
+}
 // removes a block entity left where a block was replaced
 function cmdSetBlock(g, x, y, z, id, meta) {
   const w = g.world, k = `${x},${y},${z}`;
@@ -307,20 +350,23 @@ const CMD_RUN = {
   gamemode(ctx, a) {
     if (!a[0]) cmdFail('用法：/gamemode <模式> [目标]');
     const m = cmdMode(a[0]), ts = a[1] ? needPlayers(cmdTargets(ctx, a[1])) : [this.player];
-    // (setMode tells the player itself)
-    if (m === this.mode) cmdFail('游戏模式未改变'); this.setMode(m);
+    // 原版即使模式没变也算执行成功（以前报红色“游戏模式未改变”，看起来像出错）
+    if (m === this.mode) { ctx.say(`已将 ${cmdName(this, ts[0] || this.player)} 的游戏模式设置为${MODE_CN[m]}`); return; }
+    this.setMode(m);
   },
   defaultgamemode(ctx, a) { const m = cmdMode(a[0]); if (this.worldMeta) this.worldMeta.defaultMode = m; ctx.say(`默认游戏模式现在为${MODE_CN[m]}`); },
   difficulty(ctx, a) {
     if (!a[0]) { ctx.say(`难度为${DIFF_CN[this.difficulty]}`, '#FFFFFF', true); return; }
     const d = DIFF_NAMES.indexOf(a[0]) >= 0 ? DIFF_NAMES.indexOf(a[0]) : ['0', '1', '2', '3'].indexOf(a[0]);
     if (d < 0) cmdFail('无效的难度：' + a[0]);
+    if (this.p2pGuest) cmdFail('房间的难度只有房主能改');
     if (this.hardcore) cmdFail('极限模式下不能修改难度');
-    if (d === this.difficulty) cmdFail(`难度未改变，它已被设置为${DIFF_CN[d]}`);
+    if (d === this.difficulty) { ctx.say(`难度未改变，它已被设置为${DIFF_CN[d]}`); return; }
     this.difficulty = d; ctx.say(`难度已被设置为${DIFF_CN[d]}`);
   },
   time(ctx, a) {
     const named = { day: 1000, noon: 6000, night: 13000, midnight: 18000, sunrise: 23000, sunset: 12000 };
+    if (this.p2pGuest && a[0] !== 'query') cmdFail('房间里的时间由房主同步，客人不能修改');
     if (a[0] === 'set' || a[0] === 'add') {
       const v = named[a[1]] ?? cmdTime(a[1]);
       if (a[0] === 'set') this.worldTime = Math.floor(this.worldTime / 24000) * 24000 + v; else this.worldTime += v;
@@ -331,6 +377,7 @@ const CMD_RUN = {
     } else cmdFail('用法：/time set|add|query …');
   },
   weather(ctx, a) {
+    if (this.p2pGuest) cmdFail('房间里的天气由房主同步，客人不能修改');
     const dur = a[1] ? cmdTime(a[1]) : null;
     if (a[0] === 'clear') { this.rainTarget = 0; this.weather = 0; this.thunder = false; this.weatherTimer = dur ?? 12000 + Math.random() * 168000; ctx.say('天气已设为晴天'); }
     else if (a[0] === 'rain') { this.rainTarget = 1; this.weather = 1; this.thunder = false; this.weatherTimer = dur ?? 12000 + Math.random() * 12000; ctx.say('天气已设为雨天'); }
@@ -345,18 +392,33 @@ const CMD_RUN = {
     const st = cmdItem(iw), n = cw !== undefined ? cmdInt(cw, '数量', 1, 6400) : 1, p = this.player;
     let left = n;
     while (left > 0) { const k = Math.min(left, maxStack(st.id)); const r = p.inv.add({ ...st, count: k }); if (r) this.dropFromPlayer({ ...st, count: r }); left -= k; }
+    this._cmdResult = n;
     ctx.say(`已将 ${n} 个 [${ITEMS[st.id].cn}] 给予 ${cmdName(this, p)}`);
   },
   clear(ctx, a) {
-    const ts = a[0] ? needPlayers(cmdTargets(ctx, a[0])) : [this.player], st = a[1] ? cmdItem(a[1]) : null, max = a[2] !== undefined ? cmdInt(a[2], '数量', 0) : Infinity;
-    const p = this.player; let n = 0;
-    for (let i = 0; i < p.inv.slots.length && n < max; i++) {
+    // 原版：/clear [目标] [物品] [最大数量]，数量 0 或不写都表示“全部清掉”
+    const ts = a[0] ? needPlayers(cmdTargets(ctx, a[0])) : [this.player], st = a[1] ? cmdItem(a[1]) : null;
+    const cap = a[2] !== undefined ? cmdInt(a[2], '数量', 0) : 0, limit = cap === 0 ? Infinity : cap;
+    const p = ts[0] || this.player; let n = 0;
+    for (let i = 0; i < p.inv.slots.length && n < limit; i++) {
       const s = p.inv.slots[i]; if (!s || (st && s.id !== st.id)) continue;
-      const k = Math.min(s.count, max - n); n += k;
-      if (max !== 0) { s.count -= k; if (!s.count) p.inv.slots[i] = null; }
+      const k = Math.min(s.count, limit - n); n += k;
+      s.count -= k; if (!s.count) p.inv.slots[i] = null;
     }
+    this._cmdResult = n;
     if (!n) cmdFail(`未在 ${cmdName(this, p)} 身上找到物品`);
-    ctx.say(max === 0 ? `在 ${cmdName(this, p)} 身上找到了 ${n} 个匹配的物品` : `已从 ${cmdName(this, p)} 移除 ${n} 个物品`);
+    ctx.say(cap === 0 ? `已清除 ${cmdName(this, p)} 的 ${n} 个物品` : `已从 ${cmdName(this, p)} 移除 ${n} 个物品`);
+  },
+  tpdim(ctx, a) {
+    const d = { overworld: 'overworld', nether: 'nether', the_nether: 'nether', end: 'end', the_end: 'end' }[String(a[0] || '').replace(/^minecraft:/, '')];
+    if (!d) cmdFail('用法：/tpdim overworld|nether|end');
+    if (this.p2pGuest) cmdFail('联机房间里客人不能去其他维度');
+    if (this.p2pHost && this.p2pHost.peers.size) cmdFail('房间里有朋友时不能去其他维度（先关掉联机房间）');
+    if (this.state !== 'play') cmdFail('正在切换维度，请稍候再试');
+    if (d === this.dim) { ctx.say('已经在这个维度里了', '#AAAAAA', true); return; }
+    if (d === 'end') { ctx.say('正在进入末地…', '#AAAAAA'); this.enterEndPortal(); return; }
+    if (d === 'nether' || this.dim === 'nether') { ctx.say(d === 'nether' ? '正在进入下界…' : '正在返回主世界…', '#AAAAAA'); this.useNetherPortal(); return; }
+    ctx.say('正在返回主世界…', '#AAAAAA'); this.leaveEnd();
   },
   tp(ctx, a) {
     // 联机房间：传送由房主世界权威执行（包括跨玩家目标），房客不能只改本地镜像
@@ -410,6 +472,7 @@ const CMD_RUN = {
       if (e instanceof Living) { if (e.deathTime === 0) { e.health = 0; e.die({ type: 'void' }); n++; } }
       else { e.dead = true; n++; }
     }
+    this._cmdResult = n;
     ctx.say(n === 1 ? `已清除 ${cmdName(this, ts[0])}` : `已清除 ${n} 个实体`);
   },
   effect(ctx, a) {
@@ -449,6 +512,10 @@ const CMD_RUN = {
   xp(ctx, a) {
     // (/xp <amount> still works, as before)
     if (a[0] !== undefined && /^-?\d+L?$/i.test(a[0])) { const v = parseInt(a[0]); if (/L$/i.test(a[0])) a = ['add', '@s', String(v), 'levels']; else a = ['add', '@s', String(v)]; }
+    // 原版写法里目标是必填的，但 /xp add 10 这种省略目标的写法太常见：数字在第二位时补上 @s
+    else if ((a[0] === 'add' || a[0] === 'set') && a[1] !== undefined && /^-?\d+L?$/i.test(a[1]) && (a[2] === undefined || a[2] === 'points' || a[2] === 'levels')) {
+      a = [a[0], '@s', a[1].replace(/L$/i, ''), (/L$/i.test(a[1]) || a[2] === 'levels') ? 'levels' : 'points'];
+    }
     const op = a[0], p = this.player;
     if (!['add', 'set', 'query'].includes(op)) cmdFail('用法：/xp add|set|query <目标> [数量] [points|levels]');
     needPlayers(cmdTargets(ctx, a[1] || '@s'));
@@ -466,7 +533,7 @@ const CMD_RUN = {
   },
   setblock(ctx, a) {
     const [x, y, z] = cmdBlockPos(ctx, a[0], a[1], a[2]), [id, meta] = cmdBlock(a[3]), mode = a[4] || 'replace', w = this.world;
-    if (y < 0 || y >= HEIGHT || !w.isLoaded(x, z)) cmdFail('该位置尚未加载');
+    if (y < 0 || y >= HEIGHT || !cmdEnsureChunk(this, x, z)) cmdFail('该位置尚未加载');
     const old = w.getBlock(x, y, z);
     if (mode === 'keep' && old) cmdFail('无法放置方块');
     if (old === id && w.getMeta(x, y, z) === meta) cmdFail('无法放置方块');
@@ -481,8 +548,8 @@ const CMD_RUN = {
     const vol = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1), max = this.rule('max_block_modifications');
     if (vol > max) cmdFail(`指定区域内的方块太多（最大值为 ${max}，指定值为 ${vol}）`);
     if (lo[1] < 0 || hi[1] >= HEIGHT) cmdFail('该位置超出了世界的范围');
-    for (let x = lo[0]; x <= hi[0]; x += 16) for (let z = lo[2]; z <= hi[2]; z += 16) if (!w.isLoaded(x, z)) cmdFail('该位置尚未加载');
-    if (!w.isLoaded(hi[0], hi[2])) cmdFail('该位置尚未加载');
+    for (let x = lo[0]; x <= hi[0]; x += 16) for (let z = lo[2]; z <= hi[2]; z += 16) if (!cmdEnsureChunk(this, x, z)) cmdFail('该位置尚未加载');
+    if (!cmdEnsureChunk(this, hi[0], hi[2])) cmdFail('该位置尚未加载');
     let n = 0;
     for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) {
       const edge = x === lo[0] || x === hi[0] || y === lo[1] || y === hi[1] || z === lo[2] || z === hi[2];
@@ -496,6 +563,7 @@ const CMD_RUN = {
       if (mode === 'destroy' && old) this.dropBlockLoot(x, y, z, old, om, null);
       cmdSetBlock(this, x, y, z, nid, nm); n++;
     }
+    this._cmdResult = n;
     if (!n) cmdFail('没有方块被填充');
     this.flushMesh();
     ctx.say(`成功填充了 ${n} 个方块`);
@@ -507,7 +575,7 @@ const CMD_RUN = {
     const vol = size[0] * size[1] * size[2], max = this.rule('max_block_modifications');
     if (vol > max) cmdFail(`指定区域内的方块太多（最大值为 ${max}，指定值为 ${vol}）`);
     if (lo[1] < 0 || hi[1] >= HEIGHT || D[1] < 0 || D[1] + size[1] > HEIGHT) cmdFail('该位置超出了世界的范围');
-    for (const [x, z] of [[lo[0], lo[2]], [hi[0], hi[2]], [D[0], D[2]], [D[0] + size[0] - 1, D[2] + size[2] - 1]]) if (!w.isLoaded(x, z)) cmdFail('该位置尚未加载');
+    for (const [x, z] of [[lo[0], lo[2]], [hi[0], hi[2]], [D[0], D[2]], [D[0] + size[0] - 1, D[2] + size[2] - 1]]) if (!cmdEnsureChunk(this, x, z)) cmdFail('该位置尚未加载');
     const overlap = [0, 1, 2].every((i) => D[i] <= hi[i] && D[i] + size[i] - 1 >= lo[i]);
     if (overlap && flow !== 'force') cmdFail('源区域和目标区域不能重叠');
     const copy = [];
@@ -539,6 +607,7 @@ const CMD_RUN = {
     let v;
     if (typeof def === 'boolean') { if (a[1] !== 'true' && a[1] !== 'false') cmdFail('应为 true 或 false'); v = a[1] === 'true'; }
     else v = cmdInt(a[1], '值', 0);
+    if (this.p2pGuest) cmdFail('房间的游戏规则由房主决定');
     (this.gameRules || (this.gameRules = {}))[k] = v;
     ctx.say(`游戏规则 ${k} 已被设置为：${v}`);
   },
@@ -651,8 +720,12 @@ const CMD_RUN = {
 // 选择器借用 cmdTargets，坐标借用 cmdPos；子命令用 cmdExec 递归执行，
 // 源实体、位置、朝向逐段传递（对应原版 execute 的 CommandSourceStack）。
 CMD_RUN.execute = function (ctx, a) {
-  let i = 0, list = [{ pos: [...ctx.pos], rot: [...ctx.rot], entity: ctx.entity, name: ctx.name }];
+  let i = 0, list = [{ pos: [...ctx.pos], rot: [...ctx.rot], entity: ctx.entity, name: ctx.name, anchor: 'feet' }];
   const fail = (m) => cmdFail(m);
+  // 每一段都按“当前分支”自己的位置/朝向解析 ~ 和 ^（原来一律用执行者的坐标，
+  // 于是 /execute as @e at @s if block ~ ~-1 ~ … 实际检测的是玩家脚下）
+  const at = (c) => ({ ...ctx, pos: c.pos, rot: c.rot, entity: c.entity, name: c.name });
+  const eyeOf = (e) => (e && (e.eyeHeight || (e.type === 'player' ? 1.62 : 1.2))) || 1.62;
   while (i < a.length) {
     const w = a[i];
     if (w === 'as' || w === 'at') {
@@ -660,27 +733,84 @@ CMD_RUN.execute = function (ctx, a) {
       if (!sel) fail('/execute ' + w + ' 缺少目标');
       const es = cmdTargets(ctx, sel);
       if (!es.length) return; // 原版：没有目标就什么都不执行
-      if (w === 'as') list = list.flatMap((c) => es.map((e) => ({ pos: c.pos, rot: c.rot, entity: e, name: cmdName(this, e) })));
-      else list = list.flatMap((c) => es.map((e) => ({ pos: [...e.pos], rot: [e.yaw || 0, e.pitch || 0], entity: e, name: cmdName(this, e) })));
+      if (w === 'as') list = list.flatMap((c) => es.map((e) => ({ pos: c.pos, rot: c.rot, entity: e, name: cmdName(this, e), anchor: c.anchor, store: c.store })));
+      else list = list.flatMap((c) => es.map((e) => {
+        const pos = [...e.pos]; if (c.anchor === 'eyes') pos[1] += eyeOf(e);
+        return { pos, rot: [e.yaw || 0, e.pitch || 0], entity: e, name: cmdName(this, e), anchor: c.anchor, store: c.store };
+      }));
       i += 2;
     } else if (w === 'positioned') {
       if (i + 3 >= a.length) fail('/execute positioned 需要 x y z');
-      const p = cmdPos(ctx, a[i + 1], a[i + 2], a[i + 3]);
-      list = list.map((c) => ({ ...c, pos: p }));
+      const xs = [a[i + 1], a[i + 2], a[i + 3]];
+      list = list.map((c) => ({ ...c, pos: cmdPos(at(c), xs[0], xs[1], xs[2]) }));
       i += 4;
     } else if (w === 'rotated') {
       if (i + 2 >= a.length) fail('/execute rotated 需要 yaw pitch');
       const y = parseFloat(a[i + 1]), pr = parseFloat(a[i + 2]);
       if (isNaN(y) || isNaN(pr)) fail('/execute rotated 的角度无效');
-      list = list.map((c) => ({ ...c, rot: [y, pr] }));
+      // 原版这里写的是角度（0 = 南、90 = 西），内部用的是弧度，要做和 /tp 一样的换算
+      list = list.map((c) => ({ ...c, rot: [Math.PI - y * Math.PI / 180, -pr * Math.PI / 180] }));
       i += 3;
+    } else if (w === 'anchored') {
+      const k = a[i + 1];
+      if (k !== 'eyes' && k !== 'feet') fail('/execute anchored 需要 eyes 或 feet');
+      list = list.map((c) => {
+        const d = (k === 'eyes' ? 1 : 0) - (c.anchor === 'eyes' ? 1 : 0);
+        const pos = [...c.pos]; if (d) pos[1] += d * eyeOf(c.entity);
+        return { ...c, pos, anchor: k };
+      });
+      i += 2;
+    } else if (w === 'align') {
+      const axes = String(a[i + 1] || '');
+      if (!/^[xyz]+$/.test(axes)) fail('/execute align 需要 xz / xyz 这样的轴');
+      list = list.map((c) => {
+        const pos = [...c.pos];
+        for (const ax of axes) { const n = ax === 'x' ? 0 : ax === 'y' ? 1 : 2; pos[n] = Math.floor(pos[n]); }
+        return { ...c, pos };
+      });
+      i += 2;
+    } else if (w === 'facing') {
+      let tx, ty, tz, j = i + 1;
+      if (a[j] === 'entity') {
+        const sel = a[j + 1];
+        if (!sel) fail('/execute facing entity 缺少目标');
+        const e = cmdTargets(ctx, sel)[0];
+        if (!e) return;
+        const part = a[j + 2] === 'eyes' ? eyeOf(e) : 0;
+        tx = e.pos[0]; ty = e.pos[1] + part; tz = e.pos[2]; j += 3;
+      } else {
+        if (j + 2 >= a.length) fail('/execute facing 需要坐标');
+        const p = cmdPos(at(list[0]), a[j], a[j + 1], a[j + 2]);
+        tx = p[0]; ty = p[1]; tz = p[2]; j += 3;
+      }
+      list = list.map((c) => {
+        const dx = tx - c.pos[0], dy = ty - c.pos[1], dz = tz - c.pos[2], h = Math.hypot(dx, dz);
+        return { ...c, rot: [Math.atan2(-dx, -dz), Math.atan2(dy, h || 1e-6)] };
+      });
+      i = j;
+    } else if (w === 'in') {
+      const d = { overworld: 'overworld', nether: 'nether', the_nether: 'nether', end: 'end', the_end: 'end' }[String(a[i + 1] || '').replace(/^minecraft:/, '')];
+      if (!d) fail('/execute in 需要维度名');
+      if (d !== this.dim) fail('网页版暂不支持 execute in 跨维度执行：先用 /tpdim 切换维度');
+      i += 2;
+    } else if (w === 'store') {
+      const k = a[i + 1];
+      if (k !== 'result' && k !== 'success') fail('/execute store 需要 result 或 success');
+      if (a[i + 2] !== 'score') fail('/execute store 目前只支持 score（写进计分板）');
+      const sel = a[i + 3], obj = a[i + 4];
+      if (!sel || !obj) fail('/execute store score 需要 目标 和 计分项');
+      list = list.map((c) => ({ ...c, store: { kind: k, sel, obj } }));
+      i += 5;
     } else if (w === 'if' || w === 'unless') {
       const neg = w === 'unless', kind = a[i + 1];
       if (kind === 'block') {
         if (i + 4 >= a.length) fail('/execute ' + w + ' block 需要坐标和方块');
-        const p = cmdBlockPos(ctx, a[i + 2], a[i + 3], a[i + 4]), bd = cmdBlock(a[i + 5]), id = bd[0];
-        const ok = this.world.getBlock(p[0], p[1], p[2]) === id;
-        if (ok === neg) return;
+        const xs = [a[i + 2], a[i + 3], a[i + 4]], id = cmdBlock(a[i + 5])[0];
+        list = list.filter((c) => {
+          const p = cmdBlockPos(at(c), xs[0], xs[1], xs[2]);
+          return (this.world.getBlock(p[0], p[1], p[2]) === id) !== neg;
+        });
+        if (!list.length) return;
         i += 6;
       } else if (kind === 'entity') {
         const sel = a[i + 2];
@@ -698,14 +828,24 @@ CMD_RUN.execute = function (ctx, a) {
           say: (m, color, always) => ctx.say(m, color, always),
           fail: (m) => ctx.say(m, '#FF5555'),
         };
-        cmdExec(this, '/' + sub.join(' '), fake);
+        this._cmdResult = 0;
+        const ok = cmdExec(this, '/' + sub.join(' '), fake) !== false;
+        if (c.store) {
+          const val = c.store.kind === 'success' ? (ok ? 1 : 0) : (this._cmdResult || (ok ? 1 : 0));
+          const sctx = {
+            pos: c.pos, rot: c.rot, entity: c.entity, name: c.name,
+            say: (m, color, always) => ctx.say(m, color, always),
+            fail: (m) => ctx.say(m, '#FF5555'),
+          };
+          cmdExec(this, `/scoreboard players set ${c.store.sel} ${c.store.obj} ${Math.round(val)}`, sctx);
+        }
       }
       return;
     } else fail('未知的 /execute 子命令「' + w + '」');
   }
   fail('/execute 缺少 run <命令>');
 };
-CMD_RUN.teleport = CMD_RUN.tp; CMD_RUN.tell = CMD_RUN.w = CMD_RUN.msg; CMD_RUN.experience = CMD_RUN.xp; CMD_RUN.gm = CMD_RUN.gamemode;
+CMD_RUN.teleport = CMD_RUN.tp; CMD_RUN.dimension = CMD_RUN.tpdim; CMD_RUN.tell = CMD_RUN.w = CMD_RUN.msg; CMD_RUN.experience = CMD_RUN.xp; CMD_RUN.gm = CMD_RUN.gamemode;
 const CMD_COLORS = { black: '#000000', dark_blue: '#0000AA', dark_green: '#00AA00', dark_aqua: '#00AAAA', dark_red: '#AA0000', dark_purple: '#AA00AA', gold: '#FFAA00', gray: '#AAAAAA',
   dark_gray: '#555555', blue: '#5555FF', green: '#55FF55', aqua: '#55FFFF', red: '#FF5555', light_purple: '#FF55FF', yellow: '#FFFF55', white: '#FFFFFF' };
 // vanilla particle names -> this game's
@@ -718,6 +858,7 @@ const CMD_PARTICLES = { happy_villager: 'bone_meal', angry_villager: 'smoke', la
 // (say / fail); then the slash is optional, cheats don't matter, and it returns whether the command succeeded
 function cmdExec(g, text, src) {
   const ui = g.ui, p = g.player;
+  g._cmdResult = 0;
   if (src && text[0] !== '/') text = '/' + text;
   const words = cmdWords(text.slice(1)), cmd = (words[0] || '').replace(/^minecraft:/, ''), a = words.slice(1);
   const ctx = src ? { g, pos: [...src.pos], rot: src.rot || [0, 0], entity: src.entity || null, src, name: src.name, say: (m, color, always = false) => src.say(m, always) }

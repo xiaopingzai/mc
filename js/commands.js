@@ -18,7 +18,14 @@ const CMD_SEL = ['@s', '@p', '@a', '@r', '@e', '@e[type='];
 const CMD_EFFECTS = () => Object.keys(EFFECTS);
 const CMD_ENCH = () => (typeof ENCH !== 'undefined' ? Object.keys(ENCH) : []);
 const CMD_BLOCKS = () => Object.keys(BID);
-const CMD_RULES = () => (typeof GAME_RULES !== 'undefined' ? Object.keys(GAME_RULES) : []);
+// 原版规则名是驼峰（keepInventory），内部用下划线存；补全只给原版名，玩家照着打才对
+const CMD_RULES = () => {
+  if (typeof GAME_RULES === 'undefined') return [];
+  const alias = typeof RULE_ALIAS !== 'undefined' ? RULE_ALIAS : {};
+  const names = Object.keys(alias);
+  for (const k of Object.keys(GAME_RULES)) if (!names.some((n) => alias[n] === k)) names.push(k);
+  return names;
+};
 const CMD_XYZ = [['~'], ['~'], ['~']];
 // single player: vanilla's syntax (cmdrun.js runs them)
 const CMDS_LOCAL = [
@@ -101,7 +108,7 @@ function cmdTokens(text) {
   if (text.endsWith(' ')) out.push({ w: '', start: text.length });
   return out;
 }
-const EXEC_KEYWORDS = ['as', 'at', 'positioned', 'rotated', 'facing', 'anchored', 'align', 'in', 'if', 'unless', 'run'];
+const EXEC_KEYWORDS = ['as', 'at', 'positioned', 'rotated', 'facing', 'anchored', 'align', 'in', 'store', 'if', 'unless', 'run'];
 const EXEC_IF = ['block', 'entity', 'score', 'dimension', 'data', 'predicate', 'biome', 'items', 'function'];
 
 // ---- block states in arguments: /setblock ~ ~ ~ oak_stairs[ … --------------------------------
@@ -212,6 +219,9 @@ function executeSuggest(g, text, depth) {
   else if (prev === 'if' || prev === 'unless') choices = EXEC_IF;
   else if (prev === 'in') choices = CMD_DIMS;
   else if (prev === 'facing') choices = ['~'];
+  else if (prev === 'store') choices = ['result', 'success'];
+  else if (prev === 'result' || prev === 'success') choices = ['score'];
+  else if (prev === 'score' && before.length >= 4) choices = ['@s', '@p', '@a'];
   else if (prev === 'block' || prev === 'entity' || prev === 'score' || prev === 'data' || prev === 'predicate' || prev === 'biome' || prev === 'items') choices = [];
   else choices = EXEC_KEYWORDS;
   const list = (choices || []).filter((v) => v.startsWith(partial) && v !== partial);
@@ -237,7 +247,7 @@ function cmdSuggest(g, text, depth) {
   if (!spec) return null;
   let ch = spec[3][words.length - 2];
   const isBlocks = ch === CMD_BLOCKS;
-  if (typeof ch === 'function') ch = ch(g);
+  if (typeof ch === 'function') ch = ch(g, words);
   // inside […] a block lists its state properties and their values, a selector its arguments
   if (last.includes('[')) {
     const ss = last.startsWith('@') ? selectorSuggest(g, last, at + prefixLen) : (isBlocks ? blockStateSuggest(last, at + prefixLen) : null);

@@ -1254,8 +1254,14 @@ function p2pTpExec(g, ctx, a) {
   // other dimensions: guests stay in the overworld, and the host stays with them
   const cd = Game.prototype.changeDimension;
   Game.prototype.changeDimension = function (...a) {
-    if (this.p2pGuest) { this.ui.pinMessage('联机房间里客人暂时不能去其他维度', 3000, '#FF8080'); return; }
-    if (this.p2pHost && this.p2pHost.peers.size) { this.ui.pinMessage('房间里有朋友时不能去其他维度（先关掉联机房间）', 3000, '#FF8080'); return; }
+    // 只在屏幕上飘一行小字很容易被当成“传送门坏了”：聊天框里也说明白
+    const say = (m) => {
+      this.ui.pinMessage(m, 3000, '#FF8080');
+      const now = (this.worldTime || 0) + (this.tickCount || 0);
+      if (!this._dimBlockAt || now - this._dimBlockAt > 100) { this._dimBlockAt = now; this.ui.message(m, '#FF8080'); }
+    };
+    if (this.p2pGuest) { say('联机房间里客人不能去其他维度（传送门只会显示、不会传送）'); return; }
+    if (this.p2pHost && this.p2pHost.peers.size) { say('房间里有朋友时不能去其他维度（先关掉联机房间）'); return; }
     return cd.apply(this, a);
   };
   // leaving: the host closes the room, a guest leaves it (its inventory stays with the host's world)
