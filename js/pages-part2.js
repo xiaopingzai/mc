@@ -416,8 +416,9 @@ void main(){
   vec3 d = normalize(a.xyz / a.w);
   float h = d.y;
   vec3 c = mix(u_fogColor, u_sky, smoothstep(0.0, 0.45, h));
-  // vanilla only draws the dark lower sky when the camera is below the horizon height (y 63)
-  if (h < 0.0 && u_voidOn > 0.5) c = mix(u_fogColor, u_void, smoothstep(-0.12, -0.6, h));
+  // vanilla only draws the dark lower sky when the camera is below the horizon height (y 63):
+  // it fades to black just under the horizon instead of the old blue-tinted void colour
+  if (h < 0.0 && u_voidOn > 0.5) c = mix(c, u_void, smoothstep(-0.02, -0.28, h));
   // sunrise / sunset glow
   vec3 sd = normalize(vec3(u_sunDir.x, 0.0, u_sunDir.z) + vec3(0.0001));
   float g = pow(max(dot(normalize(vec3(d.x, 0.0, d.z)), sd), 0.0), 3.0) * (1.0 - smoothstep(0.0, 0.5, abs(h - 0.05)));
@@ -3040,8 +3041,9 @@ void main(){
   float bf = 1.0;
   if (!hand) {
     if (sky && u_skyOn == 1) {
-      // (not darkened below the horizon: the border fog fades the terrain into this same colour)
       vec3 s = fxSky(dir, true, false);
+      // 26.3：镜头低于地平线（y<63）时，朝下的虚空天空为黑色（与默认天空一致，不再是蓝色）
+      if (u_cam.y + u_yOff < 63.0 && dir.y < 0.0) s = mix(s, vec3(0.0), smoothstep(-0.02, -0.28, dir.y));
       float mu = dot(dir, u_sunVec);
       s += u_sunDisc * smoothstep(0.99955, 0.99975, mu);
       if (u_misc.x > 0.0) s += rainbow(dir) * u_misc.x * 0.12;
@@ -11988,7 +11990,7 @@ class Game {
     // sky darkening as used by the lightmap (also drives shader-pack daylight)
     let sd = 1 - clamp(1 - (c * 2 + 0.2), 0, 1); sd *= 1 - rain * 5 / 16; const day = sd * 0.8 + 0.2;
     return this.dimEnv({
-      tick: this.worldTime + a, day, fogColor: fog, skyColor: sky, sunDir, sunset, voidColor: [sky[0] * 0.2 + 0.04, sky[1] * 0.2 + 0.04, sky[2] * 0.6 + 0.1],
+      tick: this.worldTime + a, day, fogColor: fog, skyColor: sky, sunDir, sunset, voidColor: [0, 0, 0], // 26.3 原版：低于地平线可见的底部天空（虚空）为黑色，不再沿用旧版的蓝色渐变
       celestial: cel, starBright: stars * 2, sunAlpha: 1 - rain, rain, moonPhase, temp,
       fogNear, fogFar, nightTint, cloudColor: cloud,
     });

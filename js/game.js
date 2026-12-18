@@ -2716,7 +2716,7 @@ class Game {
     // sky darkening as used by the lightmap (also drives shader-pack daylight)
     let sd = 1 - clamp(1 - (c * 2 + 0.2), 0, 1); sd *= 1 - rain * 5 / 16; const day = sd * 0.8 + 0.2;
     return this.dimEnv({
-      tick: this.worldTime + a, day, fogColor: fog, skyColor: sky, sunDir, sunset, voidColor: [sky[0] * 0.2 + 0.04, sky[1] * 0.2 + 0.04, sky[2] * 0.6 + 0.1],
+      tick: this.worldTime + a, day, fogColor: fog, skyColor: sky, sunDir, sunset, voidColor: [0, 0, 0], // 26.3 原版：低于地平线可见的底部天空（虚空）为黑色，不再沿用旧版的蓝色渐变
       celestial: cel, starBright: stars * 2, sunAlpha: 1 - rain, rain, moonPhase, temp,
       fogNear, fogFar, nightTint, cloudColor: cloud,
     });

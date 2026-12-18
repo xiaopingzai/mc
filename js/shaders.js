@@ -668,8 +668,9 @@ void main(){
   float bf = 1.0;
   if (!hand) {
     if (sky && u_skyOn == 1) {
-      // (not darkened below the horizon: the border fog fades the terrain into this same colour)
       vec3 s = fxSky(dir, true, false);
+      // 26.3：镜头低于地平线（y<63）时，朝下的虚空天空为黑色（与默认天空一致，不再是蓝色）
+      if (u_cam.y + u_yOff < 63.0 && dir.y < 0.0) s = mix(s, vec3(0.0), smoothstep(-0.02, -0.28, dir.y));
       float mu = dot(dir, u_sunVec);
       s += u_sunDisc * smoothstep(0.99955, 0.99975, mu);
       if (u_misc.x > 0.0) s += rainbow(dir) * u_misc.x * 0.12;

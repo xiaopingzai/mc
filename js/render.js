@@ -115,8 +115,9 @@ void main(){
   vec3 d = normalize(a.xyz / a.w);
   float h = d.y;
   vec3 c = mix(u_fogColor, u_sky, smoothstep(0.0, 0.45, h));
-  // vanilla only draws the dark lower sky when the camera is below the horizon height (y 63)
-  if (h < 0.0 && u_voidOn > 0.5) c = mix(u_fogColor, u_void, smoothstep(-0.12, -0.6, h));
+  // vanilla only draws the dark lower sky when the camera is below the horizon height (y 63):
+  // it fades to black just under the horizon instead of the old blue-tinted void colour
+  if (h < 0.0 && u_voidOn > 0.5) c = mix(c, u_void, smoothstep(-0.02, -0.28, h));
   // sunrise / sunset glow
   vec3 sd = normalize(vec3(u_sunDir.x, 0.0, u_sunDir.z) + vec3(0.0001));
   float g = pow(max(dot(normalize(vec3(d.x, 0.0, d.z)), sd), 0.0), 3.0) * (1.0 - smoothstep(0.0, 0.5, abs(h - 0.05)));
