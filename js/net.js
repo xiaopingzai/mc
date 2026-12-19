@@ -202,13 +202,18 @@ class NetClient {
       }
       case 'rain': if (m.on !== undefined) g.rainTarget = m.on ? 1 : 0; if (m.level !== undefined) { g.rainTarget = m.level; g.weather = m.level; } break;
       // (a message of several lines - a command's error and where it is - is several chat lines, in its colour)
-      case 'chat': if (typeof applyModPermChat === 'function' && applyModPermChat(g, m.text, m.name)) break; if (m.bar) g.ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; else for (const l of String(m.text).split('\n')) g.ui.message(l, m.color); break;
+      case 'chat': if (typeof applyRoom3DChat === 'function' && applyRoom3DChat(g, m.text, m.name)) break; if (typeof applyModPermChat === 'function' && applyModPermChat(g, m.text, m.name)) break; if (m.bar) g.ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; else for (const l of String(m.text).split('\n')) g.ui.message(l, m.color); break;
       case 'unload': this.unload(m.cx, m.cz); break;
       // sign texts (blockents.js draws them)
       case 'signs': for (const [x, y, z, t] of m.list) g.signs.set(x + ',' + (y - this.minY) + ',' + z, t); break;
       case 'block': this.setBlock(m.x, m.y, m.z, m.s); break;
       case 'blocks': for (let i = 0; i < m.list.length; i += 4) this.setBlock(m.list[i], m.list[i + 1], m.list[i + 2], m.list[i + 3]); break;
-      case 'players': this.players = new Map(m.list.map((o) => [o.uuid, o.name])); break;
+      case 'players': {
+        const prevN = this.players ? this.players.size : 0;
+        this.players = new Map(m.list.map((o) => [o.uuid, o.name]));
+        if (this.room && this.room.isOwner && this.players.size !== prevN && typeof sendNetRoom3D === 'function') sendNetRoom3D(g, g.netRoomAllow3d !== false);
+        break;
+      }
       case 'spawn': this.spawn(m); break;
       case 'move': {
         const e = this.ents.get(m.id) || this.pendingItems.get(m.id); if (!e) break;
@@ -313,7 +318,9 @@ class NetClient {
       // the server's rooms are full: this room waits its turn (rooms.js queue)
       case 'queue': if (g.ui.screen instanceof LoadingScreen) g.ui.screen.setQueue(m); break;
       case 'room':
-        this.room = m; g.ui.message('已进入房间「' + m.name + '」，邀请码 ' + m.code + '（暂停菜单 → 房间：邀请朋友、看玩家' + (m.isOwner ? '、管理' : '、举报') + '）', '#FFFF55');
+        this.room = m; g.netRoomAllow3d = true;
+        g.ui.message('已进入房间「' + m.name + '」，邀请码 ' + m.code + '（暂停菜单 → 房间：邀请朋友、看玩家' + (m.isOwner ? '、管理' : '、举报') + '）', '#FFFF55');
+        if (m.isOwner && typeof sendNetRoom3D === 'function') setTimeout(() => { try { sendNetRoom3D(g, g.netRoomAllow3d !== false); } catch (e) { } }, 300);
         // the sponsor line (its text and how long it stays put come from the room service's config)
         if (m.sponsorText) { const q = { text: String(m.sponsorText).slice(0, 80), ms: clamp(+m.sponsorSeconds || 30, 0, 300) * 1000 }; if (g.state === 'play') g.ui.pinMessage(q.text, q.ms); else g.pendingPin = q; }
         break;
@@ -1715,12 +1722,12 @@ class RoomScreen extends MenuScreen {
   get me() { return (this.game.net && this.game.net.name) || ''; }
   async load() {
     const R = this.R; if (!R) return;
-    try { this.info = await RoomService.api('/api/rooms/' + R.code + (R.isOwner ? '?key=' + RoomService.key() : '')); R.guestMode = this.info.guestMode; R.players = this.info.players; }
+    try { this.info = await RoomService.api('/api/rooms/' + R.code + (R.isOwner ? '?key=' + RoomService.key() : '')); R.guestMode = this.info.guestMode; R.players = this.info.players; if (R.isOwner && typeof sendNetRoom3D === 'function') sendNetRoom3D(this.game, this.game.netRoomAllow3d !== false); }
     catch (e) { this.say(e.message, true); }
     if (this.game.ui.screen === this) this.layout();
   }
   say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#80FF80'; }
-  rows() { return Math.max(2, Math.floor((this.game.ui.h - 108 - 56) / 22)); }
+  rows() { return Math.max(1, Math.floor((this.game.ui.h - 52 - 96) / 22)); }
   // the owner's action on a player (or a setting): the service does it and answers with the room as it is now
   async act(action, name, value) {
     const R = this.R;
@@ -1737,14 +1744,18 @@ class RoomScreen extends MenuScreen {
     this.widgets.push(
       { x: 4, y: 40, w: hw, h: 20, label: '复制邀请码', onClick: () => this.copy(R.code, '邀请码已复制') },
       { x: 8 + hw, y: 40, w: hw, h: 20, label: '复制链接', onClick: () => this.copy(RoomService.link(R.code), '链接已复制，发给朋友打开就能加入') });
-    if (owner) this.widgets.push(
-      { x: 4, y: 64, w: hw, h: 20, label: () => '访客：' + ((I && I.guestMode) === 'view' ? '只能看' : '能建造'), tip: ['只能看：不是成员的人进来是冒险模式，不能破坏和放置方块', '能建造：所有人都能建造'],
-        onClick: () => this.act('guestMode', '', (I && I.guestMode) === 'view' ? 'build' : 'view') },
-      { x: 8 + hw, y: 64, w: hw, h: 20, label: () => '人数 ' + ((I && I.max) || R.max), tip: ['点一下换下一档人数上限', '不能少于房间里现在的人数'],
-        enabled: !!(I && I.sizes), onClick: () => {
-          const S = I.sizes, cur = I.max, n = (I.players || []).length, ok = S.filter((s) => s >= n);
-          this.act('size', '', ok.find((s) => s > cur) || ok[0]);
-        } });
+    if (owner) {
+      const hw3 = Math.floor((W - 8) / 3);
+      this.widgets.push(
+        { x: 4, y: 64, w: hw3, h: 20, label: () => '访客：' + ((I && I.guestMode) === 'view' ? '看' : '建'), tip: ['只能看：不是成员的人进来是冒险模式，不能破坏和放置方块', '能建造：所有人都能建造'],
+          onClick: () => this.act('guestMode', '', (I && I.guestMode) === 'view' ? 'build' : 'view') },
+        { x: 8 + hw3, y: 64, w: hw3, h: 20, label: () => '人数 ' + ((I && I.max) || R.max), tip: ['点一下换下一档人数上限', '不能少于房间里现在的人数'],
+          enabled: !!(I && I.sizes), onClick: () => {
+            const S = I.sizes, cur = I.max, n = (I.players || []).length, ok = S.filter((s) => s >= n);
+            this.act('size', '', ok.find((s) => s > cur) || ok[0]);
+          } },
+        { x: 12 + hw3 * 2, y: 64, w: hw3, h: 20, label: () => '3D地图：' + (this.game.netRoomAllow3d !== false ? '开' : '关'), tip: ['控制房客能否打开 3D / 种子地图查看器', '关闭后房客打开时会看到“房主已关闭 3D 地图”提示'], onClick: () => this.toggle3d() });
+    }
     const listTop = owner ? 88 : 66;
     this.narrowListTop = listTop;
     const players = (I && I.players) || R.players || [];
@@ -1778,19 +1789,23 @@ class RoomScreen extends MenuScreen {
     this.narrowOn = false;
     this.widgets = [];
     if (!R) { this.widgets.push({ x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) }); return; }
-    this.widgets.push(
+    if (owner) {
+      this.widgets.push(
+        { x: cx - 152, y: 48, w: 58, h: 20, label: '复制邀请', tip: ['复制邀请码'], onClick: () => this.copy(R.code, '邀请码已复制') },
+        { x: cx - 90, y: 48, w: 58, h: 20, label: '复制链接', onClick: () => this.copy(RoomService.link(R.code), '链接已复制，发给朋友打开就能加入') },
+        { x: cx - 28, y: 48, w: 80, h: 20, label: () => '访客：' + ((I && I.guestMode) === 'view' ? '只能看' : '能建造'), tip: ['只能看：不是成员的人进来是冒险模式，不能破坏和放置方块', '能建造：所有人都能建造'],
+          onClick: () => this.act('guestMode', '', (I && I.guestMode) === 'view' ? 'build' : 'view') },
+        // the room's size: the next one up, round to the smallest that still holds everyone in it
+        { x: cx + 56, y: 48, w: 44, h: 20, label: () => '人数 ' + ((I && I.max) || R.max), tip: ['点一下换下一档人数上限', '不能少于房间里现在的人数'],
+          enabled: !!(I && I.sizes), onClick: () => {
+            const S = I.sizes, cur = I.max, n = (I.players || []).length, ok = S.filter((s) => s >= n);
+            this.act('size', '', ok.find((s) => s > cur) || ok[0]);
+          } },
+        { x: cx + 104, y: 48, w: 48, h: 20, label: () => '3D:' + (this.game.netRoomAllow3d !== false ? '开' : '关'), tip: ['房客能否打开 3D / 种子地图查看器', '关闭后房客打开时会被拒绝并提示'], onClick: () => this.toggle3d() },
+      );
+    } else this.widgets.push(
       { x: cx - 160, y: 48, w: 78, h: 20, label: '复制邀请码', onClick: () => this.copy(R.code, '邀请码已复制') },
       { x: cx - 78, y: 48, w: 78, h: 20, label: '复制链接', onClick: () => this.copy(RoomService.link(R.code), '链接已复制，发给朋友打开就能加入') },
-    );
-    if (owner) this.widgets.push(
-      { x: cx + 4, y: 48, w: 96, h: 20, label: () => '访客：' + ((I && I.guestMode) === 'view' ? '只能看' : '能建造'), tip: ['只能看：不是成员的人进来是冒险模式，不能破坏和放置方块', '能建造：所有人都能建造'],
-        onClick: () => this.act('guestMode', '', (I && I.guestMode) === 'view' ? 'build' : 'view') },
-      // the room's size: the next one up, round to the smallest that still holds everyone in it
-      { x: cx + 104, y: 48, w: 56, h: 20, label: () => '人数 ' + ((I && I.max) || R.max), tip: ['点一下换下一档人数上限', '不能少于房间里现在的人数'],
-        enabled: !!(I && I.sizes), onClick: () => {
-          const S = I.sizes, cur = I.max, n = (I.players || []).length, ok = S.filter((s) => s >= n);
-          this.act('size', '', ok.find((s) => s > cur) || ok[0]);
-        } },
     );
     const players = (I && I.players) || R.players || [], n = this.rows(), pages = Math.max(1, Math.ceil(players.length / n));
     this.page = clamp(this.page, 0, pages - 1);
@@ -1814,6 +1829,12 @@ class RoomScreen extends MenuScreen {
     // 房主逐个房客管理内置模组：连锁挖掘 / 矿透视
     if (owner) this.widgets.push({ x: cx + 10, y: u.h - 52, w: 150, h: 20, label: '模组权限…', tip: ['逐个房客打开或关闭连锁挖掘、矿透视'], onClick: () => this.game.ui.open(new ModPermScreen(this.game, this, this)) });
     this.widgets.push({ x: cx - 100 + (owner && I && (I.bans || []).length ? 110 : 0), y: u.h - 30, w: 200 - (owner && I && (I.bans || []).length ? 110 : 0), h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) });
+  }
+  toggle3d() {
+    const g = this.game, v = g.netRoomAllow3d === false;
+    if (typeof sendNetRoom3D === 'function') sendNetRoom3D(g, v); else g.netRoomAllow3d = v;
+    this.say('房客打开 3D 地图：' + (v ? '允许' : '已禁止'), !v);
+    this.layout();
   }
   twice(k, f) { if (this.confirm === k) f(); else { this.confirm = k; this.layout(); } }
   async copy(s, msg) { this.say((await copyText(s)) ? msg : '复制失败：' + s, false); }

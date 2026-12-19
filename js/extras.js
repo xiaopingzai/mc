@@ -418,25 +418,71 @@ class ItemDexScreen extends FormScreen {
 
 // ---- the owner's quick switches in the room screen: keep inventory, day, clear weather, difficulty, PvP ----
 (() => {
-  // (one row of the player list gives way to the switches)
-  RoomScreen.prototype.rows = function () { return Math.max(2, Math.floor((this.game.ui.h - 108 - 56 - (this.R && this.R.isOwner ? 22 : 0)) / 22)); };
+  // 房间规则快捷页：手机横屏高度放不下快捷按钮时，通过“房间规则…”进入
+  class RoomRulesScreen extends MenuScreen {
+    constructor(game, parent, roomScreen) { super(game, '房间规则'); this.parent = parent; this.room = roomScreen; this.pauses = false; this.titleY = 8; }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2, bw = Math.min(220, u.w - 12), gap = u.h < 196 ? 2 : 4, rh = 20;
+      const y0 = Math.max(24, Math.floor((u.h - 30 - (5 * rh + 4 * gap)) / 2));
+      const g = this.game, S = this.room.quick || (this.room.quick = { keep: true, pvp: true, diff: 2 });
+      const DF = ['peaceful', 'easy', 'normal', 'hard'], DN = ['和平', '简单', '普通', '困难'];
+      const msg = (t) => { try { g.ui.message(t, '#55FF55'); } catch (e) { } };
+      const cmd = (c, t) => { g.net.chat(c); msg(t); };
+      const rule = (r, t) => { for (const d of ['overworld', 'the_nether', 'the_end']) g.net.chat('/execute in minecraft:' + d + ' run gamerule ' + r); msg(t); };
+      const B = (i, label, onClick) => ({ x: cx - bw / 2, y: y0 + i * (rh + gap), w: bw, h: rh, label, onClick });
+      this.widgets = [
+        B(0, () => '死亡不掉落：' + (S.keep ? '开' : '关'), () => { S.keep = !S.keep; rule('keep_inventory ' + S.keep, S.keep ? '死亡不掉落：开' : '死亡不掉落：关'); }),
+        B(1, '设为白天', () => cmd('/time set day', '已经设成白天')),
+        B(2, '设为晴天', () => cmd('/weather clear', '已经放晴')),
+        B(3, () => '难度：' + DN[S.diff], () => { S.diff = (S.diff + 1) % 4; cmd('/difficulty ' + DF[S.diff], '难度：' + DN[S.diff]); }),
+        B(4, () => '玩家互相伤害（PVP）：' + (S.pvp ? '开' : '关'), () => { S.pvp = !S.pvp; rule('pvp ' + S.pvp, S.pvp ? '玩家可以互相伤害' : '玩家不能互相伤害'); }),
+        { x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '返回房间', onClick: () => g.ui.open(this.parent) },
+      ];
+    }
+    drawExtra(ui) {
+      const S = this.room.quick || (this.room.quick = { keep: true, pvp: true, diff: 2 });
+      Font.center(ui.ctx, '死亡不掉落 / PVP 会对主世界、下界、末地一起生效', ui.w / 2, ui.h - 42, '#A0A0A0');
+    }
+    onEsc() { this.game.ui.open(this.parent); }
+  }
+
+  // (one row of the player list gives way to the switches; on very short landscape phones they move to a sub-page)
+  RoomScreen.prototype.rows = function () {
+    const own = !!(this.R && this.R.isOwner), h = this.game.ui.h;
+    const reserve = own && h >= 204 ? 22 : 0;
+    return Math.max(1, Math.floor((h - 52 - 96 - reserve) / 22));
+  };
   const lay = RoomScreen.prototype.layout;
   RoomScreen.prototype.layout = function () {
     lay.call(this);
     const R = this.R, g = this.game;
     if (!R || !R.isOwner) return;
-    const u = g.ui, cx = u.w / 2, y = u.h - 76, cmd = (c, msg) => { g.net.chat(c); this.say(msg); };
+    const u = g.ui, cx = u.w / 2, cmd = (c, msg) => { g.net.chat(c); this.say(msg); };
     // (a game rule in all three dimensions: each has its own on the server - keep inventory was off in the Nether)
     const rule = (r, msg) => { for (const d of ['overworld', 'the_nether', 'the_end']) g.net.chat('/execute in minecraft:' + d + ' run gamerule ' + r); this.say(msg); };
     const S = this.quick || (this.quick = { keep: true, pvp: true, diff: 2 });
     const DF = ['peaceful', 'easy', 'normal', 'hard'], DN = ['和平', '简单', '普通', '困难'];
-    this.widgets.push(
-      { x: cx - 160, y, w: 62, h: 18, label: () => '死亡不掉落：' + (S.keep ? '开' : '关'), onClick: () => { S.keep = !S.keep; rule('keep_inventory ' + S.keep, S.keep ? '死亡不掉落：开' : '死亡不掉落：关'); } },
-      { x: cx - 96, y, w: 40, h: 18, label: '白天', onClick: () => cmd('/time set day', '已经设成白天') },
-      { x: cx - 54, y, w: 40, h: 18, label: '晴天', onClick: () => cmd('/weather clear', '已经放晴') },
-      { x: cx - 12, y, w: 70, h: 18, label: () => '难度：' + DN[S.diff], onClick: () => { S.diff = (S.diff + 1) % 4; cmd('/difficulty ' + DF[S.diff], '难度：' + DN[S.diff]); } },
-      { x: cx + 60, y, w: 50, h: 18, label: () => 'PVP：' + (S.pvp ? '开' : '关'), onClick: () => { S.pvp = !S.pvp; rule('pvp ' + S.pvp, S.pvp ? '玩家可以互相伤害' : '玩家不能互相伤害'); } },
-    );
+    if (u.h >= 204) {
+      const y = u.h - 76;
+      this.widgets.push(
+        { x: cx - 160, y, w: 62, h: 18, label: () => '死亡不掉落：' + (S.keep ? '开' : '关'), onClick: () => { S.keep = !S.keep; rule('keep_inventory ' + S.keep, S.keep ? '死亡不掉落：开' : '死亡不掉落：关'); } },
+        { x: cx - 96, y, w: 40, h: 18, label: '白天', onClick: () => cmd('/time set day', '已经设成白天') },
+        { x: cx - 54, y, w: 40, h: 18, label: '晴天', onClick: () => cmd('/weather clear', '已经放晴') },
+        { x: cx - 12, y, w: 70, h: 18, label: () => '难度：' + DN[S.diff], onClick: () => { S.diff = (S.diff + 1) % 4; cmd('/difficulty ' + DF[S.diff], '难度：' + DN[S.diff]); } },
+        { x: cx + 60, y, w: 50, h: 18, label: () => 'PVP：' + (S.pvp ? '开' : '关'), onClick: () => { S.pvp = !S.pvp; rule('pvp ' + S.pvp, S.pvp ? '玩家可以互相伤害' : '玩家不能互相伤害'); } },
+      );
+      return;
+    }
+    // 短屏：左下放“房间规则…”，有封禁名单时把左下分成两格
+    const open = () => g.ui.open(new RoomRulesScreen(g, this, this));
+    const ban = this.widgets.find((w) => typeof w.label === 'string' && w.label.startsWith('封禁名单'));
+    if (ban) {
+      const I = this.info, n = (I && I.bans && I.bans.length) || 0;
+      ban.x = cx - 160; ban.y = u.h - 52; ban.w = 72; ban.h = 20; ban.label = '封禁(' + n + ')…';
+      this.widgets.push({ x: cx - 84, y: u.h - 52, w: 74, h: 20, label: '房间规则…', onClick: open });
+    } else {
+      this.widgets.push({ x: cx - 160, y: u.h - 52, w: 150, h: 20, label: '房间规则…', tip: ['死亡不掉落、时间、天气、难度、PVP 快捷开关'], onClick: open });
+    }
   };
 })();
 

@@ -382,7 +382,7 @@ class TouchControls {
         g.ui.message('小地图：' + (s.minimap === false ? '关' : '开'), '#FFFF55');
         break;
       }
-      case 'seed': if (typeof SeedMapScreen !== 'undefined') g.ui.open(new SeedMapScreen(g, null)); break;
+      case 'seed': if (typeof openSeedMap === 'function') openSeedMap(g, null); else if (typeof SeedMapScreen !== 'undefined') g.ui.open(new SeedMapScreen(g, null)); break;
     }
   }
   // timers: long presses, one-tick taps

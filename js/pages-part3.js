@@ -4666,7 +4666,7 @@ function pressAction(g, act, e) {
       return true;
     case 'netdebug': if (typeof NetDebugScreen !== 'undefined') ui.open(new NetDebugScreen(g, null)); return true;
     case 'minimap': s.minimap = s.minimap === false; g.saveSettings(); ui.message('小地图：' + (s.minimap === false ? '关' : '开'), '#FFFF55'); return false;
-    case 'seedmap': if (typeof SeedMapScreen !== 'undefined') ui.open(new SeedMapScreen(g, null)); return true;
+    case 'seedmap': if (typeof openSeedMap === 'function') openSeedMap(g, null); else if (typeof SeedMapScreen !== 'undefined') ui.open(new SeedMapScreen(g, null)); return true;
     case 'pickItem': g.pickBlock(); return false;
     case 'swapOffhand': if (g.mode !== 'spectator') g.swapOffhand(); return false;
     case 'drop':
@@ -25616,7 +25616,7 @@ class TouchControls {
         g.ui.message('小地图：' + (s.minimap === false ? '关' : '开'), '#FFFF55');
         break;
       }
-      case 'seed': if (typeof SeedMapScreen !== 'undefined') g.ui.open(new SeedMapScreen(g, null)); break;
+      case 'seed': if (typeof openSeedMap === 'function') openSeedMap(g, null); else if (typeof SeedMapScreen !== 'undefined') g.ui.open(new SeedMapScreen(g, null)); break;
     }
   }
   // timers: long presses, one-tick taps
@@ -26577,13 +26577,18 @@ class NetClient {
       }
       case 'rain': if (m.on !== undefined) g.rainTarget = m.on ? 1 : 0; if (m.level !== undefined) { g.rainTarget = m.level; g.weather = m.level; } break;
       // (a message of several lines - a command's error and where it is - is several chat lines, in its colour)
-      case 'chat': if (typeof applyModPermChat === 'function' && applyModPermChat(g, m.text, m.name)) break; if (m.bar) g.ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; else for (const l of String(m.text).split('\n')) g.ui.message(l, m.color); break;
+      case 'chat': if (typeof applyRoom3DChat === 'function' && applyRoom3DChat(g, m.text, m.name)) break; if (typeof applyModPermChat === 'function' && applyModPermChat(g, m.text, m.name)) break; if (m.bar) g.ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; else for (const l of String(m.text).split('\n')) g.ui.message(l, m.color); break;
       case 'unload': this.unload(m.cx, m.cz); break;
       // sign texts (blockents.js draws them)
       case 'signs': for (const [x, y, z, t] of m.list) g.signs.set(x + ',' + (y - this.minY) + ',' + z, t); break;
       case 'block': this.setBlock(m.x, m.y, m.z, m.s); break;
       case 'blocks': for (let i = 0; i < m.list.length; i += 4) this.setBlock(m.list[i], m.list[i + 1], m.list[i + 2], m.list[i + 3]); break;
-      case 'players': this.players = new Map(m.list.map((o) => [o.uuid, o.name])); break;
+      case 'players': {
+        const prevN = this.players ? this.players.size : 0;
+        this.players = new Map(m.list.map((o) => [o.uuid, o.name]));
+        if (this.room && this.room.isOwner && this.players.size !== prevN && typeof sendNetRoom3D === 'function') sendNetRoom3D(g, g.netRoomAllow3d !== false);
+        break;
+      }
       case 'spawn': this.spawn(m); break;
       case 'move': {
         const e = this.ents.get(m.id) || this.pendingItems.get(m.id); if (!e) break;
@@ -26688,7 +26693,9 @@ class NetClient {
       // the server's rooms are full: this room waits its turn (rooms.js queue)
       case 'queue': if (g.ui.screen instanceof LoadingScreen) g.ui.screen.setQueue(m); break;
       case 'room':
-        this.room = m; g.ui.message('已进入房间「' + m.name + '」，邀请码 ' + m.code + '（暂停菜单 → 房间：邀请朋友、看玩家' + (m.isOwner ? '、管理' : '、举报') + '）', '#FFFF55');
+        this.room = m; g.netRoomAllow3d = true;
+        g.ui.message('已进入房间「' + m.name + '」，邀请码 ' + m.code + '（暂停菜单 → 房间：邀请朋友、看玩家' + (m.isOwner ? '、管理' : '、举报') + '）', '#FFFF55');
+        if (m.isOwner && typeof sendNetRoom3D === 'function') setTimeout(() => { try { sendNetRoom3D(g, g.netRoomAllow3d !== false); } catch (e) { } }, 300);
         // the sponsor line (its text and how long it stays put come from the room service's config)
         if (m.sponsorText) { const q = { text: String(m.sponsorText).slice(0, 80), ms: clamp(+m.sponsorSeconds || 30, 0, 300) * 1000 }; if (g.state === 'play') g.ui.pinMessage(q.text, q.ms); else g.pendingPin = q; }
         break;
@@ -28090,12 +28097,12 @@ class RoomScreen extends MenuScreen {
   get me() { return (this.game.net && this.game.net.name) || ''; }
   async load() {
     const R = this.R; if (!R) return;
-    try { this.info = await RoomService.api('/api/rooms/' + R.code + (R.isOwner ? '?key=' + RoomService.key() : '')); R.guestMode = this.info.guestMode; R.players = this.info.players; }
+    try { this.info = await RoomService.api('/api/rooms/' + R.code + (R.isOwner ? '?key=' + RoomService.key() : '')); R.guestMode = this.info.guestMode; R.players = this.info.players; if (R.isOwner && typeof sendNetRoom3D === 'function') sendNetRoom3D(this.game, this.game.netRoomAllow3d !== false); }
     catch (e) { this.say(e.message, true); }
     if (this.game.ui.screen === this) this.layout();
   }
   say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#80FF80'; }
-  rows() { return Math.max(2, Math.floor((this.game.ui.h - 108 - 56) / 22)); }
+  rows() { return Math.max(1, Math.floor((this.game.ui.h - 52 - 96) / 22)); }
   // the owner's action on a player (or a setting): the service does it and answers with the room as it is now
   async act(action, name, value) {
     const R = this.R;
@@ -28112,14 +28119,18 @@ class RoomScreen extends MenuScreen {
     this.widgets.push(
       { x: 4, y: 40, w: hw, h: 20, label: '复制邀请码', onClick: () => this.copy(R.code, '邀请码已复制') },
       { x: 8 + hw, y: 40, w: hw, h: 20, label: '复制链接', onClick: () => this.copy(RoomService.link(R.code), '链接已复制，发给朋友打开就能加入') });
-    if (owner) this.widgets.push(
-      { x: 4, y: 64, w: hw, h: 20, label: () => '访客：' + ((I && I.guestMode) === 'view' ? '只能看' : '能建造'), tip: ['只能看：不是成员的人进来是冒险模式，不能破坏和放置方块', '能建造：所有人都能建造'],
-        onClick: () => this.act('guestMode', '', (I && I.guestMode) === 'view' ? 'build' : 'view') },
-      { x: 8 + hw, y: 64, w: hw, h: 20, label: () => '人数 ' + ((I && I.max) || R.max), tip: ['点一下换下一档人数上限', '不能少于房间里现在的人数'],
-        enabled: !!(I && I.sizes), onClick: () => {
-          const S = I.sizes, cur = I.max, n = (I.players || []).length, ok = S.filter((s) => s >= n);
-          this.act('size', '', ok.find((s) => s > cur) || ok[0]);
-        } });
+    if (owner) {
+      const hw3 = Math.floor((W - 8) / 3);
+      this.widgets.push(
+        { x: 4, y: 64, w: hw3, h: 20, label: () => '访客：' + ((I && I.guestMode) === 'view' ? '看' : '建'), tip: ['只能看：不是成员的人进来是冒险模式，不能破坏和放置方块', '能建造：所有人都能建造'],
+          onClick: () => this.act('guestMode', '', (I && I.guestMode) === 'view' ? 'build' : 'view') },
+        { x: 8 + hw3, y: 64, w: hw3, h: 20, label: () => '人数 ' + ((I && I.max) || R.max), tip: ['点一下换下一档人数上限', '不能少于房间里现在的人数'],
+          enabled: !!(I && I.sizes), onClick: () => {
+            const S = I.sizes, cur = I.max, n = (I.players || []).length, ok = S.filter((s) => s >= n);
+            this.act('size', '', ok.find((s) => s > cur) || ok[0]);
+          } },
+        { x: 12 + hw3 * 2, y: 64, w: hw3, h: 20, label: () => '3D地图：' + (this.game.netRoomAllow3d !== false ? '开' : '关'), tip: ['控制房客能否打开 3D / 种子地图查看器', '关闭后房客打开时会看到“房主已关闭 3D 地图”提示'], onClick: () => this.toggle3d() });
+    }
     const listTop = owner ? 88 : 66;
     this.narrowListTop = listTop;
     const players = (I && I.players) || R.players || [];
@@ -28153,19 +28164,23 @@ class RoomScreen extends MenuScreen {
     this.narrowOn = false;
     this.widgets = [];
     if (!R) { this.widgets.push({ x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) }); return; }
-    this.widgets.push(
+    if (owner) {
+      this.widgets.push(
+        { x: cx - 152, y: 48, w: 58, h: 20, label: '复制邀请', tip: ['复制邀请码'], onClick: () => this.copy(R.code, '邀请码已复制') },
+        { x: cx - 90, y: 48, w: 58, h: 20, label: '复制链接', onClick: () => this.copy(RoomService.link(R.code), '链接已复制，发给朋友打开就能加入') },
+        { x: cx - 28, y: 48, w: 80, h: 20, label: () => '访客：' + ((I && I.guestMode) === 'view' ? '只能看' : '能建造'), tip: ['只能看：不是成员的人进来是冒险模式，不能破坏和放置方块', '能建造：所有人都能建造'],
+          onClick: () => this.act('guestMode', '', (I && I.guestMode) === 'view' ? 'build' : 'view') },
+        // the room's size: the next one up, round to the smallest that still holds everyone in it
+        { x: cx + 56, y: 48, w: 44, h: 20, label: () => '人数 ' + ((I && I.max) || R.max), tip: ['点一下换下一档人数上限', '不能少于房间里现在的人数'],
+          enabled: !!(I && I.sizes), onClick: () => {
+            const S = I.sizes, cur = I.max, n = (I.players || []).length, ok = S.filter((s) => s >= n);
+            this.act('size', '', ok.find((s) => s > cur) || ok[0]);
+          } },
+        { x: cx + 104, y: 48, w: 48, h: 20, label: () => '3D:' + (this.game.netRoomAllow3d !== false ? '开' : '关'), tip: ['房客能否打开 3D / 种子地图查看器', '关闭后房客打开时会被拒绝并提示'], onClick: () => this.toggle3d() },
+      );
+    } else this.widgets.push(
       { x: cx - 160, y: 48, w: 78, h: 20, label: '复制邀请码', onClick: () => this.copy(R.code, '邀请码已复制') },
       { x: cx - 78, y: 48, w: 78, h: 20, label: '复制链接', onClick: () => this.copy(RoomService.link(R.code), '链接已复制，发给朋友打开就能加入') },
-    );
-    if (owner) this.widgets.push(
-      { x: cx + 4, y: 48, w: 96, h: 20, label: () => '访客：' + ((I && I.guestMode) === 'view' ? '只能看' : '能建造'), tip: ['只能看：不是成员的人进来是冒险模式，不能破坏和放置方块', '能建造：所有人都能建造'],
-        onClick: () => this.act('guestMode', '', (I && I.guestMode) === 'view' ? 'build' : 'view') },
-      // the room's size: the next one up, round to the smallest that still holds everyone in it
-      { x: cx + 104, y: 48, w: 56, h: 20, label: () => '人数 ' + ((I && I.max) || R.max), tip: ['点一下换下一档人数上限', '不能少于房间里现在的人数'],
-        enabled: !!(I && I.sizes), onClick: () => {
-          const S = I.sizes, cur = I.max, n = (I.players || []).length, ok = S.filter((s) => s >= n);
-          this.act('size', '', ok.find((s) => s > cur) || ok[0]);
-        } },
     );
     const players = (I && I.players) || R.players || [], n = this.rows(), pages = Math.max(1, Math.ceil(players.length / n));
     this.page = clamp(this.page, 0, pages - 1);
@@ -28189,6 +28204,12 @@ class RoomScreen extends MenuScreen {
     // 房主逐个房客管理内置模组：连锁挖掘 / 矿透视
     if (owner) this.widgets.push({ x: cx + 10, y: u.h - 52, w: 150, h: 20, label: '模组权限…', tip: ['逐个房客打开或关闭连锁挖掘、矿透视'], onClick: () => this.game.ui.open(new ModPermScreen(this.game, this, this)) });
     this.widgets.push({ x: cx - 100 + (owner && I && (I.bans || []).length ? 110 : 0), y: u.h - 30, w: 200 - (owner && I && (I.bans || []).length ? 110 : 0), h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) });
+  }
+  toggle3d() {
+    const g = this.game, v = g.netRoomAllow3d === false;
+    if (typeof sendNetRoom3D === 'function') sendNetRoom3D(g, v); else g.netRoomAllow3d = v;
+    this.say('房客打开 3D 地图：' + (v ? '允许' : '已禁止'), !v);
+    this.layout();
   }
   twice(k, f) { if (this.confirm === k) f(); else { this.confirm = k; this.layout(); } }
   async copy(s, msg) { this.say((await copyText(s)) ? msg : '复制失败：' + s, false); }
@@ -35987,25 +36008,71 @@ class ItemDexScreen extends FormScreen {
 
 // ---- the owner's quick switches in the room screen: keep inventory, day, clear weather, difficulty, PvP ----
 (() => {
-  // (one row of the player list gives way to the switches)
-  RoomScreen.prototype.rows = function () { return Math.max(2, Math.floor((this.game.ui.h - 108 - 56 - (this.R && this.R.isOwner ? 22 : 0)) / 22)); };
+  // 房间规则快捷页：手机横屏高度放不下快捷按钮时，通过“房间规则…”进入
+  class RoomRulesScreen extends MenuScreen {
+    constructor(game, parent, roomScreen) { super(game, '房间规则'); this.parent = parent; this.room = roomScreen; this.pauses = false; this.titleY = 8; }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2, bw = Math.min(220, u.w - 12), gap = u.h < 196 ? 2 : 4, rh = 20;
+      const y0 = Math.max(24, Math.floor((u.h - 30 - (5 * rh + 4 * gap)) / 2));
+      const g = this.game, S = this.room.quick || (this.room.quick = { keep: true, pvp: true, diff: 2 });
+      const DF = ['peaceful', 'easy', 'normal', 'hard'], DN = ['和平', '简单', '普通', '困难'];
+      const msg = (t) => { try { g.ui.message(t, '#55FF55'); } catch (e) { } };
+      const cmd = (c, t) => { g.net.chat(c); msg(t); };
+      const rule = (r, t) => { for (const d of ['overworld', 'the_nether', 'the_end']) g.net.chat('/execute in minecraft:' + d + ' run gamerule ' + r); msg(t); };
+      const B = (i, label, onClick) => ({ x: cx - bw / 2, y: y0 + i * (rh + gap), w: bw, h: rh, label, onClick });
+      this.widgets = [
+        B(0, () => '死亡不掉落：' + (S.keep ? '开' : '关'), () => { S.keep = !S.keep; rule('keep_inventory ' + S.keep, S.keep ? '死亡不掉落：开' : '死亡不掉落：关'); }),
+        B(1, '设为白天', () => cmd('/time set day', '已经设成白天')),
+        B(2, '设为晴天', () => cmd('/weather clear', '已经放晴')),
+        B(3, () => '难度：' + DN[S.diff], () => { S.diff = (S.diff + 1) % 4; cmd('/difficulty ' + DF[S.diff], '难度：' + DN[S.diff]); }),
+        B(4, () => '玩家互相伤害（PVP）：' + (S.pvp ? '开' : '关'), () => { S.pvp = !S.pvp; rule('pvp ' + S.pvp, S.pvp ? '玩家可以互相伤害' : '玩家不能互相伤害'); }),
+        { x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '返回房间', onClick: () => g.ui.open(this.parent) },
+      ];
+    }
+    drawExtra(ui) {
+      const S = this.room.quick || (this.room.quick = { keep: true, pvp: true, diff: 2 });
+      Font.center(ui.ctx, '死亡不掉落 / PVP 会对主世界、下界、末地一起生效', ui.w / 2, ui.h - 42, '#A0A0A0');
+    }
+    onEsc() { this.game.ui.open(this.parent); }
+  }
+
+  // (one row of the player list gives way to the switches; on very short landscape phones they move to a sub-page)
+  RoomScreen.prototype.rows = function () {
+    const own = !!(this.R && this.R.isOwner), h = this.game.ui.h;
+    const reserve = own && h >= 204 ? 22 : 0;
+    return Math.max(1, Math.floor((h - 52 - 96 - reserve) / 22));
+  };
   const lay = RoomScreen.prototype.layout;
   RoomScreen.prototype.layout = function () {
     lay.call(this);
     const R = this.R, g = this.game;
     if (!R || !R.isOwner) return;
-    const u = g.ui, cx = u.w / 2, y = u.h - 76, cmd = (c, msg) => { g.net.chat(c); this.say(msg); };
+    const u = g.ui, cx = u.w / 2, cmd = (c, msg) => { g.net.chat(c); this.say(msg); };
     // (a game rule in all three dimensions: each has its own on the server - keep inventory was off in the Nether)
     const rule = (r, msg) => { for (const d of ['overworld', 'the_nether', 'the_end']) g.net.chat('/execute in minecraft:' + d + ' run gamerule ' + r); this.say(msg); };
     const S = this.quick || (this.quick = { keep: true, pvp: true, diff: 2 });
     const DF = ['peaceful', 'easy', 'normal', 'hard'], DN = ['和平', '简单', '普通', '困难'];
-    this.widgets.push(
-      { x: cx - 160, y, w: 62, h: 18, label: () => '死亡不掉落：' + (S.keep ? '开' : '关'), onClick: () => { S.keep = !S.keep; rule('keep_inventory ' + S.keep, S.keep ? '死亡不掉落：开' : '死亡不掉落：关'); } },
-      { x: cx - 96, y, w: 40, h: 18, label: '白天', onClick: () => cmd('/time set day', '已经设成白天') },
-      { x: cx - 54, y, w: 40, h: 18, label: '晴天', onClick: () => cmd('/weather clear', '已经放晴') },
-      { x: cx - 12, y, w: 70, h: 18, label: () => '难度：' + DN[S.diff], onClick: () => { S.diff = (S.diff + 1) % 4; cmd('/difficulty ' + DF[S.diff], '难度：' + DN[S.diff]); } },
-      { x: cx + 60, y, w: 50, h: 18, label: () => 'PVP：' + (S.pvp ? '开' : '关'), onClick: () => { S.pvp = !S.pvp; rule('pvp ' + S.pvp, S.pvp ? '玩家可以互相伤害' : '玩家不能互相伤害'); } },
-    );
+    if (u.h >= 204) {
+      const y = u.h - 76;
+      this.widgets.push(
+        { x: cx - 160, y, w: 62, h: 18, label: () => '死亡不掉落：' + (S.keep ? '开' : '关'), onClick: () => { S.keep = !S.keep; rule('keep_inventory ' + S.keep, S.keep ? '死亡不掉落：开' : '死亡不掉落：关'); } },
+        { x: cx - 96, y, w: 40, h: 18, label: '白天', onClick: () => cmd('/time set day', '已经设成白天') },
+        { x: cx - 54, y, w: 40, h: 18, label: '晴天', onClick: () => cmd('/weather clear', '已经放晴') },
+        { x: cx - 12, y, w: 70, h: 18, label: () => '难度：' + DN[S.diff], onClick: () => { S.diff = (S.diff + 1) % 4; cmd('/difficulty ' + DF[S.diff], '难度：' + DN[S.diff]); } },
+        { x: cx + 60, y, w: 50, h: 18, label: () => 'PVP：' + (S.pvp ? '开' : '关'), onClick: () => { S.pvp = !S.pvp; rule('pvp ' + S.pvp, S.pvp ? '玩家可以互相伤害' : '玩家不能互相伤害'); } },
+      );
+      return;
+    }
+    // 短屏：左下放“房间规则…”，有封禁名单时把左下分成两格
+    const open = () => g.ui.open(new RoomRulesScreen(g, this, this));
+    const ban = this.widgets.find((w) => typeof w.label === 'string' && w.label.startsWith('封禁名单'));
+    if (ban) {
+      const I = this.info, n = (I && I.bans && I.bans.length) || 0;
+      ban.x = cx - 160; ban.y = u.h - 52; ban.w = 72; ban.h = 20; ban.label = '封禁(' + n + ')…';
+      this.widgets.push({ x: cx - 84, y: u.h - 52, w: 74, h: 20, label: '房间规则…', onClick: open });
+    } else {
+      this.widgets.push({ x: cx - 160, y: u.h - 52, w: 150, h: 20, label: '房间规则…', tip: ['死亡不掉落、时间、天气、难度、PVP 快捷开关'], onClick: open });
+    }
   };
 })();
 
@@ -38720,7 +38787,7 @@ class GuestAvatar extends NetPlayer {
 
 // ================================== the host ==================================
 class LocalHost {
-  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.sigMode = ''; this.dimSeq = 0; }
+  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.allow3d = this.opts.allow3d !== false; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.sigMode = ''; this.dimSeq = 0; }
   async open() {
     this.state = 'connecting';
     return this.openSignal();
@@ -38901,7 +38968,7 @@ class LocalHost {
       structures: m.structures !== false, mode: g.mode === 'spectator' ? 'survival' : g.mode, difficulty: g.difficulty, hardcore: !!g.hardcore,
       dim: curDim, time: g.worldTime, weather: g.weather, rain: g.rainTarget, spawn: g.player.spawn || m.spawn, near: [sp[0], sp[1], sp[2]], host: this.hostName(),
       saved, sponsor: this.sponsor, players: [...this.peers.values()].filter((q) => q.joined).map((q) => q.name), roster: this.roster(),
-      modPerms: this.modPerm(p.name), preKeys,
+      modPerms: this.modPerm(p.name), allow3d: this.allow3d !== false, preKeys,
       hostLook, looks,
     };
     // welcome 是进房的必需包：自定义皮肤 PNG 等可选字段太大时逐级去掉，绝不让它被背压/大小挡掉。
@@ -39241,6 +39308,12 @@ class LocalHost {
   onBlock(x, y, z, id, meta, wl) { if (this.peers.size) this.blocks.push([x, y, z, id, meta, wl]); }
   // a light roster with measured RTTs: the Tab list and the room panel use it on host and guests
   hostName() { return this.g.playerName || (Account.loggedIn && Account.name) || this.g.settings.netName || '房主'; }
+  // 房主开关：是否允许房客打开 3D 地图 / 种子地图（默认允许，改完立即通知所有房客）
+  setAllow3d(v) {
+    v = !!v; const changed = this.allow3d !== v; this.allow3d = v;
+    for (const p of this.peers.values()) if (p.joined && p.link && p.link.send) p.link.send({ t: 'allow3d', v });
+    if (changed) { try { this.g.ui.message('房客打开 3D 地图：' + (v ? '允许' : '已禁止'), v ? '#55FF55' : '#FFAA00'); } catch (e) { } }
+  }
   // 逐个房客的模组权限：默认都关；房主在 房间 → 模组 里打开后立即发过去
   modPerm(name) {
     if (!this.modPerms) this.modPerms = new Map();
@@ -39280,6 +39353,7 @@ class LocalHost {
 // ================================== the guest ==================================
 class LocalGuest {
   constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.state = 'connecting'; this.joined = false; this.ready = false; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; this.msig = null; this.sigMode = ''; this.switching = false; this.dimSeq = 0; this.dimKeys = null;
+    this.allow3d = true;
     this.rcTries = 0; this.rcTimer = null; this.userLeft = false; this.pingHist = []; }
   async join() {
     this.state = 'connecting';
@@ -39443,6 +39517,7 @@ class LocalGuest {
     const wbes0 = [...(this.wbes || []), ...((this.wbesD && this.wbesD[curDim]) || [])];
     const permNorm = (p) => (typeof modPermNormalize === 'function' ? modPermNormalize(p) : { chain: !!(p && p.chain), ore: !!(p && p.ore) });
     this.modPerms = permNorm(m.modPerms);
+    this.allow3d = m.allow3d !== false;
     g.guestModPerms = this.modPerms; g._oreCache = null;
     this.meta = {
       id, name: m.name + '（联机）', seed: String(m.seed), gen: m.gen || 2, mode: m.mode, flat: !!m.flat, flatLayers: m.flatLayers, flatBiome: m.flatBiome, flatOpts: m.flatOpts, biome: m.biome, worldType: m.worldType, experiments: m.experiments, gameRules: m.gameRules || {},
@@ -39533,6 +39608,15 @@ class LocalGuest {
         this.latency = Math.max(0, Math.round(performance.now() - this.pingAt)); this.pingAt = 0;
       } break;
       case 'roster': if (Array.isArray(m.players)) this.roster = m.players; break;
+      case 'allow3d': {
+        const v = m.v !== false, changed = this.allow3d !== v;
+        this.allow3d = v;
+        if (typeof notifyRoom3DPermission === 'function') {
+          if (changed) notifyRoom3DPermission(g, true);
+          else if (!v) notifyRoom3DPermission(g, false);
+        }
+        break;
+      }
       case 'modperm': {
         this.modPerms = (typeof modPermNormalize === 'function' ? modPermNormalize(m.perms) : { chain: !!(m.perms && m.perms.chain), ore: !!(m.perms && m.perms.ore) }); g.guestModPerms = this.modPerms; g._oreCache = null;
         const on = Object.keys(this.modPerms).filter((k) => this.modPerms[k]);
@@ -40225,16 +40309,18 @@ class LocalRoomStatusScreen extends MenuScreen {
 
 // 房间设置：公开 / 人数 / 房间名。房主可以随时改，公开房间列表会跟着更新。
 class RoomSettingsScreen extends FormScreen {
-  constructor(game, parent, host) { super(game, '房间设置', parent); this.host = host; this.title = host.title || '我的世界'; this.max = host.max || 4; this.public = host.public !== false; }
+  constructor(game, parent, host) { super(game, '房间设置', parent); this.host = host; this.title = host.title || '我的世界'; this.max = host.max || 4; this.public = host.public !== false; this.allow3d = host.allow3d !== false; }
   layout() {
     const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
     const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200, hw = nar ? Math.floor((bw - 4) / 2) : 98;
     this.fields = {};
     this.addField('title', bx, 54, bw, nar ? '房间名' : '房间名（公开列表里显示）', 32, (v) => v.slice(0, 32));
     const sizes = [2, 4, 6, 8, 10];
+    const y3 = u.h < 200 ? 108 : 112;
     this.widgets = [
       { x: bx, y: 86, w: hw, h: 18, label: () => '公开房间：' + (this.public ? '开' : '关'), onClick: () => { this.public = !this.public; } },
       { x: bx + hw + 4, y: 86, w: hw, h: 18, label: () => '人数：' + this.max, tip: ['包括房主；人数越多，房主浏览器负担越大'], onClick: () => { this.max = sizes[(sizes.indexOf(this.max) + 1) % sizes.length]; } },
+      { x: bx, y: y3, w: bw, h: 18, label: () => '房客可打开 3D 地图：' + (this.allow3d ? '开' : '关'), tip: ['关：房客不能打开种子 / 3D 地图查看器，正在看的会被关闭并提示', '开：房客可以打开 2D / 3D 种子地图（房主自己始终可以打开）'], onClick: () => { this.allow3d = !this.allow3d; } },
       { x: bx, y: u.h - 52, w: bw, h: 18, gold: true, label: '应用设置', onClick: () => this.apply() },
       { x: bx, y: u.h - 30, w: bw, h: 18, label: '返回', onClick: () => this.game.ui.open(this.parent) },
     ];
@@ -40243,11 +40329,12 @@ class RoomSettingsScreen extends FormScreen {
   drawExtra(ui) { this.drawFields(ui); if (this.note) Font.center(ui.ctx, fitText(this.note, ui.w - 8), ui.w / 2, ui.h - 66, this.noteColor); }
   apply() {
     const H = this.host, t = (this.title || '我的世界').slice(0, 32);
-    H.title = t; H.public = this.public; H.max = this.max;
+    H.title = t; H.public = this.public; H.max = this.max; H.allow3d = this.allow3d;
     if (H.relay && H.relay.update) H.relay.update({ public: this.public, title: t, max: this.max });
     if (H.msig && H.msig.updateLobby) H.msig.updateLobby({ public: this.public, title: t, max: this.max });
+    if (typeof H.setAllow3d === 'function') H.setAllow3d(this.allow3d);
     this.game.ui.hideInput();
-    this.game.ui.message(`房间设置：${this.public ? '公开' : '不公开'} · 最多 ${this.max} 人`, '#55FF55');
+    this.game.ui.message(`房间设置：${this.public ? '公开' : '不公开'} · 最多 ${this.max} 人 · 房客 3D 地图：${this.allow3d ? '开' : '关'}`, '#55FF55');
     this.game.ui.open(this.parent);
   }
   back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
@@ -40940,17 +41027,80 @@ const Minimap = {
   },
 };
 
-// 小地图在 HUD 上的位置与尺寸（右上角；F3 调试开启时右下角）——手机端点击判定、其它 HUD 避让也用这个
+// ---- 联机房间：房主开关房客能否打开 3D 地图 / 种子地图 ----
+const ROOM3D_CHAT = '[ROOM3D]';
+function room3DAllowed(g) {
+  if (!g) return true;
+  if (g.p2pGuest) return g.p2pGuest.allow3d !== false;
+  if (g.p2pHost) return true;
+  if (g.net && g.net.room) {
+    if (g.net.room.isOwner) return true;
+    return g.netRoomAllow3d !== false;
+  }
+  return true;
+}
+function openSeedMap(g, parent) {
+  if (!room3DAllowed(g)) {
+    try { g.ui.message('房主已关闭 3D 地图，房客暂时不能打开', '#FFAA00'); } catch (e) { }
+    return false;
+  }
+  g.ui.open(new SeedMapScreen(g, parent || null));
+  return true;
+}
+function notifyRoom3DPermission(g, announce) {
+  let ok = true;
+  try { ok = room3DAllowed(g); } catch (e) { }
+  if (ok) {
+    if (announce) { try { g.ui.message('房主允许打开 3D 地图了', '#55FF55'); } catch (e) { } }
+    return;
+  }
+  try {
+    const scr = g && g.ui && g.ui.screen;
+    if (typeof SeedMapScreen !== 'undefined' && scr instanceof SeedMapScreen) scr.closeScreen();
+  } catch (e) { }
+  if (announce) { try { g.ui.message('房主已关闭 3D 地图，房客暂时不能打开', '#FFAA00'); } catch (e) { } }
+}
+// 服务器房间没有自定义房间设置协议：房主用一条隐藏聊天消息同步 3D 地图开关，只有房主发的才生效
+function applyRoom3DChat(g, text, from) {
+  text = String(text || '');
+  if (!text.startsWith(ROOM3D_CHAT)) return false;
+  try {
+    const owner = g && g.net && g.net.room && g.net.room.owner;
+    if (owner && from && String(from).toLowerCase() !== String(owner).toLowerCase()) return true;
+    const v = text.slice(ROOM3D_CHAT.length).trim() !== '0';
+    const changed = (g.netRoomAllow3d !== false) !== v;
+    g.netRoomAllow3d = v;
+    notifyRoom3DPermission(g, changed);
+  } catch (e) { }
+  return true;
+}
+function sendNetRoom3D(g, v) {
+  if (!(g && g.net && g.net.room && g.net.room.isOwner)) return;
+  g.netRoomAllow3d = !!v;
+  try { g.net.send({ t: 'chat', text: ROOM3D_CHAT + (v ? '1' : '0') }); } catch (e) { }
+}
+
+// 小地图在 HUD 上的位置与尺寸（默认右上角，F3 调试时自动右下角；可自定义四角或任意位置）
 function mmRect(ui) {
   const s = ui.game.settings || {};
   const sw = ui.w, sh = ui.h;
   const size = Math.round(Math.max(36, Math.min(72, Math.min(sw, sh) * 0.30)) * Math.max(0.7, Math.min(1.6, Number(s.minimapSize) || 1)));
-  const margin = 4;
-  let x = sw - size - margin, y = margin;
-  if (ui.debug) { x = sw - size - margin; y = sh - size - margin - 2; }
-  if (x < 2) x = 2; if (y < 2) y = 2;
   const sf = ui.safe ? ui.safe() : null;
-  if (sf) { if (sf.r) x = Math.min(x, sw - size - (sf.r || 0) - 2); if (sf.t) y = Math.max(y, (sf.t || 0) + 2); if (sf.b) y = Math.min(y, sh - size - (sf.b || 0) - 2); }
+  const l = (sf && sf.l) || 0, r = (sf && sf.r) || 0, t = (sf && sf.t) || 0, b = (sf && sf.b) || 0;
+  const padL = l + 4, padT = t + 4, padR = r + 4, padB = b + 6;
+  const minX = padL, maxX = Math.max(minX, sw - size - padR);
+  const minY = padT, maxY = Math.max(minY, sh - size - padB);
+  const pos = s.minimapPos || 'auto';
+  let x, y;
+  if (pos === 'custom') {
+    const fx = Math.max(0, Math.min(1, Number.isFinite(+s.minimapX) ? +s.minimapX : 0.5));
+    const fy = Math.max(0, Math.min(1, Number.isFinite(+s.minimapY) ? +s.minimapY : 0.5));
+    x = minX + (maxX - minX) * fx; y = minY + (maxY - minY) * fy;
+  } else {
+    const p = pos === 'auto' ? (ui.debug ? 'br' : 'tr') : pos;
+    const left = p === 'tl' || p === 'bl', bottom = p === 'bl' || p === 'br';
+    x = left ? minX : maxX; y = bottom ? maxY : minY;
+  }
   return { x: Math.round(x), y: Math.round(y), w: size, h: size };
 }
 
@@ -40994,7 +41144,8 @@ function mmDrawHud(ui) {
     c.save();
     mmShape(c, x, y, size, round);
     c.save(); c.clip();
-    c.fillStyle = 'rgba(14,18,26,0.72)'; c.fillRect(x, y, size, size);
+    const bgA = Math.max(0, Math.min(1, Number.isFinite(+s.minimapBg) ? +s.minimapBg : 0.72));
+    c.fillStyle = 'rgba(14,18,26,' + bgA.toFixed(2) + ')'; c.fillRect(x, y, size, size);
     const cxS = x + size / 2, cyS = y + size / 2, pscale = size / MM_N, rot = !!s.minimapRotate;
     // 用“显示中这张图”的锚点/步长定位，重建期间旧图仍然严格对齐玩家位置（缩放切换也不闪）
     const dAx = Minimap.hasImage ? Minimap.dispAX : Minimap.anchorX;
@@ -41026,23 +41177,46 @@ function mmDrawHud(ui) {
         c.fillStyle = col; c.beginPath(); c.arc(dx, dz, r, 0, 6.3); c.fill();
       }
     }
+    // 路标点（小地图上显示当前位置附近的路标，超出地图范围时贴边显示方向）
+    if (s.minimapWaypoints !== false && typeof Waypoints !== 'undefined') {
+      try {
+        const wl = Waypoints.list(g) || [];
+        const lim = size / 2 - 4;
+        for (const wp of wl) {
+          if (!wp || !wp.pos) continue;
+          let dx = ((wp.pos[0] + 0.5 - p.pos[0]) / step) * pscale, dz = ((wp.pos[2] + 0.5 - p.pos[2]) / step) * pscale;
+          const dd = Math.hypot(dx, dz);
+          if (dd > lim) { dx = dx / dd * lim; dz = dz / dd * lim; }
+          c.fillStyle = 'rgba(0,0,0,0.85)';
+          c.beginPath(); c.arc(dx, dz, 3.4, 0, 6.3); c.fill();
+          c.fillStyle = wp.color || '#FFFF55';
+          c.beginPath(); c.arc(dx, dz, 2.2, 0, 6.3); c.fill();
+        }
+      } catch (e) { }
+    }
     c.restore();
     // 玩家箭头（始终在中心，指向前方）
-    c.save(); c.translate(cxS, cyS); c.rotate(rot ? 0 : -(p.yaw || 0));
-    c.beginPath(); c.moveTo(0, -3.8); c.lineTo(2.7, 2.9); c.lineTo(0, 1.5); c.lineTo(-2.7, 2.9); c.closePath();
-    c.fillStyle = '#FFFFFF'; c.fill(); c.lineWidth = 1; c.strokeStyle = 'rgba(0,0,0,0.85)'; c.stroke();
-    c.restore();
+    if (s.minimapArrow !== false) {
+      c.save(); c.translate(cxS, cyS); c.rotate(rot ? 0 : -(p.yaw || 0));
+      c.beginPath(); c.moveTo(0, -3.8); c.lineTo(2.7, 2.9); c.lineTo(0, 1.5); c.lineTo(-2.7, 2.9); c.closePath();
+      c.fillStyle = '#FFFFFF'; c.fill(); c.lineWidth = 1; c.strokeStyle = 'rgba(0,0,0,0.85)'; c.stroke();
+      c.restore();
+    }
     // 方位 N（旋转小地图时跟着转）
-    const yaw = p.yaw || 0, nx = rot ? Math.sin(yaw) : 0, ny = rot ? -Math.cos(yaw) : -1;
-    const nxp = cxS + nx * (size / 2 - 6), nyp = cyS + ny * (size / 2 - 6);
-    Font.center(c, 'N', nxp + 1, nyp + 1, '#000000', false);
-    Font.center(c, 'N', nxp, nyp, '#FF6B6B', false);
+    if (s.minimapCompass !== false) {
+      const yaw = p.yaw || 0, nx = rot ? Math.sin(yaw) : 0, ny = rot ? -Math.cos(yaw) : -1;
+      const nxp = cxS + nx * (size / 2 - 6), nyp = cyS + ny * (size / 2 - 6);
+      Font.center(c, 'N', nxp + 1, nyp + 1, '#000000', false);
+      Font.center(c, 'N', nxp, nyp, '#FF6B6B', false);
+    }
     c.restore(); // clip
     // 边框
-    mmShape(c, x + 0.5, y + 0.5, size - 1, round);
-    c.lineWidth = 1; c.strokeStyle = 'rgba(0,0,0,0.9)'; c.stroke();
-    mmShape(c, x + 1.5, y + 1.5, size - 3, round);
-    c.strokeStyle = 'rgba(200,210,225,0.35)'; c.stroke();
+    if (s.minimapBorder !== false) {
+      mmShape(c, x + 0.5, y + 0.5, size - 1, round);
+      c.lineWidth = 1; c.strokeStyle = 'rgba(0,0,0,0.9)'; c.stroke();
+      mmShape(c, x + 1.5, y + 1.5, size - 3, round);
+      c.strokeStyle = 'rgba(200,210,225,0.35)'; c.stroke();
+    }
     c.restore();
     // 坐标
     if (s.minimapCoords !== false) {
@@ -41148,7 +41322,12 @@ function l3TileOf(b, face, meta) {
   let t;
   try { t = b.texFn ? b.texFn.call(b, face, meta) : b.tex[face]; } catch (e) { t = b.tex[face]; }
   if (t === undefined || t === null) t = b.tex[face];
-  if (t === undefined || t === null) t = b.tex[0] || 0;
+  // 数据包/原版模型方块（堆肥桶、楼梯、栅栏……）没有传统六面贴图，tex 全是 0；
+  // 以前会落到图集 0 号（石头），远景 LOD 就变成石头。用方块的粒子贴图兜底。
+  const modelNoTex = b.shape === SH_MODEL && !(b.tex && b.tex.some((v) => v));
+  if (modelNoTex && !b.texFn && !t) t = b.particle || 0;
+  if (t === undefined || t === null) t = b.tex[face];
+  if (t === undefined || t === null) t = b.tex[0] || b.particle || 0;
   return t & 65535;
 }
 
@@ -41508,22 +41687,60 @@ class LiveWorld3D {
     const sh = l3c(Math.min(1, fshade * lit) * 255);
     w.quad(pts, uvs, layer, overlay, sh, alpha, cr, cg, cb);
   }
+  // 用原版方块模型（models.js / VM）绘制堆肥桶、楼梯、栅栏、门等数据方块；
+  // 以前这里把它们当成整块石头立方体，堆肥桶就变成了一块石头。
+  emitVModel(wOp, wTr, ch, b, meta, lx, wy, lz, wx, wz, nbState, nbId, nbLight, litOf) {
+    if (typeof VM === 'undefined' || !VM.ready) return false;
+    let st;
+    try { st = vanillaState(b, meta, (dx, dy, dz) => nbState(wx + dx, wy + dy, wz + dz)); } catch (e) { return false; }
+    if (!st || !VM.has(st.key)) return false;
+    let parts;
+    try { parts = VM.select(st.key, st.p, typeof hash3 === 'function' ? hash3(wx, wy, wz, 1234) : 0.5); } catch (e) { return false; }
+    if (!parts || !parts.length) return false;
+    const tint = b.tint ? this.tintFor(ch, lx, lz, b) : null;
+    const w = b.render === 'translucent' ? wTr : wOp;
+    let any = false;
+    for (const quads of parts) for (const q of quads) {
+      if (!q || !q.p || !q.uv) continue;
+      if (q.cull >= 0) {
+        const n = L3_FACES[q.cull].n, nid = nbId(wx + n[0], wy + n[1], wz + n[2]);
+        if (nid < 0) continue;
+        if (SOLIDCUBE[nid]) continue;
+        if (b.cullSame && nid === b.id) continue;
+      }
+      let litVal;
+      if (q.cull >= 0) { const n = L3_FACES[q.cull].n; litVal = litOf(nbLight(wx + n[0], wy + n[1], wz + n[2])); }
+      else litVal = litOf(nbLight(wx, wy, wz));
+      let cr = 255, cg = 255, cb = 255;
+      if (q.tint >= 0) { const tc = tint || [124, 189, 107]; cr = l3c(tc[0]); cg = l3c(tc[1]); cb = l3c(tc[2]); }
+      const fshade = q.shade ? (q.dir >= 0 ? L3_FACE_SHADE[q.dir] : (0.8 + 0.2 * Math.max(0, q.n ? q.n[1] : 0))) : 1.0;
+      const pts = [], uvs = [];
+      for (let k = 0; k < 4; k++) { pts.push([lx + q.p[k][0], wy + q.p[k][1], lz + q.p[k][2]]); uvs.push(q.uv[k]); }
+      this.emitQuad(w, pts, uvs, q.layer & 65535, 65535, cr, cg, cb, litVal, 255, fshade);
+      any = true;
+    }
+    return any;
+  }
   buildVoxel(world, ch, opW, trW, dim, cutY) {
     const sections = ch.bs.length, height = sections * 16;
     const cut = cutY === undefined || cutY === null ? height - 1 : Math.max(-1, Math.min(height - 1, cutY | 0));
     const cx0 = ch.cx << 4, cz0 = ch.cz << 4;
     const ckey2 = (a, b) => ckey(a, b);
-    const nbId = (x, y, z) => {
-      if (y < 0 || y >= height) return 0;
-      if (y > cut) return 0; // 高于切层的方块按空气处理：露出洞穴与埋藏结构
-      if (dim === 'nether' && y >= 121) return 0; // 下界顶部岩层/基岩盖在 3D 实景里按空气处理，露出洞穴地形
+    const nbStateAt = (x, y, z) => {
+      if (y < 0 || y >= height) return [0, 0];
+      if (y > cut) return [0, 0]; // 高于切层的方块按空气处理：露出洞穴与埋藏结构
+      if (dim === 'nether' && y >= 121) return [0, 0]; // 下界顶部岩层/基岩盖在 3D 实景里按空气处理，露出洞穴地形
       const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
       const c = (cx === ch.cx && cz === ch.cz) ? ch : world.chunks.get(ckey2(cx, cz));
-      if (!c) return -1; // 相邻区块还没加载：不画边界剖面，避免露出地下整面石墙
-      const s = c.bs[y >> 4]; if (!s) return 0;
-      const d = s.d[((y & 15) << 8) | ((z & 15) << 4) | (x & 15)];
-      return s.n < 0 ? d : (s.p ? s.p[d] : 0);
+      if (!c) return [-1, 0]; // 相邻区块还没加载：不画边界剖面，避免露出地下整面石墙
+      const s = c.bs[y >> 4]; if (!s) return [0, 0];
+      const off = ((y & 15) << 8) | ((z & 15) << 4) | (x & 15);
+      const raw = s.d[off], id = s.n < 0 ? raw : (s.p ? s.p[raw] : 0);
+      if (!id) return [0, 0];
+      const sm = c.ms && c.ms[y >> 4];
+      return [id, sm ? sm[off] : 0];
     };
+    const nbId = (x, y, z) => nbStateAt(x, y, z)[0];
     const nbLight = (x, y, z) => {
       if (y < 0 || y >= height || y > cut) return dim === 'nether' ? 0 : 0xF0;
       const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
@@ -41591,6 +41808,7 @@ class LiveWorld3D {
           this.emitQuad(w, p2, uvs, tile, 65535, cr, cg, cb, li, alpha, 0.94);
           continue;
         }
+        if (shape === SH_MODEL && b.solid && this.emitVModel(opW, trW, ch, b, meta, lx, wy, lz, wx, wz, nbStateAt, nbId, nbLight, litOf)) continue;
         if (shape === SH_BOXES || shape === SH_CACTUS || (shape === SH_MODEL && b.solid)) {
           let boxes;
           if (shape === SH_CACTUS) boxes = [[1, 0, 1, 15, 16, 15]];
@@ -41611,10 +41829,10 @@ class LiveWorld3D {
               const nid = nbId(wx + n[0], wy + n[1], wz + n[2]);
               if (nid < 0) continue;
               if (flush && SOLIDCUBE[nid]) continue;
-              const layer = shape === SH_MODEL ? l3TileOf(b, 0, meta) : l3TileOf(b, f, meta);
+              const layer = shape === SH_MODEL ? (b.particle || l3TileOf(b, f, meta)) : l3TileOf(b, f, meta);
               const overlay = shape === SH_MODEL ? 0 : (b.overlay ? b.overlay[f] : 0);
               let cr = cr0, cg = cg0, cb = cb0;
-              if (shape !== SH_MODEL && !tint) { cr = 255; cg = 255; cb = 255; }
+              if (!tint) { cr = 255; cg = 255; cb = 255; }
               this.emitBoxFace(w, f, lx, wy, lz, ax, ay, az, bxx, byy, bzz, layer, overlay || 0, cr, cg, cb, litOf(nbLight(wx + n[0], wy + n[1], wz + n[2])), 255, L3_FACE_SHADE[f]);
             }
           }
@@ -42306,6 +42524,7 @@ class SeedMapScreen extends MenuScreen {
     this.seedNum = parseSeed(this.seed || '0');
     this.dim = (opts.dim && SM_DIMS.includes(opts.dim)) ? opts.dim : (SM_DIMS.includes(s.seedMapDim) ? s.seedMapDim : 'overworld');
     this.mode = (opts.mode === '3d' || opts.mode === '2d') ? opts.mode : '2d';
+    if (this.mode === '3d' && !room3DAllowed(game)) this.mode = '2d';
     // 游玩中打开 3D：直接显示当前所在维度、当前世界的真实方块
     if (this.mode === '3d' && game.state === 'play' && game.world) this.dim = game.dim || 'overworld';
     const p = game.player;
@@ -42316,7 +42535,7 @@ class SeedMapScreen extends MenuScreen {
     this.bpp2 = SM_DEFAULT_BPP;      // 2D 每像素代表多少方块
     this.biomeY = 64;                // 主世界群系采样高度层（-64..320）
     this.yaw3 = -0.65; this.tilt3 = 0.62;
-    this.auto3d = s.seedMapAuto3d !== false; this.auto3dPaused = false;
+    this.auto3d = s.seedMapAuto3d !== false && room3DAllowed(game); this.auto3dPaused = false;
     this.cutY = null; this.cutDrag = null; this.blockSel = null; this.hoverBlock = null; this.blockBtn = null; this.blockCpyBtn = null;
     this.seedStream = null; this.stage3 = null; this.userMoved = false;
     this.grid = null; this.gkey = ''; this.inflight = false; this.lastKey = ''; this.lastReq = 0;
@@ -42475,6 +42694,7 @@ class SeedMapScreen extends MenuScreen {
     return Math.max(0.06, this.R.w / 1600);
   }
   enter3DFrom2D(auto) {
+    if (!room3DAllowed(this.game)) { this.mode = '2d'; this.say('房主已关闭 3D 地图'); return; }
     this.mode = '3d';
     if (!auto) { const s = this.game.settings || (this.game.settings = {}); s.seedMap3d = true; this.saveSettings(); }
     this.auto3dPaused = false;
@@ -42496,7 +42716,7 @@ class SeedMapScreen extends MenuScreen {
     this.say('已缩远到 2D 种子图（继续放大到约 260 格宽会回到 3D 实景）');
   }
   maybeAuto3D() {
-    if (this.mode !== '2d') return;
+    if (this.mode !== '2d' || !room3DAllowed(this.game)) return;
     if (this.bpp2 > 1.4) { this.auto3dPaused = false; return; }
     if (!this.auto3d || this.auto3dPaused) return;
     if (this.R.w * this.bpp2 <= 260) this.enter3DFrom2D(true);
@@ -42539,7 +42759,10 @@ class SeedMapScreen extends MenuScreen {
     this.say('已切换到' + SM_DIM_CN[this.dim] + (this.dim === 'overworld' ? ' · 群系层 Y=' + this.biomeY : ''));
   }
   toggleMode() {
-    if (this.mode === '2d') { this.enter3DFrom2D(false); return; }
+    if (this.mode === '2d') {
+      if (!room3DAllowed(this.game)) { this.say('房主已关闭 3D 地图'); return; }
+      this.enter3DFrom2D(false); return;
+    }
     this.enter2DFrom3D(false);
   }
   zoomBy(f) {
@@ -44857,19 +45080,37 @@ function devClearHostile(g, radius) {
       const g = this.game, s = g.settings, onoff = (v) => v ? '开' : '关';
       const bt = (label, fn, extra) => ({ label, onClick: () => { fn(); g.saveSettings(); }, ...extra });
       const sl = (label, val, set, tip) => ({ slider: true, wide: true, value: val, label, onChange: (v) => { set(v); g.saveSettings(); }, tip });
+      const POS_NAMES = { auto: '自动', tl: '左上', tr: '右上', bl: '左下', br: '右下', custom: '自定义' };
+      const posOrder = ['auto', 'tl', 'tr', 'bl', 'br', 'custom'];
+      const pos = () => POS_NAMES[s.minimapPos || 'auto'] ? (s.minimapPos || 'auto') : 'auto';
+      const nx = () => clamp(Number.isFinite(+s.minimapX) ? +s.minimapX : 0.5, 0, 1);
+      const ny = () => clamp(Number.isFinite(+s.minimapY) ? +s.minimapY : 0.5, 0, 1);
+      const bg = () => clamp(Number.isFinite(+s.minimapBg) ? +s.minimapBg : 0.72, 0, 1);
       return [
         bt(() => '小地图：' + onoff(s.minimap !== false), () => { s.minimap = s.minimap === false; }, { wide: true, tip: ['屏幕角落显示小地图（游戏中按 M 开关）', '只读取本机已加载的区块，不额外发包，不影响联机性能'] }),
+        bt(() => '小地图位置：' + (POS_NAMES[pos()] || '自动'), () => {
+          const cur = pos(); s.minimapPos = posOrder[(posOrder.indexOf(cur) + 1) % posOrder.length];
+        }, { wide: true, tip: ['自动：默认右上角，F3 调试时自动右下角', '左上 / 右上 / 左下 / 右下：固定在屏幕四角', '自定义：用下面两条滑杆放到屏幕任意位置（自动避开安全区）'] }),
+        sl(() => '自定义水平位置：' + Math.round(nx() * 100) + '%', nx(), (v) => { s.minimapX = Math.round(v * 100) / 100; s.minimapPos = 'custom'; }, ['0% 最左 ～ 100% 最右；拖动后小地图位置自动变成“自定义”']),
+        sl(() => '自定义垂直位置：' + Math.round(ny() * 100) + '%', ny(), (v) => { s.minimapY = Math.round(v * 100) / 100; s.minimapPos = 'custom'; }, ['0% 最上 ～ 100% 最下；和水平位置一起决定小地图放在哪里']),
         sl(() => '小地图缩放：' + clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) + ' 级（' + (1 << (clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) - 1)) + ' 格/像素）', (clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) - 1) / 3, (v) => { s.minimapZoom = 1 + Math.round(v * 3); }, ['1 级最近（128 格宽）～ 4 级最远（1024 格宽）']),
         sl(() => '小地图大小：' + Math.round(clamp(Number(s.minimapSize) || 1, 0.7, 1.6) * 100) + '%', (clamp(Number(s.minimapSize) || 1, 0.7, 1.6) - 0.7) / 0.9, (v) => { s.minimapSize = Math.round((0.7 + v * 0.9) * 20) / 20; }, ['小地图在屏幕上的尺寸：70% ～ 160%']),
+        sl(() => '背景不透明度：' + Math.round(bg() * 100) + '%', bg(), (v) => { s.minimapBg = Math.round(v * 100) / 100; }, ['0% 完全透明 ～ 100% 完全不透明', '觉得小地图挡住画面时调低一点']),
         bt(() => '旋转跟随视角：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { wide: true, tip: ['开：小地图跟着视角转，前方始终朝上（Xaero 的旋转小地图）', '关：北朝上，只有玩家箭头跟着转'] }),
         bt(() => '生物雷达：' + onoff(s.minimapEntities !== false), () => { s.minimapEntities = s.minimapEntities === false; }, { wide: true, tip: ['显示附近实体：敌对生物红色、动物绿色、其他玩家青色', '末影龙 / 凋灵 / 远古守卫者用粉紫色标出'] }),
         bt(() => '圆形小地图：' + onoff(!!s.minimapRound), () => { s.minimapRound = !s.minimapRound; }, { wide: true, tip: ['切换圆形 / 圆角方形'] }),
         bt(() => '显示坐标：' + onoff(s.minimapCoords !== false), () => { s.minimapCoords = s.minimapCoords === false; }, { wide: true, tip: ['在小地图下方显示 X / Y / Z'] }),
-        bt(() => '打开种子地图查看器[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形（可切 3D、定位结构）', '游戏中按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ' 直接打开'] }),
+        bt(() => '显示方位 N：' + onoff(s.minimapCompass !== false), () => { s.minimapCompass = s.minimapCompass === false; }, { wide: true, tip: ['在小地图边缘显示红色 N 指北（旋转跟随视角时会跟着转）'] }),
+        bt(() => '显示路标点：' + onoff(s.minimapWaypoints !== false), () => { s.minimapWaypoints = s.minimapWaypoints === false; }, { wide: true, tip: ['在小地图上标出附近路标（B 添加，N 管理）；超出地图范围的会贴边显示方向'] }),
+        bt(() => '显示玩家箭头：' + onoff(s.minimapArrow !== false), () => { s.minimapArrow = s.minimapArrow === false; }, { wide: true, tip: ['关闭后小地图上不画中心的白色玩家箭头'] }),
+        bt(() => '显示小地图边框：' + onoff(s.minimapBorder !== false), () => { s.minimapBorder = s.minimapBorder === false; }, { wide: true, tip: ['关闭后不画外圈的深色边框，更简洁'] }),
+        bt(() => '打开种子地图查看器[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子直接查看群系和地形（可切 3D、定位结构）', '联机房间里房客能否打开由房主在 暂停 → 房间 里控制', '游戏中按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ' 直接打开'] }),
         bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['修改小地图、种子地图、联机调试、开发者调试等快捷入口按键', '也可以在 选项 → 控制 → 按键绑定 里修改'] }),
         bt('恢复小地图默认设置', () => {
           s.minimap = true; s.minimapZoom = 2; s.minimapSize = 1; s.minimapRotate = false; s.minimapEntities = true; s.minimapRound = false; s.minimapCoords = true;
+          s.minimapPos = 'auto'; s.minimapX = 0.5; s.minimapY = 0.5; s.minimapBg = 0.72; s.minimapCompass = true; s.minimapWaypoints = true; s.minimapArrow = true; s.minimapBorder = true;
           g.ui.message('小地图设置已恢复默认', '#FFFF55');
+          this.layout();
         }, { wide: true }),
       ];
     }
@@ -44908,7 +45149,7 @@ function devClearHostile(g, radius) {
       };
       return [
         bt(() => '联机调试（连接诊断）[' + kk('netdebug') + ']…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['实时查看连接：信令模式、ICE 路径类型与 RTT、通道状态、延迟曲线、收发包速率', '可一键重启 ICE、强制重连、复制诊断信息；游戏中按 ' + kk('netdebug') + ' 直接打开'] }),
-        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形：拖动平移、滚轮缩放、切换维度、2D / 3D 视图、定位结构', '游戏中按 ' + kk('seedmap') + ' 直接打开'] }),
+        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子直接查看群系和地形：拖动平移、滚轮缩放、切换维度、2D / 3D 视图、定位结构', '联机房间里房客能否打开由房主控制', '游戏中按 ' + kk('seedmap') + ' 直接打开'] }),
         bt(() => '小地图设置[' + kk('minimap') + ']…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['开关小地图、缩放级别、大小、旋转跟随、生物雷达、圆形、坐标', '游戏中按 ' + kk('minimap') + ' 开关小地图'] }),
         bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['在设置里自定义所有快捷键：开发者调试、联机调试、小地图、种子地图', '以及移动、跳跃、物品栏、JEI、缩放等原版按键；也可以从 选项 → 控制 → 按键绑定 进入'] }),
         bt('客户端功能…', () => g.ui.open(new ClientFeaturesScreen(g, this)), { wide: true, tip: ['全亮、缩放、精简 HUD、按键显示等本地手感和显示开关', '下面还有实时客户端调试信息和调试动作'] }),
@@ -45039,8 +45280,8 @@ function devClearHostile(g, radius) {
         bt('回满生命和饱食', () => { const p = g.player; p.health = p.maxHealth; p.food = 20; p.saturation = 5; p.exhaustion = 0; g.ui.message('生命和饱食已回满', '#55FF55'); }, { wide: true }),
         bt(() => '小地图：' + onoff(s.minimap !== false), () => { s.minimap = s.minimap === false; }, { tip: ['屏幕角落显示小地图（游戏中按 M 开关）'] }),
         bt(() => '小地图旋转跟随：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { tip: ['开：小地图跟着视角转，前方朝上'] }),
-        bt('小地图设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['缩放、大小、旋转、生物雷达、圆形、坐标、种子地图入口'] }),
-        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子看群系和地形，支持 3D 和结构定位（' + kk('seedmap') + '）'] }),
+        bt('小地图设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['位置（四角/自定义 XY）、缩放、大小、背景透明度、旋转、雷达、形状、坐标、方位、路标、箭头、边框'] }),
+        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子看群系和地形，支持 3D 和结构定位（' + kk('seedmap') + '）', '联机房间里房客能否打开由房主控制'] }),
         bt(() => '联机调试（连接诊断）[' + kk('netdebug') + ']…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['查看联机状态、延迟、吞吐和事件日志（' + kk('netdebug') + '）'] }),
         bt(() => '打开开发者调试[' + kk('devmenu') + ']…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项（' + kk('devmenu') + '）'] }),
         bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['自定义快捷入口按键：开发者调试 / 联机调试 / 小地图 / 种子地图', '也能在 选项 → 控制 → 按键绑定 里修改'] }),
@@ -45295,6 +45536,8 @@ function devClearHostile(g, radius) {
           label: () => '矿透范围：' + clamp(Math.round(Number(s.modOreR) || 4), 2, 8) + ' 个区块',
           onChange: (v) => { s.modOreR = Math.round(2 + v * 6); g.saveSettings(); g._oreCache = null; },
           tip: ['范围越大扫描越慢；手机上建议 3~4 个区块'] },
+        { label: '小地图设置…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true,
+          tip: ['自定义小地图位置（左上/右上/左下/右下/任意 XY）、大小、缩放、透明度、路标、方位、箭头、边框', '还能打开种子地图 / 3D 地图查看器'] },
         { label: '恢复默认', onClick: () => {
           s.modChain = false; s.modOre = false; s.modChainR = 4; s.modOreR = 4; s.modAppleSkin = true;
           s.modChainMode = 0; s.modChainMax = 0; s.modChainSneak = true;

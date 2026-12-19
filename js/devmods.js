@@ -370,19 +370,37 @@ function devClearHostile(g, radius) {
       const g = this.game, s = g.settings, onoff = (v) => v ? '开' : '关';
       const bt = (label, fn, extra) => ({ label, onClick: () => { fn(); g.saveSettings(); }, ...extra });
       const sl = (label, val, set, tip) => ({ slider: true, wide: true, value: val, label, onChange: (v) => { set(v); g.saveSettings(); }, tip });
+      const POS_NAMES = { auto: '自动', tl: '左上', tr: '右上', bl: '左下', br: '右下', custom: '自定义' };
+      const posOrder = ['auto', 'tl', 'tr', 'bl', 'br', 'custom'];
+      const pos = () => POS_NAMES[s.minimapPos || 'auto'] ? (s.minimapPos || 'auto') : 'auto';
+      const nx = () => clamp(Number.isFinite(+s.minimapX) ? +s.minimapX : 0.5, 0, 1);
+      const ny = () => clamp(Number.isFinite(+s.minimapY) ? +s.minimapY : 0.5, 0, 1);
+      const bg = () => clamp(Number.isFinite(+s.minimapBg) ? +s.minimapBg : 0.72, 0, 1);
       return [
         bt(() => '小地图：' + onoff(s.minimap !== false), () => { s.minimap = s.minimap === false; }, { wide: true, tip: ['屏幕角落显示小地图（游戏中按 M 开关）', '只读取本机已加载的区块，不额外发包，不影响联机性能'] }),
+        bt(() => '小地图位置：' + (POS_NAMES[pos()] || '自动'), () => {
+          const cur = pos(); s.minimapPos = posOrder[(posOrder.indexOf(cur) + 1) % posOrder.length];
+        }, { wide: true, tip: ['自动：默认右上角，F3 调试时自动右下角', '左上 / 右上 / 左下 / 右下：固定在屏幕四角', '自定义：用下面两条滑杆放到屏幕任意位置（自动避开安全区）'] }),
+        sl(() => '自定义水平位置：' + Math.round(nx() * 100) + '%', nx(), (v) => { s.minimapX = Math.round(v * 100) / 100; s.minimapPos = 'custom'; }, ['0% 最左 ～ 100% 最右；拖动后小地图位置自动变成“自定义”']),
+        sl(() => '自定义垂直位置：' + Math.round(ny() * 100) + '%', ny(), (v) => { s.minimapY = Math.round(v * 100) / 100; s.minimapPos = 'custom'; }, ['0% 最上 ～ 100% 最下；和水平位置一起决定小地图放在哪里']),
         sl(() => '小地图缩放：' + clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) + ' 级（' + (1 << (clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) - 1)) + ' 格/像素）', (clamp(Math.round(Number(s.minimapZoom) || 2), 1, 4) - 1) / 3, (v) => { s.minimapZoom = 1 + Math.round(v * 3); }, ['1 级最近（128 格宽）～ 4 级最远（1024 格宽）']),
         sl(() => '小地图大小：' + Math.round(clamp(Number(s.minimapSize) || 1, 0.7, 1.6) * 100) + '%', (clamp(Number(s.minimapSize) || 1, 0.7, 1.6) - 0.7) / 0.9, (v) => { s.minimapSize = Math.round((0.7 + v * 0.9) * 20) / 20; }, ['小地图在屏幕上的尺寸：70% ～ 160%']),
+        sl(() => '背景不透明度：' + Math.round(bg() * 100) + '%', bg(), (v) => { s.minimapBg = Math.round(v * 100) / 100; }, ['0% 完全透明 ～ 100% 完全不透明', '觉得小地图挡住画面时调低一点']),
         bt(() => '旋转跟随视角：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { wide: true, tip: ['开：小地图跟着视角转，前方始终朝上（Xaero 的旋转小地图）', '关：北朝上，只有玩家箭头跟着转'] }),
         bt(() => '生物雷达：' + onoff(s.minimapEntities !== false), () => { s.minimapEntities = s.minimapEntities === false; }, { wide: true, tip: ['显示附近实体：敌对生物红色、动物绿色、其他玩家青色', '末影龙 / 凋灵 / 远古守卫者用粉紫色标出'] }),
         bt(() => '圆形小地图：' + onoff(!!s.minimapRound), () => { s.minimapRound = !s.minimapRound; }, { wide: true, tip: ['切换圆形 / 圆角方形'] }),
         bt(() => '显示坐标：' + onoff(s.minimapCoords !== false), () => { s.minimapCoords = s.minimapCoords === false; }, { wide: true, tip: ['在小地图下方显示 X / Y / Z'] }),
-        bt(() => '打开种子地图查看器[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形（可切 3D、定位结构）', '游戏中按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ' 直接打开'] }),
+        bt(() => '显示方位 N：' + onoff(s.minimapCompass !== false), () => { s.minimapCompass = s.minimapCompass === false; }, { wide: true, tip: ['在小地图边缘显示红色 N 指北（旋转跟随视角时会跟着转）'] }),
+        bt(() => '显示路标点：' + onoff(s.minimapWaypoints !== false), () => { s.minimapWaypoints = s.minimapWaypoints === false; }, { wide: true, tip: ['在小地图上标出附近路标（B 添加，N 管理）；超出地图范围的会贴边显示方向'] }),
+        bt(() => '显示玩家箭头：' + onoff(s.minimapArrow !== false), () => { s.minimapArrow = s.minimapArrow === false; }, { wide: true, tip: ['关闭后小地图上不画中心的白色玩家箭头'] }),
+        bt(() => '显示小地图边框：' + onoff(s.minimapBorder !== false), () => { s.minimapBorder = s.minimapBorder === false; }, { wide: true, tip: ['关闭后不画外圈的深色边框，更简洁'] }),
+        bt(() => '打开种子地图查看器[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子直接查看群系和地形（可切 3D、定位结构）', '联机房间里房客能否打开由房主在 暂停 → 房间 里控制', '游戏中按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ' 直接打开'] }),
         bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['修改小地图、种子地图、联机调试、开发者调试等快捷入口按键', '也可以在 选项 → 控制 → 按键绑定 里修改'] }),
         bt('恢复小地图默认设置', () => {
           s.minimap = true; s.minimapZoom = 2; s.minimapSize = 1; s.minimapRotate = false; s.minimapEntities = true; s.minimapRound = false; s.minimapCoords = true;
+          s.minimapPos = 'auto'; s.minimapX = 0.5; s.minimapY = 0.5; s.minimapBg = 0.72; s.minimapCompass = true; s.minimapWaypoints = true; s.minimapArrow = true; s.minimapBorder = true;
           g.ui.message('小地图设置已恢复默认', '#FFFF55');
+          this.layout();
         }, { wide: true }),
       ];
     }
@@ -421,7 +439,7 @@ function devClearHostile(g, radius) {
       };
       return [
         bt(() => '联机调试（连接诊断）[' + kk('netdebug') + ']…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['实时查看连接：信令模式、ICE 路径类型与 RTT、通道状态、延迟曲线、收发包速率', '可一键重启 ICE、强制重连、复制诊断信息；游戏中按 ' + kk('netdebug') + ' 直接打开'] }),
-        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形：拖动平移、滚轮缩放、切换维度、2D / 3D 视图、定位结构', '游戏中按 ' + kk('seedmap') + ' 直接打开'] }),
+        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子直接查看群系和地形：拖动平移、滚轮缩放、切换维度、2D / 3D 视图、定位结构', '联机房间里房客能否打开由房主控制', '游戏中按 ' + kk('seedmap') + ' 直接打开'] }),
         bt(() => '小地图设置[' + kk('minimap') + ']…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['开关小地图、缩放级别、大小、旋转跟随、生物雷达、圆形、坐标', '游戏中按 ' + kk('minimap') + ' 开关小地图'] }),
         bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['在设置里自定义所有快捷键：开发者调试、联机调试、小地图、种子地图', '以及移动、跳跃、物品栏、JEI、缩放等原版按键；也可以从 选项 → 控制 → 按键绑定 进入'] }),
         bt('客户端功能…', () => g.ui.open(new ClientFeaturesScreen(g, this)), { wide: true, tip: ['全亮、缩放、精简 HUD、按键显示等本地手感和显示开关', '下面还有实时客户端调试信息和调试动作'] }),
@@ -552,8 +570,8 @@ function devClearHostile(g, radius) {
         bt('回满生命和饱食', () => { const p = g.player; p.health = p.maxHealth; p.food = 20; p.saturation = 5; p.exhaustion = 0; g.ui.message('生命和饱食已回满', '#55FF55'); }, { wide: true }),
         bt(() => '小地图：' + onoff(s.minimap !== false), () => { s.minimap = s.minimap === false; }, { tip: ['屏幕角落显示小地图（游戏中按 M 开关）'] }),
         bt(() => '小地图旋转跟随：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { tip: ['开：小地图跟着视角转，前方朝上'] }),
-        bt('小地图设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['缩放、大小、旋转、生物雷达、圆形、坐标、种子地图入口'] }),
-        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子看群系和地形，支持 3D 和结构定位（' + kk('seedmap') + '）'] }),
+        bt('小地图设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['位置（四角/自定义 XY）、缩放、大小、背景透明度、旋转、雷达、形状、坐标、方位、路标、箭头、边框'] }),
+        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子看群系和地形，支持 3D 和结构定位（' + kk('seedmap') + '）', '联机房间里房客能否打开由房主控制'] }),
         bt(() => '联机调试（连接诊断）[' + kk('netdebug') + ']…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['查看联机状态、延迟、吞吐和事件日志（' + kk('netdebug') + '）'] }),
         bt(() => '打开开发者调试[' + kk('devmenu') + ']…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项（' + kk('devmenu') + '）'] }),
         bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['自定义快捷入口按键：开发者调试 / 联机调试 / 小地图 / 种子地图', '也能在 选项 → 控制 → 按键绑定 里修改'] }),
@@ -808,6 +826,8 @@ function devClearHostile(g, radius) {
           label: () => '矿透范围：' + clamp(Math.round(Number(s.modOreR) || 4), 2, 8) + ' 个区块',
           onChange: (v) => { s.modOreR = Math.round(2 + v * 6); g.saveSettings(); g._oreCache = null; },
           tip: ['范围越大扫描越慢；手机上建议 3~4 个区块'] },
+        { label: '小地图设置…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true,
+          tip: ['自定义小地图位置（左上/右上/左下/右下/任意 XY）、大小、缩放、透明度、路标、方位、箭头、边框', '还能打开种子地图 / 3D 地图查看器'] },
         { label: '恢复默认', onClick: () => {
           s.modChain = false; s.modOre = false; s.modChainR = 4; s.modOreR = 4; s.modAppleSkin = true;
           s.modChainMode = 0; s.modChainMax = 0; s.modChainSneak = true;

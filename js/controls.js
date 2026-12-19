@@ -65,7 +65,7 @@ function pressAction(g, act, e) {
       return true;
     case 'netdebug': if (typeof NetDebugScreen !== 'undefined') ui.open(new NetDebugScreen(g, null)); return true;
     case 'minimap': s.minimap = s.minimap === false; g.saveSettings(); ui.message('小地图：' + (s.minimap === false ? '关' : '开'), '#FFFF55'); return false;
-    case 'seedmap': if (typeof SeedMapScreen !== 'undefined') ui.open(new SeedMapScreen(g, null)); return true;
+    case 'seedmap': if (typeof openSeedMap === 'function') openSeedMap(g, null); else if (typeof SeedMapScreen !== 'undefined') ui.open(new SeedMapScreen(g, null)); return true;
     case 'pickItem': g.pickBlock(); return false;
     case 'swapOffhand': if (g.mode !== 'spectator') g.swapOffhand(); return false;
     case 'drop':

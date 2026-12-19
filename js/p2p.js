@@ -583,7 +583,7 @@ class GuestAvatar extends NetPlayer {
 
 // ================================== the host ==================================
 class LocalHost {
-  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.sigMode = ''; this.dimSeq = 0; }
+  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.allow3d = this.opts.allow3d !== false; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.sigMode = ''; this.dimSeq = 0; }
   async open() {
     this.state = 'connecting';
     return this.openSignal();
@@ -764,7 +764,7 @@ class LocalHost {
       structures: m.structures !== false, mode: g.mode === 'spectator' ? 'survival' : g.mode, difficulty: g.difficulty, hardcore: !!g.hardcore,
       dim: curDim, time: g.worldTime, weather: g.weather, rain: g.rainTarget, spawn: g.player.spawn || m.spawn, near: [sp[0], sp[1], sp[2]], host: this.hostName(),
       saved, sponsor: this.sponsor, players: [...this.peers.values()].filter((q) => q.joined).map((q) => q.name), roster: this.roster(),
-      modPerms: this.modPerm(p.name), preKeys,
+      modPerms: this.modPerm(p.name), allow3d: this.allow3d !== false, preKeys,
       hostLook, looks,
     };
     // welcome 是进房的必需包：自定义皮肤 PNG 等可选字段太大时逐级去掉，绝不让它被背压/大小挡掉。
@@ -1104,6 +1104,12 @@ class LocalHost {
   onBlock(x, y, z, id, meta, wl) { if (this.peers.size) this.blocks.push([x, y, z, id, meta, wl]); }
   // a light roster with measured RTTs: the Tab list and the room panel use it on host and guests
   hostName() { return this.g.playerName || (Account.loggedIn && Account.name) || this.g.settings.netName || '房主'; }
+  // 房主开关：是否允许房客打开 3D 地图 / 种子地图（默认允许，改完立即通知所有房客）
+  setAllow3d(v) {
+    v = !!v; const changed = this.allow3d !== v; this.allow3d = v;
+    for (const p of this.peers.values()) if (p.joined && p.link && p.link.send) p.link.send({ t: 'allow3d', v });
+    if (changed) { try { this.g.ui.message('房客打开 3D 地图：' + (v ? '允许' : '已禁止'), v ? '#55FF55' : '#FFAA00'); } catch (e) { } }
+  }
   // 逐个房客的模组权限：默认都关；房主在 房间 → 模组 里打开后立即发过去
   modPerm(name) {
     if (!this.modPerms) this.modPerms = new Map();
@@ -1143,6 +1149,7 @@ class LocalHost {
 // ================================== the guest ==================================
 class LocalGuest {
   constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.state = 'connecting'; this.joined = false; this.ready = false; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; this.msig = null; this.sigMode = ''; this.switching = false; this.dimSeq = 0; this.dimKeys = null;
+    this.allow3d = true;
     this.rcTries = 0; this.rcTimer = null; this.userLeft = false; this.pingHist = []; }
   async join() {
     this.state = 'connecting';
@@ -1306,6 +1313,7 @@ class LocalGuest {
     const wbes0 = [...(this.wbes || []), ...((this.wbesD && this.wbesD[curDim]) || [])];
     const permNorm = (p) => (typeof modPermNormalize === 'function' ? modPermNormalize(p) : { chain: !!(p && p.chain), ore: !!(p && p.ore) });
     this.modPerms = permNorm(m.modPerms);
+    this.allow3d = m.allow3d !== false;
     g.guestModPerms = this.modPerms; g._oreCache = null;
     this.meta = {
       id, name: m.name + '（联机）', seed: String(m.seed), gen: m.gen || 2, mode: m.mode, flat: !!m.flat, flatLayers: m.flatLayers, flatBiome: m.flatBiome, flatOpts: m.flatOpts, biome: m.biome, worldType: m.worldType, experiments: m.experiments, gameRules: m.gameRules || {},
@@ -1396,6 +1404,15 @@ class LocalGuest {
         this.latency = Math.max(0, Math.round(performance.now() - this.pingAt)); this.pingAt = 0;
       } break;
       case 'roster': if (Array.isArray(m.players)) this.roster = m.players; break;
+      case 'allow3d': {
+        const v = m.v !== false, changed = this.allow3d !== v;
+        this.allow3d = v;
+        if (typeof notifyRoom3DPermission === 'function') {
+          if (changed) notifyRoom3DPermission(g, true);
+          else if (!v) notifyRoom3DPermission(g, false);
+        }
+        break;
+      }
       case 'modperm': {
         this.modPerms = (typeof modPermNormalize === 'function' ? modPermNormalize(m.perms) : { chain: !!(m.perms && m.perms.chain), ore: !!(m.perms && m.perms.ore) }); g.guestModPerms = this.modPerms; g._oreCache = null;
         const on = Object.keys(this.modPerms).filter((k) => this.modPerms[k]);
@@ -2088,16 +2105,18 @@ class LocalRoomStatusScreen extends MenuScreen {
 
 // 房间设置：公开 / 人数 / 房间名。房主可以随时改，公开房间列表会跟着更新。
 class RoomSettingsScreen extends FormScreen {
-  constructor(game, parent, host) { super(game, '房间设置', parent); this.host = host; this.title = host.title || '我的世界'; this.max = host.max || 4; this.public = host.public !== false; }
+  constructor(game, parent, host) { super(game, '房间设置', parent); this.host = host; this.title = host.title || '我的世界'; this.max = host.max || 4; this.public = host.public !== false; this.allow3d = host.allow3d !== false; }
   layout() {
     const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
     const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200, hw = nar ? Math.floor((bw - 4) / 2) : 98;
     this.fields = {};
     this.addField('title', bx, 54, bw, nar ? '房间名' : '房间名（公开列表里显示）', 32, (v) => v.slice(0, 32));
     const sizes = [2, 4, 6, 8, 10];
+    const y3 = u.h < 200 ? 108 : 112;
     this.widgets = [
       { x: bx, y: 86, w: hw, h: 18, label: () => '公开房间：' + (this.public ? '开' : '关'), onClick: () => { this.public = !this.public; } },
       { x: bx + hw + 4, y: 86, w: hw, h: 18, label: () => '人数：' + this.max, tip: ['包括房主；人数越多，房主浏览器负担越大'], onClick: () => { this.max = sizes[(sizes.indexOf(this.max) + 1) % sizes.length]; } },
+      { x: bx, y: y3, w: bw, h: 18, label: () => '房客可打开 3D 地图：' + (this.allow3d ? '开' : '关'), tip: ['关：房客不能打开种子 / 3D 地图查看器，正在看的会被关闭并提示', '开：房客可以打开 2D / 3D 种子地图（房主自己始终可以打开）'], onClick: () => { this.allow3d = !this.allow3d; } },
       { x: bx, y: u.h - 52, w: bw, h: 18, gold: true, label: '应用设置', onClick: () => this.apply() },
       { x: bx, y: u.h - 30, w: bw, h: 18, label: '返回', onClick: () => this.game.ui.open(this.parent) },
     ];
@@ -2106,11 +2125,12 @@ class RoomSettingsScreen extends FormScreen {
   drawExtra(ui) { this.drawFields(ui); if (this.note) Font.center(ui.ctx, fitText(this.note, ui.w - 8), ui.w / 2, ui.h - 66, this.noteColor); }
   apply() {
     const H = this.host, t = (this.title || '我的世界').slice(0, 32);
-    H.title = t; H.public = this.public; H.max = this.max;
+    H.title = t; H.public = this.public; H.max = this.max; H.allow3d = this.allow3d;
     if (H.relay && H.relay.update) H.relay.update({ public: this.public, title: t, max: this.max });
     if (H.msig && H.msig.updateLobby) H.msig.updateLobby({ public: this.public, title: t, max: this.max });
+    if (typeof H.setAllow3d === 'function') H.setAllow3d(this.allow3d);
     this.game.ui.hideInput();
-    this.game.ui.message(`房间设置：${this.public ? '公开' : '不公开'} · 最多 ${this.max} 人`, '#55FF55');
+    this.game.ui.message(`房间设置：${this.public ? '公开' : '不公开'} · 最多 ${this.max} 人 · 房客 3D 地图：${this.allow3d ? '开' : '关'}`, '#55FF55');
     this.game.ui.open(this.parent);
   }
   back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
