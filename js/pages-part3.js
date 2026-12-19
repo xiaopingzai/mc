@@ -1759,8 +1759,53 @@ window.VF_DATA = {"states":["air","chest[facing=north,type=SINGLE,waterlogged=fa
 //   {type:'biomes', list: [[cx, cz]...], dim, id} -> {type:'biomes', id, qy, data} (3D biomes, 16 * qy a chunk)
 (function () {
   const inWorker = typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope;
-  if (inWorker) importScripts('worldgen_data.js', 'blockdata.js', 'worldgen.js', 'structures_data.js', 'camp263data.js', 'camp263loot.js', 'structgen.js', 'structtypes.js', 'camp263.js', 'monument.js', 'mansion.js');
+  if (inWorker) importScripts('worldgen_data.js', 'blockdata.js', 'worldgen.js', 'structures_data.js', 'camp263data.js', 'camp263loot.js', 'structgen.js', 'structtypes.js', 'camp263.js', 'monument.js', 'mansion.js', 'endterrain.js');
 
+  // 末地城：与 world.js 的 endCityAnchorRaw 同源（spacing 16 / separation 9 / 外岛 r>=1024）
+  // 高度检查（5×5 列地表 >= 60）留给区块生成，这里按同一随机锚点列出外岛候选城。
+  function endCityRng(seedI) {
+    let a = seedI | 0;
+    const f = () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    f.int = (n) => Math.floor(f() * n);
+    return f;
+  }
+  function endCityAnchorAt(seedI, gx, gz) {
+    const SP = 16, SEP = 9;
+    let h = (seedI | 0) ^ (gx * 374761393) ^ (gz * 668265263);
+    h = (h ^ (h >>> 13)) * 1274126177; h = (h ^ (h >>> 16)) | 0;
+    const gr = endCityRng(h);
+    const px = gx * SP + gr.int(SP - SEP), pz = gz * SP + gr.int(SP - SEP);
+    const bx = px * 16 + 7, bz = pz * 16 + 7;
+    if (Math.hypot(bx, bz) < 1024) return null;
+    return { cx: px, cz: pz, x: bx, z: bz };
+  }
+  function endFeaturesIn(seedStr, x0, z0, x1, z1) {
+    const seedI = Number(BigInt.asIntN(32, BigInt(seedStr)));
+    const minCx = Math.floor(x0 / 16), maxCx = Math.floor(x1 / 16), minCz = Math.floor(z0 / 16), maxCz = Math.floor(z1 / 16), SP = 16;
+    const out = [];
+    for (let gz = Math.floor(minCz / SP); gz <= Math.floor(maxCz / SP); gz++)
+      for (let gx = Math.floor(minCx / SP); gx <= Math.floor(maxCx / SP); gx++) {
+        const a = endCityAnchorAt(seedI, gx, gz); if (!a) continue;
+        if (a.x < x0 || a.x >= x1 || a.z < z0 || a.z >= z1) continue;
+        out.push({ name: 'end_city', x: a.x, y: 64, z: a.z, bx: [a.x - 40, a.z - 40, a.x + 40, a.z + 40] });
+      }
+    return out;
+  }
+  function endCityNearest(seedStr, cx, cz) {
+    const seedI = Number(BigInt.asIntN(32, BigInt(seedStr)));
+    const gx0 = Math.floor(cx / 16), gz0 = Math.floor(cz / 16), SP = 16;
+    let best = null, bd = Infinity, bestRing = -1;
+    for (let r = 0; r <= 80; r++) {
+      for (let gz = gz0 - r; gz <= gz0 + r; gz++) for (let gx = gx0 - r; gx <= gx0 + r; gx++) {
+        if (r && Math.abs(gx - gx0) !== r && Math.abs(gz - gz0) !== r) continue;
+        const a = endCityAnchorAt(seedI, gx, gz); if (!a) continue;
+        const d = Math.hypot(a.x - cx * 16, a.z - cz * 16);
+        if (d < bd) { bd = d; best = a; bestRing = r; }
+      }
+      if (bestRing >= 0 && r >= bestRing + 1) break; // 多搜一圈后收手
+    }
+    return best ? { x: best.x, y: 64, z: best.z, d: Math.round(bd) } : null;
+  }
   function makeGenCore() {
     let gen = null, seed = null, palette = null, initErr = null;
     const gens = {};
@@ -1829,7 +1874,18 @@ window.VF_DATA = {"states":["air","chest[facing=north,type=SINGLE,waterlogged=fa
           post(msg, tr);
         } else if (m.type === 'locate') {
           await SG.ready;
-          post({ type: 'locate', id: m.id, r: SG.locate(genFor(m.dim || 'overworld'), m.name, m.cx, m.cz) });
+          const dim = m.dim || 'overworld';
+          let lr = null;
+          if (dim === 'end' && m.name === 'end_city') lr = endCityNearest(seed, m.cx, m.cz);
+          else lr = SG.locate(genFor(dim), m.name, m.cx, m.cz);
+          post({ type: 'locate', id: m.id, r: lr });
+        } else if (m.type === 'seedfeatures') {
+          await SG.ready;
+          const dim = m.dim || 'overworld';
+          const ff = dim === 'end'
+            ? endFeaturesIn(seed, Math.round(+m.x0 || 0), Math.round(+m.z0 || 0), Math.round(+m.x1 || 0), Math.round(+m.z1 || 0))
+            : (SG.featuresIn ? SG.featuresIn(genFor(dim), Math.round(+m.x0 || 0), Math.round(+m.z0 || 0), Math.round(+m.x1 || 0), Math.round(+m.z1 || 0), Array.isArray(m.prefixes) ? m.prefixes : null) : []);
+          post({ type: 'seedfeatures', id: m.id, r: ff, key: m.key || null });
         } else if (m.type === 'biomes') {
           // vanilla's 3D biomes (one per 4 x 4 x 4 cell, indices into biome_order) of some chunks, for turning a save
           // into a vanilla world (export.js)
@@ -1848,25 +1904,49 @@ window.VF_DATA = {"states":["air","chest[facing=north,type=SINGLE,waterlogged=fa
           // 这里直接给群系占位与固定高度；3D 末地浮岛由种子地图根据同一套岛屿公式绘制
           if (wantDim === 'end') {
             const ei = (gen && gen.biomeIdx && gen.biomeIdx.get('end_highlands')) || 0;
-            const bio = new Uint8Array(cols * rows); bio.fill(ei);
+            const iv = (gen && gen.biomeIdx && gen.biomeIdx.get('the_void'));
+            const bio = new Uint8Array(cols * rows);
             const hgt = m.heights ? new Int16Array(cols * rows) : null; if (hgt) hgt.fill(64);
+            const EN = (typeof ENDNOISE !== 'undefined') ? ENDNOISE : (self.ENDNOISE || null);
+            if (EN && iv !== undefined) {
+              // 与原版末地外岛同一套密度函数：y=56 附近有实心末地石即岛屿，其余是虚空
+              for (let j = 0; j < rows; j++) for (let c = 0; c < cols; c++) {
+                const x = x0 + c * step, z = z0 + j * step;
+                let land = EN.density(x, 56, z) > 0;
+                if (!land && EN.density(x, 64, z) > 0) land = true;
+                bio[j * cols + c] = land ? ei : iv;
+              }
+            } else bio.fill(ei);
             post({ type: 'seedmap', id: m.id, cols, rows, step, x0, z0, dim: 'end', biomes: bio, heights: hgt, query: m.query || null, key: m.key || null }, hgt ? [bio.buffer, hgt.buffer] : [bio.buffer]);
             return;
           }
           const G = genFor(wantDim), dim = G.dim;
           const bio = new Uint8Array(cols * rows), hgt = m.heights ? new Int16Array(cols * rows) : null;
           const isNether = dim === 'nether', isEnd = dim === 'end';
+          const raw = !!m.raw;
+          const qyMin = G.minY >> 2, qyMax = ((G.minY + G.height) >> 2) - 1;
+          let yRaw = 64;
+          if (isNether) yRaw = 40; else if (isEnd) yRaw = 64; else if (m.y !== undefined && m.y !== null) yRaw = +m.y || 0;
+          const qyRaw = Math.max(qyMin, Math.min(qyMax, yRaw >> 2));
           G.rs.endChunk();
           for (let j = 0; j < rows; j++) {
             const z = z0 + Math.round(j * step);
+            let lastQx = NaN, lastQz = NaN, lastB = 0;
             for (let i = 0; i < cols; i++) {
               const x = x0 + Math.round(i * step), k = j * cols + i;
               let h;
               // 预览用初步地表高度（preliminary surface level：一次噪声采样，比逐方块密度快几百倍，足够画出地形起伏）
-              if (isNether || isEnd) h = 64; else h = G.prelim(x, z);
+              if (isNether || isEnd) h = 64; else if (hgt) h = G.prelim(x, z);
               if (hgt) hgt[k] = Math.max(-32768, Math.min(32767, h));
-              const sy = isNether ? 40 : (isEnd ? 64 : Math.max(G.minY + 1, h));
-              bio[k] = G.biomeIdx.get(G.biomeAt(x, sy, z)) ?? 0;
+              if (raw) {
+                // 2D 群系瓦片：直接查 4×4×4 群系单元（不用 3D 群系缩放抖动），速度更快，同一 quart 列复用结果
+                const qx = x >> 2, qz = z >> 2;
+                if (qx === lastQx && qz === lastQz) bio[k] = lastB;
+                else { lastQx = qx; lastQz = qz; lastB = G.biomeIdx.get(G.biomeAtQuart(qx, qyRaw, qz)) ?? 0; bio[k] = lastB; }
+              } else {
+                const sy = isNether ? 40 : (isEnd ? 64 : Math.max(G.minY + 1, h));
+                bio[k] = G.biomeIdx.get(G.biomeAt(x, sy, z)) ?? 0;
+              }
             }
           }
           const msg = { type: 'seedmap', id: m.id, cols, rows, step, x0, z0, dim, biomes: bio, heights: hgt, query: m.query || null, key: m.key || null };
@@ -42897,8 +42977,8 @@ function mmDrawHud(ui) {
 const SM_DIMS = ['overworld', 'nether', 'end'];
 const SM_DIM_CN = { overworld: '主世界', nether: '下界', end: '末地' };
 const SM_LOCATE = {
-  overworld: [['village', '村庄'], ['pillager_outpost', '前哨站'], ['ancient_city', '远古城市'], ['trial_chambers', '试炼密室'], ['monument', '海底神殿'], ['mansion', '林地府邸'], ['ruined_portal', '废弃传送门'], ['desert_pyramid', '沙漠神殿'], ['jungle_pyramid', '丛林神庙'], ['swamp_hut', '女巫小屋'], ['igloo', '雪屋']],
-  nether: [['fortress', '下界要塞'], ['bastion_remnant', '堡垒遗迹'], ['ruined_portal', '废弃传送门']],
+  overworld: [['village', '村庄'], ['pillager_outpost', '前哨站'], ['ancient_city', '远古城市'], ['trial_chambers', '试炼密室'], ['monument', '海底神殿'], ['mansion', '林地府邸'], ['ruined_portal', '废弃传送门'], ['desert_pyramid', '沙漠神殿'], ['jungle_pyramid', '丛林神庙'], ['swamp_hut', '女巫小屋'], ['igloo', '雪屋'], ['shipwreck', '沉船'], ['ocean_ruin', '海底废墟'], ['buried_treasure', '埋藏的宝藏'], ['mineshaft', '废弃矿井'], ['trail_ruins', '古迹废墟'], ['abandoned_camp', '废弃营地']],
+  nether: [['fortress', '下界要塞'], ['bastion_remnant', '堡垒遗迹'], ['ruined_portal', '废弃传送门'], ['nether_fossil', '下界化石']],
   end: [['end_city', '末地城']],
 };
 const SM_MARK_COLORS = ['#FFD24A', '#FF6B4A', '#6FD3FF', '#9CFF5A', '#FF7AD9', '#FFE97A', '#B98CFF', '#FFA24A'];
@@ -43520,6 +43600,114 @@ class LiveWorld3D {
   }
 }
 
+
+
+// ============================== SeedMapper 风格 2D 种子图辅助 ==============================
+const SM_TS = 128;                 // 瓦片在屏幕上的逻辑像素
+const SM_MIN_BPP = 0.5;            // 最近：0.5 格/像素（1 格 = 2px）
+const SM_MAX_BPP = 256;            // 最远：256 格/像素（视野横跨十几万格）
+const SM_DEFAULT_BPP = 4;
+const SM_FCELL = 512;              // 结构标记按 512×512 格分块缓存
+const SM_FEATS = {
+  village: { cn: '村庄' }, outpost: { cn: '掠夺者前哨站' }, ancient_city: { cn: '远古城市' },
+  trial_chambers: { cn: '试炼密室' }, monument: { cn: '海底神殿' }, mansion: { cn: '林地府邸' },
+  ruined_portal: { cn: '废弃传送门' }, desert_pyramid: { cn: '沙漠神殿' }, jungle_pyramid: { cn: '丛林神庙' },
+  swamp_hut: { cn: '女巫小屋' }, igloo: { cn: '雪屋' }, shipwreck: { cn: '沉船' },
+  ocean_ruin: { cn: '海底废墟' }, buried_treasure: { cn: '埋藏的宝藏' }, mineshaft: { cn: '废弃矿井' },
+  trail_ruins: { cn: '古迹废墟' }, abandoned_camp: { cn: '废弃营地' }, fortress: { cn: '下界要塞' },
+  bastion: { cn: '堡垒遗迹' }, nether_fossil: { cn: '下界化石' }, end_city: { cn: '末地城' },
+  stronghold: { cn: '要塞' }, slime_chunk: { cn: '史莱姆区块' }, spawn: { cn: '世界出生点' },
+};
+const SM_DIM_FEATS = {
+  overworld: ['village', 'outpost', 'ancient_city', 'trial_chambers', 'monument', 'mansion', 'ruined_portal', 'desert_pyramid', 'jungle_pyramid', 'swamp_hut', 'igloo', 'shipwreck', 'ocean_ruin', 'buried_treasure', 'mineshaft', 'trail_ruins', 'abandoned_camp', 'slime_chunk', 'spawn'],
+  nether: ['fortress', 'bastion', 'ruined_portal', 'nether_fossil', 'spawn'],
+  end: ['end_city', 'spawn'],
+};
+const SM_PREFIX_KIND = [
+  ['village', 'village'], ['pillager_outpost', 'outpost'], ['ancient_city', 'ancient_city'], ['trial_chambers', 'trial_chambers'],
+  ['monument', 'monument'], ['mansion', 'mansion'], ['ruined_portal', 'ruined_portal'], ['desert_pyramid', 'desert_pyramid'],
+  ['jungle_pyramid', 'jungle_pyramid'], ['swamp_hut', 'swamp_hut'], ['igloo', 'igloo'], ['shipwreck', 'shipwreck'],
+  ['ocean_ruin', 'ocean_ruin'], ['buried_treasure', 'buried_treasure'], ['mineshaft', 'mineshaft'], ['trail_ruins', 'trail_ruins'],
+  ['abandoned_camp', 'abandoned_camp'], ['fortress', 'fortress'], ['bastion_remnant', 'bastion'], ['nether_fossil', 'nether_fossil'],
+  ['end_city', 'end_city'], ['stronghold', 'stronghold'],
+];
+const SM_BIOME_CN = {
+  plains: '平原', sunflower_plains: '向日葵平原', forest: '森林', flower_forest: '繁花森林', birch_forest: '桦木森林',
+  old_growth_birch_forest: '原始桦木森林', dark_forest: '黑森林', taiga: '针叶林', old_growth_pine_taiga: '原始松木针叶林',
+  old_growth_spruce_taiga: '原始云杉针叶林', snowy_taiga: '积雪针叶林', desert: '沙漠', savanna: '热带草原',
+  savanna_plateau: '热带高原', windswept_savanna: '风袭热带草原', jungle: '丛林', sparse_jungle: '稀疏丛林',
+  bamboo_jungle: '竹林', swamp: '沼泽', mangrove_swamp: '红树林沼泽', cherry_grove: '樱花树林',
+  badlands: '恶地', eroded_badlands: '风蚀恶地', wooded_badlands: '疏林恶地', beach: '沙滩', snowy_beach: '积雪沙滩',
+  stony_shore: '石岸', river: '河流', frozen_river: '冻河', ocean: '海洋', deep_ocean: '深海', warm_ocean: '暖水海洋',
+  lukewarm_ocean: '温水海洋', cold_ocean: '冷水海洋', deep_cold_ocean: '冷水深海', deep_frozen_ocean: '冻洋深海',
+  deep_lukewarm_ocean: '温水深海', frozen_ocean: '冻洋', ice_spikes: '冰刺之地', snowy_plains: '雪原', meadow: '草甸',
+  grove: '树林', snowy_slopes: '积雪山坡', jagged_peaks: '尖峭山峰', frozen_peaks: '冰封山峰', stony_peaks: '裸岩山峰',
+  dripstone_caves: '溶洞', lush_caves: '繁茂洞穴', deep_dark: '深暗之域', mushroom_fields: '蘑菇岛', pale_garden: '苍白之园',
+  nether_wastes: '下界荒地', crimson_forest: '绯红森林', warped_forest: '诡异森林', soul_sand_valley: '灵魂沙峡谷',
+  basalt_deltas: '玄武岩三角洲', the_end: '末地', end_highlands: '末地高地', end_midlands: '末地内陆',
+  small_end_islands: '末地小岛', end_barrens: '末地荒地', the_void: '虚空',
+};
+function smClamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function smScaleFor(bpp) { if (bpp <= 1) return 1; if (bpp <= 4) return 4; if (bpp <= 16) return 16; if (bpp <= 64) return 64; return 256; }
+function smTileSn(scale, bpp) { if (scale === 1) return 64; if (scale === 4) return bpp <= 2.4 ? 128 : 64; if (scale === 16) return bpp <= 9 ? 128 : 64; return 64; }
+function smFeatKindOf(name) { for (const [pf, k] of SM_PREFIX_KIND) if (name.indexOf(pf) === 0) return k; return ''; }
+let _smPalCache = null;
+function smPalette(names) {
+  if (_smPalCache && _smPalCache.n === names.length) return _smPalCache.lut;
+  const lut = new Uint32Array(Math.max(256, names.length));
+  for (let i = 0; i < names.length; i++) {
+    let rgb; try { rgb = (typeof mmBiomeRGB === 'function' && mmBiomeRGB(names[i] || '')) || [60, 60, 60]; } catch (e) { rgb = [60, 60, 60]; }
+    lut[i] = (255 << 24 | ((rgb[2] | 0) << 16) | ((rgb[1] | 0) << 8) | (rgb[0] | 0)) >>> 0;
+  }
+  _smPalCache = { n: names.length, lut }; return lut;
+}
+function smIsSlimeChunk(seedNum, cx, cz) {
+  try {
+    const x = BigInt(cx), z = BigInt(cz);
+    const v = (BigInt(seedNum) + x * x * 4987142n + x * 5947611n + z * z * 4392871n + z * 389711n) ^ 987234911n;
+    let r = (v ^ 0x5DEECE66Dn) & ((1n << 48n) - 1n);
+    r = (r * 0x5DEECE66Dn + 0xBn) & ((1n << 48n) - 1n);
+    return (Number(r >> 17n) % 10) === 0;
+  } catch (e) { return false; }
+}
+const SM_ICONS = new Map();
+function smFeatIcon(key) {
+  let cv = SM_ICONS.get(key); if (cv) return cv;
+  cv = document.createElement('canvas'); cv.width = 20; cv.height = 20;
+  const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+  const q = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+  switch (key) {
+    case 'village': q(8, 2, 4, 2, '#6b4423'); q(5, 4, 10, 2, '#8b5a2b'); q(3, 6, 14, 2, '#a36a37'); q(4, 8, 12, 8, '#d9c79b'); q(8, 12, 4, 4, '#5a3518'); q(5, 10, 2, 2, '#9fd3ff'); q(13, 10, 2, 2, '#9fd3ff'); q(3, 16, 14, 2, '#5da348'); break;
+    case 'outpost': q(7, 3, 6, 2, '#3b3f46'); q(6, 5, 8, 2, '#555b63'); q(7, 7, 6, 10, '#6e737a'); q(8, 9, 4, 3, '#1c1f24'); q(15, 6, 2, 6, '#d06b28'); q(5, 17, 10, 2, '#4f554d'); break;
+    case 'ancient_city': q(3, 4, 14, 12, '#1b2a30'); q(5, 6, 10, 8, '#12333c'); q(7, 8, 6, 4, '#39b8b0'); q(8, 9, 4, 2, '#9bf2e6'); q(3, 4, 2, 12, '#2d4a43'); q(15, 4, 2, 12, '#2d4a43'); q(2, 15, 16, 3, '#0e181c'); break;
+    case 'trial_chambers': q(4, 3, 12, 2, '#b56a3c'); q(3, 5, 14, 10, '#7f8891'); q(5, 7, 10, 6, '#43342a'); q(8, 8, 4, 4, '#e08d45'); q(9, 9, 2, 2, '#ffd48b'); q(3, 15, 14, 2, '#5d666e'); break;
+    case 'monument': q(4, 3, 12, 2, '#63c9bf'); q(3, 5, 14, 3, '#45a89e'); q(5, 8, 10, 3, '#7ad9cd'); q(6, 11, 8, 4, '#3b8e86'); q(8, 12, 4, 5, '#1d4f4c'); q(9, 4, 2, 2, '#f0d060'); q(4, 16, 12, 2, '#2d6f7a'); break;
+    case 'mansion': q(4, 2, 12, 2, '#3a2b24'); q(3, 4, 14, 3, '#4b382d'); q(4, 7, 12, 8, '#d8c8a0'); q(8, 11, 4, 4, '#4a2f1c'); q(5, 9, 2, 2, '#8d6b4a'); q(13, 9, 2, 2, '#8d6b4a'); q(3, 15, 14, 2, '#3d6b3d'); break;
+    case 'ruined_portal': q(4, 3, 12, 2, '#2a1d36'); q(4, 5, 2, 11, '#2a1d36'); q(14, 5, 2, 11, '#2a1d36'); q(6, 5, 8, 9, '#8c3cd6'); q(8, 7, 4, 5, '#d07bff'); q(2, 16, 16, 2, '#4b3b2c'); break;
+    case 'desert_pyramid': q(9, 3, 2, 2, '#e0b24a'); q(7, 5, 6, 2, '#dba63e'); q(5, 7, 10, 2, '#d59c36'); q(3, 9, 14, 2, '#cc912d'); q(5, 11, 10, 6, '#d9a640'); q(8, 12, 4, 5, '#5c3f1e'); q(2, 17, 16, 2, '#e6c56a'); break;
+    case 'jungle_pyramid': q(9, 3, 2, 2, '#5d9b46'); q(7, 5, 6, 2, '#6b8c52'); q(5, 7, 10, 2, '#7a9a5b'); q(3, 9, 14, 2, '#5f7d4c'); q(5, 11, 10, 6, '#9a9a7a'); q(8, 12, 4, 5, '#33402b'); q(4, 15, 12, 2, '#4c7a3a'); break;
+    case 'swamp_hut': q(9, 3, 2, 2, '#3f4d2d'); q(6, 5, 8, 2, '#4e5d35'); q(4, 7, 12, 2, '#5d6b3e'); q(5, 9, 10, 7, '#6f5a3c'); q(8, 12, 4, 4, '#2f2418'); q(13, 10, 2, 2, '#b06bd6'); q(4, 16, 12, 2, '#3f5a2d'); break;
+    case 'igloo': q(7, 4, 6, 2, '#eef3f8'); q(5, 6, 10, 2, '#dfe9f2'); q(3, 8, 14, 8, '#cfdce8'); q(8, 11, 4, 5, '#5b7d9c'); q(9, 8, 2, 1, '#b8c6d4'); q(11, 12, 2, 1, '#b8c6d4'); q(3, 16, 14, 2, '#8fa9c0'); break;
+    case 'shipwreck': q(3, 12, 14, 4, '#6e4a2a'); q(5, 10, 10, 2, '#855a32'); q(9, 2, 2, 9, '#5d3d22'); q(11, 4, 5, 6, '#e8dfc8'); q(11, 6, 5, 1, '#cdbfa0'); q(4, 16, 12, 2, '#2e5f8a'); break;
+    case 'ocean_ruin': q(5, 6, 3, 10, '#5f9aa3'); q(10, 4, 3, 12, '#72b0b8'); q(14, 8, 2, 8, '#548a93'); q(3, 4, 4, 3, '#8fc7cc'); q(9, 2, 4, 2, '#a5d8dc'); q(3, 15, 14, 3, '#2d6e9a'); break;
+    case 'buried_treasure': q(4, 10, 12, 6, '#c9993f'); q(4, 8, 12, 3, '#e0b450'); q(9, 8, 2, 8, '#7a5520'); q(9, 11, 2, 2, '#ffe680'); q(6, 13, 8, 1, '#8a6228'); break;
+    case 'mineshaft': q(4, 3, 2, 14, '#7a5230'); q(14, 3, 2, 14, '#7a5230'); q(6, 3, 8, 2, '#8d5f38'); q(8, 7, 2, 10, '#9b6b3f'); q(7, 17, 4, 1, '#aab4bd'); q(9, 14, 2, 1, '#aab4bd'); q(7, 11, 4, 1, '#aab4bd'); break;
+    case 'trail_ruins': q(6, 4, 8, 2, '#b07a4a'); q(5, 6, 10, 3, '#8d8a7a'); q(6, 9, 8, 4, '#bb8a55'); q(8, 13, 4, 4, '#6f6a5e'); q(4, 16, 12, 2, '#7d6a4e'); q(13, 5, 2, 4, '#c7a46a'); break;
+    case 'abandoned_camp': q(9, 3, 2, 2, '#d9c8a0'); q(7, 5, 6, 2, '#cdbb90'); q(4, 8, 12, 2, '#bfa87c'); q(5, 10, 10, 5, '#a88f67'); q(8, 12, 4, 4, '#3a2e22'); q(9, 16, 2, 2, '#ff8a2a'); q(6, 16, 3, 1, '#8a5a2a'); q(11, 16, 3, 1, '#8a5a2a'); break;
+    case 'fortress': q(3, 5, 14, 2, '#5a1f1f'); q(4, 7, 12, 2, '#7a2a2a'); q(5, 9, 10, 2, '#6a2424'); q(6, 11, 8, 4, '#4a1818'); q(8, 7, 4, 10, '#3a1212'); q(9, 12, 2, 4, '#ffb03a'); q(9, 15, 2, 1, '#ff7020'); break;
+    case 'bastion': q(4, 4, 12, 3, '#3b363b'); q(3, 7, 14, 8, '#555057'); q(5, 8, 3, 6, '#2b272c'); q(12, 8, 3, 6, '#2b272c'); q(8, 8, 4, 4, '#d9aa3a'); q(9, 9, 2, 2, '#ffe07a'); q(4, 15, 12, 2, '#2d282e'); break;
+    case 'nether_fossil': q(4, 9, 12, 2, '#e8e0cf'); q(8, 4, 2, 12, '#e8e0cf'); q(5, 5, 2, 3, '#e8e0cf'); q(13, 12, 2, 3, '#e8e0cf'); q(6, 15, 3, 2, '#e8e0cf'); q(12, 4, 3, 2, '#e8e0cf'); q(3, 8, 2, 4, '#b9b1a0'); break;
+    case 'end_city': q(8, 3, 4, 2, '#d07bff'); q(7, 5, 6, 3, '#8d5aa6'); q(6, 8, 8, 9, '#a879c2'); q(8, 11, 4, 4, '#2a1836'); q(7, 9, 2, 2, '#f2d3ff'); q(7, 16, 6, 2, '#5f3d73'); q(4, 7, 2, 6, '#6f4d84'); q(14, 7, 2, 6, '#6f4d84'); break;
+    case 'stronghold': q(4, 4, 12, 11, '#5b6b5a'); q(6, 6, 8, 7, '#1d3a2a'); q(8, 7, 4, 5, '#56c08a'); q(9, 8, 2, 3, '#c8ffd9'); q(8, 15, 4, 3, '#3d4a3c'); break;
+    case 'slime_chunk': q(3, 4, 14, 12, '#58c94c'); q(4, 3, 12, 2, '#6fe060'); q(6, 8, 2, 2, '#1e3a1a'); q(12, 8, 2, 2, '#1e3a1a'); q(8, 12, 4, 2, '#1e3a1a'); q(5, 14, 2, 2, '#3fa136'); q(13, 14, 2, 2, '#3fa136'); break;
+    case 'spawn': q(9, 2, 2, 3, '#c8392b'); q(8, 5, 4, 2, '#e0e6ee'); q(4, 7, 12, 10, '#394d66'); q(6, 9, 8, 6, '#e8b84a'); q(9, 10, 2, 4, '#394d66'); q(8, 11, 4, 2, '#394d66'); break;
+    case 'waypoint': q(8, 2, 4, 4, '#ff5a4a'); q(6, 4, 8, 6, '#e0463a'); q(8, 10, 4, 2, '#b83228'); q(9, 12, 2, 4, '#b83228'); q(9, 16, 2, 2, '#7a211a'); q(8, 3, 1, 2, '#ffb0a8'); break;
+    default: q(4, 4, 12, 12, '#b0b8c4'); q(6, 6, 8, 8, '#505a68'); break;
+  }
+  g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 1; g.strokeRect(0.5, 0.5, 19, 19);
+  SM_ICONS.set(key, cv); return cv;
+}
+
 class SeedMapScreen extends MenuScreen {
   constructor(game, parent, opts) {
     super(game, '');
@@ -43538,14 +43726,16 @@ class SeedMapScreen extends MenuScreen {
     this.seed = String(seed === '' || seed === undefined ? '12345' : seed);
     this.seedNum = parseSeed(this.seed || '0');
     this.dim = (opts.dim && SM_DIMS.includes(opts.dim)) ? opts.dim : (SM_DIMS.includes(s.seedMapDim) ? s.seedMapDim : 'overworld');
-    this.mode = (opts.mode || (s.seedMap3d ? '3d' : '2d')) === '3d' ? '3d' : '2d';
+    this.mode = (opts.mode === '3d' || opts.mode === '2d') ? opts.mode : '2d';
     // 游玩中打开 3D：直接显示当前所在维度、当前世界的真实方块
     if (this.mode === '3d' && game.state === 'play' && game.world) this.dim = game.dim || 'overworld';
     const p = game.player;
     this.view = { cx: 0, cz: 0 };
     if (game.state === 'play' && p && p.pos) { this.view.cx = Math.floor(p.pos[0]); this.view.cz = Math.floor(p.pos[2]); }
     else if (wm && wm.spawn) { this.view.cx = Math.floor(wm.spawn[0] || 0); this.view.cz = Math.floor(wm.spawn[2] || 0); }
-    this.ppb = this.mode === '3d' ? 1.8 : 1.8; // 每方块占多少逻辑像素
+    this.ppb = 1.8;                  // 3D 每方块占多少逻辑像素
+    this.bpp2 = SM_DEFAULT_BPP;      // 2D 每像素代表多少方块
+    this.biomeY = 64;                // 主世界群系采样高度层（-64..320）
     this.yaw3 = -0.65; this.tilt3 = 0.62;
     this.grid = null; this.gkey = ''; this.inflight = false; this.lastKey = ''; this.lastReq = 0;
     this.pool = null; this.poolSeed = '';
@@ -43553,8 +43743,18 @@ class SeedMapScreen extends MenuScreen {
     this.note = ''; this.noteAt = 0; this.drag = null;
     this.s3d = null; this.s3dDirty = true; this.s3dKey = '';
     this.live3d = null;
+    // 2D 瓦片 / 结构格缓存
+    this.tiles = new Map(); this.tileNeed = []; this.tileMeta = new Map(); this.tileBusy = 0;
+    this.featCells = new Map(); this.featNeed = []; this.featBusy = 0;
+    this.spawnPos = null; this.spawnAsked = false;
+    this.featOff = new Set(Array.isArray(s.smFeatOff) ? s.smFeatOff : ['nether_fossil']); // 下界化石极密，默认收起可在顶部图标打开
+    this.slimeCache = new Map();
+    this.toggles = []; this.chips = [];
+    this._drawnFeats = []; this._drawnMarks = [];
+    this.hoverMark = null; this.hoverToggle = null; this.hoverChip = null; this.hover2 = null;
+    this.selMark = null; this.tileLoaded = 0; this.tileTotal = 0;
     this.R = { x: 4, y: 26, w: 300, h: 150 };
-    this.touchDrag = true; // 手机上单指按住地图直接拖动（2D 平移 / 3D 旋转），不当作滚轮
+    this.touchDrag = true;
     this.t0 = performance.now();
     this.closed = false;
   }
@@ -43589,26 +43789,46 @@ class SeedMapScreen extends MenuScreen {
   layout() {
     const u = this.game.ui, w = u.w, h = u.h;
     const bh = 18, gap = 2, y2 = h - bh - 3, y1 = y2 - bh - gap;
-    this.R = { x: 4, y: 26, w: Math.max(40, w - 8), h: Math.max(40, y1 - 28) };
     const bw = Math.floor((w - 8 - 3 * gap) / 4);
     const bx = (i) => 4 + i * (bw + gap);
     const fit = (t, n) => (typeof fitText === 'function' ? fitText(t, n) : t);
     const b = (i, row, label, fn, tip) => ({ x: bx(i), y: row === 1 ? y1 : y2, w: bw, h: bh, label: typeof label === 'function' ? () => fit(label(), bw - 4) : fit(label, bw - 4), onClick: fn, tip });
     this.widgets = [
-      b(0, 1, () => this.live3D() ? '世界:实景' : '种子:' + this.seed, () => this.promptSeed(), ['3D 实景直接读取当前世界方块；切到 2D 可按种子预览', '2D 下点击可输入世界种子（数字或文字，文字按原版规则哈希）']),
+      b(0, 1, () => this.live3D() ? '世界:实景' : '种子:' + this.seed, () => this.promptSeed(), ['2D 种子图点击可输入世界种子（数字或文字，文字按原版规则哈希）', '3D 实景直接读取当前世界方块']),
       b(1, 1, () => '维度:' + SM_DIM_CN[this.dim], () => this.cycleDim(), ['主世界 / 下界 / 末地 循环切换（3D 实景跟随当前所在维度）']),
-      b(2, 1, () => this.mode === '3d' ? '切到2D平面' : '切到3D实景', () => this.toggleMode(), ['2D 平面群系图 ⇄ 3D 实景世界（直接显示当前世界的真实方块和原版贴图）', '3D 里左键/单指拖动旋转，右键/左下方向键平移，滚轮/按钮缩放', '缩放范围 0.05x ~ 16x，拉近看单个方块，拉远看全局']),
-      b(3, 1, () => '找:' + (this.live3D() ? '实景' : this.locLabel()), () => this.locateNext(), ['3D 实景直接显示当前世界；结构定位在 2D 平面图下使用']),
-      b(0, 2, '缩小 -', () => this.zoomBy(1 / 1.3), ['缩小地图（也可用鼠标滚轮）']),
-      b(1, 2, '放大 +', () => this.zoomBy(1.3), ['放大地图（也可用鼠标滚轮）']),
+      b(2, 1, () => this.mode === '3d' ? '切到种子图' : '切到3D实景', () => this.toggleMode(), ['SeedMapper 风格 2D 种子图 ⇄ 3D 实景世界', '2D：拖动平移、滚轮/按钮缩放 0.5~256 格/像素、点击顶部图标开关结构显示', '3D 实景：直接显示当前世界的真实方块和原版贴图，拖动旋转、右键/方向键平移']),
+      b(3, 1, () => '找:' + (this.live3D() ? '实景' : this.locLabel()), () => this.locateNext(), ['找最近的村庄 / 前哨站 / 古城 / 试炼密室 / 下界要塞等，并在地图上标出', '3D 实景只显示当前已加载区块，找结构请切到 2D 种子图']),
+      b(0, 2, '缩小 -', () => this.zoomBy(1 / 1.35), ['缩小地图（滚轮向下；2D 最远 256 格/像素）']),
+      b(1, 2, '放大 +', () => this.zoomBy(1.35), ['放大地图（滚轮向上；2D 最近 0.5 格/像素）']),
       b(2, 2, '回中', () => this.recenter(), ['回到玩家位置（标题画面下回到 0, 0）']),
       b(3, 2, '关闭', () => this.closeScreen(), ['关闭种子地图（Esc）']),
     ];
+    // 结构开关图标栏（仅 2D）
+    this.toggles = [];
+    let mapTop = 26;
+    if (this.mode === '2d') {
+      const keys = SM_DIM_FEATS[this.dim] || [];
+      const sz = w < 420 ? 17 : 18, gapI = 1, rowH = 19, maxW = w - 8;
+      let x = 4, y = 26, rows = 1;
+      for (const key of keys) {
+        if (x + sz > 4 + maxW) { x = 4; y += rowH; rows++; }
+        this.toggles.push({ key, x, y, w: sz, h: sz });
+        x += sz + gapI;
+      }
+      mapTop = 26 + rows * rowH + 1;
+    }
+    this.R = { x: 4, y: mapTop, w: Math.max(40, w - 8), h: Math.max(40, y1 - 3 - mapTop) };
+    // 地图内左上角小按钮
+    this.chips = [];
+    if (this.mode === '2d') {
+      let cx = this.R.x + 4, cy = this.R.y + 4;
+      for (const [id, label, cw] of [['coord', '坐标…', 32], ['mark', '＋标记', 32], ['ym', 'Y-', 18], ['yp', 'Y+', 18]]) {
+        this.chips.push({ id, label, x: cx, y: cy, w: cw, h: 14 });
+        cx += cw + 2;
+      }
+    }
   }
-  closeScreen() {
-    const g = this.game;
-    if (this.parent) g.ui.open(this.parent); else g.ui.close();
-  }
+  closeScreen() { const g = this.game; if (this.parent) g.ui.open(this.parent); else g.ui.close(); }
   onEsc() { if (this.game.ui.inputBox) { this.game.ui.hideInput(); return; } this.closeScreen(); }
   close() {
     this.closed = true;
@@ -43623,9 +43843,10 @@ class SeedMapScreen extends MenuScreen {
     const g = this.game;
     return this.mode === '3d' && g && g.state === 'play' && !!g.world && (g.dim || 'overworld') === this.dim;
   }
+  saveSettings() { try { this.game.saveSettings && this.game.saveSettings(); } catch (e) { } }
   // ---- 状态切换 ----
   promptSeed() {
-    if (this.live3D()) { this.say('3D 实景直接显示当前世界的真实方块；要按种子预览请切到 2D 平面图'); return; }
+    if (this.live3D()) { this.say('3D 实景直接显示当前世界的真实方块；要按种子预览请切到种子图'); return; }
     const u = this.game.ui, w = u.w;
     const bw = Math.min(170, w - 8), x = Math.max(4, Math.floor(w / 2 - bw / 2));
     this.seedDraft = this.seed;
@@ -43636,41 +43857,63 @@ class SeedMapScreen extends MenuScreen {
     const raw = String(v == null ? '' : v).trim();
     this.seed = raw || '0';
     const s = this.game.settings || (this.game.settings = {});
-    s.seedMapSeed = this.seed; try { this.game.saveSettings(); } catch (e) { }
+    s.seedMapSeed = this.seed; this.saveSettings();
     this.seedNum = parseSeed(this.seed);
     if (this.pool) { try { this.pool.terminate(); } catch (e) { } this.pool = null; this.poolSeed = ''; }
     this.grid = null; this.gkey = ''; this.lastKey = ''; this.inflight = false;
-    this.markers = []; this.s3dDirty = true; this.s3dKey = '';
+    this.tiles = new Map(); this.tileNeed = []; this.tileBusy = 0;
+    this.featCells = new Map(); this.featNeed = []; this.featBusy = 0;
+    this.slimeCache = new Map(); this.spawnPos = null; this.spawnAsked = false;
+    this.markers = []; this.selMark = null; this.hoverMark = null; this._drawnFeats = []; this._drawnMarks = [];
+    this.s3dDirty = true; this.s3dKey = '';
     this.say('种子已设为 ' + this.seed + '（' + this.seedNum + '）');
   }
   cycleDim() {
     if (this.live3D()) { this.say('3D 实景跟随你当前所在的维度；要切换预览维度请先切回 2D'); return; }
     this.dim = SM_DIMS[(SM_DIMS.indexOf(this.dim) + 1) % SM_DIMS.length];
-    const s = this.game.settings || (this.game.settings = {}); s.seedMapDim = this.dim; try { this.game.saveSettings(); } catch (e) { }
+    const s = this.game.settings || (this.game.settings = {}); s.seedMapDim = this.dim; this.saveSettings();
     this.markers = []; this.locIdx = 0; this.lastKey = ''; this.s3dDirty = true;
-    this.say('已切换到' + SM_DIM_CN[this.dim]);
+    this.featNeed = []; this.hoverMark = null; this.selMark = null; this._drawnFeats = []; this._drawnMarks = [];
+    if (this.mode === '2d') this.layout();
+    this.say('已切换到' + SM_DIM_CN[this.dim] + (this.dim === 'overworld' ? ' · 群系层 Y=' + this.biomeY : ''));
   }
   toggleMode() {
     this.mode = this.mode === '3d' ? '2d' : '3d';
-    const s = this.game.settings || (this.game.settings = {}); s.seedMap3d = this.mode === '3d'; try { this.game.saveSettings(); } catch (e) { }
+    const s = this.game.settings || (this.game.settings = {}); s.seedMap3d = this.mode === '3d'; this.saveSettings();
     const g = this.game;
+    this.hoverMark = null; this.selMark = null; this.hoverToggle = null; this.hoverChip = null; this._drawnFeats = []; this._drawnMarks = [];
     if (this.mode === '3d' && g.state === 'play' && g.world) {
       this.dim = g.dim || 'overworld';
       const p = g.player; if (p && p.pos) { this.view.cx = Math.floor(p.pos[0]); this.view.cz = Math.floor(p.pos[2]); }
       this.ppb = 1.8;
       this.say('3D 实景：实时显示当前世界已加载的真实方块与原版贴图（滚轮/按钮缩放 0.05x~16x）');
+    } else if (this.mode === '3d') {
+      this.ppb = 1.5; this.say('已切到 3D 预览：拖动旋转，左下方向键平移（进入世界后切 3D 可看真实方块）');
     } else {
-      this.ppb = this.mode === '3d' ? 1.5 : 1.8;
-      this.say(this.mode === '3d' ? '已切到 3D 立体视角：拖动旋转，左下方向键平移' : '已切回 2D 平面群系图');
+      this.say('已切回 SeedMapper 风格 2D 种子图：顶部图标可开关结构显示，滚轮缩放 0.5~256 格/像素');
     }
     this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
+    this.layout();
   }
   zoomBy(f) {
+    if (this.mode === '2d') {
+      const bpp0 = this.bpp2;
+      this.bpp2 = smClamp(bpp0 / f, SM_MIN_BPP, SM_MAX_BPP);
+      return;
+    }
     const live = this.live3D();
-    const min = this.mode === '3d' ? (live ? 0.05 : 0.42) : 0.25;
-    const max = this.mode === '3d' ? (live ? 16 : 4.2) : 16;
+    const min = live ? 0.05 : 0.42, max = live ? 16 : 4.2;
     this.ppb = Math.max(min, Math.min(max, this.ppb * f));
     this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
+  }
+  zoomAt(mx, my, f) {
+    const R = this.R, v = this._view2;
+    if (!v) { this.zoomBy(f); return; }
+    const wx = v.left + (mx - R.x) * v.bpp, wz = v.top + (my - R.y) * v.bpp;
+    const bpp = smClamp(v.bpp / f, SM_MIN_BPP, SM_MAX_BPP);
+    const nleft = wx - (mx - R.x) * bpp, ntop = wz - (my - R.y) * bpp;
+    this.bpp2 = bpp;
+    this.view.cx = nleft + (R.w / 2) * bpp; this.view.cz = ntop + (R.h / 2) * bpp;
   }
   recenter() {
     const g = this.game, p = g.player;
@@ -43690,12 +43933,13 @@ class SeedMapScreen extends MenuScreen {
   locList() { return SM_LOCATE[this.dim] || []; }
   locLabel() { const l = this.locList(), e = l[this.locIdx % l.length]; return e ? e[1] : '结构'; }
   locateNext() {
-    if (this.live3D()) { this.say('3D 实景只显示当前已加载区块的真实方块；要按种子找结构请切到 2D 平面图'); return; }
+    if (this.live3D()) { this.say('3D 实景只显示当前已加载区块的真实方块；要按种子找结构请切到 2D 种子图'); return; }
     const list = this.locList(); if (!list.length) return;
     const [key, cn] = list[this.locIdx % list.length];
     this.locIdx = (this.locIdx + 1) % list.length;
     if (this.locBusy) return;
     this.ensurePool();
+    if (!this.pool) return;
     this.locBusy = true; this.say('正在找最近的' + cn + '…');
     const cx = Math.floor(this.view.cx) >> 4, cz = Math.floor(this.view.cz) >> 4;
     const done = (m) => {
@@ -43719,26 +43963,31 @@ class SeedMapScreen extends MenuScreen {
     if (this.pool) { try { this.pool.terminate(); } catch (e) { } }
     this.poolSeed = seed;
     try { this.pool = new GenPool(seed, ''); }
-    catch (e) { this.pool = null; this.say('生成器不可用：' + (e && e.message || e)); }
+    catch (e) { this.pool = null; this.say('生成器不可用：' + (e && e.message || e)); return; }
+    // 取世界出生点（只主世界）
+    try {
+      this.pool.request({ type: 'spawn' }, (m) => {
+        if (this.closed || !m || m.type !== 'spawn') return;
+        if (Number.isFinite(+m.x) && Number.isFinite(+m.z)) this.spawnPos = { x: Math.round(+m.x), z: Math.round(+m.z) };
+      });
+    } catch (e) { }
   }
-  // ---- 地图数据请求 ----
+  // ---- 3D 预览用的粗网格请求（仅未进入世界时的 3D 预览） ----
   desired(ui) {
-    const R = this.R, is3d = this.mode === '3d';
-    // 3D 透视要看到地平线附近，采样范围比屏幕大一圈；格子步长取 1/2/3/4/6/8/12/16... 里能装下的最小值
-    const cover = is3d ? 1.7 : 1;
+    const R = this.R, is3d = true;
+    const cover = 1.7;
     const blocksW = R.w / this.ppb * cover, blocksH = R.h / this.ppb * cover;
-    const maxCells = is3d ? (this.touchUI() ? 42 : 56) : 72;
-    let step;
-    if (is3d) {
-      step = 64;
-      for (const c of [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64]) { if (blocksW / c <= maxCells && blocksH / c <= maxCells) { step = c; break; } }
-    } else { step = 1; while (blocksW / step > maxCells || blocksH / step > maxCells) step <<= 1; }
-    const lim = is3d ? 72 : 90;
+    const maxCells = this.touchUI() ? 42 : 56;
+    let step = 64;
+    for (const c of [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64]) { if (blocksW / c <= maxCells && blocksH / c <= maxCells) { step = c; break; } }
+    const lim = 72;
     const cols = Math.max(2, Math.min(lim, Math.ceil(blocksW / step) + 2)), rows = Math.max(2, Math.min(lim, Math.ceil(blocksH / step) + 2));
     const x0 = Math.floor((this.view.cx - blocksW / 2) / step) * step, z0 = Math.floor((this.view.cz - blocksH / 2) / step) * step;
     return { type: 'seedmap', x0, z0, step, cols, rows, dim: this.dim, heights: true, key: [this.seedNum, this.dim, step, x0, z0, cols, rows].join('|') };
   }
   tickRequest(ui) {
+    if (this.mode === '2d') { this.pump2D(); return; }
+    if (this.live3D()) return;
     if (this.drag) return;
     const q = this.desired(ui), now = performance.now();
     if (q.key === this.gkey || q.key === this.lastKey) return;
@@ -43752,24 +44001,170 @@ class SeedMapScreen extends MenuScreen {
         this.inflight = false;
         if (this.closed) return;
         if (m && m.type === 'seedmap') {
-          // 只接受和当前请求同样的；不同（拖动中过时了）也留着画，但下次会立刻再请求新的
           if (key === this.lastKey) { this.grid = m; this.gkey = key; this.s3dDirty = true; }
-        } else if (m && m.type === 'error') {
-          this.say('地图生成失败：' + String(m.message || '').split('\n')[0]);
-        }
+        } else if (m && m.type === 'error') this.say('地图生成失败：' + String(m.message || '').split('\n')[0]);
       });
     } catch (e) { this.inflight = false; this.say('地图请求失败：' + (e && e.message || e)); }
+  }
+  // ---- SeedMapper 风格 2D：群系瓦片 + 结构格异步流水线 ----
+  pump2D() {
+    this.ensurePool(); if (!this.pool) return;
+    const nw = (this.pool.workers && this.pool.workers.length) || 1;
+    const maxT = Math.max(1, Math.min(3, nw));
+    while (this.tileBusy < maxT && this.tileNeed.length) {
+      const key = this.tileNeed.shift();
+      const ex = this.tiles.get(key); if (ex && ex.cv) continue;
+      const meta = this.tileMeta.get(key); if (!meta) continue;
+      const scale = meta.scale, tx = meta.tx, tz = meta.tz, step = meta.step, sn = meta.sn, tileBlocks = SM_TS * scale;
+      const x0 = Math.round(tx * tileBlocks + step / 2), z0 = Math.round(tz * tileBlocks + step / 2);
+      const dim = this.dim, yy = dim === 'overworld' ? this.biomeY : 0;
+      this.tileBusy++;
+      try {
+        this.pool.request({ type: 'seedmap', cols: sn, rows: sn, step, x0, z0, dim, y: yy, heights: false, raw: true }, (m) => {
+          this.tileBusy = Math.max(0, this.tileBusy - 1);
+          if (this.closed) return;
+          if (m && m.type === 'seedmap' && m.biomes) {
+            try {
+              const cv = document.createElement('canvas'); cv.width = sn; cv.height = sn;
+              const c2 = cv.getContext('2d'), img = c2.createImageData(sn, sn), u32 = new Uint32Array(img.data.buffer);
+              const pal = smPalette((typeof WG_DATA !== 'undefined' && WG_DATA.biome_order) || []);
+              const n = sn * sn, nb = pal.length;
+              for (let i = 0; i < n; i++) { let b = m.biomes[i] | 0; if (b >= nb) b = 0; u32[i] = pal[b]; }
+              c2.putImageData(img, 0, 0);
+              this.tiles.set(key, { cv, data: m.biomes, sn, step, x0, z0, scale });
+              if (this.tiles.size > 420) {
+                for (const old of this.tiles.keys()) { if (old === key) continue; this.tiles.delete(old); if (this.tiles.size <= 360) break; }
+              }
+            } catch (e) { }
+          } else if (m && m.type === 'error') this.say('群系生成失败：' + String(m.message || '').split('\n')[0]);
+        });
+      } catch (e) { this.tileBusy = Math.max(0, this.tileBusy - 1); this.say('地图请求失败：' + (e && e.message || e)); break; }
+    }
+    const scale = smScaleFor(this.bpp2);
+    if (scale <= 4 && this.featBusy < 1 && this.featNeed.length) {
+      const cell = this.featNeed.shift();
+      if (!this.featCells.has(cell.key)) {
+        this.featBusy = 1;
+        const key = cell.key;
+        try {
+          this.pool.request({ type: 'seedfeatures', x0: cell.x0, z0: cell.z0, x1: cell.x1, z1: cell.z1, dim: this.dim }, (m) => {
+            this.featBusy = 0;
+            if (this.closed) return;
+            if (m && m.type === 'seedfeatures') {
+              this.featCells.set(key, m.r || []);
+              if (this.featCells.size > 160) {
+                for (const k of this.featCells.keys()) { if (k === key) continue; this.featCells.delete(k); if (this.featCells.size <= 120) break; }
+              }
+            }
+          });
+        } catch (e) { this.featBusy = 0; }
+      }
+    }
+  }
+  // ---- 2D 交互辅助 ----
+  featOn(k) { return !this.featOff.has(k); }
+  toggleFeat(k) {
+    if (this.featOff.has(k)) this.featOff.delete(k); else this.featOff.add(k);
+    const s = this.game.settings || (this.game.settings = {}); s.smFeatOff = [...this.featOff]; this.saveSettings();
+    this.say((SM_FEATS[k] && SM_FEATS[k].cn || k) + (this.featOn(k) ? '：显示' : '：隐藏'));
+  }
+  addBiomeY(d) {
+    if (this.dim !== 'overworld') { this.say('群系高度层只对主世界有效'); return; }
+    this.biomeY = smClamp(this.biomeY + d, -64, 320);
+    this.tiles = new Map(); this.tileNeed = []; this.tileBusy = 0;
+    this.say('主世界群系采样高度层 Y=' + this.biomeY + '（范围 -64 ~ 320）');
+  }
+  waypoints() {
+    const s = this.game.settings || (this.game.settings = {});
+    const all = s.smWaypoints || (s.smWaypoints = {});
+    const sk = String(this.seedNum);
+    const per = all[sk] || (all[sk] = {});
+    return per[this.dim] || (per[this.dim] = []);
+  }
+  addWaypoint(x, z, name) {
+    const list = this.waypoints();
+    const nm = (name || '').trim().slice(0, 18) || ('路径点 ' + (list.length + 1));
+    list.push({ x: Math.round(x), z: Math.round(z), name: nm });
+    this.saveSettings();
+    this.say('已添加路径点「' + nm + '」[' + Math.round(x) + ', ' + Math.round(z) + ']');
+  }
+  promptWaypoint(x, z) {
+    if (x === undefined || x === null || !this._view2) { x = this.view.cx; z = this.view.cz; }
+    const u = this.game.ui, w = u.w, bw = Math.min(170, w - 8), ix = Math.max(4, Math.floor(w / 2 - bw / 2));
+    const list = this.waypoints(); this.wpDraft = '路径点 ' + (list.length + 1);
+    this.wpPos = { x: Math.round(x), z: Math.round(z) };
+    u.showInput(ix, 5, bw, 12, this.wpDraft, () => {
+      u.hideInput();
+      const p = this.wpPos || { x: this.view.cx, z: this.view.cz };
+      this.addWaypoint(p.x, p.z, this.wpDraft);
+    }, { onInput: (v) => { this.wpDraft = v; }, onEsc: () => u.hideInput(), max: 20 });
+  }
+  promptCoord() {
+    const u = this.game.ui, w = u.w, bw = Math.min(190, w - 8), ix = Math.max(4, Math.floor(w / 2 - bw / 2));
+    this.coordDraft = Math.round(this.view.cx) + ',' + Math.round(this.view.cz);
+    u.showInput(ix, 5, bw, 12, this.coordDraft, () => {
+      u.hideInput();
+      const txt = String(this.coordDraft || '').replace(/[，;；]/g, ' ').replace(/，/g, ' ');
+      const m = txt.match(/-?\d+(?:\.\d+)?/g);
+      if (m && m.length >= 2) {
+        const a = parseFloat(m[0]), b = parseFloat(m[1]);
+        if (isFinite(a) && isFinite(b)) {
+          this.view.cx = smClamp(a, -30000000, 30000000); this.view.cz = smClamp(b, -30000000, 30000000);
+          this.selMark = null; this.say('已跳到 X=' + Math.round(this.view.cx) + ' Z=' + Math.round(this.view.cz));
+          return;
+        }
+      }
+      this.say('坐标格式：x,z（例如 120,-340）');
+    }, { onInput: (v) => { this.coordDraft = v; }, onEsc: () => u.hideInput(), max: 40 });
+  }
+  chipAt(mx, my) {
+    if (this.mode !== '2d') return null;
+    for (const ch of this.chips) if (mx >= ch.x && mx < ch.x + ch.w && my >= ch.y && my < ch.y + ch.h) return ch;
+    return null;
+  }
+  onChip(id) {
+    if (id === 'coord') this.promptCoord();
+    else if (id === 'mark') this.promptWaypoint(this.view.cx, this.view.cz);
+    else if (id === 'ym') this.addBiomeY(-16);
+    else if (id === 'yp') this.addBiomeY(16);
+  }
+  toggleAt(mx, my) {
+    if (this.mode !== '2d') return null;
+    for (const t of this.toggles) if (mx >= t.x && mx < t.x + t.w && my >= t.y && my < t.y + t.h) return t;
+    return null;
+  }
+  findMarkAt(mx, my) {
+    if (this.mode !== '2d') return null;
+    let best = null, bd = 13;
+    const scan = (arr, kind0) => { for (const m of arr) { const d = Math.hypot(mx - m.sx, my - m.sy); if (d < bd) { bd = d; best = { kind: m.kind || kind0, label: m.label, x: m.x, z: m.z, sx: m.sx, sy: m.sy }; } } };
+    scan(this._drawnFeats || [], ''); scan(this._drawnMarks || [], '');
+    return best;
   }
   // ---- 输入 ----
   inMap(mx, my) { const R = this.R; return mx >= R.x && mx < R.x + R.w && my >= R.y && my < R.y + R.h; }
   mouseDown(ui, mx, my, button, shift) {
-    // 3D 左下角的触屏方向键（手机上平移视野；电脑上隐藏，用右键或 Shift 拖动平移）
     const pad = this.panPadAt(mx, my);
     if (pad) { this.panBy(pad); Sound.init && Sound.click && Sound.click(); return; }
+    if (this.mode === '2d' && !ui.inputBox) {
+      const ch = this.chipAt(mx, my);
+      if (ch) { Sound.init && Sound.click && Sound.click(); this.onChip(ch.id); return; }
+      const tg = this.toggleAt(mx, my);
+      if (tg) { Sound.init && Sound.click && Sound.click(); this.toggleFeat(tg.key); return; }
+      if (this.inMap(mx, my)) {
+        if (button === 2) {
+          const v = this._view2;
+          if (v) { const wx = v.left + (mx - this.R.x) * v.bpp, wz = v.top + (my - this.R.y) * v.bpp; this.promptWaypoint(wx, wz); }
+          return;
+        }
+        if (button === 0) { this.drag = { mx, my, cx: this.view.cx, cz: this.view.cz, moved: false, mode: '2d' }; return; }
+      }
+      super.mouseDown(ui, mx, my, button, shift);
+      return;
+    }
     if (this.inMap(mx, my) && !ui.inputBox) {
       const pan = button === 2 || shift;
       if (button === 0 || button === 2) {
-        this.drag = { mx, my, cx: this.view.cx, cz: this.view.cz, yaw: this.yaw3, tilt: this.tilt3, pan };
+        this.drag = { mx, my, cx: this.view.cx, cz: this.view.cz, yaw: this.yaw3, tilt: this.tilt3, pan, moved: false, mode: '3d' };
         return;
       }
     }
@@ -43779,31 +44174,37 @@ class SeedMapScreen extends MenuScreen {
     const d = this.drag;
     if (d) {
       const dx0 = mx - d.mx, dy0 = my - d.my;
-      if (this.mode === '3d' && !d.pan) {
-        // 3D 自由环绕：左右拖动转视角，上下拖动改俯仰
+      if (Math.hypot(dx0, dy0) > 3) d.moved = true;
+      if (d.mode === '2d') {
+        this.view.cx = d.cx - dx0 * this.bpp2; this.view.cz = d.cz - dy0 * this.bpp2;
+      } else if (!d.pan) {
         this.yaw3 = d.yaw + dx0 * 0.008;
         this.tilt3 = Math.max(0.18, Math.min(1.3, d.tilt + dy0 * 0.004));
-      } else if (this.mode === '3d') {
-        // 3D 平移：右键（或 Shift+左键）拖动，沿当前镜头朝向移动地面中心
+        this.s3dDirty = true; this.s3dKey = '';
+      } else {
         const y = this.yaw3, cs = Math.cos(y), sn = Math.sin(y), k = 0.55 / this.ppb;
         this.view.cx = d.cx + (-dx0 * cs - dy0 * sn) * k;
         this.view.cz = d.cz + (dx0 * sn - dy0 * cs) * k;
-        this.lastKey = '';
-      } else {
-        // 2D：拖动画布平移
-        this.view.cx = d.cx - dx0 / this.ppb; this.view.cz = d.cz - dy0 / this.ppb;
-        this.lastKey = '';
+        this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
       }
-      this.s3dDirty = true; this.s3dKey = '';
       return;
     }
     super.mouseMove(ui, mx, my);
   }
-  mouseUp(ui, mx, my, button) { this.drag = null; super.mouseUp && super.mouseUp(ui, mx, my, button); }
+  mouseUp(ui, mx, my, button) {
+    const d = this.drag; this.drag = null;
+    if (d && d.mode === '2d' && !d.moved && button === 0 && this.mode === '2d') {
+      const hit = this.findMarkAt(mx, my);
+      this.selMark = hit ? { kind: hit.kind, label: hit.label, x: hit.x, z: hit.z } : null;
+    }
+    super.mouseUp && super.mouseUp(ui, mx, my, button);
+  }
   wheel(ui, dy) {
     if (!dy) return;
     const mx = ui.mouse.x, my = ui.mouse.y;
-    if (this.inMap(mx, my)) { this.zoomBy(dy < 0 ? 1.22 : 1 / 1.22); }
+    if (!this.inMap(mx, my)) return;
+    if (this.mode === '2d') this.zoomAt(mx, my, dy < 0 ? 1.22 : 1 / 1.22);
+    else this.zoomBy(dy < 0 ? 1.22 : 1 / 1.22);
   }
   key(ui, ev) {
     if (ui.inputBox) return false;
@@ -43813,14 +44214,18 @@ class SeedMapScreen extends MenuScreen {
       if (k === 'ArrowRight' || k === 'd' || k === 'D') { this.panBy('right'); return true; }
       if (k === 'ArrowUp' || k === 'w' || k === 'W') { this.panBy('up'); return true; }
       if (k === 'ArrowDown' || k === 's' || k === 'S') { this.panBy('down'); return true; }
-      if (k === 'q' || k === 'Q') { this.yaw3 -= 0.18; this.s3dDirty = true; return true; }
-      if (k === 'e' || k === 'E') { this.yaw3 += 0.18; this.s3dDirty = true; return true; }
+      if (k === 'q' || k === 'Q') { this.yaw3 -= 0.18; this.s3dDirty = true; this.s3dKey = ''; return true; }
+      if (k === 'e' || k === 'E') { this.yaw3 += 0.18; this.s3dDirty = true; this.s3dKey = ''; return true; }
     } else {
-      const pan = 60 / this.ppb;
-      if (k === 'ArrowLeft' || k === 'a' || k === 'A') { this.view.cx -= pan; this.lastKey = ''; return true; }
-      if (k === 'ArrowRight' || k === 'd' || k === 'D') { this.view.cx += pan; this.lastKey = ''; return true; }
-      if (k === 'ArrowUp' || k === 'w' || k === 'W') { this.view.cz -= pan; this.lastKey = ''; return true; }
-      if (k === 'ArrowDown' || k === 's' || k === 'S') { this.view.cz += pan; this.lastKey = ''; return true; }
+      const pan = 60 * this.bpp2;
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') { this.view.cx -= pan; return true; }
+      if (k === 'ArrowRight' || k === 'd' || k === 'D') { this.view.cx += pan; return true; }
+      if (k === 'ArrowUp' || k === 'w' || k === 'W') { this.view.cz -= pan; return true; }
+      if (k === 'ArrowDown' || k === 's' || k === 'S') { this.view.cz += pan; return true; }
+      if (k === '[' || k === '【') { this.addBiomeY(-16); return true; }
+      if (k === ']' || k === '】') { this.addBiomeY(16); return true; }
+      if (k === 'g' || k === 'G') { this.promptCoord(); return true; }
+      if (k === 'b' || k === 'B') { this.promptWaypoint(this.view.cx, this.view.cz); return true; }
     }
     if (k === '+' || k === '=') { this.zoomBy(1.25); return true; }
     if (k === '-' || k === '_') { this.zoomBy(1 / 1.25); return true; }
@@ -43831,85 +44236,254 @@ class SeedMapScreen extends MenuScreen {
     if (k === 'Escape' && this.onEsc) { this.onEsc(); return true; }
     return super.key ? super.key(ui, ev) : false;
   }
+
   // ---- 绘制 ----
   draw(ui) { super.draw(ui); }
+  drawTip(ui, lines, sx, sy) {
+    const c = ui.ctx; let w = 0;
+    for (const l of lines) w = Math.max(w, Font.width(l));
+    w += 10; const h = lines.length * 10 + 5;
+    let x = Math.round(sx + 11); if (x + w > ui.w - 2) x = Math.round(sx - w - 11);
+    x = Math.max(2, Math.min(ui.w - w - 2, x));
+    let y = Math.round(sy - 10); if (y < 2) y = Math.round(sy + 12);
+    y = Math.max(2, Math.min(ui.h - h - 2, y));
+    c.fillStyle = 'rgba(8,12,20,0.92)'; c.fillRect(x, y, w, h);
+    c.strokeStyle = 'rgba(170,190,220,0.65)'; c.lineWidth = 1; c.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    for (let i = 0; i < lines.length; i++) Font.draw(c, lines[i], x + 5, y + 4 + i * 10, i === 0 ? '#FFFF88' : '#DCE8F8', false);
+  }
+  markTipLines(m) {
+    const lines = [m.label, 'X: ' + Math.round(m.x) + '   Z: ' + Math.round(m.z)];
+    const g = this.game, p = g.player;
+    if (g.state === 'play' && p && p.pos && (g.dim || 'overworld') === this.dim) {
+      lines.push('距离: ' + Math.round(Math.hypot(p.pos[0] - m.x, p.pos[2] - m.z)) + ' 格');
+    }
+    return lines;
+  }
   drawExtra(ui) {
     const g = this.game, c = ui.ctx, R = this.R;
-    // 游玩中 3D 永远跟随当前所在维度
     if (this.mode === '3d' && g.state === 'play' && g.world && g.dim && g.dim !== this.dim) { this.dim = g.dim; this.markers = []; this.s3dDirty = true; this.s3dKey = ''; }
     const isLive = this.live3D();
     if (!isLive && g.mapStream && g.mapStream.screen === this) g.mapStream = null;
     if (!isLive) this.tickRequest(ui);
-    // 顶栏文字
-    const title = isLive ? ('世界实景  ' + SM_DIM_CN[this.dim] + '  [3D 真实方块·实时]') : ('种子地图  ' + this.seed + (this.mode === '3d' ? '  [3D 立体]' : '  [2D 平面]'));
-    Font.draw(c, fitText(title, ui.w - 8), 4, 5, '#FFFF80', false);
-    if (this.note) Font.draw(c, fitText(this.note, ui.w - 8), 4, 14, (performance.now() - this.noteAt < 5000) ? '#A8D8FF' : '#78889A', false);
-    else if (isLive) {
-      const nch = g.world && g.world.chunks ? g.world.chunks.size : 0;
-      const wt = g.world ? (g.world.voidWorld ? '虚空' : (g.world.flatAll || g.world.flat ? '超平坦' : (g.world.fixedBiome != null ? '单一生物群系' : '默认'))) : '';
-      Font.draw(c, fitText(`${SM_DIM_CN[this.dim]}${wt ? '·' + wt : ''} · 已加载 ${nch} 区块 · ${this.ppb.toFixed(2)} px/格 · 原版贴图${this.dim === 'nether' ? ' · 已隐去顶部岩层' : ''}`, ui.w - 8), 4, 14, '#9AA8B8', false);
-    }
-    else Font.draw(c, fitText(`${SM_DIM_CN[this.dim]} · 中心 ${Math.round(this.view.cx)}, ${Math.round(this.view.cz)} · ${this.ppb.toFixed(2)} px/格`, ui.w - 8), 4, 14, '#9AA8B8', false);
-    // 地图区域
+    // 地图
     c.save(); c.beginPath(); c.rect(R.x, R.y, R.w, R.h); c.clip();
     if (this.mode === '3d') this.draw3D(ui, R); else this.draw2D(ui, R);
     c.restore();
     c.strokeStyle = 'rgba(150,170,200,0.5)'; c.lineWidth = 1; c.strokeRect(R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1);
-    // 加载提示（种子 2D 生成用；3D 实景在 draw3DLive 里自带提示）
-    if (!isLive) {
-      if (!this.grid || this.grid.dim !== this.dim) Font.center(c, '正在生成地形…', R.x + R.w / 2, R.y + R.h / 2, '#C8D4E4');
-      else if (this.inflight) Font.draw(c, '更新中…', R.x + R.w - Font.width('更新中…') - 4, R.y + R.h - 11, '#8FA8C0', false);
+    // 悬停检测
+    const mx = ui.mouse.x, my = ui.mouse.y;
+    this.hoverMark = null; this.hoverToggle = null; this.hoverChip = null; this.hover2 = null;
+    if (this.mode === '2d') {
+      this.hoverChip = this.chipAt(mx, my);
+      this.hoverToggle = this.toggleAt(mx, my);
+      if (this.inMap(mx, my) && this._view2) {
+        const v = this._view2, wx = v.left + (mx - R.x) * v.bpp, wz = v.top + (my - R.y) * v.bpp;
+        let biome = '';
+        if (this._tileKeyBase) {
+          const tx = Math.floor(wx / v.tb), tz = Math.floor(wz / v.tb);
+          const t = this.tiles.get(this._tileKeyBase + '|' + tx + '|' + tz);
+          if (t && t.data) {
+            const col = smClamp(Math.floor((wx - t.x0) / t.step), 0, t.sn - 1), row = smClamp(Math.floor((wz - t.z0) / t.step), 0, t.sn - 1);
+            const nm = ((typeof WG_DATA !== 'undefined' && WG_DATA.biome_order) || [])[t.data[row * t.sn + col]] || '';
+            biome = SM_BIOME_CN[nm] || nm;
+          }
+        }
+        this.hover2 = { wx, wz, biome };
+      }
+      if (!this.hoverToggle && !this.hoverChip) {
+        let best = null, bd = 12;
+        const scan = (arr) => { for (const m of arr || []) { const d = Math.hypot(mx - m.sx, my - m.sy); if (d < bd) { bd = d; best = m; } } };
+        scan(this._drawnFeats); scan(this._drawnMarks);
+        if (best) this.hoverMark = best;
+      }
+    }
+    // 结构开关栏
+    if (this.mode === '2d' && this.toggles.length) {
+      for (const t of this.toggles) {
+        const on = this.featOn(t.key), hot = this.hoverToggle === t;
+        c.fillStyle = hot ? 'rgba(72,98,134,0.96)' : (on ? 'rgba(24,34,48,0.94)' : 'rgba(12,16,22,0.8)');
+        c.fillRect(t.x, t.y, t.w, t.h);
+        c.strokeStyle = hot ? '#FFE27A' : (on ? 'rgba(150,175,210,0.65)' : 'rgba(90,100,115,0.45)');
+        c.lineWidth = 1; c.strokeRect(t.x + 0.5, t.y + 0.5, t.w - 1, t.h - 1);
+        c.globalAlpha = on ? 1 : 0.28; c.imageSmoothingEnabled = false;
+        c.drawImage(smFeatIcon(t.key), t.x + 1, t.y + 1, t.w - 2, t.h - 2);
+        c.globalAlpha = 1;
+      }
+    }
+    // 地图内左上角小按钮
+    if (this.mode === '2d' && this.chips.length) {
+      for (const ch of this.chips) {
+        const hot = this.hoverChip === ch;
+        c.fillStyle = hot ? 'rgba(62,88,122,0.95)' : 'rgba(8,13,22,0.78)'; c.fillRect(ch.x, ch.y, ch.w, ch.h);
+        c.strokeStyle = hot ? '#FFE27A' : 'rgba(150,175,210,0.55)'; c.lineWidth = 1; c.strokeRect(ch.x + 0.5, ch.y + 0.5, ch.w - 1, ch.h - 1);
+        Font.center(c, ch.label, ch.x + ch.w / 2, ch.y + 3, '#E8F0FF', false);
+      }
+    }
+    // 顶栏文字
+    const title = isLive ? ('世界实景  ' + SM_DIM_CN[this.dim] + '  [3D 真实方块·实时]') : (this.mode === '3d' ? ('种子地图  ' + this.seed + '  [3D 预览]') : ('种子地图  ' + this.seed + '  [2D 群系图]'));
+    Font.draw(c, fitText(title, ui.w - 8), 4, 4, '#FFFF80', false);
+    let status = '';
+    const freshNote = this.note && performance.now() - this.noteAt < 5000;
+    if (freshNote) status = this.note;
+    else if (isLive) {
+      const nch = g.world && g.world.chunks ? g.world.chunks.size : 0;
+      const wt = g.world ? (g.world.voidWorld ? '虚空' : (g.world.flatAll || g.world.flat ? '超平坦' : (g.world.fixedBiome != null ? '单一生物群系' : '默认'))) : '';
+      status = `${SM_DIM_CN[this.dim]}${wt ? '·' + wt : ''} · 已加载 ${nch} 区块 · ${this.ppb.toFixed(2)} px/格 · 原版贴图${this.dim === 'nether' ? ' · 已隐去顶部岩层' : ''}`;
+    } else if (this.mode === '2d') {
+      if (this.hoverToggle) {
+        const k = this.hoverToggle.key;
+        status = (SM_FEATS[k] && SM_FEATS[k].cn || k) + (this.featOn(k) ? '：显示中（点击隐藏）' : '：已隐藏（点击显示）');
+      } else if (this.hoverChip) {
+        const id = this.hoverChip.id;
+        status = id === 'coord' ? '输入 X,Z 跳转（快捷键 G）' : id === 'mark' ? '在视野中心添加路径点；右键地图可直接标记（B）' : '主世界群系采样高度层（-64 ~ 320，也可按 [ ]）';
+      } else if (this.hover2) {
+        const h = this.hover2;
+        status = `X: ${Math.floor(h.wx)}  Z: ${Math.floor(h.wz)}${h.biome ? '  [' + h.biome + ']' : ''}${this.dim === 'overworld' ? '  · 群系层 Y=' + this.biomeY : ''}${this.hoverMark ? '  · ' + this.hoverMark.label : ''}`;
+      } else {
+        const bppTxt = this.bpp2 >= 10 ? this.bpp2.toFixed(0) : (this.bpp2 >= 1 ? this.bpp2.toFixed(1) : this.bpp2.toFixed(2));
+        status = `${SM_DIM_CN[this.dim]} · ${bppTxt} 格/像素 · 中心 ${Math.round(this.view.cx)}, ${Math.round(this.view.cz)}`;
+        if (this.dim === 'overworld') status += ' · 群系层 Y=' + this.biomeY;
+        if (this.tileLoaded < this.tileTotal) status += ` · 群系生成中 ${this.tileLoaded}/${this.tileTotal}`;
+        else if (this.scale <= 4 && this.featNeed && this.featNeed.length) status += ' · 结构加载中…';
+      }
+    } else {
+      const okG = this.grid && this.grid.dim === this.dim;
+      status = `${SM_DIM_CN[this.dim]} · 中心 ${Math.round(this.view.cx)}, ${Math.round(this.view.cz)} · ${this.ppb.toFixed(2)} px/格` + (okG ? '' : ' · 正在生成地形…');
+    }
+    Font.draw(c, fitText(status, ui.w - 8), 4, 14, freshNote ? '#A8D8FF' : ((this.hover2 || this.hoverMark) ? '#DCE8FF' : '#9AA8B8'), false);
+    // 提示框
+    if (this.mode === '2d') {
+      if (this.hoverToggle) {
+        const k = this.hoverToggle.key, t = this.hoverToggle;
+        this.drawTip(ui, [(SM_FEATS[k] && SM_FEATS[k].cn || k), this.featOn(k) ? '点击隐藏这类标记' : '点击显示这类标记'], t.x + t.w / 2, t.y + t.h + 6);
+      }
+      let tip = this.hoverMark || null;
+      if (!tip && this.selMark) {
+        for (const m of this._drawnFeats) if (m.x === this.selMark.x && m.z === this.selMark.z && m.kind === this.selMark.kind) { tip = m; break; }
+        if (!tip) for (const m of this._drawnMarks) if (m.x === this.selMark.x && m.z === this.selMark.z && m.label === this.selMark.label) { tip = m; break; }
+      }
+      if (tip) this.drawTip(ui, this.markTipLines(tip), tip.sx, tip.sy - 4);
     }
   }
   draw2D(ui, R) {
-    const c = ui.ctx, grid = this.grid;
+    const c = ui.ctx, bpp = this.bpp2, ppb = 1 / bpp, scale = smScaleFor(bpp), tb = SM_TS * scale;
+    const left = this.view.cx - (R.w / 2) * bpp, top = this.view.cz - (R.h / 2) * bpp;
+    const v = { left, top, bpp, ppb, scale, tb }; this._view2 = v; this.scale = scale;
     c.fillStyle = '#0b1018'; c.fillRect(R.x, R.y, R.w, R.h);
-    const ppx = this.ppb, left = this.view.cx - (R.w / 2) / ppx, top = this.view.cz - (R.h / 2) / ppx;
-    const names = (typeof WG_DATA !== 'undefined' && WG_DATA.biome_order) || [];
-    if (grid && grid.dim === this.dim) {
-      const step = grid.step, H = grid.heights, cellPx = step * ppx;
-      const sx0 = R.x + (grid.x0 - left) * ppx, sy0 = R.y + (grid.z0 - top) * ppx;
-      const i1 = Math.max(0, Math.floor((R.x - sx0) / cellPx) - 1), i2 = Math.min(grid.cols, Math.ceil((R.x + R.w - sx0) / cellPx) + 1);
-      const j1 = Math.max(0, Math.floor((R.y - sy0) / cellPx) - 1), j2 = Math.min(grid.rows, Math.ceil((R.y + R.h - sy0) / cellPx) + 1);
-      const wd = Math.ceil(cellPx) + 1;
-      const cc = this._col2 || (this._col2 = new Map());
-      for (let j = j1; j < j2; j++) for (let i = i1; i < i2; i++) {
-        const k = j * grid.cols + i, bi = grid.biomes[k], name = names[bi] || '';
-        let q = 3;
-        if (H) {
-          const h = H[k], hx = i > 0 ? H[k - 1] : h, hz = j > 0 ? H[k - grid.cols] : h;
-          q = Math.max(0, Math.min(6, Math.round(3 + ((h - hx) + (h - hz)) * 0.035 * 3)));
-        }
-        const ck = bi * 8 + q;
-        let col = cc.get(ck);
-        if (!col) { col = mmShadeStr(mmBiomeRGB(name), (q - 3) / 3 * 0.8); cc.set(ck, col); }
-        c.fillStyle = col;
-        c.fillRect(Math.floor(sx0 + i * cellPx), Math.floor(sy0 + j * cellPx), wd, wd);
-      }
-      // 3D 缓存失效（切回 2D 时 3D 视图数据仍可用）
+    const tx0 = Math.floor(left / tb), tx1 = Math.floor((left + R.w * bpp) / tb), tz0 = Math.floor(top / tb), tz1 = Math.floor((top + R.h * bpp) / tb);
+    const yy = this.dim === 'overworld' ? this.biomeY : 0;
+    const sn = smTileSn(scale, bpp), step = tb / sn;
+    const keyBase = String(this.seedNum) + '|' + this.dim + '|' + scale + '|' + sn + '|' + yy;
+    this._tileKeyBase = keyBase;
+    const cTx = Math.floor(this.view.cx / tb), cTz = Math.floor(this.view.cz / tb);
+    const vis = [], need = [], meta = new Map();
+    for (let tz = tz0; tz <= tz1; tz++) for (let tx = tx0; tx <= tx1; tx++) {
+      const key = keyBase + '|' + tx + '|' + tz;
+      const x = R.x + (tx * tb - left) * ppb, y = R.y + (tz * tb - top) * ppb, size = tb * ppb;
+      vis.push({ key, tx, tz, x, y, size });
+      const t = this.tiles.get(key);
+      if (!t || !t.cv) { need.push({ key, d: Math.abs(tx - cTx) + Math.abs(tz - cTz) }); meta.set(key, { tx, tz, scale, sn, step }); }
     }
-    // 结构标记
+    this.tileMeta = meta; need.sort((a, b) => a.d - b.d); this.tileNeed = need.map((n) => n.key);
+    let loaded = 0; c.imageSmoothingEnabled = false;
+    for (const vt of vis) {
+      const t = this.tiles.get(vt.key);
+      if (t && t.cv) { c.drawImage(t.cv, Math.floor(vt.x), Math.floor(vt.y), Math.ceil(vt.size) + 1, Math.ceil(vt.size) + 1); loaded++; }
+      else { c.fillStyle = ((vt.tx + vt.tz) & 1) ? '#0e1622' : '#101a28'; c.fillRect(Math.floor(vt.x), Math.floor(vt.y), Math.ceil(vt.size) + 1, Math.ceil(vt.size) + 1); }
+    }
+    this.tileLoaded = loaded; this.tileTotal = vis.length;
+    // 史莱姆区块（绿色半透明覆盖）
+    if (this.dim === 'overworld' && scale <= 4 && this.featOn('slime_chunk')) {
+      const cx0 = Math.floor(left / 16), cx1 = Math.floor((left + R.w * bpp) / 16), cz0 = Math.floor(top / 16), cz1 = Math.floor((top + R.h * bpp) / 16);
+      if ((cx1 - cx0 + 1) * (cz1 - cz0 + 1) <= 26000) {
+        c.fillStyle = 'rgba(86,226,96,0.24)';
+        for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
+          const k = cx + ',' + cz; let sl = this.slimeCache.get(k);
+          if (sl === undefined) { sl = smIsSlimeChunk(this.seedNum, cx, cz); if (this.slimeCache.size > 40000) this.slimeCache.clear(); this.slimeCache.set(k, sl); }
+          if (sl) c.fillRect(R.x + (cx * 16 - left) * ppb, R.y + (cz * 16 - top) * ppb, 16 * ppb + 0.6, 16 * ppb + 0.6);
+        }
+      }
+    }
+    this._drawnFeats = []; this._drawnMarks = [];
+    // 结构图标（512×512 格分块缓存）
+    this.featNeed = [];
+    const fix0 = Math.floor(left / SM_FCELL), fix1 = Math.floor((left + R.w * bpp) / SM_FCELL), fiz0 = Math.floor(top / SM_FCELL), fiz1 = Math.floor((top + R.h * bpp) / SM_FCELL);
+    if (scale <= 4) {
+      const fcNeed = [], fCx = this.view.cx / SM_FCELL, fCz = this.view.cz / SM_FCELL;
+      for (let iz = fiz0; iz <= fiz1; iz++) for (let ix = fix0; ix <= fix1; ix++) {
+        const key = this.seedNum + '|' + this.dim + '|' + ix + '|' + iz;
+        const list = this.featCells.get(key);
+        if (!list) { fcNeed.push({ key, d: Math.abs(ix + .5 - fCx) + Math.abs(iz + .5 - fCz), x0: ix * SM_FCELL, z0: iz * SM_FCELL, x1: (ix + 1) * SM_FCELL, z1: (iz + 1) * SM_FCELL }); continue; }
+        for (const s of list) {
+          const kind = smFeatKindOf(s.name); if (!kind || !this.featOn(kind)) continue;
+          const sx = R.x + (s.x - left) * ppb, sy = R.y + (s.z - top) * ppb;
+          if (sx < R.x - 12 || sx > R.x + R.w + 12 || sy < R.y - 12 || sy > R.y + R.h + 12) continue;
+          const label = (SM_FEATS[kind] && SM_FEATS[kind].cn) || s.name;
+          this._drawnFeats.push({ kind, label, x: s.x, z: s.z, sx, sy });
+        }
+      }
+      fcNeed.sort((a, b) => a.d - b.d); this.featNeed = fcNeed;
+      for (const f of this._drawnFeats) c.drawImage(smFeatIcon(f.kind), Math.round(f.sx - 9), Math.round(f.sy - 9), 18, 18);
+    }
+    // 路径点
+    for (const wp of this.waypoints()) {
+      const sx = R.x + (wp.x - left) * ppb, sy = R.y + (wp.z - top) * ppb;
+      if (sx < R.x - 70 || sx > R.x + R.w + 70 || sy < R.y - 30 || sy > R.y + R.h + 30) continue;
+      c.drawImage(smFeatIcon('waypoint'), Math.round(sx - 8), Math.round(sy - 16), 16, 16);
+      const nm = wp.name || '路径点'; const tw = Font.width(nm) + 4;
+      const lx = Math.max(R.x + 1, Math.min(R.x + R.w - tw - 1, sx + 7)), ly = Math.max(R.y + 1, Math.min(R.y + R.h - 10, sy - 14));
+      c.fillStyle = 'rgba(0,0,0,0.58)'; c.fillRect(lx, ly, tw, 10); Font.draw(c, nm, lx + 2, ly + 1, '#FFE8D8', false);
+      this._drawnMarks.push({ kind: 'waypoint', label: nm, x: wp.x, z: wp.z, sx, sy: sy - 8 });
+    }
+    // 世界出生点
+    if (this.dim === 'overworld' && this.spawnPos && this.featOn('spawn')) {
+      const sx = R.x + (this.spawnPos.x - left) * ppb, sy = R.y + (this.spawnPos.z - top) * ppb;
+      if (sx > R.x - 12 && sx < R.x + R.w + 12 && sy > R.y - 12 && sy < R.y + R.h + 12) {
+        c.drawImage(smFeatIcon('spawn'), Math.round(sx - 9), Math.round(sy - 9), 18, 18);
+        this._drawnMarks.push({ kind: 'spawn', label: '世界出生点', x: this.spawnPos.x, z: this.spawnPos.z, sx, sy });
+      }
+    }
+    // 定位结果标记
     for (const m of this.markers) {
-      const mx = R.x + (m.x - left) * ppx, my = R.y + (m.z - top) * ppx;
-      if (mx < R.x - 8 || mx > R.x + R.w + 8 || my < R.y - 8 || my > R.y + R.h + 8) continue;
-      c.beginPath(); c.moveTo(mx, my - 4.5); c.lineTo(mx + 4.5, my); c.lineTo(mx, my + 4.5); c.lineTo(mx - 4.5, my); c.closePath();
+      const sx = R.x + (m.x - left) * ppb, sy = R.y + (m.z - top) * ppb;
+      if (sx < R.x - 8 || sx > R.x + R.w + 8 || sy < R.y - 8 || sy > R.y + R.h + 8) continue;
+      c.beginPath(); c.moveTo(sx, sy - 4.5); c.lineTo(sx + 4.5, sy); c.lineTo(sx, sy + 4.5); c.lineTo(sx - 4.5, sy); c.closePath();
       c.fillStyle = m.col || '#FFD24A'; c.fill(); c.lineWidth = 1; c.strokeStyle = '#000'; c.stroke();
       const label = m.name + ' ' + m.x + ',' + m.z;
-      const lx = Math.max(R.x + 2, Math.min(R.x + R.w - Font.width(label) - 4, mx + 6)), ly = Math.max(R.y + 1, Math.min(R.y + R.h - 10, my - 5));
-      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(lx - 2, ly - 1, Font.width(label) + 4, 10);
-      Font.draw(c, label, lx, ly, '#FFFFFF', false);
+      const lx = Math.max(R.x + 2, Math.min(R.x + R.w - Font.width(label) - 4, sx + 6)), ly = Math.max(R.y + 1, Math.min(R.y + R.h - 10, sy - 5));
+      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(lx - 2, ly - 1, Font.width(label) + 4, 10); Font.draw(c, label, lx, ly, '#FFFFFF', false);
+      this._drawnMarks.push({ kind: 'loc', label: m.name, x: m.x, z: m.z, sx, sy });
     }
     // 玩家位置
     const g = this.game, p = g.player;
     if (g.state === 'play' && p && p.pos && (g.dim || 'overworld') === this.dim) {
-      const px = R.x + (p.pos[0] - left) * ppx, py = R.y + (p.pos[2] - top) * ppx;
+      const px = R.x + (p.pos[0] - left) * ppb, py = R.y + (p.pos[2] - top) * ppb;
       if (px > R.x - 6 && px < R.x + R.w + 6 && py > R.y - 6 && py < R.y + R.h + 6) {
         c.save(); c.translate(px, py); c.rotate(-(p.yaw || 0));
-        c.beginPath(); c.moveTo(0, -4.5); c.lineTo(3.2, 3.4); c.lineTo(0, 1.6); c.lineTo(-3.2, 3.4); c.closePath();
-        c.fillStyle = '#FFFFFF'; c.fill(); c.lineWidth = 1; c.strokeStyle = '#000'; c.stroke(); c.restore();
+        c.beginPath(); c.moveTo(0, -5); c.lineTo(3.4, 3.6); c.lineTo(0, 1.7); c.lineTo(-3.4, 3.6); c.closePath();
+        c.fillStyle = '#FFFFFF'; c.fill(); c.lineWidth = 1.2; c.strokeStyle = '#000'; c.stroke(); c.restore();
       }
     }
+    // 指北针（2D 始终北朝上）
+    const ccx = R.x + R.w - 15, ccy = R.y + 15;
+    c.fillStyle = 'rgba(8,12,20,0.62)'; c.beginPath(); c.arc(ccx, ccy, 10.5, 0, 6.3); c.fill();
+    c.strokeStyle = 'rgba(200,210,230,0.45)'; c.lineWidth = 1; c.stroke();
+    c.fillStyle = '#FF6B6B'; c.beginPath(); c.moveTo(ccx, ccy - 8); c.lineTo(ccx + 2.6, ccy + 1); c.lineTo(ccx, ccy - 1); c.lineTo(ccx - 2.6, ccy + 1); c.closePath(); c.fill();
+    Font.center(c, 'N', ccx, ccy + 1, '#FFFFFF', false);
+    // 加载提示 / 操作提示
+    if (loaded === 0) {
+      const msg = '正在生成群系图…'; const tw = Font.width(msg) + 12;
+      c.fillStyle = 'rgba(8,12,20,0.72)'; c.fillRect(R.x + R.w / 2 - tw / 2, R.y + R.h / 2 - 9, tw, 17);
+      Font.center(c, msg, R.x + R.w / 2, R.y + R.h / 2 - 4, '#DCE8F8', false);
+    }
+    const hint = this.touchUI() ? '单指拖动平移 · 「放大/缩小」 · 点标记查看' : '拖动平移 · 滚轮缩放 · 右键/＋标记 路径点';
+    if (R.w > 300) {
+      const hwd = Math.min(R.w - 8, Font.width(hint) + 8);
+      c.fillStyle = 'rgba(0,0,0,0.48)'; c.fillRect(R.x + R.w - hwd - 4, R.y + R.h - 14, hwd, 12);
+      Font.draw(c, hint, R.x + R.w - hwd, R.y + R.h - 13, '#B8C8D8', false);
+    }
   }
+
   // ---- 3D 视图：像游戏内一样的透视方块地形（天空、雾、水面、森林、下界熔岩海、末地浮岛）----
   s3dSig(grid) { return [this.ppb, this.yaw3.toFixed(4), this.tilt3.toFixed(4), grid.key || '', this.view.cx.toFixed(0), this.view.cz.toFixed(0), this.markers.length, this.dim, this.touchUI() ? 1 : 0, this.R.w, this.R.h].join('|'); }
   render3D(grid) {
@@ -44164,6 +44738,7 @@ class SeedMapScreen extends MenuScreen {
     Font.draw(c, hint, cw - hwd, ch - 13, '#B8C8D8', false);
     this.s3dDirty = false; this.s3dKey = this.s3dSig(grid);
   }
+
   // ---- 3D 实景：当前世界真实方块（WebGL + 原版贴图）+ 标记 / 玩家 / 指北针 ----
   draw3DLive(ui, R) {
     const g = this.game, world = g.world, c = ui.ctx;
@@ -44241,6 +44816,7 @@ class SeedMapScreen extends MenuScreen {
     c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(R.x + cw - hwd - 4, R.y + ch - 14, hwd, 12);
     Font.draw(c, hint, R.x + cw - hwd, R.y + ch - 13, '#B8C8D8', false);
   }
+
   projectOnGrid(grid, wx, wz, yOverride) {
     const cam = this._cam3; if (!cam) return null;
     let h = yOverride;
@@ -44264,6 +44840,7 @@ class SeedMapScreen extends MenuScreen {
     if (this.s3d) c.drawImage(this.s3d, R.x, R.y);
     this.drawPanPad(c, R);
   }
+
   // 触屏 3D 平移方向键（左下角；电脑上隐藏，用右键拖动 / WASD 平移）
   drawPanPad(c, R) {
     if (!this.touchUI()) return;

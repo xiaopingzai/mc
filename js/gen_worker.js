@@ -10,8 +10,53 @@
 //   {type:'biomes', list: [[cx, cz]...], dim, id} -> {type:'biomes', id, qy, data} (3D biomes, 16 * qy a chunk)
 (function () {
   const inWorker = typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope;
-  if (inWorker) importScripts('worldgen_data.js', 'blockdata.js', 'worldgen.js', 'structures_data.js', 'camp263data.js', 'camp263loot.js', 'structgen.js', 'structtypes.js', 'camp263.js', 'monument.js', 'mansion.js');
+  if (inWorker) importScripts('worldgen_data.js', 'blockdata.js', 'worldgen.js', 'structures_data.js', 'camp263data.js', 'camp263loot.js', 'structgen.js', 'structtypes.js', 'camp263.js', 'monument.js', 'mansion.js', 'endterrain.js');
 
+  // 末地城：与 world.js 的 endCityAnchorRaw 同源（spacing 16 / separation 9 / 外岛 r>=1024）
+  // 高度检查（5×5 列地表 >= 60）留给区块生成，这里按同一随机锚点列出外岛候选城。
+  function endCityRng(seedI) {
+    let a = seedI | 0;
+    const f = () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    f.int = (n) => Math.floor(f() * n);
+    return f;
+  }
+  function endCityAnchorAt(seedI, gx, gz) {
+    const SP = 16, SEP = 9;
+    let h = (seedI | 0) ^ (gx * 374761393) ^ (gz * 668265263);
+    h = (h ^ (h >>> 13)) * 1274126177; h = (h ^ (h >>> 16)) | 0;
+    const gr = endCityRng(h);
+    const px = gx * SP + gr.int(SP - SEP), pz = gz * SP + gr.int(SP - SEP);
+    const bx = px * 16 + 7, bz = pz * 16 + 7;
+    if (Math.hypot(bx, bz) < 1024) return null;
+    return { cx: px, cz: pz, x: bx, z: bz };
+  }
+  function endFeaturesIn(seedStr, x0, z0, x1, z1) {
+    const seedI = Number(BigInt.asIntN(32, BigInt(seedStr)));
+    const minCx = Math.floor(x0 / 16), maxCx = Math.floor(x1 / 16), minCz = Math.floor(z0 / 16), maxCz = Math.floor(z1 / 16), SP = 16;
+    const out = [];
+    for (let gz = Math.floor(minCz / SP); gz <= Math.floor(maxCz / SP); gz++)
+      for (let gx = Math.floor(minCx / SP); gx <= Math.floor(maxCx / SP); gx++) {
+        const a = endCityAnchorAt(seedI, gx, gz); if (!a) continue;
+        if (a.x < x0 || a.x >= x1 || a.z < z0 || a.z >= z1) continue;
+        out.push({ name: 'end_city', x: a.x, y: 64, z: a.z, bx: [a.x - 40, a.z - 40, a.x + 40, a.z + 40] });
+      }
+    return out;
+  }
+  function endCityNearest(seedStr, cx, cz) {
+    const seedI = Number(BigInt.asIntN(32, BigInt(seedStr)));
+    const gx0 = Math.floor(cx / 16), gz0 = Math.floor(cz / 16), SP = 16;
+    let best = null, bd = Infinity, bestRing = -1;
+    for (let r = 0; r <= 80; r++) {
+      for (let gz = gz0 - r; gz <= gz0 + r; gz++) for (let gx = gx0 - r; gx <= gx0 + r; gx++) {
+        if (r && Math.abs(gx - gx0) !== r && Math.abs(gz - gz0) !== r) continue;
+        const a = endCityAnchorAt(seedI, gx, gz); if (!a) continue;
+        const d = Math.hypot(a.x - cx * 16, a.z - cz * 16);
+        if (d < bd) { bd = d; best = a; bestRing = r; }
+      }
+      if (bestRing >= 0 && r >= bestRing + 1) break; // 多搜一圈后收手
+    }
+    return best ? { x: best.x, y: 64, z: best.z, d: Math.round(bd) } : null;
+  }
   function makeGenCore() {
     let gen = null, seed = null, palette = null, initErr = null;
     const gens = {};
@@ -80,7 +125,18 @@
           post(msg, tr);
         } else if (m.type === 'locate') {
           await SG.ready;
-          post({ type: 'locate', id: m.id, r: SG.locate(genFor(m.dim || 'overworld'), m.name, m.cx, m.cz) });
+          const dim = m.dim || 'overworld';
+          let lr = null;
+          if (dim === 'end' && m.name === 'end_city') lr = endCityNearest(seed, m.cx, m.cz);
+          else lr = SG.locate(genFor(dim), m.name, m.cx, m.cz);
+          post({ type: 'locate', id: m.id, r: lr });
+        } else if (m.type === 'seedfeatures') {
+          await SG.ready;
+          const dim = m.dim || 'overworld';
+          const ff = dim === 'end'
+            ? endFeaturesIn(seed, Math.round(+m.x0 || 0), Math.round(+m.z0 || 0), Math.round(+m.x1 || 0), Math.round(+m.z1 || 0))
+            : (SG.featuresIn ? SG.featuresIn(genFor(dim), Math.round(+m.x0 || 0), Math.round(+m.z0 || 0), Math.round(+m.x1 || 0), Math.round(+m.z1 || 0), Array.isArray(m.prefixes) ? m.prefixes : null) : []);
+          post({ type: 'seedfeatures', id: m.id, r: ff, key: m.key || null });
         } else if (m.type === 'biomes') {
           // vanilla's 3D biomes (one per 4 x 4 x 4 cell, indices into biome_order) of some chunks, for turning a save
           // into a vanilla world (export.js)
@@ -99,25 +155,49 @@
           // 这里直接给群系占位与固定高度；3D 末地浮岛由种子地图根据同一套岛屿公式绘制
           if (wantDim === 'end') {
             const ei = (gen && gen.biomeIdx && gen.biomeIdx.get('end_highlands')) || 0;
-            const bio = new Uint8Array(cols * rows); bio.fill(ei);
+            const iv = (gen && gen.biomeIdx && gen.biomeIdx.get('the_void'));
+            const bio = new Uint8Array(cols * rows);
             const hgt = m.heights ? new Int16Array(cols * rows) : null; if (hgt) hgt.fill(64);
+            const EN = (typeof ENDNOISE !== 'undefined') ? ENDNOISE : (self.ENDNOISE || null);
+            if (EN && iv !== undefined) {
+              // 与原版末地外岛同一套密度函数：y=56 附近有实心末地石即岛屿，其余是虚空
+              for (let j = 0; j < rows; j++) for (let c = 0; c < cols; c++) {
+                const x = x0 + c * step, z = z0 + j * step;
+                let land = EN.density(x, 56, z) > 0;
+                if (!land && EN.density(x, 64, z) > 0) land = true;
+                bio[j * cols + c] = land ? ei : iv;
+              }
+            } else bio.fill(ei);
             post({ type: 'seedmap', id: m.id, cols, rows, step, x0, z0, dim: 'end', biomes: bio, heights: hgt, query: m.query || null, key: m.key || null }, hgt ? [bio.buffer, hgt.buffer] : [bio.buffer]);
             return;
           }
           const G = genFor(wantDim), dim = G.dim;
           const bio = new Uint8Array(cols * rows), hgt = m.heights ? new Int16Array(cols * rows) : null;
           const isNether = dim === 'nether', isEnd = dim === 'end';
+          const raw = !!m.raw;
+          const qyMin = G.minY >> 2, qyMax = ((G.minY + G.height) >> 2) - 1;
+          let yRaw = 64;
+          if (isNether) yRaw = 40; else if (isEnd) yRaw = 64; else if (m.y !== undefined && m.y !== null) yRaw = +m.y || 0;
+          const qyRaw = Math.max(qyMin, Math.min(qyMax, yRaw >> 2));
           G.rs.endChunk();
           for (let j = 0; j < rows; j++) {
             const z = z0 + Math.round(j * step);
+            let lastQx = NaN, lastQz = NaN, lastB = 0;
             for (let i = 0; i < cols; i++) {
               const x = x0 + Math.round(i * step), k = j * cols + i;
               let h;
               // 预览用初步地表高度（preliminary surface level：一次噪声采样，比逐方块密度快几百倍，足够画出地形起伏）
-              if (isNether || isEnd) h = 64; else h = G.prelim(x, z);
+              if (isNether || isEnd) h = 64; else if (hgt) h = G.prelim(x, z);
               if (hgt) hgt[k] = Math.max(-32768, Math.min(32767, h));
-              const sy = isNether ? 40 : (isEnd ? 64 : Math.max(G.minY + 1, h));
-              bio[k] = G.biomeIdx.get(G.biomeAt(x, sy, z)) ?? 0;
+              if (raw) {
+                // 2D 群系瓦片：直接查 4×4×4 群系单元（不用 3D 群系缩放抖动），速度更快，同一 quart 列复用结果
+                const qx = x >> 2, qz = z >> 2;
+                if (qx === lastQx && qz === lastQz) bio[k] = lastB;
+                else { lastQx = qx; lastQz = qz; lastB = G.biomeIdx.get(G.biomeAtQuart(qx, qyRaw, qz)) ?? 0; bio[k] = lastB; }
+              } else {
+                const sy = isNether ? 40 : (isEnd ? 64 : Math.max(G.minY + 1, h));
+                bio[k] = G.biomeIdx.get(G.biomeAt(x, sy, z)) ?? 0;
+              }
             }
           }
           const msg = { type: 'seedmap', id: m.id, cols, rows, step, x0, z0, dim, biomes: bio, heights: hgt, query: m.query || null, key: m.key || null };

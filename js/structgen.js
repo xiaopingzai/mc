@@ -217,9 +217,9 @@
       default: saltSeed(r, seed, set.salt, cx, BigInt(cz)); return r.nextFloat() < f; // (seed, salt, x, z) argument order as in vanilla
     }
   }
-  function isStructureChunk(gen, set, cx, cz) {
-    const seed = gen.rs.seed, p = potential(set, seed, cx, cz);
-    if (p[0] !== cx || p[1] !== cz || !frequencyOk(set, seed, cx, cz)) return false;
+  function candidateOk(gen, set, cx, cz) {
+    const seed = gen.rs.seed;
+    if (!frequencyOk(set, seed, cx, cz)) return false;
     const ex = set.pl.exclusion_zone;
     if (ex) {
       const other = setsFor(gen).find((s) => s.name === strip(ex.other_set)) || mkSet(strip(ex.other_set));
@@ -230,10 +230,30 @@
     }
     return true;
   }
+  function isStructureChunk(gen, set, cx, cz) {
+    const seed = gen.rs.seed, p = potential(set, seed, cx, cz);
+    if (p[0] !== cx || p[1] !== cz) return false;
+    return candidateOk(gen, set, cx, cz);
+  }
   const mkSet = (name) => { const s = D.structure_set[name]; return s && strip(s.placement.type) === 'random_spread' ? { name, pl: s.placement, salt: BigInt(s.placement.salt), spacing: s.placement.spacing, sep: s.placement.separation } : null; };
 
   // ---- starts -----------------------------------------------------------------------------------
   const STARTS = new Map();
+  function buildStarts(gen, set, cx, cz) {
+    const out = [];
+    if (set.list.length === 1) { const s = tryStructure(gen, set.list[0], cx, cz); if (s) out.push(s); return out; }
+    const list = set.list.slice(), r = JR();
+    r.largeFeatureSeed(gen.rs.seed, cx, cz);
+    let tot = 0; for (const e of list) tot += e.weight;
+    while (list.length) {
+      let j = r.nextInt(tot), k = 0;
+      for (const e of list) { j -= e.weight; if (j < 0) break; k++; }
+      const e = list[k], s = tryStructure(gen, e, cx, cz);
+      if (s) { out.push(s); break; }
+      list.splice(k, 1); tot -= e.weight;
+    }
+    return out;
+  }
   function startsAt(gen, cx, cz) {
     const key = gen.dim + ':' + cx + ',' + cz;
     let out = STARTS.get(key);
@@ -241,17 +261,7 @@
     out = [];
     for (const set of setsFor(gen)) {
       if (!isStructureChunk(gen, set, cx, cz)) continue;
-      if (set.list.length === 1) { const s = tryStructure(gen, set.list[0], cx, cz); if (s) out.push(s); continue; }
-      const list = set.list.slice(), r = JR();
-      r.largeFeatureSeed(gen.rs.seed, cx, cz);
-      let tot = 0; for (const e of list) tot += e.weight;
-      while (list.length) {
-        let j = r.nextInt(tot), k = 0;
-        for (const e of list) { j -= e.weight; if (j < 0) break; k++; }
-        const e = list[k], s = tryStructure(gen, e, cx, cz);
-        if (s) { out.push(s); break; }
-        list.splice(k, 1); tot -= e.weight;
-      }
+      for (const s of buildStarts(gen, set, cx, cz)) out.push(s);
     }
     if (STARTS.size > 4000) STARTS.clear();
     STARTS.set(key, out);
@@ -442,7 +452,7 @@
   };
 
   // nearest start of a structure (name prefix) around a chunk, searching rings of placement regions
-  SG.locate = function (gen, name, cx, cz, maxRing = 12) {
+  SG.locate = function (gen, name, cx, cz, maxRing = 160) {
     for (const set of setsFor(gen)) set._has = set.list.some((e) => e.name.startsWith(name));
     let best = null;
     for (let ring = 0; ring <= maxRing && !best; ring++) {
@@ -455,12 +465,39 @@
           for (const s of startsAt(gen, p[0], p[1])) {
             if (!s.name.startsWith(name)) continue;
             const x = (s.box[0] + s.box[3]) >> 1, z = (s.box[2] + s.box[5]) >> 1, d = Math.hypot(x - cx * 16, z - cz * 16);
-            if (!best || d < best.d) best = { name: s.name, x, y: s.pieces[0].box[1], z, d };
+            if (!best || d < best.d) { const pb = s.pieces && s.pieces[0] && s.pieces[0].box; best = { name: s.name, x, y: pb ? pb[1] : s.box[1], z, d }; }
           }
         }
       }
     }
     return best;
+  };
+
+  // all structures whose centre lies in [x0,x1) x [z0,z1), for the seed map overlay
+  SG.featuresIn = function (gen, x0, z0, x1, z1, prefixes) {
+    const out = [], seen = new Set();
+    const minCx = Math.floor(x0 / 16), maxCx = Math.floor(x1 / 16), minCz = Math.floor(z0 / 16), maxCz = Math.floor(z1 / 16);
+    const pref = prefixes && prefixes.length ? prefixes : null;
+    for (const set of setsFor(gen)) {
+      if (pref && !set.list.some((e) => pref.some((pf) => e.name.startsWith(pf)))) continue;
+      const sp = set.spacing, R = set.R;
+      const i0 = Math.floor((minCx - R) / sp), i1 = Math.floor((maxCx + R) / sp);
+      const j0 = Math.floor((minCz - R) / sp), j1 = Math.floor((maxCz + R) / sp);
+      for (let ri = i0; ri <= i1; ri++) for (let rj = j0; rj <= j1; rj++) {
+        const p = potential(set, gen.rs.seed, ri * sp, rj * sp);
+        if (p[0] < minCx - R || p[0] > maxCx + R || p[1] < minCz - R || p[1] > maxCz + R) continue;
+        if (!candidateOk(gen, set, p[0], p[1])) continue;
+        for (const s of buildStarts(gen, set, p[0], p[1])) {
+          if (pref && !pref.some((pf) => s.name.startsWith(pf))) continue;
+          const cx = (s.box[0] + s.box[3]) >> 1, cz = (s.box[2] + s.box[5]) >> 1;
+          if (cx < x0 || cx >= x1 || cz < z0 || cz >= z1) continue;
+          const k = s.name + ':' + p[0] + ',' + p[1];
+          if (seen.has(k)) continue; seen.add(k);
+          out.push({ name: s.name, x: cx, y: (s.box[1] + s.box[4]) >> 1, z: cz, bx: [s.box[0], s.box[2], s.box[3], s.box[5]] });
+        }
+      }
+    }
+    return out;
   };
 
   // Beardifier
