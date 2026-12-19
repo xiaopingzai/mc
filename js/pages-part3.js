@@ -44165,7 +44165,7 @@ class SeedMapScreen extends MenuScreen {
       let cx = this.R.x + 4, cy = this.R.y + 4;
       const list = this.mode === '2d'
         ? [['coord', '坐标…', 32], ['mark', '＋标记', 32], ['ym', 'Y-', 18], ['yp', 'Y+', 18]]
-        : [['rotl', '⟲', 18], ['rotr', '⟳', 18], ['cut', () => 'Y=' + this.cutY, 46], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 26]];
+        : [['rotl', '⟲', 18], ['rotr', '⟳', 18], ['cut', () => 'Y=' + this.cutY, 46], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 26], ['coord', '坐标…', 34]];
       for (const [id, label, cw] of list) {
         this.chips.push({ id, label, x: cx, y: cy, w: cw, h: 14 });
         cx += cw + 2;
@@ -44238,7 +44238,7 @@ class SeedMapScreen extends MenuScreen {
     const u = this.game.ui, w = u.w;
     const bw = Math.min(170, w - 8), x = Math.max(4, Math.floor(w / 2 - bw / 2));
     this.seedDraft = this.seed;
-    u.showInput(x, 5, bw, 12, this.seed, () => this.applySeed(this.seedDraft), { onInput: (v) => { this.seedDraft = v; }, onEsc: () => { u.hideInput(); }, max: 32 });
+    u.showInput(x, 5, bw, 12, this.seed, (v) => this.applySeed(v != null ? v : this.seedDraft), { onInput: (v) => { this.seedDraft = v; }, onEsc: () => { u.hideInput(); }, max: 32 });
   }
   applySeed(v) {
     this.game.ui.hideInput();
@@ -44766,10 +44766,10 @@ class SeedMapScreen extends MenuScreen {
     const u = this.game.ui, w = u.w, bw = Math.min(170, w - 8), ix = Math.max(4, Math.floor(w / 2 - bw / 2));
     const list = this.waypoints(); this.wpDraft = '路径点 ' + (list.length + 1);
     this.wpPos = { x: Math.round(x), z: Math.round(z) };
-    u.showInput(ix, 5, bw, 12, this.wpDraft, () => {
+    u.showInput(ix, 5, bw, 12, this.wpDraft, (v) => {
       u.hideInput();
       const p = this.wpPos || { x: this.view.cx, z: this.view.cz };
-      this.addWaypoint(p.x, p.z, this.wpDraft);
+      this.addWaypoint(p.x, p.z, v != null ? v : this.wpDraft);
     }, { onInput: (v) => { this.wpDraft = v; }, onEsc: () => u.hideInput(), max: 20 });
   }
   jumpTo(x, z, opt) {
@@ -44780,30 +44780,37 @@ class SeedMapScreen extends MenuScreen {
     if (this.mode === '3d') this.reset3D(true);
     this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
   }
+  applyCoord(raw) {
+    const txt = String(raw == null ? this.coordDraft || '' : raw).replace(/[，,;；]/g, ' ').replace(/[（）()]/g, ' ');
+    const m = txt.match(/[+-]?\d+(?:\.\d+)?/g);
+    if (!m || m.length < 2) return false;
+    let x, y = null, z;
+    if (m.length >= 3) { x = parseFloat(m[0]); y = parseFloat(m[1]); z = parseFloat(m[2]); }
+    else { x = parseFloat(m[0]); z = parseFloat(m[1]); }
+    if (!isFinite(x) || !isFinite(z)) return false;
+    const mx = smClamp(Math.round(x), -30000000, 30000000), mz = smClamp(Math.round(z), -30000000, 30000000);
+    const my = (y != null && isFinite(y)) ? Math.round(y) : null;
+    this.markers = this.markers.filter((k) => k.key !== 'pos');
+    this.markers.push({ x: mx, z: mz, y: my, name: '定位点', key: 'pos', col: '#6FD3FF', detail: my != null ? '指定高度 Y=' + my : '坐标定位' });
+    this.jumpTo(mx, mz, { y: my });
+    if (this.mode === '3d' && my != null) {
+      try {
+        const b = this.cutBounds();
+        this.cutY = smClamp(my + 2, b.lo, b.hi);
+        this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
+      } catch (e) { }
+    }
+    this.selMark = { kind: 'loc', label: '定位点', x: mx, z: mz };
+    this.say('已跳转到 X=' + mx + (my != null ? ' Y=' + my : '') + ' Z=' + mz + (this.mode === '3d' && my != null ? '（Y 切层已调到 ' + this.cutY + '）' : ''));
+    return true;
+  }
   promptCoord() {
-    const u = this.game.ui, w = u.w, bw = Math.min(210, w - 8), ix = Math.max(4, Math.floor(w / 2 - bw / 2));
+    const u = this.game.ui, w = u.w, bw = Math.min(230, w - 8), ix = Math.max(4, Math.floor(w / 2 - bw / 2));
     this.coordDraft = Math.round(this.view.cx) + ',' + Math.round(this.view.cz);
-    u.showInput(ix, 5, bw, 12, this.coordDraft, () => {
+    u.showInput(ix, 5, bw, 13, this.coordDraft, (v) => {
       u.hideInput();
-      const txt = String(this.coordDraft || '').replace(/[，,;；]/g, ' ').replace(/[（）()]/g, ' ');
-      const m = txt.match(/-?\d+(?:\.\d+)?/g);
-      if (m && m.length >= 2) {
-        let x, y = null, z;
-        if (m.length >= 3) { x = parseFloat(m[0]); y = parseFloat(m[1]); z = parseFloat(m[2]); }
-        else { x = parseFloat(m[0]); z = parseFloat(m[1]); }
-        if (isFinite(x) && isFinite(z)) {
-          const mx = smClamp(Math.round(x), -30000000, 30000000), mz = smClamp(Math.round(z), -30000000, 30000000);
-          const my = (y != null && isFinite(y)) ? Math.round(y) : null;
-          this.markers = this.markers.filter((k) => k.key !== 'pos');
-          this.markers.push({ x: mx, z: mz, y: my, name: '定位点', key: 'pos', col: '#6FD3FF', detail: my != null ? '指定高度 Y=' + my : '坐标定位' });
-          this.jumpTo(mx, mz, { y: my });
-          this.selMark = { kind: 'loc', label: '定位点', x: mx, z: mz };
-          this.say('已定位到 X=' + mx + (my != null ? ' Y=' + my : '') + ' Z=' + mz);
-          return;
-        }
-      }
-      this.say('坐标格式：X Y Z（原版坐标可直接粘贴，例如 -17 68 25），或 X,Z（例如 120,-340）');
-    }, { onInput: (v) => { this.coordDraft = v; }, onEsc: () => u.hideInput(), max: 48 });
+      if (!this.applyCoord(v != null ? v : this.coordDraft)) this.say('坐标格式：X Y Z（原版坐标可直接粘贴，如 -17 68 25），或 X,Z（如 120,-340）');
+    }, { onInput: (v) => { this.coordDraft = v; }, onEsc: () => u.hideInput(), max: 56, enter: 'go' });
   }
   chipLabel(ch) { return typeof ch.label === 'function' ? ch.label() : ch.label; }
   chipAt(mx, my) {
@@ -44970,6 +44977,7 @@ class SeedMapScreen extends MenuScreen {
       if (k === 'e' || k === 'E') { this.yaw3 += 0.18; this.s3dDirty = true; this.s3dKey = ''; return true; }
       if (k === 'n' || k === 'N') { this.north(); return true; }
       if (k === 't' || k === 'T') { this.onChip('tilt'); return true; }
+      if (k === 'g' || k === 'G') { this.promptCoord(); return true; }
       if (k === 'b' || k === 'B') { this.promptWaypoint(this.view.cx, this.view.cz); return true; }
       if (k === '[' || k === '【') { this.setCutY(this.cutY - 8); return true; }
       if (k === ']' || k === '】') { this.setCutY(this.cutY + 8); return true; }
@@ -45109,7 +45117,7 @@ class SeedMapScreen extends MenuScreen {
       status = (SM_FEATS[k] && SM_FEATS[k].cn || k) + (this.featOn(k) ? '：显示中（点击隐藏）' : '：已隐藏（点击显示）');
     } else if (this.hoverChip) {
       const id = this.hoverChip.id;
-      status = id === 'coord' ? '输入 X,Z 跳转（快捷键 G）' : id === 'mark' ? '在视野中心添加路径点；右键地图可直接标记（B）' : '主世界群系采样高度层（-64 ~ 320，也可按 [ ]）';
+      status = id === 'coord' ? '跳转坐标：输入 X Y Z 或 X,Z（快捷键 G）' : id === 'mark' ? '在视野中心添加路径点；右键地图可直接标记（B）' : '主世界群系采样高度层（-64 ~ 320，也可按 [ ]）';
     } else if (this.hover2) {
       const h = this.hover2;
       status = `X: ${Math.floor(h.wx)}  Z: ${Math.floor(h.wz)}${h.biome ? '  [' + h.biome + ']' : ''}${this.dim === 'overworld' ? '  · 群系层 Y=' + this.biomeY : ''}${this.hoverMark ? '  · ' + this.hoverMark.label : ''}`;
@@ -45125,9 +45133,11 @@ class SeedMapScreen extends MenuScreen {
     if (this.hoverChip) {
       const ch = this.hoverChip, id = ch.id, lines = [];
       if (!is3d) {
-        if (id === 'coord') lines.push('定位到坐标', '支持粘贴原版坐标 X Y Z（如 -17 68 25）', '也可只输 X,Z 直接跳到地图中心（G）');
+        if (id === 'coord') lines.push('跳转到坐标', '支持粘贴原版坐标 X Y Z（如 -17 68 25）', '也可只输 X,Z 直接跳到地图中心（G）', '3D 下填了 Y 会同步调整 Y 切层');
         else if (id === 'mark') lines.push('添加路径点', '在视野中心打点；右键地图可标记任意位置（B）');
         else lines.push('群系采样高度层 Y=' + this.biomeY, '主世界群系按该高度层采样（-64 ~ 320）', '点击上/下切换 16 格，也可按 [ ]');
+      } else if (id === 'coord') {
+        lines.push('跳转到坐标', '支持直接粘贴原版 X Y Z 三坐标（如 -17 68 25）', '也可输 X,Z 两坐标（如 120,-340）', '3D 下填了 Y 会同步调整 Y 切层到该高度附近（G）');
       } else if (id === 'cut') {
         lines.push('Y 切层 Y=' + this.cutY, '只渲染该高度及以下的方块', '降低 Y 可切开地面看到洞穴和埋藏结构', '点击输入，拖动右侧滑条，或按 [ ] 调 8 格');
       } else if (id === 'tilt') {
