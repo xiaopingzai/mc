@@ -7963,7 +7963,13 @@ class UI {
 // ---------------------------------------------------------------------------
 class ContainerScreen {
   constructor(game, bg, w, h, title) { this.game = game; this.bg = bg; this.gw = w; this.gh = h; this.title = title; this.slots = []; this.dragSlots = null; }
-  layout() { const u = this.game.ui; this.x = Math.floor((u.w - this.gw) / 2); this.y = Math.floor((u.h - this.gh) / 2); }
+  layout() {
+    const u = this.game.ui; this.x = Math.floor((u.w - this.gw) / 2);
+    // 手机横屏高只有 180：窗口 166 高居中后上方只剩 7px，挂在窗口上沿的“图鉴/整理”页签会被裁掉。
+    // 上方留不够 28px 时把窗口贴底，让页签完整露在窗口上方。
+    if (u.h - this.gh < 28 && this.gh <= u.h) this.y = u.h - this.gh;
+    else this.y = Math.floor((u.h - this.gh) / 2);
+  }
   addPlayerSlots(y0, hotY) {
     const inv = this.game.player.inv;
     for (let r = 0; r < 3; r++) for (let c = 0; c < 9; c++) {
@@ -8155,13 +8161,20 @@ class CraftingScreen extends ContainerScreen {
   layout() {
     super.layout();
     const u = this.game.ui;
-    // vanilla widthTooNarrow (< 379): the open book is drawn centred in place of the container
-    this.narrow = u.w < 379;
+    // 手机横屏逻辑宽度只有 355~390：配方书(147+左侧页签30) 和 合成窗(176) 刚好并排放得下（353 宽），
+    // 以前按 379 判定窄屏，导致 355 宽的手机只能看配方书、看不到合成格。
+    this.narrow = u.w < 353;
     this.bookOpen = this.game.settings.recipeBook === true;
-    if (this.bookOpen && !this.narrow) this.x = 177 + Math.floor((u.w - this.gw - 200) / 2);
+    if (this.bookOpen && !this.narrow) {
+      // 页签30 + 配方书147 + 合成窗176 = 353，整块居中并紧贴排列
+      const left = Math.floor((u.w - 353) / 2);
+      this.x = left + 30 + 147;
+    }
+    // 并排占满屏宽时右上角的触屏关闭按钮会压到 JEI 按钮：紧凑排布把 JEI 挪到标题右侧，把窗口右上角留给关闭按钮
+    this.jeiTight = this.bookOpen && !this.narrow && (u.h < 200 || u.w < 370);
     if (!this.bookOpen || !this.narrow) this.peek = false;
     this.bookBtn = this.size === 3 ? { x: 5, y: 34, w: 20, h: 18 } : { x: 104, y: 61, w: 20, h: 18 };
-    this.jeiBtn = { x: this.gw - 42, y: 4, w: 38, h: 14 };
+    this.jeiBtn = this.jeiTight ? { x: 112, y: 3, w: 36, h: 14 } : { x: this.gw - 42, y: 4, w: 38, h: 14 };
     this.page = this.page || 0; this.tab = this.tab || 0; this.search = this.search || '';
     if (!this.bookOpen && this.searching) { u.hideInput(); this.searching = false; }
   }
@@ -8249,7 +8262,23 @@ class CraftingScreen extends ContainerScreen {
     this.changed();
     Sound.click();
   }
-  bookLayout() { return { x: Math.floor((this.game.ui.w - 147) / 2) - (this.narrow ? 0 : 86), y: Math.floor((this.game.ui.h - 166) / 2), w: 147, h: 166 }; }
+  bookLayout() {
+    const u = this.game.ui;
+    const x = this.narrow ? Math.max(30, Math.floor((u.w - 147) / 2)) : this.x - 147;
+    const y = this.narrow ? Math.floor((u.h - 166) / 2) : this.y;
+    return { x, y, w: 147, h: 166 };
+  }
+  // 配方书开关按钮的位置：窄屏只显示配方书时，原来用合成窗的坐标会把绿色配方书按钮画在第 2 排第 4 个格子上，
+  // 盖住配方还点不动。放到配方书右侧空白处；右侧放不下就放到书的下方。
+  bookButtonRect() {
+    const b = this.bookBtn; if (!b) return { x: -99, y: -99, w: 0, h: 0 };
+    if (this.bookOpen && this.narrow && !this.peek) {
+      const P = this.bookLayout(), u = this.game.ui;
+      if (u.w - (P.x + 147) >= b.w + 8) return { x: P.x + 147 + 4, y: P.y + 4, w: b.w, h: b.h };
+      return { x: P.x + 147 - b.w, y: Math.min(P.y + 166 + 4, u.h - b.h - 2), w: b.w, h: b.h };
+    }
+    return { x: this.x + b.x, y: this.y + b.y, w: b.w, h: b.h };
+  }
   drawBook(ui) {
     const c = ui.ctx, P = this.bookLayout();
     // category tabs on the left edge (the selected one sticks out 2 px further)
@@ -8330,7 +8359,10 @@ class CraftingScreen extends ContainerScreen {
     Font.center(c, 'JEI', x + b.w / 2, y + 3, hov ? '#202020' : '#DDDDDD');
   }
   draw(ui) {
-    const b = this.bookBtn, btn = () => ui.sprite(ui.hit({ x: this.x + b.x, y: this.y + b.y, w: b.w, h: b.h }) ? 'rb_button_hl' : 'rb_button', this.x + b.x, this.y + b.y);
+    const btn = () => {
+      const r = this.bookButtonRect();
+      ui.sprite(ui.hit(r) ? 'rb_button_hl' : 'rb_button', r.x, r.y, r.w, r.h);
+    };
     // (narrow: the book covers the grid - once a recipe is chosen it steps aside (peek) so the grid and the result show;
     // its button brings it back. Phone players chose a recipe and saw nothing happen: 「配方表点不进去」)
     if (this.bookOpen && this.narrow && !this.peek) { ui.dim(0.6); this.drawBook(ui); btn(); return; }
@@ -8345,8 +8377,8 @@ class CraftingScreen extends ContainerScreen {
   mouseDown(ui, mx, my, button, shift) {
     const jb = this.jeiBtn;
     if (jb && ui.hit({ x: this.x + jb.x, y: this.y + jb.y, w: jb.w, h: jb.h }, mx, my)) { ui.open(new JEIScreen(this.game)); return; }
-    const b = this.bookBtn;
-    if (ui.hit({ x: this.x + b.x, y: this.y + b.y, w: b.w, h: b.h }, mx, my)) {
+    const br = this.bookButtonRect();
+    if (ui.hit(br, mx, my)) {
       if (this.peek) { this.peek = false; Sound.click(); return; }
       this.game.settings.recipeBook = !this.bookOpen; this.game.saveSettings(); this.layout(); Sound.click(); return;
     }
@@ -8372,7 +8404,7 @@ class CraftingScreen extends ContainerScreen {
   outside(mx, my) { return super.outside(mx, my) && !(this.bookOpen && !this.peek && this.game.ui.hit(this.bookLayout(), mx, my)); }
   drawExtra(ui) {
     if (this.size === 2) {
-      Font.draw(ui.ctx, '合成', this.x + 97, this.y + 6, '#404040', false);
+      Font.draw(ui.ctx, '合成', this.x + (this.jeiTight ? 86 : 97), this.y + 6, '#404040', false);
       // player preview
       const pv = this.game.renderer.playerPreview(this.game, ui, this.x + 26, this.y + 8, 49, 70);
       if (pv) { ui.ctx.imageSmoothingEnabled = true; ui.ctx.drawImage(pv, this.x + 26, this.y + 8, 49, 70); ui.ctx.imageSmoothingEnabled = false; }
@@ -8515,24 +8547,30 @@ class CreativeScreen extends ContainerScreen {
       this.game.ui.hideInput();
     }
   }
-  layout() { super.layout(); if (this.tabs()[this.tab].search) this.setTab(this.tab); }
+  layout() {
+    super.layout();
+    // 手机横屏逻辑高约 180：原版页签要占上下各 28，总高 192 会被裁掉；短屏把页签压到 26 高并贴边，仍保留完整 136 高窗口
+    this.shortTabs = this.game.ui.h < 192;
+    if (this.shortTabs) this.y = Math.floor((this.game.ui.h - this.gh) / 2);
+    if (this.tabs()[this.tab].search) this.setTab(this.tab);
+  }
   maxScroll() { return Math.max(0, Math.ceil(this.items.length / 9) - 5); }
   wheel(ui, dy) { this.scroll = clamp(this.scroll + Math.sign(dy), 0, this.maxScroll()); }
   // vanilla's tab places: five on top, five below; OP tab at bottom col 5, search at top right, inventory at bottom right
   tabCol(i, tabs) { const t = (tabs || this.tabs())[i] || {}; return t.search || t.inv ? 6 : t.op ? 5 : i % 5; }
   tabTop(i, tabs) { const t = (tabs || this.tabs())[i] || {}; return i < 5 || !!t.search; }
-  tabRect(i, tabs) { const ts = tabs || this.tabs(), c = this.tabCol(i, ts); return { x: this.x + (c === 6 ? 167 : c * 27), y: this.tabTop(i, ts) ? this.y - 28 : this.y + 132, w: 26, h: 30 }; }
+  tabRect(i, tabs) { const ts = tabs || this.tabs(), c = this.tabCol(i, ts), sh = this.shortTabs ? 26 : 30, off = this.shortTabs ? 22 : 28; return { x: this.x + (c === 6 ? 167 : c * 27), y: this.tabTop(i, ts) ? this.y - off : this.y + 132, w: 26, h: sh }; }
   tabSprite(i, sel, tabs) { return 'tab_' + (this.tabTop(i, tabs) ? 'top' : 'bottom') + (sel ? '_selected_' : '_unselected_') + (this.tabCol(i, tabs) + 1); }
   draw(ui) {
     ui.dim(0.6);
     const c = ui.ctx, tabs = this.tabs();
-    for (let i = 0; i < tabs.length; i++) if (i !== this.tab) { const r = this.tabRect(i, tabs); ui.sprite(this.tabSprite(i, false, tabs), r.x, r.y); }
+    for (let i = 0; i < tabs.length; i++) if (i !== this.tab) { const r = this.tabRect(i, tabs); ui.sprite(this.tabSprite(i, false, tabs), r.x, r.y, r.w, r.h); }
     c.drawImage(ui.img[this.bg], 0, 0, 195, 136, this.x, this.y, 195, 136);
-    { const r = this.tabRect(this.tab, tabs); ui.sprite(this.tabSprite(this.tab, true, tabs), r.x, r.y); }
+    { const r = this.tabRect(this.tab, tabs); ui.sprite(this.tabSprite(this.tab, true, tabs), r.x, r.y, r.w, r.h); }
     for (let i = 0; i < tabs.length; i++) {
       const r = this.tabRect(i, tabs);
       const icon = tabs[i].search ? item('book') : tabs[i].inv ? item('chest') : item(tabs[i].icon);
-      ui.drawItem({ id: icon, count: 1 }, r.x + 5, r.y + (this.tabTop(i, tabs) ? 9 : 7));
+      ui.drawItem({ id: icon, count: 1 }, r.x + 5, r.y + (this.shortTabs ? (this.tabTop(i, tabs) ? 6 : 5) : (this.tabTop(i, tabs) ? 9 : 7)));
     }
     if (!tabs[this.tab].inv) Font.draw(c, tabs[this.tab].name, this.x + 8, this.y + 6, '#404040', false);
     // JEI 入口（手机创造模式没有键盘，也能从这里打开配方查询）

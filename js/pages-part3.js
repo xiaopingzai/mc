@@ -23384,21 +23384,26 @@ DataPacks.boot();
     }
     layout() {
       const u = this.game.ui, cx = u.w / 2;
+      const small = u.h < 230;
+      const bw = 88, gap = 6, by = u.h - (small ? 24 : 32);
+      const footerY = small ? by - 10 : u.h - 54;
+      const gridTop = small ? 78 : 82;
+      this.small = small; this.footerY = footerY;
       this.cols = Math.max(5, Math.min(11, Math.floor((u.w - 40) / 34)));
-      this.rows = Math.max(3, Math.min(8, Math.floor((u.h - 150) / 34)));
+      const avail = footerY - 6 - gridTop;
+      this.rows = Math.max(2, Math.min(8, Math.floor(avail / 34)));
       this.per = this.cols * this.rows;
       this.list = this.ids();
       this.pages = Math.max(1, Math.ceil(this.list.length / this.per));
       if (this.page >= this.pages) this.page = this.pages - 1;
       if (this.page < 0) this.page = 0;
-      const bw = 88, gap = 6, by = u.h - 32;
       this.widgets = [
         { x: Math.round(cx - bw - gap / 2), y: by, w: bw, h: 18, label: '上一页', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
         { x: Math.round(cx + gap / 2), y: by, w: bw, h: 18, label: '下一页', enabled: this.page < this.pages - 1, onClick: () => { this.page++; this.layout(); } },
         { x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() },
         { x: Math.round(cx - 46), y: 56, w: 92, h: 16, label: this.onlyCommon ? '显示全部' : '只看常用', onClick: () => { this.onlyCommon = !this.onlyCommon; this.query = ''; this.game.ui.hideInput(); this.layout(); } },
       ];
-      this.gridTop = 82;
+      this.gridTop = gridTop;
       this.gx0 = Math.round(cx - (this.cols * 34) / 2);
     }
     back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
@@ -23420,7 +23425,7 @@ DataPacks.boot();
         try { ui.drawItem({ id, count: 1 }, x + 7, y + 7); } catch (e) { }
         if (this.hover === i) { c.strokeStyle = '#FFFF55'; c.lineWidth = 2; c.strokeRect(x + 1, y + 1, 28, 28); c.lineWidth = 1; }
       }
-      TC(c, '第 ' + (this.page + 1) + '/' + this.pages + ' 页，共 ' + this.list.length + ' 项', u.w / 2, u.h - 54, '#A0A0A0');
+      TC(c, '第 ' + (this.page + 1) + '/' + this.pages + ' 页，共 ' + this.list.length + ' 项', u.w / 2, this.footerY, '#A0A0A0');
       if (this.hover !== undefined && this.list[start + this.hover]) {
         const it = ITEMS[this.list[start + this.hover]];
         TC(c, it.cn + '（' + it.key + '）', u.w / 2, 30, '#FFFFFF');
@@ -23468,6 +23473,33 @@ DataPacks.boot();
     onEsc() { this.back(); }
     layout() {
       const u = this.game.ui, cx = u.w / 2;
+      this.small = u.h < 215;
+      if (this.small) {
+        // 手机横屏（逻辑高约 180）：3×3 网格缩到 24 像素格子，数量栏放到右侧，底部按钮不再压住格子
+        this.cell = 24; this.gap = 3; this.gridSize = 78; this.gy = 48;
+        this.gx = Math.max(8, Math.round(cx - 131));
+        this.ax = this.gx + this.gridSize + 5;
+        this.ox = this.gx + this.gridSize + 24;
+        this.oy = this.gy + (this.gridSize - this.cell) / 2;
+        const by = u.h - 26, gap = 6;
+        const bw = Math.min(100, Math.floor((u.w - 16 - gap * 2) / 3));
+        const x0 = Math.round((u.w - (bw * 3 + gap * 2)) / 2);
+        this.widgets = [
+          { x: x0, y: by, w: bw, h: 18, gold: true, label: '保存配方', onClick: () => this.save() },
+          { x: x0 + bw + gap, y: by, w: bw, h: 18, label: this.r.shapeless ? '→ 改成有序' : '→ 改成无序', tip: ['有序：材料必须摆成这个形状', '无序：材料放哪个格子都行'], onClick: () => { this.r.shapeless = !this.r.shapeless; this.layout(); } },
+          { x: x0 + (bw + gap) * 2, y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
+          { x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() },
+        ];
+        const qx = this.ox + this.cell + 8, qy = 102;
+        this.minus = { x: this.ox, y: qy, w: 20, h: 15 };
+        this.plus = { x: this.ox + this.cell - 20, y: qy, w: 20, h: 15 };
+        const xs = [0, 24, 82, 106];
+        this.qtyBtns = [-10, -1, 1, 10].map((step, i) => ({ step, x: qx + xs[i], y: qy, w: 22, h: 15 }));
+        this.qtyBox = { x: qx + 48, y: qy, w: 32, h: 15 };
+        this.qtySlider = { slider: true, x: qx, y: qy + 18, w: 128, h: 11, value: (Math.max(1, Math.min(64, this.r.out.count)) - 1) / 63, label: () => '拖动快速调数量', onChange: (v) => { this.r.out.count = Math.max(1, Math.min(64, Math.round(v * 63) + 1)); } };
+        this.widgets.push(this.qtySlider);
+        return;
+      }
       this.cell = Math.min(48, Math.max(30, Math.floor((u.h - 240) / 3)));
       this.gap = 4;
       this.gridSize = this.cell * 3 + this.gap * 2;
@@ -23502,8 +23534,11 @@ DataPacks.boot();
     remove() { const i = DEV.recipes.indexOf(this.r); if (i >= 0) DEV.recipes.splice(i, 1); this.back(); }
     pickInto(cb) { this.game.ui.open(new ItemPickScreen(this.game, this, (id) => { cb(id); this.game.ui.open(this); }, '选材料')); }
     drawExtra(ui) {
-      const c = ui.ctx, u = ui;
-      TX(c, '点一个格子选材料（再点一次清掉），点右边选成品', this.gx, this.gy - 18, '#C0C0C0');
+      const c = ui.ctx, u = ui, small = !!this.small;
+      if (small) {
+        const msg = this.note || '点格子选材料（再点一次清掉），点右边选成品';
+        TC(c, fitText(msg, u.w - 16), u.w / 2, 32, this.note ? this.noteColor : '#C0C0C0');
+      } else TX(c, '点一个格子选材料（再点一次清掉），点右边选成品', this.gx, this.gy - 18, '#C0C0C0');
       for (let i = 0; i < 9; i++) {
         const x = this.gx + (i % 3) * (this.cell + this.gap), y = this.gy + ((i / 3) | 0) * (this.cell + this.gap);
         c.fillStyle = '#1e1e1e'; c.fillRect(x, y, this.cell, this.cell);
@@ -23524,10 +23559,14 @@ DataPacks.boot();
       c.fillStyle = '#111111'; c.fillRect(this.qtyBox.x, this.qtyBox.y, this.qtyBox.w, this.qtyBox.h);
       c.strokeStyle = '#FFFF55'; c.strokeRect(this.qtyBox.x + 0.5, this.qtyBox.y + 0.5, this.qtyBox.w - 1, this.qtyBox.h - 1);
       TC(c, String(this.r.out.count), this.qtyBox.x + this.qtyBox.w / 2, this.qtyBox.y + 4, '#FFFF55');
-      TC(c, '点数字直接输入，滚轮 ±1 / Shift ±10', u.w / 2, Math.max(this.qtySlider.y + 14, this.gy + this.gridSize + 8), '#808080');
       if (this.r.out.id && ITEMS[this.r.out.id]) TX(c, ITEMS[this.r.out.id].cn, this.ox, this.oy - 12, '#FFFF55');
-      TC(c, this.r.shapeless ? '无序合成：材料放哪个格子都行' : '有序合成：材料必须摆成这个形状', u.w / 2, this.gy + this.gridSize + 22, '#A0A0A0');
-      if (this.note) TC(c, this.note, u.w / 2, u.h - 54, this.noteColor);
+      if (small) {
+        TC(c, this.r.shapeless ? '无序合成：材料放哪个格子都行' : '有序合成：材料必须摆成这个形状', u.w / 2, 137, '#A0A0A0');
+      } else {
+        TC(c, '点数字直接输入，滚轮 ±1 / Shift ±10', u.w / 2, Math.max(this.qtySlider.y + 14, this.gy + this.gridSize + 8), '#808080');
+        TC(c, this.r.shapeless ? '无序合成：材料放哪个格子都行' : '有序合成：材料必须摆成这个形状', u.w / 2, this.gy + this.gridSize + 22, '#A0A0A0');
+        if (this.note) TC(c, this.note, u.w / 2, u.h - 54, this.noteColor);
+      }
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
@@ -23608,7 +23647,8 @@ DataPacks.boot();
       ui.showInput(58, 40, 180, 15, this.t.name || '', (v) => { this.t.name = v.trim(); this.layout(); }, { max: 32, onInput: (v) => { this.t.name = v.trim(); } });
       ui.drawInputText();
       TX(c, '英文，例 good_logs', 248, 44, '#909090');
-      TX(c, '勾选要放进这个标签的方块：', 20, 72, '#C0C0C0');
+      if (this.note && u.h < 215) TC(c, fitText(this.note, u.w - 16), u.w / 2, 72, this.noteColor);
+      else TX(c, '勾选要放进这个标签的方块：', 20, 72, '#C0C0C0');
       const list = this.list();
       for (let i = 0; i < list.length; i++) {
         const col = i % this.cols, row = (i / this.cols) | 0;
@@ -23621,7 +23661,7 @@ DataPacks.boot();
         TX(c, (on ? '[x] ' : '[  ] ') + (it ? it.cn : list[i]), x + 5, y - 1, '#FFFFFF');
         try { ui.drawItem({ id: itId(list[i]), count: 1 }, x + 160, y - 4); } catch (e) { }
       }
-      if (this.note) TC(c, this.note, u.w / 2, u.h - 54, this.noteColor);
+      if (this.note && u.h >= 215) TC(c, this.note, u.w / 2, u.h - 54, this.noteColor);
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
@@ -23693,7 +23733,7 @@ DataPacks.boot();
       TX(c, '函数名', 20, 48, '#C0C0C0');
       ui.showInput(56, 40, 130, 15, this.f.name || '', (v) => { this.f.name = v.trim(); this.layout(); }, { max: 32, onInput: (v) => { this.f.name = v.trim(); } });
       ui.drawInputText();
-      TX(c, '保存后输入 /function ' + (DEV.ns || 'mypack') + ':名字 执行', this.rightX, 44, '#909090');
+      TX(c, fitText('保存后输入 /function ' + (DEV.ns || 'mypack') + ':名字 执行', this.rightW), this.rightX, 44, '#909090');
       TX(c, '点一条加进函数：', 20, 82, '#C0C0C0');
       const rows = Math.min(FN_SNIPPETS.length, this.maxRows);
       for (let i = 0; i < rows; i++) {
@@ -23708,7 +23748,10 @@ DataPacks.boot();
         TX(c, (i + 1) + '. ' + this.clip(this.f.lines[i], this.rightW - 10), this.rightX, y - 1, '#A0C0FF');
       }
       if (this.f.lines.length > this.maxRows) TX(c, '（还有 ' + (this.f.lines.length - this.maxRows) + ' 行没显示）', this.rightX, this.snipTop + this.maxRows * this.snipH, '#808080');
-      if (this.note) TC(c, this.note, u.w / 2, u.h - 54, this.noteColor);
+      if (this.note) {
+        if (u.h < 215) TC(c, fitText(this.note, u.w - 16), u.w / 2, 68, this.noteColor);
+        else TC(c, this.note, u.w / 2, u.h - 54, this.noteColor);
+      }
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
@@ -23773,7 +23816,12 @@ DataPacks.boot();
     editName() { this.game.ui.open(new DevTextScreen(this.game, this, '修改器名字（英文）', this.m.name || '', (v) => { this.m.name = devId(v, this.m.name || 'my_modifier'); this.layout(); }, '例 boost_sword')); }
     editText() { this.game.ui.open(new DevTextScreen(this.game, this, '物品上显示的文字', this.m.text || '', (v) => { this.m.text = v; this.layout(); })); }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, by = u.h - 32, bw = 86, gap = 5;
+      const u = this.game.ui, cx = u.w / 2, gap = 5;
+      const small = u.h < 215; this.small = small;
+      const by = u.h - (small ? 26 : 32);
+      // 四个底部按钮按屏宽等分，手机 355 宽时不再越出左右屏幕
+      const bw = Math.min(86, Math.floor((u.w - 16 - gap * 3) / 4));
+      const x0 = Math.round((u.w - (bw * 4 + gap * 3)) / 2);
       this.opRects = [];
       const ow = Math.min(72, Math.floor((u.w - 40 - 4 * 5) / 5));
       for (let i = 0; i < MOD_OPS.length; i++) this.opRects.push({ x: Math.round(cx - (ow * 5 + 20) / 2) + i * (ow + 5), y: 74, w: ow, h: 18, op: MOD_OPS[i][0] });
@@ -23783,10 +23831,10 @@ DataPacks.boot();
       this.plus = { x: cx + 36, y: 102, w: 22, h: 16 };
       this.plus10 = { x: cx + 62, y: 102, w: 26, h: 16 };
       this.widgets = [
-        { x: Math.round(cx - bw * 2 - gap * 1.5), y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
-        { x: Math.round(cx - bw - gap / 2), y: by, w: bw, h: 18, label: '试用到主手', onClick: () => this.test() },
-        { x: Math.round(cx + gap / 2), y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
-        { x: Math.round(cx + bw + gap * 1.5), y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
+        { x: x0, y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
+        { x: x0 + (bw + gap), y: by, w: bw, h: 18, label: '试用到主手', onClick: () => this.test() },
+        { x: x0 + (bw + gap) * 2, y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
+        { x: x0 + (bw + gap) * 3, y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
         { x: 20, y: 38, w: Math.min(300, u.w - 190), h: 16, label: () => '名字：' + (this.m.name || '（点这里改）'), onClick: () => this.editName() },
       ];
       if (this.m.op === 'count' || this.m.op === 'damage') {
@@ -23840,8 +23888,13 @@ DataPacks.boot();
       }
       const lines = this.m.op === 'count' ? ['把物品数量改成设定值（1–64），点数字可直接输入'] : this.m.op === 'damage' ? ['把耐久改成设定百分比（100% = 全新），点数字可直接输入'] :
         this.m.op === 'name' ? ['给物品改个名字，铁砧也能看到'] : this.m.op === 'lore' ? ['在名字下面加一行紫色说明'] : ['给物品随机附一个原版魔咒'];
-      TC(c, lines[0], u.w / 2, 148, '#A0A0A0');
-      if (this.note) TC(c, this.note, u.w / 2, u.h - 44, this.noteColor);
+      if (this.small) {
+        const msg = this.note || lines[0];
+        TC(c, fitText(msg, u.w - 16), u.w / 2, 140, this.note ? this.noteColor : '#A0A0A0');
+      } else {
+        TC(c, lines[0], u.w / 2, 148, '#A0A0A0');
+        if (this.note) TC(c, this.note, u.w / 2, u.h - 44, this.noteColor);
+      }
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
@@ -23914,19 +23967,29 @@ DataPacks.boot();
       return 0;
     }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, by = u.h - 32, bw = 86, gap = 5;
+      const u = this.game.ui, cx = u.w / 2, gap = 5;
+      const small = u.h < 215; this.small = small;
+      const by = u.h - (small ? 24 : 32);
+      const bw = Math.min(86, Math.floor((u.w - 16 - gap * 3) / 4));
+      const x0 = Math.round((u.w - (bw * 4 + gap * 3)) / 2);
       this.minus = {}; this.plus = {};
-      const rows = [['max', 88, 1, 5, 1], ['base', 112, 0, 20, 0.5], ['per', 136, 0, 20, 0.5]];
+      const rowY = small ? [86, 107, 128] : [88, 112, 136];
+      this.rowY = { max: rowY[0], base: rowY[1], per: rowY[2] };
+      const rows = [['max', rowY[0]], ['base', rowY[1]], ['per', rowY[2]]];
       for (const [k, y] of rows) { this.minus[k] = { x: cx + 40, y, w: 20, h: 15 }; this.plus[k] = { x: cx + 130, y, w: 20, h: 15 }; }
-      this.effectBtn = { x: cx - 120, y: 68, w: 240, h: 16 };
+      const idY = small ? 28 : 34, cnY = small ? 46 : 52, effectY = small ? 66 : 68;
+      this.effectBtn = small ? { x: Math.round(cx - 134), y: effectY, w: 168, h: 16 } : { x: cx - 120, y: effectY, w: 240, h: 16 };
+      const supWidget = small
+        ? { x: Math.round(cx + 40), y: effectY, w: 94, h: 16, label: () => '适用：' + ENCH_SUP[this.supIdx()][0], onClick: () => { this.e.sup = ENCH_SUP[(this.supIdx() + 1) % ENCH_SUP.length][1].slice(); this.layout(); } }
+        : { x: cx - 120, y: 158, w: 240, h: 18, label: () => '适用：' + ENCH_SUP[this.supIdx()][0], onClick: () => { this.e.sup = ENCH_SUP[(this.supIdx() + 1) % ENCH_SUP.length][1].slice(); this.layout(); } };
       this.widgets = [
-        { x: Math.round(cx - bw * 2 - gap * 1.5), y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
-        { x: Math.round(cx - bw - gap / 2), y: by, w: bw, h: 18, label: () => this.e.effect === 'protection' ? '试用到盔甲' : '试用到主手', onClick: () => this.test() },
-        { x: Math.round(cx + gap / 2), y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
-        { x: Math.round(cx + bw + gap * 1.5), y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
-        { x: 20, y: 34, w: Math.min(320, u.w - 40), h: 16, label: () => 'ID：' + (this.e.name || '（点这里改）'), onClick: () => this.editName() },
-        { x: 20, y: 52, w: Math.min(320, u.w - 40), h: 16, label: () => '显示名：' + (this.e.cn || '（点这里改）'), onClick: () => this.editCn() },
-        { x: cx - 120, y: 158, w: 240, h: 18, label: () => '适用：' + ENCH_SUP[this.supIdx()][0], onClick: () => { this.e.sup = ENCH_SUP[(this.supIdx() + 1) % ENCH_SUP.length][1].slice(); this.layout(); } },
+        { x: x0, y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
+        { x: x0 + (bw + gap), y: by, w: bw, h: 18, label: () => this.e.effect === 'protection' ? '试用到盔甲' : '试用到主手', onClick: () => this.test() },
+        { x: x0 + (bw + gap) * 2, y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
+        { x: x0 + (bw + gap) * 3, y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
+        { x: 20, y: idY, w: Math.min(320, u.w - 40), h: 16, label: () => 'ID：' + (this.e.name || '（点这里改）'), onClick: () => this.editName() },
+        { x: 20, y: cnY, w: Math.min(320, u.w - 40), h: 16, label: () => '显示名：' + (this.e.cn || '（点这里改）'), onClick: () => this.editCn() },
+        supWidget,
       ];
     }
     save() {
@@ -23957,7 +24020,8 @@ DataPacks.boot();
       const c = ui.ctx, u = ui, cx = u.w / 2;
       const eff = this.e.effect || 'damage';
       const baseLbl = eff === 'damage' ? '基础加伤' : eff === 'protection' ? '基础减伤' : '基础击退';
-      for (const [k, y] of [['max', 88], ['base', 112], ['per', 136]]) {
+      const ry = this.rowY || { max: 88, base: 112, per: 136 };
+      for (const [k, y] of [['max', ry.max], ['base', ry.base], ['per', ry.per]]) {
         const lbl = k === 'max' ? '最高等级' : k === 'base' ? baseLbl : '每级再加';
         const val = k === 'max' ? (this.e.max | 0) : Number(this.e[k]).toFixed(1);
         TX(c, lbl + '：' + val, cx - 118, y + 4, '#FFFFFF');
@@ -23969,17 +24033,23 @@ DataPacks.boot();
       }
       c.fillStyle = '#222222'; c.fillRect(this.effectBtn.x, this.effectBtn.y, this.effectBtn.w, this.effectBtn.h);
       c.strokeStyle = '#777777'; c.strokeRect(this.effectBtn.x + 0.5, this.effectBtn.y + 0.5, this.effectBtn.w - 1, this.effectBtn.h - 1);
-      TC(c, '效果：' + this.effectName() + '（点这里切换）', cx, 72, '#FFFF55');
+      TC(c, '效果：' + this.effectName() + '（点这里切换）', this.effectBtn.x + this.effectBtn.w / 2, this.effectBtn.y + 4, '#FFFF55');
       const formula = eff === 'damage' ? '伤害 = 基础加伤 + 每级再加 ×（等级-1）；附魔会显示在物品说明里'
         : eff === 'protection' ? '减伤点 = 基础减伤 + 每级再加 ×（等级-1）；1 点约 4% 减伤'
           : '击退 = 基础击退 + 每级再加 ×（等级-1）；数值越大击退越远';
-      const fy = 184;
-      if (u.w < 420) {
+      if (this.small) {
         const cut = formula.indexOf('；');
-        TC(c, cut > 0 ? formula.slice(0, cut + 1) : formula, cx, fy, '#A0A0A0');
-        if (cut > 0) TC(c, formula.slice(cut + 1), cx, fy + 13, '#A0A0A0');
-      } else TC(c, formula, cx, fy, '#A0A0A0');
-      if (this.note) TC(c, this.note, cx, u.h < 300 ? u.h - 36 : u.h - 44, this.noteColor);
+        const one = cut > 0 ? formula.slice(0, cut) : formula;
+        TC(c, fitText(this.note || one, u.w - 16), cx, 146, this.note ? this.noteColor : '#A0A0A0');
+      } else {
+        const fy = 184;
+        if (u.w < 420) {
+          const cut = formula.indexOf('；');
+          TC(c, cut > 0 ? formula.slice(0, cut + 1) : formula, cx, fy, '#A0A0A0');
+          if (cut > 0) TC(c, formula.slice(cut + 1), cx, fy + 13, '#A0A0A0');
+        } else TC(c, formula, cx, fy, '#A0A0A0');
+        if (this.note) TC(c, this.note, cx, u.h < 300 ? u.h - 36 : u.h - 44, this.noteColor);
+      }
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
@@ -24047,7 +24117,7 @@ DataPacks.boot();
         c.strokeStyle = '#8a8a8a'; c.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
         TC(c, t, b.x + b.w / 2, b.y + 4, '#FFFFFF');
       }
-      if (this.note) TC(c, this.note, cx, u.h - 44, this.noteColor);
+      if (this.note) TC(c, this.note, cx, u.h < 215 ? 113 : u.h - 44, this.noteColor);
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
@@ -24076,8 +24146,39 @@ DataPacks.boot();
     editName() { this.game.ui.open(new DevTextScreen(this.game, this, '预设 ID（英文）', this.f.name || '', (v) => { this.f.name = devId(v, this.f.name || 'my_flat'); this.layout(); })); }
     editCn() { this.game.ui.open(new DevTextScreen(this.game, this, '创建世界时显示的名字', this.f.cn || '', (v) => { this.f.cn = v; this.layout(); })); }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, by = u.h - 32, bw = 86, gap = 5;
-      this.rowH = Math.max(11, Math.min(17, Math.floor((u.h - 150) / Math.max(1, this.f.layers.length)))); this.top = 82; this.hits = [];
+      const u = this.game.ui, cx = u.w / 2, gap = 5;
+      const small = u.h < 215; this.small = small;
+      const by = u.h - (small ? 24 : 32);
+      const bw = Math.min(86, Math.floor((u.w - 16 - gap * 3) / 4));
+      const bx0 = Math.round((u.w - (bw * 4 + gap * 3)) / 2);
+      this.hits = []; this.rowRects = null;
+      if (small) {
+        // 短屏：ID/名字按钮上移，层列表固定行高 15，超过 4 层自动分两列，生物群系和提示放在底部按钮上方
+        this.top = 68; this.rowH = 15;
+        const n = this.f.layers.length, cols = n <= 4 ? 1 : 2, gapX = 6;
+        const colW = cols === 1 ? Math.min(292, u.w - 16) : Math.floor((u.w - 16 - gapX) / 2);
+        const x0 = Math.round((u.w - (cols * colW + (cols - 1) * gapX)) / 2);
+        this.rowRects = [];
+        for (let i = 0; i < n; i++) {
+          const col = i % cols, row = (i / cols) | 0;
+          const x = x0 + col * (colW + gapX), y = this.top + row * this.rowH;
+          this.rowRects.push({ x, y, w: colW, h: 14 });
+          this.hits.push({ i, kind: 'dec', x, y: y - 2, w: 15, h: 14 });
+          this.hits.push({ i, kind: 'inc', x: x + colW - 15, y: y - 2, w: 15, h: 14 });
+          this.hits.push({ i, kind: 'pick', x: x + 15, y: y - 2, w: colW - 30, h: 14 });
+        }
+        this.biomeRect = { x: Math.round(cx - 120), y: 129, w: 240, h: 17 };
+        this.widgets = [
+          { x: bx0, y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
+          { x: bx0 + (bw + gap), y: by, w: bw, h: 18, label: '加一层', enabled: this.f.layers.length < 8, onClick: () => { this.f.layers.push({ id: (typeof BID !== 'undefined' && BID.stone != null) ? BID.stone : 1, n: 1 }); this.layout(); } },
+          { x: bx0 + (bw + gap) * 2, y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
+          { x: bx0 + (bw + gap) * 3, y: by, w: bw, h: 18, label: '返回', onClick: () => this.back() },
+          { x: 20, y: 30, w: Math.min(300, u.w - 40), h: 16, label: () => 'ID：' + (this.f.name || '（点这里改）'), onClick: () => this.editName() },
+          { x: 20, y: 47, w: Math.min(300, u.w - 40), h: 16, label: () => '名字：' + (this.f.cn || '（点这里改）'), onClick: () => this.editCn() },
+        ];
+        return;
+      }
+      this.rowH = Math.max(11, Math.min(17, Math.floor((u.h - 150) / Math.max(1, this.f.layers.length)))); this.top = 82;
       for (let i = 0; i < this.f.layers.length; i++) {
         const y = this.top + i * this.rowH;
         this.hits.push({ i, kind: 'dec', x: cx - 142, y, w: 17, h: Math.max(10, this.rowH - 3) });
@@ -24104,16 +24205,31 @@ DataPacks.boot();
     drawExtra(ui) {
       const c = ui.ctx, u = ui, cx = u.w / 2;
       const bk = (typeof flatBiomeId === 'function') ? flatBiomeId(this.f.biome) : this.f.biome;
-      for (let i = 0; i < this.f.layers.length; i++) {
-        const l = this.f.layers[i], y = this.top + i * this.rowH;
-        c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 142, y - 2, 292, 15);
-        const it = (typeof blockItemId === 'function') ? blockItemId(l.id) : null;
-        if (it) { try { ui.drawItem({ id: it, count: 1 }, cx - 140, y - 2); } catch (e) { } }
-        TX(c, (i + 1) + '. ' + ((BLOCKS[l.id] && BLOCKS[l.id].cn) || ('方块 ' + l.id)) + ' × ' + l.n, cx - 120, y, '#FFFFFF');
+      if (this.small && this.rowRects) {
+        for (let i = 0; i < this.f.layers.length; i++) {
+          const l = this.f.layers[i], r = this.rowRects[i];
+          c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(r.x, r.y - 2, r.w, r.h);
+          const it = (typeof blockItemId === 'function') ? blockItemId(l.id) : null;
+          if (it) { try { ui.drawItem({ id: it, count: 1 }, r.x + 1, r.y - 3); } catch (e) { } }
+          TX(c, fitText((i + 1) + '. ' + ((BLOCKS[l.id] && BLOCKS[l.id].cn) || ('方块 ' + l.id)) + ' × ' + l.n, r.w - 22), r.x + 20, r.y, '#FFFFFF');
+        }
+      } else {
+        for (let i = 0; i < this.f.layers.length; i++) {
+          const l = this.f.layers[i], y = this.top + i * this.rowH;
+          c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 142, y - 2, 292, 15);
+          const it = (typeof blockItemId === 'function') ? blockItemId(l.id) : null;
+          if (it) { try { ui.drawItem({ id: it, count: 1 }, cx - 140, y - 2); } catch (e) { } }
+          TX(c, (i + 1) + '. ' + ((BLOCKS[l.id] && BLOCKS[l.id].cn) || ('方块 ' + l.id)) + ' × ' + l.n, cx - 120, y, '#FFFFFF');
+        }
       }
       const bcn = (typeof FLAT_BIOME_LIST !== 'undefined' && FLAT_BIOME_LIST.find((x) => x[0] === bk)) ? FLAT_BIOME_LIST.find((x) => x[0] === bk)[1] : this.f.biome;
-      TC(c, '当前生物群系：' + bcn + '（点按钮切换）', cx, this.top + this.f.layers.length * this.rowH + 6, '#FFFFFF');
-      if (this.note) TC(c, this.note, cx, u.h - 44, this.noteColor);
+      if (this.small) {
+        TC(c, fitText('当前生物群系：' + bcn + '（点按钮切换）', u.w - 16), cx, 131, '#FFFFFF');
+        if (this.note) TC(c, fitText(this.note, u.w - 16), cx, 142, this.noteColor);
+      } else {
+        TC(c, '当前生物群系：' + bcn + '（点按钮切换）', cx, this.top + this.f.layers.length * this.rowH + 6, '#FFFFFF');
+        if (this.note) TC(c, this.note, cx, u.h - 44, this.noteColor);
+      }
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
@@ -24130,7 +24246,8 @@ DataPacks.boot();
       const bk = (typeof flatBiomeId === 'function') ? flatBiomeId(this.f.biome) : this.f.biome;
       const bi = (typeof FLAT_BIOME_LIST !== 'undefined') ? FLAT_BIOME_LIST.findIndex((x) => x[0] === bk) : -1;
       const by = this.top + this.f.layers.length * this.rowH;
-      if (mx >= ui.w / 2 - 90 && mx < ui.w / 2 + 90 && my >= by && my < by + 16) {
+      const br = this.small && this.biomeRect ? this.biomeRect : { x: ui.w / 2 - 90, y: by, w: 180, h: 16 };
+      if (mx >= br.x && mx < br.x + br.w && my >= br.y && my < br.y + br.h) {
         if (typeof FLAT_BIOME_LIST !== 'undefined' && FLAT_BIOME_LIST.length) {
           const nk = FLAT_BIOME_LIST[(bi + 1) % FLAT_BIOME_LIST.length][0];
           this.f.biome = (typeof flatBiomeVanilla === 'function') ? flatBiomeVanilla(nk) : nk;
@@ -24152,12 +24269,14 @@ DataPacks.boot();
     back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
     onEsc() { this.back(); }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, cw = Math.min(190, (u.w - 50) / 2), ch = 56, gap = 10, y0 = 64;
+      const u = this.game.ui, cx = u.w / 2, cw = Math.min(190, (u.w - 50) / 2), gap = 10;
+      const small = u.h < 215; this.small = small;
+      const ch = small ? 46 : 56, vgap = small ? 6 : 12, y0 = small ? 42 : 64;
       this.cards = [
         { x: cx - cw - gap / 2, y: y0, w: cw, h: ch, kind: 'imod' },
         { x: cx + gap / 2, y: y0, w: cw, h: ch, kind: 'ench' },
-        { x: cx - cw - gap / 2, y: y0 + ch + 12, w: cw, h: ch, kind: 'dmg' },
-        { x: cx + gap / 2, y: y0 + ch + 12, w: cw, h: ch, kind: 'flat' },
+        { x: cx - cw - gap / 2, y: y0 + ch + vgap, w: cw, h: ch, kind: 'dmg' },
+        { x: cx + gap / 2, y: y0 + ch + vgap, w: cw, h: ch, kind: 'flat' },
       ];
       this.widgets = [{ x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() }];
     }
@@ -24168,11 +24287,12 @@ DataPacks.boot();
         c.strokeStyle = ui.hit(cd) ? '#7fdc7f' : '#7a7a7a'; c.strokeRect(cd.x + 0.5, cd.y + 0.5, cd.w - 1, cd.h - 1);
         const t = cd.kind === 'imod' ? '+ 物品修改器' : cd.kind === 'ench' ? '+ 自定义附魔' : cd.kind === 'dmg' ? '+ 伤害类型' : '+ 超平坦预设';
         const s2 = cd.kind === 'imod' ? '改数量、耐久、名字' : cd.kind === 'ench' ? '加伤、减伤或击退' : cd.kind === 'dmg' ? '自己的死亡提示' : '创建世界时可选';
-        TC(c, t, cd.x + cd.w / 2, cd.y + 10, '#FFFFFF');
-        TC(c, s2, cd.x + cd.w / 2, cd.y + 30, '#A0A0A0');
-        TC(c, '已有 ' + (cd.kind === 'imod' ? DEV.itemMods.length : cd.kind === 'ench' ? DEV.enchants.length : cd.kind === 'dmg' ? DEV.damageTypes.length : DEV.flatPresets.length) + ' 个', cd.x + cd.w / 2, cd.y + 42, '#808080');
+        const ty = this.small ? 6 : 10, sy = this.small ? 20 : 30, cy = this.small ? 32 : 42;
+        TC(c, t, cd.x + cd.w / 2, cd.y + ty, '#FFFFFF');
+        TC(c, s2, cd.x + cd.w / 2, cd.y + sy, '#A0A0A0');
+        TC(c, '已有 ' + (cd.kind === 'imod' ? DEV.itemMods.length : cd.kind === 'ench' ? DEV.enchants.length : cd.kind === 'dmg' ? DEV.damageTypes.length : DEV.flatPresets.length) + ' 个', cd.x + cd.w / 2, cd.y + cy, '#808080');
       }
-      TC(c, '做好后回上一页点“保存并启用”，再导出 zip 可以备份或分享', u.w / 2, u.h - 40, '#A0A0A0');
+      TC(c, fitText('做好后回上一页点“保存并启用”，再导出 zip 可以备份或分享', u.w - 16), u.w / 2, this.small ? u.h - 22 : u.h - 40, '#A0A0A0');
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
@@ -24206,7 +24326,7 @@ DataPacks.boot();
       const u = this.game.ui, cx = u.w / 2, nar = u.w < 320 || u.h < 190, vsh = nar && u.h < 200;
       this.narrow = nar;
       const gap = 5, cardW = nar ? Math.floor((u.w - 8 - gap) / 2) : Math.min(160, Math.floor((u.w - 44 - gap * 3) / 4)), cardH = nar ? (vsh ? 24 : 30) : 44;
-      const total = cardW * 4 + gap * 3, x0 = Math.round(cx - total / 2), y0 = nar ? (vsh ? 46 : 52) : 64;
+      const total = cardW * 4 + gap * 3, x0 = Math.round(cx - total / 2), y0 = nar ? (vsh ? 48 : 52) : 64;
       if (nar) {
         this.cards = [
           { x: 4, y: y0, w: cardW, h: cardH, kind: 'recipe' },
@@ -24228,7 +24348,7 @@ DataPacks.boot();
           { x: u.w - 4 - hw, y: by1, w: hw, h: 18, label: '导出 zip', enabled: !this.busy, onClick: () => this.exportZip() },
           { x: 4, y: by2, w: u.w - 8, h: 18, label: '返回', onClick: () => this.back() },
         ];
-        this.layoutNarrow = true; this.listTop = y0 + cardH * 2 + gap + (vsh ? 14 : 18); this.rowH = 19; this.listBottom = by1 - 4;
+        this.layoutNarrow = true; this.listTop = y0 + cardH * 2 + gap + (vsh ? 12 : 18); this.rowH = 19; this.listBottom = by1 - 4;
       } else {
         this.layoutNarrow = false;
         this.widgets = [
@@ -24304,9 +24424,9 @@ DataPacks.boot();
       return out;
     }
     drawExtra(ui) {
-      const c = ui.ctx, u = ui, nar = !!this.layoutNarrow;
-      TX(c, '数据包名字', nar ? 4 : 20, nar ? 30 : 30, '#C0C0C0');
-      ui.showInput(nar ? 4 : 20, nar ? 38 : 38, nar ? u.w - 8 : 220, 15, DEV.name, (v) => { if (v.trim()) DEV.name = v.trim(); this.layout(); }, { max: 40, onInput: (v) => { if (v.trim()) DEV.name = v.trim(); } });
+      const c = ui.ctx, u = ui, nar = !!this.layoutNarrow, vsh = nar && u.h < 200;
+      TX(c, '数据包名字', nar ? 4 : 20, vsh ? 22 : 30, '#C0C0C0');
+      ui.showInput(nar ? 4 : 20, vsh ? 31 : 38, nar ? u.w - 8 : 220, 15, DEV.name, (v) => { if (v.trim()) DEV.name = v.trim(); this.layout(); }, { max: 40, onInput: (v) => { if (v.trim()) DEV.name = v.trim(); } });
       ui.drawInputText();
       if (!nar) TX(c, '（点这里改；命令名字空间 ' + (DEV.ns || 'mypack') + '）', 248, 44, '#909090');
       for (const cd of this.cards || []) {
@@ -24329,8 +24449,9 @@ DataPacks.boot();
         TC(c, s2, cd.x + cd.w / 2, cd.y + 23, '#A0A0A0');
         TC(c, s3, cd.x + cd.w / 2, cd.y + 33, '#A0A0A0');
       }
-      if (nar && this.note) TC(c, fitText(this.note, u.w - 8), u.w / 2, this.listTop - 14, this.noteColor);
-      else if (nar) TX(c, '这个数据包里已经有：', 4, this.listTop - 14, '#C0C0C0');
+      const hy = vsh ? this.listTop - 9 : this.listTop - 14;
+      if (nar && this.note) TC(c, fitText(this.note, u.w - 8), u.w / 2, hy, this.noteColor);
+      else if (nar) TX(c, '这个数据包里已经有：', 4, hy, '#C0C0C0');
       else TX(c, '这个数据包里已经有：', 20, this.listTop - 14, '#C0C0C0');
       const rows = this.rows();
       const maxRows = this.maxRows || Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
@@ -35724,10 +35845,15 @@ function sortSlots(slots) {
       c2.fillStyle = 'rgba(255,255,255,0.55)'; c2.fillRect(rr.x, rr.y, rr.w, 1);
       Font.center(c2, label, rr.x + rr.w / 2, rr.y + 2, '#FFFFFF');
     };
-    const r = this.sortRect = { x: this.x + this.gw - 21, y: this.y - 13, w: 21, h: 14 };
+    let sx = this.x + this.gw - 21, dx = this.x + this.gw - 45;
+    const ty = this.y - 13;
+    // 手机横屏配方书和合成窗并排时整块窗口贴右，右上角是触屏关闭按钮：页签挪到窗口左上角，避免互相压住
+    const cr = ui.touch && ui.touch.closeRect ? ui.touch.closeRect() : null;
+    if (cr && dx < cr.x + cr.w && dx + 45 > cr.x && ty < cr.y + cr.h && ty + 14 > cr.y) { dx = this.x + 2; sx = this.x + 24; }
+    const r = this.sortRect = { x: sx, y: ty, w: 21, h: 14 };
     const hov = ui.hit(r);
     tab(r, '整理');
-    const d = this.dexRect = { x: this.x + this.gw - 45, y: this.y - 13, w: 22, h: 14 };
+    const d = this.dexRect = { x: dx, y: ty, w: 22, h: 14 };
     tab(d, '图鉴');
     if (hov) ui.tooltip([{ text: '整理：合并同样的物品，按种类排好' }, { text: '（只整理背包里的格子；箱子里点箱子那半边）', color: '#A0A0A0' }], ui.mouse.x, ui.mouse.y);
   };

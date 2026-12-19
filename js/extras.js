@@ -276,10 +276,15 @@ function sortSlots(slots) {
       c2.fillStyle = 'rgba(255,255,255,0.55)'; c2.fillRect(rr.x, rr.y, rr.w, 1);
       Font.center(c2, label, rr.x + rr.w / 2, rr.y + 2, '#FFFFFF');
     };
-    const r = this.sortRect = { x: this.x + this.gw - 21, y: this.y - 13, w: 21, h: 14 };
+    let sx = this.x + this.gw - 21, dx = this.x + this.gw - 45;
+    const ty = this.y - 13;
+    // 手机横屏配方书和合成窗并排时整块窗口贴右，右上角是触屏关闭按钮：页签挪到窗口左上角，避免互相压住
+    const cr = ui.touch && ui.touch.closeRect ? ui.touch.closeRect() : null;
+    if (cr && dx < cr.x + cr.w && dx + 45 > cr.x && ty < cr.y + cr.h && ty + 14 > cr.y) { dx = this.x + 2; sx = this.x + 24; }
+    const r = this.sortRect = { x: sx, y: ty, w: 21, h: 14 };
     const hov = ui.hit(r);
     tab(r, '整理');
-    const d = this.dexRect = { x: this.x + this.gw - 45, y: this.y - 13, w: 22, h: 14 };
+    const d = this.dexRect = { x: dx, y: ty, w: 22, h: 14 };
     tab(d, '图鉴');
     if (hov) ui.tooltip([{ text: '整理：合并同样的物品，按种类排好' }, { text: '（只整理背包里的格子；箱子里点箱子那半边）', color: '#A0A0A0' }], ui.mouse.x, ui.mouse.y);
   };
