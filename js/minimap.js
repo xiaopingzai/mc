@@ -279,10 +279,11 @@ function mmDrawHud(ui) {
 const SM_DIMS = ['overworld', 'nether', 'end'];
 const SM_DIM_CN = { overworld: '主世界', nether: '下界', end: '末地' };
 const SM_LOCATE = {
-  overworld: [['village', '村庄'], ['pillager_outpost', '前哨站'], ['ancient_city', '远古城市'], ['trial_chambers', '试炼密室'], ['monument', '海底神殿'], ['mansion', '林地府邸'], ['ruined_portal', '废弃传送门'], ['desert_pyramid', '沙漠神殿'], ['jungle_pyramid', '丛林神庙'], ['swamp_hut', '女巫小屋'], ['igloo', '雪屋'], ['shipwreck', '沉船'], ['ocean_ruin', '海底废墟'], ['buried_treasure', '埋藏的宝藏'], ['mineshaft', '废弃矿井'], ['trail_ruins', '古迹废墟'], ['abandoned_camp', '废弃营地']],
+  overworld: [['village', '村庄'], ['pillager_outpost', '掠夺者前哨站'], ['stronghold', '要塞'], ['ancient_city', '远古城市'], ['trial_chambers', '试炼密室'], ['monument', '海底神殿'], ['mansion', '林地府邸'], ['ruined_portal', '废弃传送门'], ['desert_pyramid', '沙漠神殿'], ['jungle_pyramid', '丛林神庙'], ['swamp_hut', '女巫小屋'], ['igloo', '雪屋'], ['shipwreck', '沉船'], ['ocean_ruin', '海底废墟'], ['buried_treasure', '埋藏的宝藏'], ['mineshaft', '废弃矿井'], ['trail_ruins', '古迹废墟'], ['abandoned_camp', '废弃营地'], ['slime_chunk', '史莱姆区块'], ['spawn', '世界出生点']],
   nether: [['fortress', '下界要塞'], ['bastion_remnant', '堡垒遗迹'], ['ruined_portal', '废弃传送门'], ['nether_fossil', '下界化石']],
-  end: [['end_city', '末地城']],
+  end: [['end_city', '末地城'], ['end_ship', '末地船']],
 };
+function smLocIcon(k) { return k === 'pillager_outpost' ? 'outpost' : k === 'bastion_remnant' ? 'bastion' : k; }
 const SM_MARK_COLORS = ['#FFD24A', '#FF6B4A', '#6FD3FF', '#9CFF5A', '#FF7AD9', '#FFE97A', '#B98CFF', '#FFA24A'];
 // 种子地图 3D 视图用：稳定的二维哈希 / 值噪声（下界、末地的预览高度只有常数，用它们补出起伏）
 function smHash2(x, z, s) {
@@ -970,6 +971,7 @@ const SM_FEATS = {
   trail_ruins: { cn: '古迹废墟' }, abandoned_camp: { cn: '废弃营地' }, fortress: { cn: '下界要塞' },
   bastion: { cn: '堡垒遗迹' }, nether_fossil: { cn: '下界化石' }, end_city: { cn: '末地城' },
   stronghold: { cn: '要塞' }, slime_chunk: { cn: '史莱姆区块' }, spawn: { cn: '世界出生点' },
+  end_ship: { cn: '末地船' }, pos: { cn: '定位点' },
 };
 const SM_DIM_FEATS = {
   overworld: ['village', 'outpost', 'ancient_city', 'trial_chambers', 'monument', 'mansion', 'ruined_portal', 'desert_pyramid', 'jungle_pyramid', 'swamp_hut', 'igloo', 'shipwreck', 'ocean_ruin', 'buried_treasure', 'mineshaft', 'trail_ruins', 'abandoned_camp', 'slime_chunk', 'spawn'],
@@ -1052,6 +1054,7 @@ function smFeatIcon(key) {
     case 'nether_fossil': q(4, 9, 12, 2, '#e8e0cf'); q(8, 4, 2, 12, '#e8e0cf'); q(5, 5, 2, 3, '#e8e0cf'); q(13, 12, 2, 3, '#e8e0cf'); q(6, 15, 3, 2, '#e8e0cf'); q(12, 4, 3, 2, '#e8e0cf'); q(3, 8, 2, 4, '#b9b1a0'); break;
     case 'end_city': q(8, 3, 4, 2, '#d07bff'); q(7, 5, 6, 3, '#8d5aa6'); q(6, 8, 8, 9, '#a879c2'); q(8, 11, 4, 4, '#2a1836'); q(7, 9, 2, 2, '#f2d3ff'); q(7, 16, 6, 2, '#5f3d73'); q(4, 7, 2, 6, '#6f4d84'); q(14, 7, 2, 6, '#6f4d84'); break;
     case 'stronghold': q(4, 4, 12, 11, '#5b6b5a'); q(6, 6, 8, 7, '#1d3a2a'); q(8, 7, 4, 5, '#56c08a'); q(9, 8, 2, 3, '#c8ffd9'); q(8, 15, 4, 3, '#3d4a3c'); break;
+    case 'end_ship': q(3, 11, 14, 5, '#7b5aa6'); q(4, 9, 12, 2, '#9a76c4'); q(6, 12, 8, 2, '#c9a8ea'); q(9, 3, 2, 9, '#e8dcff'); q(10, 4, 6, 5, '#d7b8f2'); q(10, 4, 6, 1, '#f4e6ff'); q(18, 9, 1, 2, '#ffe27a'); break;
     case 'slime_chunk': q(3, 4, 14, 12, '#58c94c'); q(4, 3, 12, 2, '#6fe060'); q(6, 8, 2, 2, '#1e3a1a'); q(12, 8, 2, 2, '#1e3a1a'); q(8, 12, 4, 2, '#1e3a1a'); q(5, 14, 2, 2, '#3fa136'); q(13, 14, 2, 2, '#3fa136'); break;
     case 'spawn': q(9, 2, 2, 3, '#c8392b'); q(8, 5, 4, 2, '#e0e6ee'); q(4, 7, 12, 10, '#394d66'); q(6, 9, 8, 6, '#e8b84a'); q(9, 10, 2, 4, '#394d66'); q(8, 11, 4, 2, '#394d66'); break;
     case 'waypoint': q(8, 2, 4, 4, '#ff5a4a'); q(6, 4, 8, 6, '#e0463a'); q(8, 10, 4, 2, '#b83228'); q(9, 12, 2, 4, '#b83228'); q(9, 16, 2, 2, '#7a211a'); q(8, 3, 1, 2, '#ffb0a8'); break;
@@ -1358,6 +1361,7 @@ class SeedMapScreen extends MenuScreen {
     this.grid = null; this.gkey = ''; this.inflight = false; this.lastKey = ''; this.lastReq = 0;
     this.pool = null; this.poolSeed = '';
     this.markers = []; this.locIdx = 0; this.locBusy = false;
+    this.locPanel = null; this.locResult = null; this.endLoc = null; this.endCellCache = new Map();
     this.note = ''; this.noteAt = 0; this.drag = null;
     this.s3d = null; this.s3dDirty = true; this.s3dKey = '';
     this.live3d = null;
@@ -1436,7 +1440,7 @@ class SeedMapScreen extends MenuScreen {
       b(0, 1, () => '种子:' + this.seed, () => this.promptSeed(), ['点击输入世界种子（数字或文字，文字按原版规则哈希）', '2D / 3D 都可直接换种子预览']),
       b(1, 1, () => '维度:' + SM_DIM_CN[this.dim], () => this.cycleDim(), ['主世界 / 下界 / 末地 循环切换（2D 群系图与 3D 实景同步）']),
       b(2, 1, () => this.mode === '3d' ? '切到2D图' : '切到3D实景', () => this.toggleMode(), ['SeedMapper 风格 2D 种子图 ⇄ 3D 实景世界', '2D 放大到约 400 格宽会自动切到 3D 真实地形；3D 缩远自动回 2D', '3D：按种子真实生成方块（同存档复用已加载区块/玩家改动），原版贴图']),
-      b(3, 1, () => '找:' + this.locLabel(), () => this.locateNext(), ['找最近的村庄 / 前哨站 / 古城 / 试炼密室 / 下界要塞等，并在地图上标出', '2D / 3D 都可定位；3D 中定位后直接飞到并生成那片地形']),
+      b(3, 1, '定位…', () => this.openLocPanel(), ['打开定位菜单：村庄 / 前哨站 / 要塞 / 古城 / 末地城 / 末地船 等全部结构', '点选直接查找最近的一个并飞过去（3D 同步生成那片真实地形）', '还支持输入坐标直接定位：X,Y,Z 或 X,Z']),
       b(0, 2, '缩小 -', () => this.zoomBy(1 / 1.35), ['缩小地图（滚轮向下；2D 最远 256 格/像素，3D 缩远会自动回 2D）']),
       b(1, 2, '放大 +', () => this.zoomBy(1.35), ['放大地图（滚轮向上；2D 近景自动进 3D 实景）']),
       b(2, 2, '回中', () => this.recenter(), ['回到玩家位置（标题画面下回到世界出生点）']),
@@ -1471,7 +1475,11 @@ class SeedMapScreen extends MenuScreen {
     }
   }
   closeScreen() { const g = this.game; if (this.parent) g.ui.open(this.parent); else g.ui.close(); }
-  onEsc() { if (this.game.ui.inputBox) { this.game.ui.hideInput(); return; } this.closeScreen(); }
+  onEsc() {
+    if (this.game.ui.inputBox) { this.game.ui.hideInput(); return; }
+    if (this.locPanel) { this.locPanel = null; this.say('已关闭定位菜单'); return; }
+    this.closeScreen();
+  }
   close() {
     this.closed = true;
     try { this.game.ui.hideInput(); } catch (e) { }
@@ -1547,13 +1555,15 @@ class SeedMapScreen extends MenuScreen {
     this.featCells = new Map(); this.featNeed = []; this.featBusy = 0;
     this.slimeCache = new Map(); this.spawnPos = null; this.spawnAsked = false;
     this.markers = []; this.selMark = null; this.hoverMark = null; this._drawnFeats = []; this._drawnMarks = [];
+    this.locPanel = null; this.locResult = null; this.endLoc = null; this.endCellCache = new Map();
     this.reset3D();
     this.say('种子已设为 ' + this.seed + '（' + this.seedNum + '）');
   }
   cycleDim() {
     this.dim = SM_DIMS[(SM_DIMS.indexOf(this.dim) + 1) % SM_DIMS.length];
     const s = this.game.settings || (this.game.settings = {}); s.seedMapDim = this.dim; this.saveSettings();
-    this.markers = []; this.locIdx = 0; this.lastKey = ''; this.tiles = new Map(); this.tileNeed = []; this.tileBusy = 0;
+    this.markers = []; this.locIdx = 0; this.locPanel = null; this.locResult = null; this.endLoc = null; this.endCellCache = new Map();
+    this.lastKey = ''; this.tiles = new Map(); this.tileNeed = []; this.tileBusy = 0;
     this.featCells = new Map(); this.featNeed = []; this.featBusy = 0; this.slimeCache = new Map();
     this.spawnPos = null; this.spawnAsked = false;
     this.cutY = this.defaultCutY();
@@ -1607,30 +1617,261 @@ class SeedMapScreen extends MenuScreen {
     this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
   }
   locList() { return SM_LOCATE[this.dim] || []; }
-  locLabel() { const l = this.locList(), e = l[this.locIdx % l.length]; return e ? e[1] : '结构'; }
-  locateNext() {
-    const list = this.locList(); if (!list.length) return;
-    const [key, cn] = list[this.locIdx % list.length];
-    this.locIdx = (this.locIdx + 1) % list.length;
-    if (this.locBusy) return;
+  locLabel() { const l = this.locList(), e = l[this.locIdx % Math.max(1, l.length)]; return e ? e[1] : '结构'; }
+  openLocPanel() {
     this.ensurePool();
-    if (!this.pool) return;
+    this.locPanel = { scroll: 0, drag: null };
+    this.say('选择要定位的结构（也可点“坐标…”直接输入 X Y Z 或 X,Z）');
+    this.lastKey = '';
+  }
+  locPanelLayout(ui) {
+    const w = ui.w, h = ui.h;
+    const P = { x: 3, y: 3, w: Math.max(60, w - 6), h: Math.max(40, h - 6) };
+    const headH = 17, footH = 12;
+    const cols = P.w >= 300 ? 3 : (P.w >= 190 ? 2 : 1);
+    const gap = 2;
+    const iw = Math.floor((P.w - 4 - (cols - 1) * gap) / cols), ih = 16;
+    const items = this.locList(), rows = Math.ceil(items.length / cols);
+    const listTop = P.y + headH + 1, listBottom = P.y + P.h - footH - 1;
+    const contentH = rows * (ih + 1);
+    const maxScroll = Math.max(0, contentH - (listBottom - listTop));
+    const sc = smClamp(this.locPanel ? this.locPanel.scroll || 0 : 0, 0, maxScroll);
+    if (this.locPanel) this.locPanel.scroll = sc;
+    const rects = [];
+    for (let i = 0; i < items.length; i++) {
+      const r = Math.floor(i / cols), col = i % cols;
+      const x = P.x + 2 + col * (iw + gap), y = listTop + r * (ih + 1) - sc;
+      if (y + ih < listTop || y > listBottom) continue;
+      rects.push({ i, key: items[i][0], cn: items[i][1], x, y, w: iw, h: ih });
+    }
+    const btnClose = { x: P.x + P.w - 19, y: P.y + 2, w: 17, h: 13 };
+    const btnCoord = { x: btnClose.x - 2 - 48, y: P.y + 2, w: 48, h: 13 };
+    return { P, listTop, listBottom, cols, iw, ih, rects, btnCoord, btnClose, maxScroll, sc, headH, footY: P.y + P.h - footH + 2 };
+  }
+  drawLocPanel(ui) {
+    const c = ui.ctx, L = this.locPanelLayout(ui), P = L.P, mx = ui.mouse.x, my = ui.mouse.y;
+    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(0, 0, ui.w, ui.h);
+    c.fillStyle = '#0a111d'; c.fillRect(P.x, P.y, P.w, P.h);
+    c.fillStyle = '#111d2e'; c.fillRect(P.x + 1, P.y + 1, P.w - 2, 16);
+    c.strokeStyle = '#7FA2C8'; c.lineWidth = 1; c.strokeRect(P.x + 0.5, P.y + 0.5, P.w - 1, P.h - 1);
+    Font.draw(c, fitText('定位 · ' + SM_DIM_CN[this.dim] + ' · 种子 ' + this.seed, L.btnCoord.x - P.x - 10), P.x + 5, P.y + 4, '#FFFF80', false);
+    const btn = (r, label, hot) => {
+      c.fillStyle = hot ? '#395a80' : '#142033'; c.fillRect(r.x, r.y, r.w, r.h);
+      c.strokeStyle = hot ? '#FFE27A' : 'rgba(150,175,210,0.65)'; c.lineWidth = 1; c.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+      Font.center(c, label, r.x + r.w / 2, r.y + 3, '#E8F0FF', false);
+    };
+    btn(L.btnCoord, '坐标…', mx >= L.btnCoord.x && mx < L.btnCoord.x + L.btnCoord.w && my >= L.btnCoord.y && my < L.btnCoord.y + L.btnCoord.h);
+    btn(L.btnClose, '×', mx >= L.btnClose.x && mx < L.btnClose.x + L.btnClose.w && my >= L.btnClose.y && my < L.btnClose.y + L.btnClose.h);
+    c.save(); c.beginPath(); c.rect(P.x + 1, L.listTop - 1, P.w - 2, L.listBottom - L.listTop + 2); c.clip();
+    for (const r of L.rects) {
+      const hot = mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h && my >= L.listTop && my < L.listBottom;
+      c.fillStyle = hot ? 'rgba(58,88,124,0.96)' : 'rgba(20,31,47,0.9)'; c.fillRect(r.x, r.y, r.w, r.h);
+      c.strokeStyle = hot ? '#FFE27A' : 'rgba(120,145,180,0.4)'; c.lineWidth = 1; c.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+      c.imageSmoothingEnabled = false;
+      try { c.drawImage(smFeatIcon(smLocIcon(r.key)), r.x + 1, r.y + 1, 14, 14); } catch (e) { }
+      Font.draw(c, fitText(r.cn, r.w - 19), r.x + 17, r.y + 4, '#E8F0FF', false);
+    }
+    c.restore();
+    if (L.maxScroll > 0) {
+      const span = L.listBottom - L.listTop;
+      const sh = Math.max(8, span * (span / (span + L.maxScroll)));
+      const sy = L.listTop + (L.sc / L.maxScroll) * (span - sh);
+      c.fillStyle = 'rgba(140,170,210,0.55)'; c.fillRect(P.x + P.w - 3, sy, 2, sh);
+    }
+    Font.draw(c, fitText('点结构→查找最近并飞过去；坐标… 支持粘贴 X Y Z / X,Z', P.w - 8), P.x + 4, L.footY, '#9FB4CC', false);
+  }
+  locPanelDown(ui, mx, my, button) {
+    if (!this.locPanel) return;
+    const L = this.locPanelLayout(ui), P = L.P;
+    if (mx >= L.btnClose.x && mx < L.btnClose.x + L.btnClose.w && my >= L.btnClose.y && my < L.btnClose.y + L.btnClose.h) { this.locPanel = null; return; }
+    if (mx >= L.btnCoord.x && mx < L.btnCoord.x + L.btnCoord.w && my >= L.btnCoord.y && my < L.btnCoord.y + L.btnCoord.h) { this.locPanel = null; this.promptCoord(); return; }
+    for (const r of L.rects) {
+      if (my >= L.listTop && my < L.listBottom && mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) {
+        Sound.init && Sound.click && Sound.click();
+        this.locPanel = null; this.locateNearest(r.key, r.cn); return;
+      }
+    }
+    if (mx < P.x || mx >= P.x + P.w || my < P.y || my >= P.y + P.h) { this.locPanel = null; return; }
+    if (L.maxScroll > 0) this.locPanel.drag = { y: my, scroll: L.sc };
+  }
+  locPanelMove(ui, mx, my) {
+    const lp = this.locPanel; if (!lp || !lp.drag) return;
+    const L = this.locPanelLayout(ui);
+    lp.scroll = smClamp(lp.drag.scroll - (my - lp.drag.y), 0, L.maxScroll);
+  }
+  locateSlime(cx, cz) {
+    const pcx = Math.floor(cx / 16), pcz = Math.floor(cz / 16);
+    let best = null, bd = Infinity, bestRing = -1;
+    for (let r = 0; r <= 48; r++) {
+      for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+        if (r && Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+        if (smIsSlimeChunk(this.seedNum, pcx + dx, pcz + dz)) {
+          const x = (pcx + dx) * 16 + 8, z = (pcz + dz) * 16 + 8, d = Math.hypot(x - cx, z - cz);
+          if (d < bd) { bd = d; best = { x, z }; bestRing = r; }
+        }
+      }
+      if (best && r >= bestRing + 2) break;
+    }
+    return best ? { x: best.x, z: best.z, d: bd, detail: '史莱姆区块（区块中心）' } : null;
+  }
+  locateStronghold(cx, cz) {
+    let best = null, bd = Infinity;
+    try {
+      const r = RNG(hashStr('strongholds' + seed32(String(this.seedNum)))), a0 = r() * Math.PI * 2;
+      for (let i = 0; i < 3; i++) {
+        const a = a0 + i * Math.PI * 2 / 3 + (r() - 0.5) * 0.5, d = 640 + r() * 420;
+        r.int(10);
+        const x = Math.floor(Math.cos(a) * d / 16) * 16 + 8, z = Math.floor(Math.sin(a) * d / 16) * 16 + 8;
+        const dd = Math.hypot(x - cx, z - cz);
+        if (dd < bd) { bd = dd; best = { x, z, d: dd, detail: '要塞（该世界 3 座环形要塞之一）' }; }
+      }
+    } catch (e) { best = null; }
+    return best;
+  }
+  locateSpawn(cx, cz) {
+    const go = (x, z) => { this.finishLocate('spawn', '世界出生点', { x: Math.round(x), z: Math.round(z), d: Math.hypot(x - cx, z - cz) }, cx, cz); };
+    if (this.spawnPos) { go(this.spawnPos.x, this.spawnPos.z); return; }
+    this.ensurePool();
+    if (!this.pool) { this.say('生成器不可用，无法获取出生点'); return; }
+    if (this.locBusy) return;
+    this.locBusy = true; this.say('正在获取世界出生点…');
+    try {
+      this.pool.request({ type: 'spawn' }, (m) => {
+        this.locBusy = false;
+        if (this.closed) return;
+        if (m && m.type === 'spawn' && Number.isFinite(+m.x) && Number.isFinite(+m.z)) {
+          const p = { x: Math.round(+m.x), z: Math.round(+m.z) }; this.spawnPos = p; go(p.x, p.z);
+        } else this.say('获取世界出生点失败');
+      });
+    } catch (e) { this.locBusy = false; this.say('定位失败：' + (e && e.message || e)); }
+  }
+  endLocWorld() {
+    if (this.endLoc && this.endLoc.seed === this.seedNum) return this.endLoc.w;
+    try {
+      const w = new World(seed32(String(this.seedNum)), 'end');
+      w.minY = 0; w.hasSky = false;
+      this.endLoc = { seed: this.seedNum, w }; this.endCellCache = new Map();
+      return w;
+    } catch (e) { this.say('末地定位初始化失败：' + (e && e.message || e)); return null; }
+  }
+  endCityCell(gx, gz) {
+    const key = gx + ',' + gz;
+    if (this.endCellCache.has(key)) return this.endCellCache.get(key);
+    const w = this.endLocWorld(); let out = null;
+    if (w) {
+      const SP = 16, SEP = 9;
+      let h = (w.seed | 0) ^ (gx * 374761393) ^ (gz * 668265263);
+      h = (h ^ (h >>> 13)) * 1274126177; h = (h ^ (h >>> 16)) | 0;
+      let a = h | 0;
+      const f = () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+      const px = gx * SP + Math.floor(f() * (SP - SEP)), pz = gz * SP + Math.floor(f() * (SP - SEP));
+      const bx = px * 16 + 7, bz = pz * 16 + 7;
+      if (Math.hypot(bx, bz) >= 1024) {
+        const an = w.endCityAnchor(px, pz);
+        if (an) {
+          out = { anchor: { x: an.x, y: an.y, z: an.z }, ship: null, pieces: 0 };
+          try {
+            const plan = w.endCityPlan(px, pz, an);
+            out.pieces = plan.length;
+            const sp = plan.find((p) => p.n === 'ship');
+            if (sp && sp.bx) {
+              const bb = sp.bx;
+              out.ship = { x: Math.round((bb[0] + bb[3]) / 2), y: Math.round((bb[1] + bb[4]) / 2), z: Math.round((bb[2] + bb[5]) / 2), baseY: sp.y, bx: bb };
+            }
+          } catch (e) { }
+        }
+      }
+    }
+    this.endCellCache.set(key, out);
+    return out;
+  }
+  findEndNearest(cx, cz, wantShip) {
+    const w = this.endLocWorld(); if (!w) return null;
+    const gx0 = Math.floor(Math.floor(cx / 16) / 16), gz0 = Math.floor(Math.floor(cz / 16) / 16);
+    let best = null, bd = Infinity, bestRing = -1;
+    for (let r = 0; r <= 18; r++) {
+      for (let gz = gz0 - r; gz <= gz0 + r; gz++) for (let gx = gx0 - r; gx <= gx0 + r; gx++) {
+        if (r && Math.abs(gx - gx0) !== r && Math.abs(gz - gz0) !== r) continue;
+        const c = this.endCityCell(gx, gz); if (!c) continue;
+        if (wantShip && !c.ship) continue;
+        const tx = wantShip ? c.ship.x : c.anchor.x, tz = wantShip ? c.ship.z : c.anchor.z;
+        const d = Math.hypot(tx - cx, tz - cz);
+        if (d < bd) { bd = d; best = c; bestRing = r; }
+      }
+      if (best && r >= bestRing + 2) break;
+    }
+    return best ? { city: best, d: bd } : null;
+  }
+  locateEndCity(cx, cz) {
+    const res = this.findEndNearest(cx, cz, false); if (!res) return null;
+    const c = res.city, a = c.anchor;
+    let detail = '该末地城没有生成末地船', extraMarkers = null;
+    if (c.ship) {
+      detail = '含末地船：X=' + c.ship.x + ' Y=' + c.ship.y + ' Z=' + c.ship.z;
+      extraMarkers = [{ x: c.ship.x, z: c.ship.z, y: c.ship.y, name: '末地船', key: 'end_ship', col: '#D7A8FF', detail: '所属末地城 X=' + a.x + ' Z=' + a.z }];
+    }
+    return { x: a.x, y: a.y, z: a.z, d: res.d, detail, extraMarkers };
+  }
+  locateEndShip(cx, cz) {
+    const res = this.findEndNearest(cx, cz, true); if (!res) return null;
+    const c = res.city, s = c.ship, a = c.anchor;
+    return { x: s.x, y: s.y, z: s.z, d: res.d, detail: '所属末地城：X=' + a.x + ' Y=' + a.y + ' Z=' + a.z };
+  }
+  finishLocate(key, cn, r, fromX, fromZ) {
+    const col = SM_MARK_COLORS[this.markers.length % SM_MARK_COLORS.length];
+    const showY = (key === 'end_city' || key === 'end_ship' || key === 'pos') && r.y != null && Number.isFinite(+r.y);
+    const mk = { x: Math.round(r.x), z: Math.round(r.z), y: showY ? Math.round(r.y) : null, name: cn, key, col, detail: r.detail || '' };
+    this.markers.push(mk);
+    if (r.extraMarkers && r.extraMarkers.length) for (const em of r.extraMarkers) {
+      const ec = SM_MARK_COLORS[this.markers.length % SM_MARK_COLORS.length];
+      this.markers.push({ x: Math.round(em.x), z: Math.round(em.z), y: em.y != null ? Math.round(em.y) : null, name: em.name, key: em.key, col: em.col || ec, detail: em.detail || '' });
+    }
+    if (this.markers.length > 36) this.markers.splice(0, this.markers.length - 36);
+    this.jumpTo(mk.x, mk.z);
+    this.selMark = { kind: 'loc', label: cn, x: mk.x, z: mk.z };
+    this.locResult = { key, cn, x: mk.x, y: mk.y, z: mk.z, detail: mk.detail, at: performance.now() };
+    const dist = r.d != null ? r.d : Math.hypot(mk.x - fromX, mk.z - fromZ);
+    let msg = '已定位' + cn + '：X=' + mk.x + (mk.y != null ? ' Y=' + mk.y : '') + ' Z=' + mk.z + (isFinite(dist) ? '（距离 ' + Math.round(dist) + ' 格）' : '');
+    if (mk.detail) msg += ' · ' + mk.detail;
+    this.say(msg);
+  }
+  locateNearest(key, cn) {
+    if (!key) return;
+    const cx = Math.round(this.view.cx), cz = Math.round(this.view.cz);
+    if (key === 'spawn') { this.locateSpawn(cx, cz); return; }
+    if (key === 'stronghold') {
+      const r = this.locateStronghold(cx, cz);
+      if (r) this.finishLocate(key, cn, r, cx, cz); else this.say('找不到要塞');
+      return;
+    }
+    if (key === 'slime_chunk') {
+      const r = this.locateSlime(cx, cz);
+      if (r) this.finishLocate(key, cn, r, cx, cz); else this.say('附近找不到史莱姆区块');
+      return;
+    }
+    if (this.dim === 'end') {
+      if (this.locBusy) return;
+      this.locBusy = true; this.say('正在找最近的' + cn + '…');
+      let r = null, err = '';
+      try { r = key === 'end_ship' ? this.locateEndShip(cx, cz) : this.locateEndCity(cx, cz); }
+      catch (e) { err = String(e && e.message || e); }
+      this.locBusy = false;
+      if (this.closed) return;
+      if (r) this.finishLocate(key, cn, r, cx, cz);
+      else this.say(err ? '定位失败：' + err : '附近找不到' + cn + '（可以把地图移到外岛再试）');
+      return;
+    }
+    if (this.locBusy) return;
+    this.ensurePool(); if (!this.pool) return;
     this.locBusy = true; this.say('正在找最近的' + cn + '…');
-    const cx = Math.floor(this.view.cx) >> 4, cz = Math.floor(this.view.cz) >> 4;
     const done = (m) => {
       this.locBusy = false;
       if (this.closed) return;
-      if (m && m.type === 'locate' && m.r) {
-        const r = m.r, col = SM_MARK_COLORS[(this.markers.length % SM_MARK_COLORS.length)];
-        this.markers.push({ x: r.x, z: r.z, y: r.y, name: cn, key, col });
-        this.view.cx = Math.round(r.x); this.view.cz = Math.round(r.z);
-        this.userMoved = true;
-        this.lastKey = ''; this.s3dDirty = true;
-        this.say(`找到${cn}：[${r.x}, ~, ${r.z}]（距离 ${Math.round(r.d || 0)} 格）`);
-      } else if (m && m.type === 'error') this.say('定位失败：' + String(m.message || '').split('\n')[0]);
+      if (m && m.type === 'locate' && m.r) this.finishLocate(key, cn, m.r, cx, cz);
+      else if (m && m.type === 'error') this.say('定位失败：' + String(m.message || '').split('\n')[0]);
       else this.say('附近找不到' + cn);
     };
-    try { this.pool.request({ type: 'locate', name: key, cx, cz, dim: this.dim }, done); }
+    try { this.pool.request({ type: 'locate', name: key, cx: Math.floor(cx) >> 4, cz: Math.floor(cz) >> 4, dim: this.dim }, done); }
     catch (e) { this.locBusy = false; this.say('定位失败：' + (e && e.message || e)); }
   }
   ensurePool() {
@@ -1833,23 +2074,38 @@ class SeedMapScreen extends MenuScreen {
       this.addWaypoint(p.x, p.z, this.wpDraft);
     }, { onInput: (v) => { this.wpDraft = v; }, onEsc: () => u.hideInput(), max: 20 });
   }
+  jumpTo(x, z, opt) {
+    opt = opt || {};
+    this.view.cx = smClamp(+x || 0, -30000000, 30000000);
+    this.view.cz = smClamp(+z || 0, -30000000, 30000000);
+    this.userMoved = true; this.selMark = null; this.drag = null;
+    if (this.mode === '3d') this.reset3D(true);
+    this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
+  }
   promptCoord() {
-    const u = this.game.ui, w = u.w, bw = Math.min(190, w - 8), ix = Math.max(4, Math.floor(w / 2 - bw / 2));
+    const u = this.game.ui, w = u.w, bw = Math.min(210, w - 8), ix = Math.max(4, Math.floor(w / 2 - bw / 2));
     this.coordDraft = Math.round(this.view.cx) + ',' + Math.round(this.view.cz);
     u.showInput(ix, 5, bw, 12, this.coordDraft, () => {
       u.hideInput();
-      const txt = String(this.coordDraft || '').replace(/[，;；]/g, ' ').replace(/，/g, ' ');
+      const txt = String(this.coordDraft || '').replace(/[，,;；]/g, ' ').replace(/[（）()]/g, ' ');
       const m = txt.match(/-?\d+(?:\.\d+)?/g);
       if (m && m.length >= 2) {
-        const a = parseFloat(m[0]), b = parseFloat(m[1]);
-        if (isFinite(a) && isFinite(b)) {
-          this.view.cx = smClamp(a, -30000000, 30000000); this.view.cz = smClamp(b, -30000000, 30000000);
-          this.selMark = null; this.say('已跳到 X=' + Math.round(this.view.cx) + ' Z=' + Math.round(this.view.cz));
+        let x, y = null, z;
+        if (m.length >= 3) { x = parseFloat(m[0]); y = parseFloat(m[1]); z = parseFloat(m[2]); }
+        else { x = parseFloat(m[0]); z = parseFloat(m[1]); }
+        if (isFinite(x) && isFinite(z)) {
+          const mx = smClamp(Math.round(x), -30000000, 30000000), mz = smClamp(Math.round(z), -30000000, 30000000);
+          const my = (y != null && isFinite(y)) ? Math.round(y) : null;
+          this.markers = this.markers.filter((k) => k.key !== 'pos');
+          this.markers.push({ x: mx, z: mz, y: my, name: '定位点', key: 'pos', col: '#6FD3FF', detail: my != null ? '指定高度 Y=' + my : '坐标定位' });
+          this.jumpTo(mx, mz, { y: my });
+          this.selMark = { kind: 'loc', label: '定位点', x: mx, z: mz };
+          this.say('已定位到 X=' + mx + (my != null ? ' Y=' + my : '') + ' Z=' + mz);
           return;
         }
       }
-      this.say('坐标格式：x,z（例如 120,-340）');
-    }, { onInput: (v) => { this.coordDraft = v; }, onEsc: () => u.hideInput(), max: 40 });
+      this.say('坐标格式：X Y Z（原版坐标可直接粘贴，例如 -17 68 25），或 X,Z（例如 120,-340）');
+    }, { onInput: (v) => { this.coordDraft = v; }, onEsc: () => u.hideInput(), max: 48 });
   }
   chipLabel(ch) { return typeof ch.label === 'function' ? ch.label() : ch.label; }
   chipAt(mx, my) {
@@ -1882,6 +2138,7 @@ class SeedMapScreen extends MenuScreen {
   inMap(mx, my) { const R = this.R; return mx >= R.x && mx < R.x + R.w && my >= R.y && my < R.y + R.h; }
   inSlider(R, mx, my) { const S = this.cutSliderRect(R); return mx >= S.x - 7 && mx <= S.x + S.w + 5 && my >= S.y - 4 && my <= S.y + S.h + 4; }
   mouseDown(ui, mx, my, button, shift) {
+    if (this.locPanel && !ui.inputBox) { this.locPanelDown(ui, mx, my, button); return; }
     const R = this.R;
     const pad = this.panPadAt(mx, my);
     if (pad) { this.panBy(pad); this.userMoved = true; Sound.init && Sound.click && Sound.click(); return; }
@@ -1922,6 +2179,7 @@ class SeedMapScreen extends MenuScreen {
     super.mouseDown(ui, mx, my, button, shift);
   }
   mouseMove(ui, mx, my) {
+    if (this.locPanel) { this.locPanelMove(ui, mx, my); return; }
     const d = this.drag, R = this.R;
     if (d) {
       const dx0 = mx - d.mx, dy0 = my - d.my;
@@ -1945,6 +2203,7 @@ class SeedMapScreen extends MenuScreen {
     super.mouseMove(ui, mx, my);
   }
   mouseUp(ui, mx, my, button) {
+    if (this.locPanel) { if (this.locPanel.drag) this.locPanel.drag = null; return; }
     const d = this.drag; this.drag = null;
     const R = this.R;
     if (d && d.mode === '2d' && !d.moved && button === 0 && this.mode === '2d') {
@@ -1984,6 +2243,11 @@ class SeedMapScreen extends MenuScreen {
   }
   wheel(ui, dy) {
     if (!dy) return;
+    if (this.locPanel) {
+      const L = this.locPanelLayout(ui);
+      this.locPanel.scroll = smClamp((this.locPanel.scroll || 0) + (dy < 0 ? 32 : -32), 0, L.maxScroll);
+      return;
+    }
     const mx = ui.mouse.x, my = ui.mouse.y;
     if (!this.inMap(mx, my)) return;
     if (this.mode === '2d') this.zoomAt(mx, my, dy < 0 ? 1.22 : 1 / 1.22);
@@ -1992,6 +2256,13 @@ class SeedMapScreen extends MenuScreen {
   key(ui, ev) {
     if (ui.inputBox) return false;
     const k = ev.key;
+    if (this.locPanel) {
+      if (k === 'Escape' || k === 'r' || k === 'R') { this.locPanel = null; return true; }
+      if (k === 'g' || k === 'G') { this.locPanel = null; this.promptCoord(); return true; }
+      if (k === 'ArrowDown' || k === 's' || k === 'S') { const L = this.locPanelLayout(ui); this.locPanel.scroll = smClamp((this.locPanel.scroll || 0) + 24, 0, L.maxScroll); return true; }
+      if (k === 'ArrowUp' || k === 'w' || k === 'W') { const L = this.locPanelLayout(ui); this.locPanel.scroll = smClamp((this.locPanel.scroll || 0) - 24, 0, L.maxScroll); return true; }
+      return true;
+    }
     if (this.mode === '3d') {
       if (k === 'ArrowLeft' || k === 'a' || k === 'A') { this.panBy('left'); this.userMoved = true; return true; }
       if (k === 'ArrowRight' || k === 'd' || k === 'D') { this.panBy('right'); this.userMoved = true; return true; }
@@ -2020,13 +2291,13 @@ class SeedMapScreen extends MenuScreen {
     if (k === 'm' || k === 'M') { this.toggleMode(); return true; }
     if (k === 'c' || k === 'C') { this.recenter(); return true; }
     if (k === 'v' || k === 'V') { this.cycleDim(); return true; }
-    if (k === 'r' || k === 'R') { this.locateNext(); return true; }
+    if (k === 'r' || k === 'R') { this.openLocPanel(); return true; }
     if (k === 'Escape' && this.onEsc) { this.onEsc(); return true; }
     return super.key ? super.key(ui, ev) : false;
   }
 
   // ---- 绘制 ----
-  draw(ui) { super.draw(ui); }
+  draw(ui) { super.draw(ui); if (this.locPanel) this.drawLocPanel(ui); }
   drawTip(ui, lines, sx, sy) {
     const c = ui.ctx; let w = 0;
     for (const l of lines) w = Math.max(w, Font.width(l));
@@ -2040,10 +2311,16 @@ class SeedMapScreen extends MenuScreen {
     for (let i = 0; i < lines.length; i++) Font.draw(c, lines[i], x + 5, y + 4 + i * 10, i === 0 ? '#FFFF88' : '#DCE8F8', false);
   }
   markTipLines(m) {
-    const lines = [m.label, 'X: ' + Math.round(m.x) + '   Z: ' + Math.round(m.z)];
-    const g = this.game, p = g.player;
-    if (g.state === 'play' && p && p.pos && (g.dim || 'overworld') === this.dim) {
-      lines.push('距离: ' + Math.round(Math.hypot(p.pos[0] - m.x, p.pos[2] - m.z)) + ' 格');
+    const lines = [m.label];
+    if (m.y != null && isFinite(m.y)) lines.push('X: ' + Math.round(m.x) + '   Y: ' + Math.round(m.y) + '   Z: ' + Math.round(m.z));
+    else lines.push('X: ' + Math.round(m.x) + '   Z: ' + Math.round(m.z));
+    if (m.detail) for (const ln of String(m.detail).split('\n')) if (ln) lines.push(ln);
+    if (m.d > 0) lines.push('距离: ' + Math.round(m.d) + ' 格');
+    else {
+      const g = this.game, p = g.player;
+      if (g.state === 'play' && p && p.pos && (g.dim || 'overworld') === this.dim) {
+        lines.push('距离: ' + Math.round(Math.hypot(p.pos[0] - m.x, p.pos[2] - m.z)) + ' 格');
+      }
     }
     return lines;
   }
@@ -2150,7 +2427,7 @@ class SeedMapScreen extends MenuScreen {
     if (this.hoverChip) {
       const ch = this.hoverChip, id = ch.id, lines = [];
       if (!is3d) {
-        if (id === 'coord') lines.push('跳转到坐标', '输入 X,Z 直接跳到地图中心（G）');
+        if (id === 'coord') lines.push('定位到坐标', '支持粘贴原版坐标 X Y Z（如 -17 68 25）', '也可只输 X,Z 直接跳到地图中心（G）');
         else if (id === 'mark') lines.push('添加路径点', '在视野中心打点；右键地图可标记任意位置（B）');
         else lines.push('群系采样高度层 Y=' + this.biomeY, '主世界群系按该高度层采样（-64 ~ 320）', '点击上/下切换 16 格，也可按 [ ]');
       } else if (id === 'cut') {
@@ -2265,7 +2542,7 @@ class SeedMapScreen extends MenuScreen {
       const label = m.name + ' ' + m.x + ',' + m.z;
       const lx = Math.max(R.x + 2, Math.min(R.x + R.w - Font.width(label) - 4, sx + 6)), ly = Math.max(R.y + 1, Math.min(R.y + R.h - 10, sy - 5));
       c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(lx - 2, ly - 1, Font.width(label) + 4, 10); Font.draw(c, label, lx, ly, '#FFFFFF', false);
-      this._drawnMarks.push({ kind: 'loc', label: m.name, x: m.x, z: m.z, sx, sy });
+      this._drawnMarks.push({ kind: 'loc', label: m.name, x: m.x, z: m.z, sx, sy, y: m.y, detail: m.detail, key: m.key });
     }
     // 玩家位置
     const g = this.game, p = g.player;
@@ -2604,9 +2881,14 @@ class SeedMapScreen extends MenuScreen {
     // 结构标记（2D 定位结果）投影到 3D
     const pinAt = (m, col, isWp) => {
       if (!proj) return;
-      const top = live.columnTop(world, Math.floor(m.x), Math.floor(m.z), cutI >= 4095 ? undefined : cutI);
-      if (!top) return;
-      const q = proj(m.x, top.top + 2.2, m.z); if (!q) return;
+      let q = null;
+      if ((m.key === 'end_ship' || m.key === 'pos') && Number.isFinite(m.y)) q = proj(m.x, m.y - minY, m.z);
+      else {
+        const top = live.columnTop(world, Math.floor(m.x), Math.floor(m.z), cutI >= 4095 ? undefined : cutI);
+        if (!top) return;
+        q = proj(m.x, top.top + 2.2, m.z);
+      }
+      if (!q) return;
       const sx = q.x, sy = q.y;
       if (sx < R.x - 30 || sx > R.x + cw + 30 || sy < R.y - 30 || sy > R.y + chh + 30) return;
       c.strokeStyle = 'rgba(0,0,0,0.85)'; c.lineWidth = 2;
