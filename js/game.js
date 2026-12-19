@@ -271,6 +271,20 @@ class Game {
     return this.creating;
   }
   async loadWorld(id) {
+    // 结构模板/战利品/实体贴图在启动后由后台分片 part4/part5 加载；进世界前等它们就绪，避免缺结构、缺贴图。
+    if (typeof window.__opusEnsureBg === 'function' && !window.__opusBgDone) {
+      const prevScreen = this.ui && this.ui.screen;
+      if (this.ui && !(prevScreen instanceof LoadingScreen)) this.ui.open(new LoadingScreen(this, '正在载入资源…'));
+      try { await window.__opusEnsureBg(); }
+      catch (e) {
+        const back = prevScreen && !(prevScreen instanceof LoadingScreen) ? prevScreen : (this.state === 'title' ? new TitleScreen(this) : null);
+        const cs = new ConfirmScreen(this, '资源加载失败', String(window.__opusBgError || e && e.message || e || '').slice(0, 60) || '请检查网络后重试', '重试', (yes) => {
+          if (yes) this.loadWorld(id); else this.ui.open(back || (this.state === 'title' ? new TitleScreen(this) : null));
+        });
+        cs.loadBack = back; this.ui.open(cs);
+        return;
+      }
+    }
     // (a read that fails - the browser's storage refused or gone - was an unhandled rejection: the click did nothing and
     // said nothing. The reason is shown, with another try)
     let meta;

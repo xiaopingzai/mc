@@ -36,7 +36,15 @@ const Lang = {
   label(code) { const l = this.LANGS.find(x => x.code === code); return l ? l.label : code; },
   _build(code) {
     if (this._maps[code] !== undefined) return this._maps[code];
-    const D = window.LANG_DATA, arr = D && D.langs && D.langs[code];
+    const D = window.LANG_DATA;
+    if (!D) {
+      // 其他语言的词典在后台分片 part6 里，没下载完前不要把 null 缓存住；加载完会自动重算
+      if (code !== 'zh_cn' && code !== 'zh_tw') {
+        try { const p = window.__opusEnsureLang && window.__opusEnsureLang(); if (p && p.catch) p.catch(function () { }); } catch (e) { }
+      }
+      return null;
+    }
+    const arr = D.langs && D.langs[code];
     if (!arr) { this._maps[code] = null; return null; }
     const map = new Map(), keys = D.keys;
     for (let i = 0; i < keys.length && i < arr.length; i++) { const v = arr[i]; if (v !== null && v !== undefined && v !== '') map.set(keys[i], v); }
@@ -44,8 +52,10 @@ const Lang = {
   },
   _phrases(code) {
     if (this._phb[code]) return this._phb[code];
-    const p = new Map(), map = this._build(code);
-    if (map) for (const [src, dst] of map) {
+    const map = this._build(code);
+    if (!map) return new Map(); // 词典还没到：不要缓存空短语表，否则之后也不会再建
+    const p = new Map();
+    for (const [src, dst] of map) {
       if (src.length < 2 || dst === src) continue;
       const c = src[0]; let a = p.get(c); if (!a) { a = []; p.set(c, a); }
       a.push([src, dst]);
@@ -92,8 +102,16 @@ const Lang = {
     const g = typeof game !== 'undefined' && game;
     if (g && g.settings) { g.settings.lang = code; g.saveSettings(); }
     this._caches = {};
+    this._phb = {};
     if (typeof Font !== 'undefined' && Font.cache) Font.cache.clear();
+    if (code !== 'zh_cn' && code !== 'zh_tw' && !window.LANG_DATA) {
+      try { const p = window.__opusEnsureLang && window.__opusEnsureLang(); if (p && p.catch) p.catch(function () { }); } catch (e) { }
+    }
   },
+};
+window.__opusLangLoadedHook = function () {
+  try { Lang._maps = {}; Lang._phb = {}; Lang._caches = {}; } catch (e) { }
+  try { if (typeof Font !== 'undefined' && Font.cache) Font.cache.clear(); } catch (e) { }
 };
 // Text uses the vanilla font (ascii.png + Unifont, tools/build_font.py -> font.js): a 16 px glyph atlas drawn
 // at half size, so Latin letters land on whole GUI pixels and CJK on half pixels, like vanilla's
