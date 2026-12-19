@@ -20,7 +20,7 @@ SEP = '\n\n;\n\n'
 INSERTS = {
     1: [('font.js', 'font_ext.js')],
     2: [('mobs2.js', 'lang_data.js')],
-    3: [('respack.js', 'datapack.js'), ('datapack.js', 'datapackdev.js'), ('datapackdev.js', 'dpstruct.js'), ('dpstruct.js', 'dploot.js'), ('dploot.js', 'dpadv.js'), ('telemetry.js', 'feedbackadmin.js'), ('experimental263.js', 'experimental264.js')],
+    3: [('respack.js', 'datapack.js'), ('datapack.js', 'datapackdev.js'), ('datapackdev.js', 'dpstruct.js'), ('dpstruct.js', 'dploot.js'), ('dploot.js', 'dpadv.js'), ('telemetry.js', 'feedbackadmin.js'), ('experimental263.js', 'experimental264.js'), ('p2p.js', 'minimap.js'), ('minimap.js', 'netdebug.js')],
 }
 EXTRA = {1: [], 2: [], 3: []}
 for g, pairs in INSERTS.items():

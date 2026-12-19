@@ -128,6 +128,12 @@ const Marks = {
   addEventListener('keydown', (e) => {
     const g = typeof game !== 'undefined' && game;
     if (!g || g.state !== 'play' || g.ui.screen || document.activeElement === g.ui.input) return;
+    // 已被「选项 → 控制 → 按键绑定」占用的键优先交给主输入处理：避免把小地图/种子地图等改到 N 等键时又触发这里的固定快捷键
+    if (typeof bindingsFor === 'function') {
+      const acts = bindingsFor(g, e.code);
+      const own = (e.code === 'F2' && acts.includes('screenshot')) || (e.code === 'KeyJ' && acts.includes('jei'));
+      if (acts.length && !own) return;
+    }
     if (e.code === 'KeyB') Waypoints.add(g);
     else if (e.code === 'KeyN') g.ui.open(new WaypointScreen(g));
     else if (e.code === 'KeyG') Marks.place(g);

@@ -7117,6 +7117,17 @@ class UI {
       const t = String(stack.count);
       Font.draw(c, t, x + 17 - Font.width(t), y + 9, '#FFFFFF');
     }
+    // 管理员用品变体：光源方块显示亮度等级（原版每级有独立图标），测试方块用角标区分 4 种模式
+    if (def && stack.meta !== undefined) {
+      if (def.key === 'light') {
+        const t = String(Math.max(0, Math.min(15, stack.meta | 0)));
+        Font.draw(c, t, x + 1, y + 9, '#FFFFFF');
+      } else if (def.key === 'test_block') {
+        const col = ['#55FF55', '#FF5555', '#FFFF55', '#55FFFF'][stack.meta & 3];
+        c.fillStyle = '#000000'; c.fillRect(x + 11, y + 0, 5, 5);
+        c.fillStyle = col || '#FFFFFF'; c.fillRect(x + 12, y + 1, 3, 3);
+      }
+    }
   }
   // an item's icon as a small canvas of its own (copied once from the icon atlas, most recently used kept).
   // Drawn straight from the atlas (2048x3200, filled with putImageData) every slot of every frame, the browser
@@ -8461,7 +8472,13 @@ class CreativeScreen extends ContainerScreen {
     ];
     this.setTab(0);
   }
-  tabs() { return [...CREATIVE_TABS, { name: '搜索物品', icon: 'compass_search', search: true }, { name: '生存模式物品栏', inv: true }]; }
+  tabs() {
+    const list = [...CREATIVE_TABS];
+    // 原版：选项 → 控制 → 管理员用品标签页：开，且玩家拥有管理员权限（创造 + 作弊/OP 2 级）时才出现
+    if (typeof operatorItemsTabOn === 'function' && operatorItemsTabOn(this.game)) list.push({ id: 'op', name: '管理员用品', icon: 'command_block', op: true, items: opTabItems() });
+    list.push({ name: '搜索物品', icon: 'compass_search', search: true }, { name: '生存模式物品栏', inv: true });
+    return list;
+  }
   setTab(t) {
     this.tab = t; this.scroll = 0;
     const tabs = this.tabs();
@@ -8472,8 +8489,10 @@ class CreativeScreen extends ContainerScreen {
       const q = this.search.trim().toLowerCase();
       // (vanilla searches the tooltip: an enchanted book is found by its enchantment's name, a potion by its effect -
       // so the tabs' books and potions are searched too, by what their tooltip says)
-      const plain = ITEMS.filter(it => it && !(BLOCKS[it.id] && BLOCKS[it.id].noItem)).map(it => it.id);
-      const extra = q ? CREATIVE_TABS.flatMap(t => t.items.filter(k => typeof k === 'object').map(k => { const { key, ...data } = k; return { id: item(key), count: 1, dmg: 0, ...data }; })) : [];
+      const tabsAll = this.tabs(), opOn = tabsAll.some(t => t.op);
+      // OP 物品只从管理员用品标签页进入搜索（已包含各等级/模式/画作变体），普通列表始终排除以免重复或无权限时泄露
+      const plain = ITEMS.filter(it => it && !(BLOCKS[it.id] && BLOCKS[it.id].noItem) && !OP_ITEM_KEYS.has(it.key)).map(it => it.id);
+      const extra = q ? tabsAll.filter(t => t.items).flatMap(t => t.items.filter(k => typeof k === 'object').map(k => { const { key, ...data } = k; return { id: item(key), count: 1, dmg: 0, ...data }; })) : [];
       const text = (st) => { const it = ITEMS[st.id] || ITEMS[st]; const lines = typeof netItemLines === 'function' && typeof st === 'object' ? netItemLines(st, [{ text: it.cn, color: '#FFFFFF' }]) : [{ text: it.cn }]; return (lines.map(l => l.text).join(' ') + ' ' + it.key + ' ' + (st.e ? st.e.map(e => e[0]).join(' ') : '') + ' ' + (st.pot || '')).toLowerCase(); };
       this.items = [...plain, ...extra].filter(st => !q || text(st).includes(q));
       const u = this.game.ui;
@@ -8487,21 +8506,21 @@ class CreativeScreen extends ContainerScreen {
   layout() { super.layout(); if (this.tabs()[this.tab].search) this.setTab(this.tab); }
   maxScroll() { return Math.max(0, Math.ceil(this.items.length / 9) - 5); }
   wheel(ui, dy) { this.scroll = clamp(this.scroll + Math.sign(dy), 0, this.maxScroll()); }
-  // vanilla's tab places: five on top, five below, the search tab at the top right
-  tabCol(i) { return i >= 10 ? 6 : i % 5; }
-  tabTop(i) { return i < 5 || i === 10; }
-  tabRect(i) { const c = this.tabCol(i); return { x: this.x + (c === 6 ? 167 : c * 27), y: this.tabTop(i) ? this.y - 28 : this.y + 132, w: 26, h: 30 }; }
-  tabSprite(i, sel) { return 'tab_' + (this.tabTop(i) ? 'top' : 'bottom') + (sel ? '_selected_' : '_unselected_') + (this.tabCol(i) + 1); }
+  // vanilla's tab places: five on top, five below; OP tab at bottom col 5, search at top right, inventory at bottom right
+  tabCol(i, tabs) { const t = (tabs || this.tabs())[i] || {}; return t.search || t.inv ? 6 : t.op ? 5 : i % 5; }
+  tabTop(i, tabs) { const t = (tabs || this.tabs())[i] || {}; return i < 5 || !!t.search; }
+  tabRect(i, tabs) { const ts = tabs || this.tabs(), c = this.tabCol(i, ts); return { x: this.x + (c === 6 ? 167 : c * 27), y: this.tabTop(i, ts) ? this.y - 28 : this.y + 132, w: 26, h: 30 }; }
+  tabSprite(i, sel, tabs) { return 'tab_' + (this.tabTop(i, tabs) ? 'top' : 'bottom') + (sel ? '_selected_' : '_unselected_') + (this.tabCol(i, tabs) + 1); }
   draw(ui) {
     ui.dim(0.6);
     const c = ui.ctx, tabs = this.tabs();
-    for (let i = 0; i < tabs.length; i++) if (i !== this.tab) { const r = this.tabRect(i); ui.sprite(this.tabSprite(i, false), r.x, r.y); }
+    for (let i = 0; i < tabs.length; i++) if (i !== this.tab) { const r = this.tabRect(i, tabs); ui.sprite(this.tabSprite(i, false, tabs), r.x, r.y); }
     c.drawImage(ui.img[this.bg], 0, 0, 195, 136, this.x, this.y, 195, 136);
-    { const r = this.tabRect(this.tab); ui.sprite(this.tabSprite(this.tab, true), r.x, r.y); }
+    { const r = this.tabRect(this.tab, tabs); ui.sprite(this.tabSprite(this.tab, true, tabs), r.x, r.y); }
     for (let i = 0; i < tabs.length; i++) {
-      const r = this.tabRect(i);
+      const r = this.tabRect(i, tabs);
       const icon = tabs[i].search ? item('book') : tabs[i].inv ? item('chest') : item(tabs[i].icon);
-      ui.drawItem({ id: icon, count: 1 }, r.x + 5, r.y + (this.tabTop(i) ? 9 : 7));
+      ui.drawItem({ id: icon, count: 1 }, r.x + 5, r.y + (this.tabTop(i, tabs) ? 9 : 7));
     }
     if (!tabs[this.tab].inv) Font.draw(c, tabs[this.tab].name, this.x + 8, this.y + 6, '#404040', false);
     // JEI 入口（手机创造模式没有键盘，也能从这里打开配方查询）
@@ -8524,7 +8543,7 @@ class CreativeScreen extends ContainerScreen {
       Font.center(c, 'X', tr.x + tr.w / 2, tr.y + 1, '#FF9090');
     } else this.trashBtn = null;
     this.drawSlots(ui);
-    for (let i = 0; i < tabs.length; i++) if (ui.hit(this.tabRect(i))) ui.tooltip([{ text: tabs[i].name }], ui.mouse.x, ui.mouse.y);
+    for (let i = 0; i < tabs.length; i++) if (ui.hit(this.tabRect(i, tabs))) ui.tooltip([{ text: tabs[i].name }], ui.mouse.x, ui.mouse.y);
   }
   drawSlots(ui) {
     const hov = this.slotAt(ui.mouse.x, ui.mouse.y);
@@ -8539,7 +8558,7 @@ class CreativeScreen extends ContainerScreen {
   mouseDown(ui, mx, my, button, shift) {
     if (ui.hit({ x: this.x + 160, y: this.y + 3, w: 29, h: 11 }, mx, my)) { ui.open(new JEIScreen(this.game)); return; }
     const tabs = this.tabs();
-    for (let i = 0; i < tabs.length; i++) if (ui.hit(this.tabRect(i), mx, my)) { this.setTab(i); Sound.click(); return; }
+    for (let i = 0; i < tabs.length; i++) if (ui.hit(this.tabRect(i, tabs), mx, my)) { this.setTab(i); Sound.click(); return; }
     if (this.trashBtn && ui.hit(this.trashBtn, mx, my)) { if (ui.cursor) ui.cursor = null; else this.game.player.inv.slots.fill(null, 0, 36); return; }
     if (!tabs[this.tab].inv && mx >= this.x + 175 && mx < this.x + 187 && my >= this.y + 18 && my < this.y + 130) { this.scrolling = true; this.mouseMove(ui, mx, my); return; }
     const s = this.slotAt(mx, my);
@@ -9311,6 +9330,8 @@ class Game {
       modAppleSkin: true,
       // 小地图（参考 Xaero's Minimap 的网页实现）：只读本地世界数据
       minimap: true, minimapZoom: 2, minimapRotate: false, minimapEntities: true, minimapRound: false, minimapCoords: true, minimapSize: 1,
+      // 原版选项「管理员用品标签页」：创造物品栏显示 OP 标签页（还需创造模式 + 管理员/作弊权限）
+      operatorItemsTab: false,
       // 种子地图查看器：上次使用的种子与维度（独立查看时不依赖存档）
       seedMapSeed: '', seedMapDim: 'overworld', seedMap3d: false }, saved); // maxFps 0 + VSync: the display's own rate
     // 手机默认横屏（旧版行为）：竖着拿手机时把画面转成横屏；玩家仍可在选项里关掉。
@@ -11818,7 +11839,11 @@ class Game {
     if (placeId === 21) { if (t.face === 2) return; meta = t.face === 3 ? 0 : OPP[t.face]; }
     if (pb.ladder) { if (t.face < 2 && false) return; if (t.face === 2 || t.face === 3) return; meta = OPP[t.face]; }
     if (pb.key.endsWith('leaves')) meta = 4;
-    if (pb.states && typeof Features !== 'undefined') meta = this.placeState(pb, t, hdir);
+    if (pb.states && typeof Features !== 'undefined') {
+      meta = this.placeState(pb, t, hdir);
+      // 原版 BLOCK_STATE 组件：管理员用品里的光源（15→0 级）和测试方块（启动/日志/失败/接受）保留物品上的状态
+      if (held && held.meta !== undefined && (pb.key === 'light' || pb.key === 'test_block')) meta = held.meta;
+    }
     if (pb.bed) {
       const rot = { 4: 0, 1: 1, 5: 2, 0: 3 }[hdir];
       const D2 = DIRS[hdir], hx = px + D2[0], hz = pz + D2[2];

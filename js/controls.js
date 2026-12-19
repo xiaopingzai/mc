@@ -5,13 +5,13 @@
 // A binding is a KeyboardEvent.code, 'Mouse0' / 'Mouse1' / 'Mouse2', or '' (unbound).
 // ---------------------------------------------------------------------------
 const KEYBIND_CATS = [
+  ['开发者快捷入口', [['devmenu', '开发者调试菜单', 'F8'], ['netdebug', '联机调试（连接诊断）', 'F9'], ['minimap', '开关小地图', 'KeyM'], ['seedmap', '种子地图查看器', 'F7']]],
   ['移动', [['forward', '向前移动', 'KeyW'], ['left', '向左移动', 'KeyA'], ['back', '向后移动', 'KeyS'], ['right', '向右移动', 'KeyD'],
     ['jump', '跳跃', 'Space'], ['sneak', '潜行', 'ShiftLeft'], ['sprint', '疾跑', 'ControlLeft']]],
   ['游戏内容', [['attack', '攻击/摧毁', 'Mouse0'], ['use', '使用物品/放置方块', 'Mouse2'], ['pickItem', '选取方块', 'Mouse1']]],
   ['物品栏', [['drop', '丢弃所选物品', 'KeyQ'], ['inventory', '开启/关闭物品栏', 'KeyE'], ['swapOffhand', '与副手交换物品', 'KeyF'],
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['hotbar.' + n, '快捷栏' + n, 'Digit' + n])]],
   ['多人游戏', [['chat', '打开聊天栏', 'KeyT'], ['command', '输入命令', 'Slash']]],
-  ['开发者', [['devmenu', '开发者调试菜单', 'F8'], ['netdebug', '联机调试（连接诊断）', 'F9'], ['minimap', '开关小地图', 'KeyM'], ['seedmap', '种子地图查看器', 'F7']]],
   ['杂项', [['advancements', '进度', 'KeyL'], ['screenshot', '截图', 'F2'], ['togglePerspective', '切换视角', 'F5'],
     ['toggleGui', '切换界面', 'F1'], ['fullscreen', '切换全屏显示', 'F11'], ['help', '游戏说明', 'KeyH'], ['companion', 'AI 伙伴', 'KeyV'], ['jei', 'JEI 物品配方', 'KeyJ'], ['zoom', '缩放', 'KeyC']]],
 ];
@@ -135,7 +135,8 @@ Object.assign(OptionsListScreen.prototype, {
     ];
     return [
       bt('鼠标设置…', () => g.ui.open(new OptionsListScreen(g, this, '鼠标设置', 'mouse'))),
-      bt('按键绑定…', () => g.ui.open(new KeyBindsScreen(g, this))),
+      Object.assign(bt('按键绑定…', () => g.ui.open(new KeyBindsScreen(g, this))),
+        { tip: ['自定义所有快捷键；最上面的「开发者快捷入口」包含：', '开发者调试 F8、联机调试 F9、小地图 M、种子地图 F7', '点一下按键按钮再按新按键即可修改（Esc 取消绑定）'] }),
       Object.assign(bt(() => '触屏操作：' + onoff(touchOn(g)), () => { s.touch = !touchOn(g); if (g.ui.touch) g.ui.touch.reset(); }),
         { tip: ['在屏幕上显示虚拟按键，用手指操作游戏。', '检测到的设备：' + TouchDevice.name + '（默认' + (TouchDevice.defaultOn ? '开启' : '关闭') + '）'] }),
       // (bright blue with the gold buttons' glint: players didn't notice it among the other buttons, the user 2026-11-03)
@@ -145,6 +146,9 @@ Object.assign(OptionsListScreen.prototype, {
       bt(() => '自动跳跃：' + onoff(s.autoJump), () => s.autoJump = !s.autoJump),
       Object.assign(sl(() => '疾跑间隔：' + (s.sprintWindow ?? 7) + '刻', ((s.sprintWindow ?? 7) - 1) / 9, v => s.sprintWindow = Math.round(1 + v * 9)),
         { tip: ['双击前进键激活疾跑的最大时间间隔，以刻为单位。'] }),
+      bt(() => '管理员用品标签页：' + onoff(!!s.operatorItemsTab), () => { s.operatorItemsTab = !s.operatorItemsTab; },
+        { tip: ['原版选项：在创造模式物品栏里显示「管理员用品」标签页（命令方块、屏障、光源方块、测试方块、调试棒等）',
+          '需要创造模式，并且拥有管理员权限（单人开启命令 / 服务器 OP 2 级）才会显示'] }),
     ];
   },
 });

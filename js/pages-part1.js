@@ -2925,6 +2925,26 @@ const CREATIVE_TABS = [
   ['combat', '战斗用品', 'netherite_sword'], ['food_and_drinks', '食物与饮品', 'golden_apple'], ['ingredients', '原材料', 'iron_ingot'],
   ['spawn_eggs', '刷怪蛋', 'pig_spawn_egg'],
 ].map(([id, name, icon]) => ({ id, name, icon, get items() { return creativeTabItems(id); } }));
+// 原版 CreativeModeTabs.OP_BLOCKS（管理员用品）：这些物品只出现在 OP 标签页，不再混在普通创造标签里
+const OP_ITEM_KEYS = new Set(['command_block', 'chain_command_block', 'repeating_command_block', 'command_block_minecart', 'jigsaw',
+  'structure_block', 'structure_void', 'barrier', 'light', 'debug_stick', 'test_instance_block', 'test_block']);
+function operatorItemsTabOn(g) {
+  const s = g && g.settings;
+  return !!(s && s.operatorItemsTab) && !!(g && g.canUseGameMasterBlocks && g.canUseGameMasterBlocks());
+}
+function opTabItems() {
+  const L = ['command_block', 'chain_command_block', 'repeating_command_block', 'command_block_minecart', 'jigsaw',
+    'structure_block', 'structure_void', 'barrier'].map(key => ({ key, count: 1 }));
+  // 光源方块：原版 15 → 0 级（blockstate level 索引和 BLOCK_DATA 的 states 顺序一致，1 级对应 meta 1）
+  for (let lv = 15; lv >= 0; lv--) L.push({ key: 'light', count: 1, meta: lv });
+  L.push({ key: 'debug_stick', count: 1 }, { key: 'test_instance_block', count: 1 });
+  // 测试方块：原版 TestBlockMode.values() 顺序 START → LOG → FAIL → ACCEPT；本地 states 按字母序 accept/fail/log/start = 0/1/2/3
+  for (const meta of [3, 2, 1, 0]) L.push({ key: 'test_block', count: 1, meta });
+  // 不能通过普通画作随机到的隐藏 / 新画作变体（原版 !PaintingVariantTags.PLACEABLE）
+  if (typeof PAINTINGS !== 'undefined' && typeof PAINTING_PLACEABLE !== 'undefined')
+    for (const v of PAINTINGS) if (!PAINTING_PLACEABLE.has(v.key)) L.push({ key: 'painting', count: 1, pv: v.key });
+  return L;
+}
 function experimentalOn(key) {
   if (key === 'c263_test') return true; // 26.3 已是正式内容，不再需要实验开关
   const g = window.game; const ex = g && g.worldMeta && g.worldMeta.experiments;
@@ -2933,7 +2953,7 @@ function experimentalOn(key) {
 function creativeTabItems(tab) {
   const c = creativeTabItems.cache || (creativeTabItems.cache = {});
   const ck = tab + (experimentalOn('c263_test') ? '+e' : '');
-  if (!c[ck]) c[ck] = (self.ITEM_DATA || []).filter(d => d.tab === tab && ITEM_KEY[d.key] !== undefined && experimentalOn(d.exp))
+  if (!c[ck]) c[ck] = (self.ITEM_DATA || []).filter(d => d.tab === tab && !OP_ITEM_KEYS.has(d.key) && ITEM_KEY[d.key] !== undefined && experimentalOn(d.exp))
     .flatMap(d => /^(potion|splash_potion|lingering_potion|tipped_arrow)$/.test(d.key) && typeof POTIONS !== 'undefined'
       ? Object.keys(POTIONS).filter(p => d.key !== 'tipped_arrow' || POTIONS[p].length).map(pot => ({ key: d.key, pot })) : [d.key]);
   return c[ck];

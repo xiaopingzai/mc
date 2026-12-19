@@ -6264,13 +6264,13 @@ class CommandHelpScreen extends MenuScreen {
 // A binding is a KeyboardEvent.code, 'Mouse0' / 'Mouse1' / 'Mouse2', or '' (unbound).
 // ---------------------------------------------------------------------------
 const KEYBIND_CATS = [
+  ['开发者快捷入口', [['devmenu', '开发者调试菜单', 'F8'], ['netdebug', '联机调试（连接诊断）', 'F9'], ['minimap', '开关小地图', 'KeyM'], ['seedmap', '种子地图查看器', 'F7']]],
   ['移动', [['forward', '向前移动', 'KeyW'], ['left', '向左移动', 'KeyA'], ['back', '向后移动', 'KeyS'], ['right', '向右移动', 'KeyD'],
     ['jump', '跳跃', 'Space'], ['sneak', '潜行', 'ShiftLeft'], ['sprint', '疾跑', 'ControlLeft']]],
   ['游戏内容', [['attack', '攻击/摧毁', 'Mouse0'], ['use', '使用物品/放置方块', 'Mouse2'], ['pickItem', '选取方块', 'Mouse1']]],
   ['物品栏', [['drop', '丢弃所选物品', 'KeyQ'], ['inventory', '开启/关闭物品栏', 'KeyE'], ['swapOffhand', '与副手交换物品', 'KeyF'],
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['hotbar.' + n, '快捷栏' + n, 'Digit' + n])]],
   ['多人游戏', [['chat', '打开聊天栏', 'KeyT'], ['command', '输入命令', 'Slash']]],
-  ['开发者', [['devmenu', '开发者调试菜单', 'F8'], ['netdebug', '联机调试（连接诊断）', 'F9'], ['minimap', '开关小地图', 'KeyM'], ['seedmap', '种子地图查看器', 'F7']]],
   ['杂项', [['advancements', '进度', 'KeyL'], ['screenshot', '截图', 'F2'], ['togglePerspective', '切换视角', 'F5'],
     ['toggleGui', '切换界面', 'F1'], ['fullscreen', '切换全屏显示', 'F11'], ['help', '游戏说明', 'KeyH'], ['companion', 'AI 伙伴', 'KeyV'], ['jei', 'JEI 物品配方', 'KeyJ'], ['zoom', '缩放', 'KeyC']]],
 ];
@@ -6394,7 +6394,8 @@ Object.assign(OptionsListScreen.prototype, {
     ];
     return [
       bt('鼠标设置…', () => g.ui.open(new OptionsListScreen(g, this, '鼠标设置', 'mouse'))),
-      bt('按键绑定…', () => g.ui.open(new KeyBindsScreen(g, this))),
+      Object.assign(bt('按键绑定…', () => g.ui.open(new KeyBindsScreen(g, this))),
+        { tip: ['自定义所有快捷键；最上面的「开发者快捷入口」包含：', '开发者调试 F8、联机调试 F9、小地图 M、种子地图 F7', '点一下按键按钮再按新按键即可修改（Esc 取消绑定）'] }),
       Object.assign(bt(() => '触屏操作：' + onoff(touchOn(g)), () => { s.touch = !touchOn(g); if (g.ui.touch) g.ui.touch.reset(); }),
         { tip: ['在屏幕上显示虚拟按键，用手指操作游戏。', '检测到的设备：' + TouchDevice.name + '（默认' + (TouchDevice.defaultOn ? '开启' : '关闭') + '）'] }),
       // (bright blue with the gold buttons' glint: players didn't notice it among the other buttons, the user 2026-11-03)
@@ -6404,6 +6405,9 @@ Object.assign(OptionsListScreen.prototype, {
       bt(() => '自动跳跃：' + onoff(s.autoJump), () => s.autoJump = !s.autoJump),
       Object.assign(sl(() => '疾跑间隔：' + (s.sprintWindow ?? 7) + '刻', ((s.sprintWindow ?? 7) - 1) / 9, v => s.sprintWindow = Math.round(1 + v * 9)),
         { tip: ['双击前进键激活疾跑的最大时间间隔，以刻为单位。'] }),
+      bt(() => '管理员用品标签页：' + onoff(!!s.operatorItemsTab), () => { s.operatorItemsTab = !s.operatorItemsTab; },
+        { tip: ['原版选项：在创造模式物品栏里显示「管理员用品」标签页（命令方块、屏障、光源方块、测试方块、调试棒等）',
+          '需要创造模式，并且拥有管理员权限（单人开启命令 / 服务器 OP 2 级）才会显示'] }),
     ];
   },
 });
@@ -19328,6 +19332,12 @@ if (typeof WORKSTATIONS !== 'undefined') { WORKSTATIONS.loom = (g, pos, b) => ne
     if (st && st.patterns && st.patterns.length) for (const [p, c] of st.patterns) lines.splice(1, 0, { text: patternName(p, c), color: '#AAAAAA' });
     // (an id not in ITEMS - telemetry 11-02/03 - has no painting line, instead of throwing)
     if (st && st.pv && ITEMS[st.id] && ITEMS[st.id].key === 'painting') { const v = PAINTINGS.find(q => q.key === st.pv); if (v) lines.push({ text: v.title, color: '#FFFF55' }, { text: v.author, color: '#AAAAAA' }); }
+    // 管理员用品：光源等级的数值、测试方块模式，方便区分图标相同的变体
+    if (st && st.meta !== undefined && ITEMS[st.id]) {
+      const k = ITEMS[st.id].key;
+      if (k === 'light') lines.push({ text: '亮度等级：' + (st.meta | 0), color: '#AAAAAA' });
+      else if (k === 'test_block') lines.push({ text: '模式：' + (['接受', '失败', '日志输出', '启动'][st.meta & 3] || '?'), color: '#AAAAAA' });
+    }
     return lines;
   };
 })();
@@ -26800,7 +26810,7 @@ function bindInput(g) {
     Sound.init();
     const code = e.code;
     if (code === 'Escape' && !e.repeat) g.escHeld = performance.now();
-    if (['Space', 'Tab', 'F1', 'F3', 'F5', 'F7', 'F8', 'F9', 'KeyM', 'Slash', 'KeyQ'].includes(code) || (e.ctrlKey && ['KeyS', 'KeyD', 'KeyW', 'KeyA'].includes(code))) e.preventDefault();
+    if (bindingsFor(g, code).length || code === 'F3' || (e.ctrlKey && ['KeyS', 'KeyD', 'KeyW', 'KeyA'].includes(code))) e.preventDefault();
     if (ui.screen) {
       if (ui.key(e)) return;
       if (code === 'Escape' || (bindingsFor(g, code).includes('inventory') && ui.screen instanceof ContainerScreen)) {
@@ -37474,6 +37484,12 @@ const Marks = {
   addEventListener('keydown', (e) => {
     const g = typeof game !== 'undefined' && game;
     if (!g || g.state !== 'play' || g.ui.screen || document.activeElement === g.ui.input) return;
+    // 已被「选项 → 控制 → 按键绑定」占用的键优先交给主输入处理：避免把小地图/种子地图等改到 N 等键时又触发这里的固定快捷键
+    if (typeof bindingsFor === 'function') {
+      const acts = bindingsFor(g, e.code);
+      const own = (e.code === 'F2' && acts.includes('screenshot')) || (e.code === 'KeyJ' && acts.includes('jei'));
+      if (acts.length && !own) return;
+    }
     if (e.code === 'KeyB') Waypoints.add(g);
     else if (e.code === 'KeyN') g.ui.open(new WaypointScreen(g));
     else if (e.code === 'KeyG') Marks.place(g);
@@ -43921,7 +43937,8 @@ function devClearHostile(g, radius) {
         bt(() => '生物雷达：' + onoff(s.minimapEntities !== false), () => { s.minimapEntities = s.minimapEntities === false; }, { wide: true, tip: ['显示附近实体：敌对生物红色、动物绿色、其他玩家青色', '末影龙 / 凋灵 / 远古守卫者用粉紫色标出'] }),
         bt(() => '圆形小地图：' + onoff(!!s.minimapRound), () => { s.minimapRound = !s.minimapRound; }, { wide: true, tip: ['切换圆形 / 圆角方形'] }),
         bt(() => '显示坐标：' + onoff(s.minimapCoords !== false), () => { s.minimapCoords = s.minimapCoords === false; }, { wide: true, tip: ['在小地图下方显示 X / Y / Z'] }),
-        bt('打开种子地图查看器…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形（可切 3D、定位结构）', '游戏中按 F7 直接打开'] }),
+        bt(() => '打开种子地图查看器[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形（可切 3D、定位结构）', '游戏中按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ' 直接打开'] }),
+        bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['修改小地图、种子地图、联机调试、开发者调试等快捷入口按键', '也可以在 选项 → 控制 → 按键绑定 里修改'] }),
         bt('恢复小地图默认设置', () => {
           s.minimap = true; s.minimapZoom = 2; s.minimapSize = 1; s.minimapRotate = false; s.minimapEntities = true; s.minimapRound = false; s.minimapCoords = true;
           g.ui.message('小地图设置已恢复默认', '#FFFF55');
@@ -43931,7 +43948,8 @@ function devClearHostile(g, radius) {
     layout() { super.layout(); }
     drawExtra(ui) {
       OptionsListScreen.prototype.drawExtra.call(this, ui);
-      Font.center(ui.ctx, fitText('小地图 · 快捷键 M 开关 / F7 种子地图 / F9 联机调试', ui.w - 10), ui.w / 2, 21, '#FFFF80');
+      const kk = (n) => typeof keyOf === 'function' ? keyLabel(keyOf(g, n)) : '';
+      Font.center(ui.ctx, fitText('小地图 · 快捷键 ' + kk('minimap') + ' 开关 / ' + kk('seedmap') + ' 种子地图 / ' + kk('netdebug') + ' 联机调试', ui.w - 10), ui.w / 2, 21, '#FFFF80');
     }
     place() {
       super.place();
@@ -43950,6 +43968,7 @@ function devClearHostile(g, radius) {
       const g = this.game, s = g.settings, onoff = (v) => v ? '开' : '关';
       const sl = (label, val, set, tip) => ({ slider: true, wide: true, value: val, label, onChange: (v) => { set(v); g.saveSettings(); }, tip });
       const bt = (label, fn, extra) => ({ label, onClick: () => { fn(); g.saveSettings(); }, ...extra });
+      const kk = (n) => typeof keyOf === 'function' ? keyLabel(keyOf(g, n)) : '';
       const guest = !!(g.p2pGuest || (g.net && g.net.room && !g.net.room.isOwner));
       const canMod = !guest;
       const modLabel = (key, name) => {
@@ -43960,9 +43979,10 @@ function devClearHostile(g, radius) {
         return name + '：' + onoff(key === 'chain' ? s.modChain : s.modOre);
       };
       return [
-        bt('联机调试（连接诊断）…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['实时查看连接：信令模式、ICE 路径类型与 RTT、通道状态、延迟曲线、收发包速率', '可一键重启 ICE、强制重连、复制诊断信息；游戏中按 F9 直接打开'] }),
-        bt('种子地图查看器…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形：拖动平移、滚轮缩放、切换维度、2D / 3D 视图、定位结构', '游戏中按 F7 直接打开'] }),
-        bt('小地图设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['开关小地图、缩放级别、大小、旋转跟随、生物雷达、圆形、坐标', '游戏中按 M 开关小地图'] }),
+        bt(() => '联机调试（连接诊断）[' + kk('netdebug') + ']…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['实时查看连接：信令模式、ICE 路径类型与 RTT、通道状态、延迟曲线、收发包速率', '可一键重启 ICE、强制重连、复制诊断信息；游戏中按 ' + kk('netdebug') + ' 直接打开'] }),
+        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子直接查看群系和地形：拖动平移、滚轮缩放、切换维度、2D / 3D 视图、定位结构', '游戏中按 ' + kk('seedmap') + ' 直接打开'] }),
+        bt(() => '小地图设置[' + kk('minimap') + ']…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['开关小地图、缩放级别、大小、旋转跟随、生物雷达、圆形、坐标', '游戏中按 ' + kk('minimap') + ' 开关小地图'] }),
+        bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['在设置里自定义所有快捷键：开发者调试、联机调试、小地图、种子地图', '以及移动、跳跃、物品栏、JEI、缩放等原版按键；也可以从 选项 → 控制 → 按键绑定 进入'] }),
         bt('客户端功能…', () => g.ui.open(new ClientFeaturesScreen(g, this)), { wide: true, tip: ['全亮、缩放、精简 HUD、按键显示等本地手感和显示开关', '下面还有实时客户端调试信息和调试动作'] }),
         bt('世界规则…', () => g.ui.open(new DevRulesScreen(g, this)), { wide: true, tip: ['死亡不掉落、生物生成、摔落与火焰伤害、TNT、随机刻速度等 20 项', '和 /gamerule 完全等价，改完立即生效'] }),
         bt('世界与维度…', () => g.ui.open(new DevWorldScreen(g, this)), { wide: true, tip: ['一键切换主世界 / 下界 / 末地、拖动时间、区块边界、碰撞箱、光照标记', '保存世界、复制种子、把当前位置设为出生点'] }),
@@ -44066,6 +44086,7 @@ function devClearHostile(g, radius) {
       const g = this.game, s = g.settings, onoff = (v) => v ? '开' : '关';
       const bt = (label, fn, extra) => ({ label, onClick: () => { fn(); g.saveSettings(); }, ...extra });
       const sl = (label, val, set, tip) => ({ slider: true, wide: true, value: val, label, onChange: (v) => { set(v); g.saveSettings(); }, tip });
+      const kk = (n) => typeof keyOf === 'function' ? keyLabel(keyOf(g, n)) : '';
       const giveSet = () => {
         const set = ['diamond_pickaxe', 'diamond_axe', 'diamond_shovel', 'diamond_sword', 'torch', 'cobblestone', 'oak_planks', 'water_bucket', 'bread', 'crafting_table'];
         let n = 0;
@@ -44091,9 +44112,10 @@ function devClearHostile(g, radius) {
         bt(() => '小地图：' + onoff(s.minimap !== false), () => { s.minimap = s.minimap === false; }, { tip: ['屏幕角落显示小地图（游戏中按 M 开关）'] }),
         bt(() => '小地图旋转跟随：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { tip: ['开：小地图跟着视角转，前方朝上'] }),
         bt('小地图设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['缩放、大小、旋转、生物雷达、圆形、坐标、种子地图入口'] }),
-        bt('种子地图查看器…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子看群系和地形，支持 3D 和结构定位（F7）'] }),
-        bt('联机调试（连接诊断）…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['查看联机状态、延迟、吞吐和事件日志（F9）'] }),
-        bt('打开开发者调试…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项（F8）'] }),
+        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => g.ui.open(new SeedMapScreen(g, this)), { wide: true, tip: ['按种子看群系和地形，支持 3D 和结构定位（' + kk('seedmap') + '）'] }),
+        bt(() => '联机调试（连接诊断）[' + kk('netdebug') + ']…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['查看联机状态、延迟、吞吐和事件日志（' + kk('netdebug') + '）'] }),
+        bt(() => '打开开发者调试[' + kk('devmenu') + ']…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项（' + kk('devmenu') + '）'] }),
+        bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['自定义快捷入口按键：开发者调试 / 联机调试 / 小地图 / 种子地图', '也能在 选项 → 控制 → 按键绑定 里修改'] }),
         bt('客户端兼容说明…', () => g.ui.open(new ClientGuideScreen(g, this)), { wide: true, tip: ['网页 / Java / 彗星 / Lunar / 基岩分别能用什么的对照说明'] }),
       ];
     }

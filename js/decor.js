@@ -374,6 +374,12 @@ if (typeof WORKSTATIONS !== 'undefined') { WORKSTATIONS.loom = (g, pos, b) => ne
     if (st && st.patterns && st.patterns.length) for (const [p, c] of st.patterns) lines.splice(1, 0, { text: patternName(p, c), color: '#AAAAAA' });
     // (an id not in ITEMS - telemetry 11-02/03 - has no painting line, instead of throwing)
     if (st && st.pv && ITEMS[st.id] && ITEMS[st.id].key === 'painting') { const v = PAINTINGS.find(q => q.key === st.pv); if (v) lines.push({ text: v.title, color: '#FFFF55' }, { text: v.author, color: '#AAAAAA' }); }
+    // 管理员用品：光源等级的数值、测试方块模式，方便区分图标相同的变体
+    if (st && st.meta !== undefined && ITEMS[st.id]) {
+      const k = ITEMS[st.id].key;
+      if (k === 'light') lines.push({ text: '亮度等级：' + (st.meta | 0), color: '#AAAAAA' });
+      else if (k === 'test_block') lines.push({ text: '模式：' + (['接受', '失败', '日志输出', '启动'][st.meta & 3] || '?'), color: '#AAAAAA' });
+    }
     return lines;
   };
 })();
