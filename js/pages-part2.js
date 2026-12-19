@@ -9727,22 +9727,26 @@ class Game {
     const w = this.world, R = this.state === 'title' ? 6 : this.settings.renderDist;
     const center = this.state === 'title' ? this.titleCam : this.player.pos;
     const pcx = Math.floor(center[0]) >> 4, pcz = Math.floor(center[2]) >> 4;
+    // 种子地图 3D 实景打开并拖动到别处时，按地图视野中心临时流式加载区块（玩家周围照常保留）
+    const ms = (this.mapStream && this.state === 'play' && w && !w.remote && this.mapStream.world === w) ? this.mapStream : null;
+    const scx = ms ? ms.cx : pcx, scz = ms ? ms.cz : pcz;
+    const SR = ms ? Math.max(R, ms.r | 0) : R;
     const t0 = performance.now();
     this.workDone = 0;
     // generation queue: nearest missing chunks within R+1 (a server's world sends its own: net.js)
-    if (!w.remote && (!this.genQueue.length || this._lastCC !== pcx + ',' + pcz)) {
-      this._lastCC = pcx + ',' + pcz;
+    if (!w.remote && (!this.genQueue.length || this._lastCC !== scx + ',' + scz + ',' + SR)) {
+      this._lastCC = scx + ',' + scz + ',' + SR;
       const q = [];
-      for (let dx = -R - 1; dx <= R + 1; dx++) for (let dz = -R - 1; dz <= R + 1; dz++) {
-        if (dx * dx + dz * dz > (R + 1.5) * (R + 1.5)) continue;
-        if (!w.chunks.has(ckey(pcx + dx, pcz + dz))) q.push([pcx + dx, pcz + dz, dx * dx + dz * dz]);
+      for (let dx = -SR - 1; dx <= SR + 1; dx++) for (let dz = -SR - 1; dz <= SR + 1; dz++) {
+        if (dx * dx + dz * dz > (SR + 1.5) * (SR + 1.5)) continue;
+        if (!w.chunks.has(ckey(scx + dx, scz + dz))) q.push([scx + dx, scz + dz, dx * dx + dz * dz]);
       }
       q.sort((a, b) => b[2] - a[2]);
       this.genQueue = q;
     }
     this.genQueueLen = this.genQueue.length;
     let gen = 0;
-    if (w.gen2 && !w.remote) { this.genQueue.length = 0; this.genStep(pcx, pcz, R, t0, budgetMs); }
+    if (w.gen2 && !w.remote) { this.genQueue.length = 0; this.genStep(scx, scz, SR, t0, budgetMs); }
     while (this.genQueue.length && (performance.now() - t0 < budgetMs * 0.5 || gen === 0)) {
       const [cx, cz] = this.genQueue.pop();
       if (w.chunks.has(ckey(cx, cz)) || !this.savedReady(w, ckey(cx, cz))) continue; // saved data still being read: next round
@@ -9754,8 +9758,8 @@ class Game {
     const cand = [];
     for (const ch of w.chunks.values()) {
       if (!ch.dirty) continue;
-      const dx = ch.cx - pcx, dz = ch.cz - pcz;
-      if (dx * dx + dz * dz > (R + 0.5) * (R + 0.5)) continue;
+      const dx = ch.cx - scx, dz = ch.cz - scz;
+      if (dx * dx + dz * dz > (SR + 0.5) * (SR + 0.5)) continue;
       let ok = true;
       for (let a = -1; a <= 1 && ok; a++) for (let b = -1; b <= 1; b++) if (!w.chunks.has(ckey(ch.cx + a, ch.cz + b))) { ok = false; break; }
       if (ok) cand.push([ch, dx * dx + dz * dz]);
@@ -9778,8 +9782,10 @@ class Game {
     if (this.tickCount % 40 === 0 && !w.remote) {
       const gone = [];
       for (const ch of [...w.chunks.values()]) {
-        const dx = ch.cx - pcx, dz = ch.cz - pcz;
-        if (dx * dx + dz * dz > (R + 2.5) * (R + 2.5)) { // finished chunks only exist out to R + 1.5
+        let dx = ch.cx - pcx, dz = ch.cz - pcz;
+        let far = dx * dx + dz * dz > (R + 2.5) * (R + 2.5); // finished chunks only exist out to R + 1.5
+        if (far && ms) { dx = ch.cx - scx; dz = ch.cz - scz; far = dx * dx + dz * dz > (SR + 2.5) * (SR + 2.5); }
+        if (far) {
           const k = ckey(ch.cx, ch.cz);
           if (ch.modified && w.savedChunks && this.state === 'play') { w.savedChunks.set(k, encodeChunk(ch)); if (w.savedIndex) w.savedIndex.add(k); this.dirtySaved.add(k); }
           // saved data already on disk is read again if the chunk comes back

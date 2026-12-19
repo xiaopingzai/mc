@@ -243,11 +243,36 @@ function mmDrawHud(ui) {
 (() => {
   if (typeof World === 'undefined' || World.__mmRevHook) return;
   World.__mmRevHook = true;
+  // 记录被改动的区块版本号：3D 实景查看器只重建发生变化的区块
+  World.prototype.__mmMarkChunk = function (x, y, z) {
+    if (!this.chunks || !this.chunks.get) return;
+    const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
+    const mark = (a, b) => { const c = this.chunks.get(ckey(a, b)); if (c) c.__mmVer = (c.__mmVer | 0) + 1; };
+    mark(cx, cz);
+    const lx = ((x % 16) + 16) % 16, lz = ((z % 16) + 16) % 16;
+    if (lx === 0) mark(cx - 1, cz); else if (lx === 15) mark(cx + 1, cz);
+    if (lz === 0) mark(cx, cz - 1); else if (lz === 15) mark(cx, cz + 1);
+    if (lx === 0 && lz === 0) mark(cx - 1, cz - 1);
+    if (lx === 15 && lz === 0) mark(cx + 1, cz - 1);
+    if (lx === 0 && lz === 15) mark(cx - 1, cz + 1);
+    if (lx === 15 && lz === 15) mark(cx + 1, cz + 1);
+  };
   const sb = World.prototype.setBlock;
   World.prototype.setBlock = function () {
     this.__mmRev = (this.__mmRev | 0) + 1;
-    return sb.apply(this, arguments);
+    const r = sb.apply(this, arguments);
+    try { this.__mmMarkChunk(arguments[0], arguments[1], arguments[2]); } catch (e) { }
+    return r;
   };
+  for (const fn of ['setMeta', 'setWaterlogged']) {
+    const orig = World.prototype[fn];
+    if (typeof orig !== 'function') continue;
+    World.prototype[fn] = function () {
+      const r = orig.apply(this, arguments);
+      try { this.__mmRev = (this.__mmRev | 0) + 1; this.__mmMarkChunk(arguments[0], arguments[1], arguments[2]); } catch (e) { }
+      return r;
+    };
+  }
 })();
 
 // ============================== 种子地图查看器 ==============================
@@ -272,6 +297,611 @@ function smNoise2(x, z, s) {
   return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
 }
 
+// ============================== 3D 实景世界渲染器 ==============================
+// 直接读取当前世界已加载区块的真实方块，用原版贴图集做 WebGL 渲染；支持完整方块、台阶/楼梯、
+// 栅栏、植物、水/岩浆、树叶染色，随缩放自动切换 1/2/4/8/16 倍 LOD，并按区块版本增量重建。
+const L3_FACES = [
+  { n: [-1, 0, 0], c: [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], uv: (x, y, z) => [z, 1 - y] },
+  { n: [1, 0, 0], c: [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]], uv: (x, y, z) => [1 - z, 1 - y] },
+  { n: [0, -1, 0], c: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], uv: (x, y, z) => [x, 1 - z] },
+  { n: [0, 1, 0], c: [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]], uv: (x, y, z) => [x, z] },
+  { n: [0, 0, -1], c: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]], uv: (x, y, z) => [1 - x, 1 - y] },
+  { n: [0, 0, 1], c: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], uv: (x, y, z) => [x, 1 - y] },
+];
+const L3_FACE_SHADE = [0.72, 0.72, 0.55, 1.0, 0.86, 0.86];
+const L3_WATER_ID = (typeof BID !== 'undefined' && BID.water) || 7;
+const L3_LAVA_ID = (typeof BID !== 'undefined' && BID.lava) || 8;
+function l3c(v) { v = Math.round(v); return v < 0 ? 0 : v > 255 ? 255 : v; }
+function l3TileOf(b, face, meta) {
+  let t;
+  try { t = b.texFn ? b.texFn.call(b, face, meta) : b.tex[face]; } catch (e) { t = b.tex[face]; }
+  if (t === undefined || t === null) t = b.tex[face];
+  if (t === undefined || t === null) t = b.tex[0] || 0;
+  return t & 65535;
+}
+
+const L3_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec2 aUv;
+layout(location=2) in float aTile;
+layout(location=3) in float aOverlay;
+layout(location=4) in float aShade;
+layout(location=5) in float aAlpha;
+layout(location=6) in vec4 aColor;
+uniform vec3 uChunkOff, uCam, uRight, uUp, uFwd;
+uniform float uFocal, uHalfW, uHalfH, uNear, uFar;
+out vec2 vUv; out float vTile; out float vOverlay; out float vShade; out float vAlpha; out vec4 vColor; out float vDep;
+void main() {
+  vec3 rel = aPos + uChunkOff - uCam;
+  float dep = dot(rel, uFwd);
+  float xc = dot(rel, uRight) * uFocal / uHalfW;
+  float yc = dot(rel, uUp) * uFocal / uHalfH;
+  float A = (uFar + uNear) / (uFar - uNear);
+  float B = 2.0 * uFar * uNear / (uFar - uNear);
+  gl_Position = vec4(xc, yc, A * dep - B, dep);
+  vUv = aUv; vTile = aTile; vOverlay = aOverlay; vShade = aShade; vAlpha = aAlpha; vColor = aColor; vDep = dep;
+}`;
+
+const L3_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uAtlas;
+uniform float uCols, uCut, uMode, uFogStart, uFogEnd;
+uniform vec3 uFog;
+in vec2 vUv; in float vTile; in float vOverlay; in float vShade; in float vAlpha; in vec4 vColor; in float vDep;
+out vec4 outColor;
+vec4 l3tex(float tile, vec2 uv) {
+  float col = mod(tile, uCols);
+  float row = floor(tile / uCols);
+  vec2 q = clamp(uv, 0.0, 1.0) * 15.96 + 0.02;
+  vec2 p = (vec2(col * 16.0, row * 16.0) + q) / uAtlas;
+  return texture(uTex, p);
+}
+void main() {
+  vec4 base = l3tex(vTile, vUv);
+  vec3 rgb = base.rgb;
+  float alpha = base.a;
+  if (vOverlay < 65000.0) {
+    vec4 ov = l3tex(vOverlay, vUv);
+    if (ov.a > 0.02) rgb = mix(rgb, ov.rgb * vColor.rgb, ov.a);
+  } else {
+    rgb = rgb * vColor.rgb;
+  }
+  rgb = rgb * vShade;
+  float fog = clamp((vDep - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 1.0);
+  rgb = mix(rgb, uFog, fog * 0.82);
+  float a = alpha * vAlpha;
+  if (a < uCut) discard;
+  if (uMode < 0.5) outColor = vec4(rgb, 1.0);
+  else outColor = vec4(rgb * a, a);
+}`;
+
+class L3Buf {
+  constructor(capV) {
+    this.capV = capV || 256; this.capI = this.capV * 2; this.nv = 0; this.ni = 0;
+    this.buf = new ArrayBuffer(this.capV * 28); this.u8 = new Uint8Array(this.buf); this.u16 = new Uint16Array(this.buf); this.f32 = new Float32Array(this.buf);
+    this.idx = new Uint32Array(this.capI);
+  }
+  growV() {
+    const cap = this.capV * 2, nb = new ArrayBuffer(cap * 28);
+    new Uint8Array(nb).set(this.u8.subarray(0, this.nv * 28));
+    this.capV = cap; this.buf = nb; this.u8 = new Uint8Array(nb); this.u16 = new Uint16Array(nb); this.f32 = new Float32Array(nb);
+  }
+  growI() {
+    const cap = this.capI * 2, ni = new Uint32Array(cap); ni.set(this.idx.subarray(0, this.ni)); this.capI = cap; this.idx = ni;
+  }
+  vert(x, y, z, u, v, tile, overlay, shade, alpha, r, g, b) {
+    if (this.nv >= this.capV) this.growV();
+    const o = this.nv * 28, o16 = o >> 1, o32 = o >> 2;
+    this.f32[o32] = x; this.f32[o32 + 1] = y; this.f32[o32 + 2] = z;
+    this.u16[o16 + 6] = u <= 0 ? 0 : u >= 1 ? 65535 : Math.round(u * 65535); this.u16[o16 + 7] = v <= 0 ? 0 : v >= 1 ? 65535 : Math.round(v * 65535);
+    this.u16[o16 + 8] = tile & 65535; this.u16[o16 + 9] = overlay === undefined || overlay <= 0 ? 65535 : (overlay & 65535);
+    this.u8[o + 20] = shade; this.u8[o + 21] = alpha;
+    this.u8[o + 22] = r; this.u8[o + 23] = g; this.u8[o + 24] = b; this.u8[o + 25] = 255;
+    this.nv++;
+  }
+  quad(pts, uvs, tile, overlay, shade, alpha, r, g, b) {
+    if (this.nv + 4 > this.capV) this.growV();
+    const base = this.nv;
+    for (let k = 0; k < 4; k++) this.vert(pts[k][0], pts[k][1], pts[k][2], uvs[k][0], uvs[k][1], tile, overlay, shade, alpha, r, g, b);
+    if (this.ni + 6 > this.capI) this.growI();
+    const idx = this.idx; let n = this.ni;
+    idx[n++] = base; idx[n++] = base + 1; idx[n++] = base + 2; idx[n++] = base; idx[n++] = base + 2; idx[n++] = base + 3;
+    this.ni = n;
+  }
+}
+
+class LiveWorld3D {
+  constructor() {
+    this.canvas = document.createElement('canvas');
+    this.gl = null; this.ok = false; this.err = '';
+    try {
+      this.gl = this.canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    } catch (e) { this.err = String(e && e.message || e); }
+    this.prog = null; this.uni = {}; this.atlasTex = null; this.atlasRef = null; this.atlasW = 0; this.atlasH = 0;
+    this.cols = (typeof ASSETS !== 'undefined' && ASSETS.cols) || 64;
+    this.cache = new Map(); this.lastLod = 0; this.frameId = 0;
+    this.lastCam = null; this.lastStats = { total: 0, built: 0, loading: false, unloaded: false, chunks: 0 };
+    this.q = 2;
+    if (this.gl) this.initGL();
+  }
+  initGL() {
+    const gl = this.gl;
+    const mk = (type, src) => {
+      const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) { this.err = 'shader: ' + gl.getShaderInfoLog(sh); return null; }
+      return sh;
+    };
+    const vs = mk(gl.VERTEX_SHADER, L3_VS), fs = mk(gl.FRAGMENT_SHADER, L3_FS);
+    if (!vs || !fs) { this.ok = false; return; }
+    const p = gl.createProgram(); gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { this.err = 'link: ' + gl.getProgramInfoLog(p); this.ok = false; return; }
+    this.prog = p;
+    for (const n of ['uChunkOff', 'uCam', 'uRight', 'uUp', 'uFwd', 'uFocal', 'uHalfW', 'uHalfH', 'uNear', 'uFar', 'uTex', 'uAtlas', 'uCols', 'uFog', 'uFogStart', 'uFogEnd', 'uCut', 'uMode'])
+      this.uni[n] = gl.getUniformLocation(p, n);
+    this.atlasTex = gl.createTexture();
+    this.ok = true;
+  }
+  dispose() {
+    const gl = this.gl; if (!gl) return;
+    try {
+      this.clearCache();
+      if (this.atlasTex) gl.deleteTexture(this.atlasTex);
+      if (this.prog) gl.deleteProgram(this.prog);
+      const ext = gl.getExtension('WEBGL_lose_context'); if (ext) ext.loseContext();
+    } catch (e) { }
+    this.ok = false; this.gl = null;
+  }
+  delMesh(m) { if (!m) return; const gl = this.gl; if (!gl) return; try { gl.deleteVertexArray(m.vao); gl.deleteBuffer(m.vbo); gl.deleteBuffer(m.ibo); } catch (e) { } }
+  clearCache() { if(this.cache) for (const e of this.cache.values()) { this.delMesh(e.op); this.delMesh(e.tr); } if(this.cache) this.cache.clear(); }
+  upload(w) {
+    if (!w || !w.nv || !w.ni) return null;
+    const gl = this.gl;
+    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(w.buf, 0, w.nv * 28), gl.STATIC_DRAW);
+    const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, w.idx.subarray(0, w.ni), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.UNSIGNED_SHORT, true, 28, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.UNSIGNED_SHORT, false, 28, 16);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.UNSIGNED_SHORT, false, 28, 18);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, gl.UNSIGNED_BYTE, true, 28, 20);
+    gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 1, gl.UNSIGNED_BYTE, true, 28, 21);
+    gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, 28, 22);
+    gl.bindVertexArray(null);
+    return { vao, vbo, ibo, count: w.ni };
+  }
+  ensureAtlas(src) {
+    const gl = this.gl; if (!src) return false;
+    if (this.atlasRef !== src || this.atlasW !== src.width || this.atlasH !== src.height) {
+      gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      try { gl.generateMipmap(gl.TEXTURE_2D); } catch (e) { gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); }
+      this.atlasRef = src; this.atlasW = src.width; this.atlasH = src.height; this.cols = (typeof ASSETS !== 'undefined' && ASSETS.cols) || 64;
+    }
+    return true;
+  }
+  // 读取一列最上面的实心方块 / 液体（返回内部 y 坐标、顶面高度、方块 id/meta/光照）
+  columnTop(world, wx, wz, topY) {
+    const ch = world.chunks.get(ckey(wx >> 4, wz >> 4)); if (!ch || !ch.bs) return null;
+    const col = ((wz & 15) << 4) | (wx & 15);
+    const sections = ch.bs.length, height = sections * 16;
+    for (let si = sections - 1; si >= 0; si--) {
+      const sec = ch.bs[si]; if (!sec) continue;
+      if (ch.sectionCount && ch.sectionCount[si] === 0) continue;
+      const yTop = Math.min(height - 1, si * 16 + 15, topY === undefined ? height - 1 : topY);
+      if (yTop < si * 16) continue;
+      const plain = sec.n < 0, d = sec.d, p = sec.p;
+      const ms = ch.ms[si];
+      for (let y = yTop; y >= si * 16; y--) {
+        const off = ((y & 15) << 8) | col, raw = d[off];
+        const id = plain ? raw : (p ? p[raw] : 0);
+        if (!id) continue;
+        const b = BLOCKS[id]; if (!b) continue;
+        const isLiq = b.shape === SH_LIQUID || id === L3_WATER_ID || id === L3_LAVA_ID;
+        if (isLiq) {
+          const meta = ms ? ms[off] : 0;
+          let top = 0.88;
+          if (meta & 8) top = 1; else { const lv = meta & 7; if (lv) top = Math.max(0.14, 1 - lv / 8); }
+          const ya = Math.min(height - 1, y + 1);
+          const lg = Math.max(ch.getL((y << 8) | col), ch.getL((ya << 8) | col));
+          return { y, top: y + top, id, meta, liq: true, ch, col, lg };
+        }
+        if (b.solid) {
+          const meta = ms ? ms[off] : 0;
+          // 用方块上方空气格的光照（方块自身格通常是 0，直接用会让拉远后的地形发暗）
+          const ya = Math.min(height - 1, y + 1);
+          const lg = ch.getL((ya << 8) | col);
+          return { y, top: y + 1, id, meta, liq: false, ch, col, lg };
+        }
+      }
+    }
+    return null;
+  }
+  tintFor(ch, lx, lz, b) {
+    if (b.tintRGB) return b.tintRGB;
+    if (!b.tint) return null;
+    const col = (lz << 4) | lx;
+    if (b.tint === 'grass') { const o = col * 3; return [ch.grass[o], ch.grass[o + 1], ch.grass[o + 2]]; }
+    if (b.tint === 'foliage') { const o = col * 3; return [ch.foliage[o], ch.foliage[o + 1], ch.foliage[o + 2]]; }
+    if (b.tint === 'birch') return [128, 167, 85];
+    if (b.tint === 'spruce') return [97, 153, 97];
+    if (b.tint === 'water') return (typeof BIOME_WATER !== 'undefined' && BIOME_WATER[ch.biome[col]]) || (typeof BIOME_WATER_DEFAULT !== 'undefined' ? BIOME_WATER_DEFAULT : [63, 118, 228]);
+    return [255, 255, 255];
+  }
+  litOf(lg, dim) {
+    const sky = (lg >> 4) / 15, blk = (lg & 15) / 15;
+    let lum;
+    if (dim === 'nether') lum = Math.max(0.56, blk * 0.9);
+    else if (dim === 'end') lum = Math.max(0.68, Math.max(sky * 0.78, blk * 0.9));
+    else lum = Math.max(sky, blk * 0.9);
+    lum = Math.max(0, Math.min(1, lum));
+    return 0.48 + 0.52 * lum;
+  }
+  emitBoxFace(w, f, lx, ly, lz, ax, ay, az, bx, by, bz, layer, overlay, cr, cg, cb, lit, alpha, fshade) {
+    const F = L3_FACES[f], sh = l3c(Math.min(1, fshade * lit) * 255);
+    const pts = [], uvs = [];
+    for (let k = 0; k < 4; k++) {
+      const c = F.c[k], fx = ax + c[0] * (bx - ax), fy = ay + c[1] * (by - ay), fz = az + c[2] * (bz - az);
+      pts.push([lx + fx, ly + fy, lz + fz]); uvs.push(F.uv(fx, fy, fz));
+    }
+    w.quad(pts, uvs, layer, overlay, sh, alpha, cr, cg, cb);
+  }
+  emitQuad(w, pts, uvs, layer, overlay, cr, cg, cb, lit, alpha, fshade) {
+    const sh = l3c(Math.min(1, fshade * lit) * 255);
+    w.quad(pts, uvs, layer, overlay, sh, alpha, cr, cg, cb);
+  }
+  buildVoxel(world, ch, opW, trW, dim) {
+    const sections = ch.bs.length, height = sections * 16;
+    const cx0 = ch.cx << 4, cz0 = ch.cz << 4;
+    const ckey2 = (a, b) => ckey(a, b);
+    const nbId = (x, y, z) => {
+      if (y < 0 || y >= height) return 0;
+      if (dim === 'nether' && y >= 121) return 0; // 下界顶部岩层/基岩盖在 3D 实景里按空气处理，露出洞穴地形
+      const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
+      const c = (cx === ch.cx && cz === ch.cz) ? ch : world.chunks.get(ckey2(cx, cz));
+      if (!c) return -1; // 相邻区块还没加载：不画边界剖面，避免露出地下整面石墙
+      const s = c.bs[y >> 4]; if (!s) return 0;
+      const d = s.d[((y & 15) << 8) | ((z & 15) << 4) | (x & 15)];
+      return s.n < 0 ? d : (s.p ? s.p[d] : 0);
+    };
+    const nbLight = (x, y, z) => {
+      if (y < 0 || y >= height) return dim === 'nether' ? 0 : 0xF0;
+      const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
+      if (cx === ch.cx && cz === ch.cz) {
+        const s = ch.ls[y >> 4];
+        return s ? s[((y & 15) << 8) | ((z & 15) << 4) | (x & 15)] : (ch.lu ? ch.lu[y >> 4] : 0xF0);
+      }
+      return world.getLight(x, y, z);
+    };
+    const litOf = (lg) => this.litOf(lg, dim);
+    for (let si = 0; si < sections; si++) {
+      const sec = ch.bs[si]; if (!sec) continue;
+      if (ch.sectionCount && ch.sectionCount[si] === 0) continue;
+      const plain = sec.n < 0, p = sec.p, d = sec.d;
+      const ms = ch.ms[si], ls = ch.ls[si], lu = ch.lu ? ch.lu[si] : 0xF0;
+      for (let j = 0; j < 4096; j++) {
+        const raw = d[j], id = plain ? raw : (p ? p[raw] : 0);
+        if (!id) continue;
+        const b = BLOCKS[id]; if (!b) continue;
+        if (b.be === 'invisible') continue;
+        const lx = j & 15, lz = (j >> 4) & 15, wy = (si << 4) + (j >> 8);
+        const wx = cx0 + lx, wz = cz0 + lz, meta = ms ? ms[j] : 0;
+        if (dim === 'nether' && wy >= 121) continue;
+        const ownLg = ls ? ls[j] : lu;
+        const shape = b.shape;
+        if (shape === SH_NONE) continue;
+        if (shape === SH_LIQUID) {
+          const isWater = id === L3_WATER_ID || b.key === 'water';
+          const above = nbId(wx, wy + 1, wz);
+          let top = 0.88;
+          if (above === id) top = 1;
+          else if (meta & 8) top = 1;
+          else { const lv = meta & 7; if (lv) top = Math.max(0.14, 1 - lv / 8); }
+          const tint = isWater ? this.tintFor(ch, lx, lz, b) : null;
+          const cr = tint ? l3c(tint[0]) : 255, cg = tint ? l3c(tint[1]) : 255, cb = tint ? l3c(tint[2]) : 255;
+          const alpha = isWater ? 200 : 255;
+          const w = b.render === 'translucent' ? trW : opW;
+          const layer = l3TileOf(b, 3, meta), topLayer = l3TileOf(b, 3, meta) || layer;
+          if (above !== id && !SOLIDCUBE[above]) {
+            this.emitBoxFace(w, 3, lx, wy, lz, 0, 0, 0, 1, top, 1, l3TileOf(b, 3, meta), 65535, cr, cg, cb, litOf(nbLight(wx, wy + 1, wz)), alpha, 1.0);
+          }
+          for (let fi = 0; fi < 4; fi++) {
+            const f = [0, 1, 4, 5][fi], n = L3_FACES[f].n;
+            const nid = nbId(wx + n[0], wy + n[1], wz + n[2]);
+            if (nid < 0) continue;
+            if (nid === id) continue;
+            if (SOLIDCUBE[nid]) continue;
+            const nb = BLOCKS[nid];
+            if (nb && (nb.key === 'water' || nb.key === 'lava')) continue;
+            this.emitBoxFace(w, f, lx, wy, lz, 0, 0, 0, 1, top, 1, l3TileOf(b, f, meta), 65535, cr, cg, cb, litOf(nbLight(wx + n[0], wy + n[1], wz + n[2])), alpha, L3_FACE_SHADE[f]);
+          }
+          continue;
+        }
+        if (shape === SH_CROSS || shape === SH_CROP || shape === SH_TORCH || shape === SH_FIRE) {
+          const tint = this.tintFor(ch, lx, lz, b);
+          const cr = tint ? l3c(tint[0]) : 255, cg = tint ? l3c(tint[1]) : 255, cb = tint ? l3c(tint[2]) : 255;
+          const li = litOf(ownLg), tile = l3TileOf(b, 0, meta);
+          const w = (b.render === 'translucent' && shape === SH_FIRE) ? trW : opW;
+          const alpha = 255, sh = Math.min(1, 0.94 * li), a0 = 0.1, a1 = 0.9;
+          const p1 = [[lx + a0, wy, lz + a0], [lx + a1, wy, lz + a1], [lx + a1, wy + 1, lz + a1], [lx + a0, wy + 1, lz + a0]];
+          const p2 = [[lx + a0, wy, lz + a1], [lx + a1, wy, lz + a0], [lx + a1, wy + 1, lz + a0], [lx + a0, wy + 1, lz + a1]];
+          const uvs = [[0, 1], [1, 1], [1, 0], [0, 0]];
+          this.emitQuad(w, p1, uvs, tile, 65535, cr, cg, cb, li, alpha, 0.94);
+          this.emitQuad(w, p2, uvs, tile, 65535, cr, cg, cb, li, alpha, 0.94);
+          continue;
+        }
+        if (shape === SH_BOXES || shape === SH_CACTUS || (shape === SH_MODEL && b.solid)) {
+          let boxes;
+          if (shape === SH_CACTUS) boxes = [[1, 0, 1, 15, 16, 15]];
+          else if (shape === SH_MODEL) boxes = [[0, 0, 0, 16, 16, 16]];
+          else { try { boxes = b.boxes ? b.boxes(meta) : null; } catch (e) { boxes = null; } }
+          if (!boxes || !boxes.length) continue;
+          const tint = this.tintFor(ch, lx, lz, b);
+          const cr0 = tint ? l3c(tint[0]) : 255, cg0 = tint ? l3c(tint[1]) : 255, cb0 = tint ? l3c(tint[2]) : 255;
+          const w = b.render === 'translucent' ? trW : opW;
+          for (const bx of boxes) {
+            const ax = bx[0] / 16, ay = bx[1] / 16, az = bx[2] / 16, bxx = bx[3] / 16, byy = bx[4] / 16, bzz = bx[5] / 16;
+            for (let f = 0; f < 6; f++) {
+              const n = L3_FACES[f].n;
+              let flush = false;
+              if (f === 0) flush = ax <= 0.001; else if (f === 1) flush = bxx >= 0.999;
+              else if (f === 2) flush = ay <= 0.001; else if (f === 3) flush = byy >= 0.999;
+              else if (f === 4) flush = az <= 0.001; else flush = bzz >= 0.999;
+              const nid = nbId(wx + n[0], wy + n[1], wz + n[2]);
+              if (nid < 0) continue;
+              if (flush && SOLIDCUBE[nid]) continue;
+              const layer = shape === SH_MODEL ? l3TileOf(b, 0, meta) : l3TileOf(b, f, meta);
+              const overlay = shape === SH_MODEL ? 0 : (b.overlay ? b.overlay[f] : 0);
+              let cr = cr0, cg = cg0, cb = cb0;
+              if (shape !== SH_MODEL && !tint) { cr = 255; cg = 255; cb = 255; }
+              this.emitBoxFace(w, f, lx, wy, lz, ax, ay, az, bxx, byy, bzz, layer, overlay || 0, cr, cg, cb, litOf(nbLight(wx + n[0], wy + n[1], wz + n[2])), 255, L3_FACE_SHADE[f]);
+            }
+          }
+          continue;
+        }
+        if (shape === SH_CUBE) {
+          const tint = this.tintFor(ch, lx, lz, b);
+          const tr = b.render === 'translucent', w = tr ? trW : opW;
+          const isLeaf = b.key && /leaves$/.test(b.key);
+          for (let f = 0; f < 6; f++) {
+            const n = L3_FACES[f].n;
+            const nid = nbId(wx + n[0], wy + n[1], wz + n[2]);
+            if (nid < 0) continue;
+            if (SOLIDCUBE[nid]) continue;
+            if (b.cullSame && nid === id) continue;
+            if (isLeaf && nid && BLOCKS[nid] && BLOCKS[nid].key && /leaves$/.test(BLOCKS[nid].key)) continue;
+            if (tr && nid === id) continue;
+            if (tr && BLOCKS[nid] && BLOCKS[nid].render === 'translucent' && nid !== id && BLOCKS[nid].shape === SH_CUBE) continue;
+            const layer = l3TileOf(b, f, meta);
+            let overlay = b.overlay ? (b.overlay[f] || 0) : 0;
+            let cr = 255, cg = 255, cb = 255;
+            if (id === 2) {
+              if ((meta & 1) && f !== 2 && f !== 3) overlay = 0;
+              else if (f === 3) { if (tint) { cr = l3c(tint[0]); cg = l3c(tint[1]); cb = l3c(tint[2]); } }
+              if (overlay && tint) { cr = l3c(tint[0]); cg = l3c(tint[1]); cb = l3c(tint[2]); }
+              if (f === 2) overlay = 0;
+            } else if (tint) { cr = l3c(tint[0]); cg = l3c(tint[1]); cb = l3c(tint[2]); }
+            const lg = nbLight(wx + n[0], wy + n[1], wz + n[2]);
+            this.emitBoxFace(w, f, lx, wy, lz, 0, 0, 0, 1, 1, 1, layer, overlay, cr, cg, cb, litOf(lg), 255, L3_FACE_SHADE[f]);
+          }
+          continue;
+        }
+      }
+    }
+  }
+  buildLod(world, ch, lod, opW, trW, dim) {
+    const N = Math.floor(16 / lod), cols = N + 2;
+    const cells = new Array(cols * cols);
+    const bx0 = ch.cx << 4, bz0 = ch.cz << 4;
+    const half = Math.floor(lod / 2);
+    for (let j = -1; j <= N; j++) for (let i = -1; i <= N; i++) {
+      const wx = bx0 + i * lod + half, wz = bz0 + j * lod + half;
+      cells[(j + 1) * cols + i + 1] = this.columnTop(world, wx, wz, dim === 'nether' ? 120 : undefined);
+    }
+    const litOf = (lg) => this.litOf(lg, dim);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const c = cells[(j + 1) * cols + i + 1]; if (!c) continue;
+      const b = BLOCKS[c.id]; if (!b) continue;
+      const x0 = i * lod, z0 = j * lod, x1 = x0 + lod, z1 = z0 + lod, h = c.top;
+      const tint = this.tintFor(c.ch, (c.col & 15), (c.col >> 4), b);
+      const crT = tint ? l3c(tint[0]) : 255, cgT = tint ? l3c(tint[1]) : 255, cbT = tint ? l3c(tint[2]) : 255;
+      const w = b.render === 'translucent' ? trW : opW;
+      const isWater = c.id === L3_WATER_ID || b.key === 'water';
+      const alpha = isWater ? 190 : 255;
+      const li = litOf(c.lg);
+      let topOverlay = 0, topCr = 255, topCg = 255, topCb = 255;
+      if (c.id === 2) { topCr = crT; topCg = cgT; topCb = cbT; }
+      else if (tint) { topCr = crT; topCg = cgT; topCb = cbT; }
+      const topLayer = l3TileOf(b, 3, c.meta);
+      this.emitQuad(w, [[x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1]], [[0, 0], [1, 0], [1, 1], [0, 1]], topLayer, topOverlay, topCr, topCg, topCb, li, alpha, 1.0);
+      for (let fi = 0; fi < 4; fi++) {
+        const f = [0, 1, 4, 5][fi], n = L3_FACES[f].n;
+        const ni = i + n[0], nj = j + n[2];
+        const nb = cells[(nj + 1) * cols + ni + 1];
+        const baseY = nb ? Math.min(nb.top, h) : (h - Math.max(1.2, lod * 1.2));
+        if (!(h > baseY + 0.02)) continue;
+        const sideLayer = l3TileOf(b, f, c.meta);
+        let sideOverlay = b.overlay ? (b.overlay[f] || 0) : 0;
+        let cr = 255, cg = 255, cb = 255;
+        if (c.id === 2) {
+          if (c.meta & 1) sideOverlay = 0;
+          if (sideOverlay && tint) { cr = crT; cg = cgT; cb = cbT; }
+        } else if (tint) { cr = crT; cg = cgT; cb = cbT; }
+        if (sideOverlay < 0) sideOverlay = 0;
+        const sh = L3_FACE_SHADE[f];
+        if (f === 0) this.emitQuad(w, [[x0, h, z1], [x0, h, z0], [x0, baseY, z0], [x0, baseY, z1]], [[0, 0], [1, 0], [1, 1], [0, 1]], sideLayer, sideOverlay, cr, cg, cb, li, alpha, sh);
+        else if (f === 1) this.emitQuad(w, [[x1, h, z0], [x1, h, z1], [x1, baseY, z1], [x1, baseY, z0]], [[0, 0], [1, 0], [1, 1], [0, 1]], sideLayer, sideOverlay, cr, cg, cb, li, alpha, sh);
+        else if (f === 4) this.emitQuad(w, [[x1, h, z0], [x0, h, z0], [x0, baseY, z0], [x1, baseY, z0]], [[0, 0], [1, 0], [1, 1], [0, 1]], sideLayer, sideOverlay, cr, cg, cb, li, alpha, sh);
+        else this.emitQuad(w, [[x0, h, z1], [x1, h, z1], [x1, baseY, z1], [x0, baseY, z1]], [[0, 0], [1, 0], [1, 1], [0, 1]], sideLayer, sideOverlay, cr, cg, cb, li, alpha, sh);
+      }
+    }
+  }
+  buildChunk(world, ch, lod, dim) {
+    const opW = new L3Buf(512), trW = new L3Buf(128);
+    if (lod === 1) this.buildVoxel(world, ch, opW, trW, dim); else this.buildLod(world, ch, lod, opW, trW, dim);
+    return { ch, ver: ch.__mmVer | 0, lod, op: this.upload(opW), tr: this.upload(trW), last: this.frameId };
+  }
+  render(ctx, R, world, view, o, g) {
+    const cw = Math.max(1, Math.floor(R.w)), chh = Math.max(1, Math.floor(R.h));
+    const dim = o.dim || 'overworld';
+    let skyTop, skyHor, fogC;
+    if (dim === 'nether') { skyTop = [42, 10, 10]; skyHor = [142, 48, 26]; fogC = [116, 36, 22]; }
+    else if (dim === 'end') { skyTop = [6, 5, 16]; skyHor = [44, 32, 76]; fogC = [36, 26, 62]; }
+    else { skyTop = [48, 104, 210]; skyHor = [188, 224, 250]; fogC = [176, 214, 244]; }
+    // 天空底色
+    const grad = ctx.createLinearGradient(0, R.y, 0, R.y + chh);
+    grad.addColorStop(0, 'rgb(' + skyTop.join(',') + ')'); grad.addColorStop(0.55, 'rgb(' + skyHor.join(',') + ')'); grad.addColorStop(1, 'rgb(' + fogC.join(',') + ')');
+    ctx.fillStyle = grad; ctx.fillRect(R.x, R.y, cw, chh);
+    if (dim === 'end') {
+      const sd = (world && world.seed) || 7;
+      for (let i = 0; i < 80; i++) {
+        const sx = R.x + Math.floor(smHash2(i, 1, sd + 7) * cw), sy = R.y + Math.floor(smHash2(i, 2, sd + 7) * chh * 0.66);
+        ctx.fillStyle = 'rgba(228,222,255,' + (0.22 + smHash2(i, 3, sd + 7) * 0.65).toFixed(2) + ')';
+        ctx.fillRect(sx, sy, 1, 1);
+      }
+      if (this.lastStats) { this.lastStats.unloaded = false; }
+    }
+    const gl = this.gl, src = g && g.renderer && g.renderer.stripCanvas;
+    if (!this.ok || !gl) { Font.center(ctx, '3D 实景需要 WebGL2 支持', R.x + cw / 2, R.y + chh / 2, '#FFD080'); return; }
+    if (!this.ensureAtlas(src)) { Font.center(ctx, '正在加载原版方块贴图…', R.x + cw / 2, R.y + chh / 2, '#C8D4E4'); return; }
+
+    const tx = view.cx, tz = view.cz;
+    const baseY0 = ((g.player && g.player.pos) ? g.player.pos[1] : 64);
+    const ct = this.columnTop(world, Math.floor(tx), Math.floor(tz), dim === 'nether' ? 120 : undefined);
+    let ty = ct ? ct.top + 2.4 : baseY0 + 1.5;
+    const ppb = Math.max(0.04, o.ppb || 1.5);
+    const fov = 55 * Math.PI / 180, focalLy = (chh / 2) / Math.tan(fov / 2);
+    const dist = Math.max(3.2, focalLy / ppb);
+    const pitch = Math.max(0.12, Math.min(1.35, o.tilt || 0.62));
+    const yaw = o.yaw || 0, cs = Math.cos(yaw), sn = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const camX = tx + sn * cp * dist, camY = ty + sp * dist, camZ = tz + cs * cp * dist;
+    const Fx = -sn * cp, Fy = -sp, Fz = -cs * cp, Rx = cs, Ry = 0, Rz = -sn, Ux = -sn * sp, Uy = cp, Uz = -cs * sp;
+    const hw = cw / 2, hh = chh / 2;
+    const range = Math.max(120, Math.min(9000, dist * 3.0 + 64));
+    const fgStart = Math.max(8, dist * 1.05), fgEnd = dist * 2.35 + Math.max(48, range * 0.35);
+    const near = Math.max(0.12, dist * 0.02), far = Math.max(near + 80, dist + range * 1.5 + 96);
+    this.lastCam = { tx, ty, tz, camX, camY, camZ, Fx, Fy, Fz, Rx, Ry, Rz, Ux, Uy, Uz, focalLy, hw, hh, R: { x: R.x, y: R.y, w: cw, h: chh } };
+    const proj = (wx, wy, wz) => {
+      const vx = wx - camX, vy = wy - camY, vz = wz - camZ;
+      const dep = vx * Fx + vy * Fy + vz * Fz; if (dep <= 0.25) return null;
+      return { x: R.x + hw + (vx * Rx + vy * Ry + vz * Rz) * focalLy / dep, y: R.y + hh - (vx * Ux + vy * Uy + vz * Uz) * focalLy / dep, d: dep };
+    };
+    this.project = proj;
+    // 太阳与云（画在 3D 地形后面，被 GL 实景遮挡）
+    if (dim === 'overworld') {
+      const sl = Math.hypot(0.45, 0.52, 0.72), dsx = -0.45 / sl, dsy = 0.52 / sl, dsz = -0.72 / sl;
+      const fw = dsx * Fx + dsy * Fy + dsz * Fz;
+      if (fw > 0.12) {
+        const px = R.x + hw + (dsx * Rx + dsy * Ry + dsz * Rz) / fw * focalLy * 0.72;
+        const py = R.y + hh - (dsx * Ux + dsy * Uy + dsz * Uz) / fw * focalLy * 0.72;
+        if (py < R.y + chh * 0.62 && py > R.y - 120 && px > R.x - 120 && px < R.x + cw + 120) {
+          const rr = Math.max(20, chh * 0.14), sg = ctx.createRadialGradient(px, py, 2, px, py, rr);
+          sg.addColorStop(0, 'rgba(255,250,215,0.95)'); sg.addColorStop(0.35, 'rgba(255,244,190,0.42)'); sg.addColorStop(1, 'rgba(255,240,180,0)');
+          ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(px, py, rr, 0, 6.3); ctx.fill();
+          ctx.fillStyle = '#FFF8D8'; ctx.beginPath(); ctx.arc(px, py, Math.max(3, rr * 0.17), 0, 6.3); ctx.fill();
+        }
+      }
+      const cloudY = Math.max(ty + 70, 130), span = Math.max(240, Math.min(2200, cw / ppb * 1.7));
+      for (let q = 0; q < 14; q++) {
+        const wx = tx + (smHash2(q, 21, 41) - 0.5) * span * 1.5, wz = tz + (smHash2(q, 22, 42) - 0.5) * span * 1.5;
+        const wy = cloudY + smHash2(q, 23, 43) * 26, ww = Math.max(14, span * (0.05 + smHash2(q, 24, 44) * 0.08)), dd = ww * 0.45;
+        const pa = proj(wx - ww / 2, wy, wz - dd / 2), pb = proj(wx + ww / 2, wy, wz - dd / 2), pd = proj(wx + ww / 2, wy, wz + dd / 2), pe = proj(wx - ww / 2, wy, wz + dd / 2);
+        if (!pa || !pb || !pd || !pe) continue;
+        if ((pa.y + pb.y + pd.y + pe.y) / 4 > R.y + chh * 0.6) continue;
+        ctx.fillStyle = 'rgba(255,255,255,0.42)'; ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.lineTo(pd.x, pd.y); ctx.lineTo(pe.x, pe.y); ctx.closePath(); ctx.fill();
+      }
+    }
+    // LOD 与可见区块
+    let lod = 1;
+    if (ppb < 1.2) lod = 2;
+    if (ppb < 0.6) lod = 4;
+    if (ppb < 0.3) lod = 8;
+    if (ppb < 0.15) lod = 16;
+    if (this.lastLod !== lod) { this.clearCache(); this.lastLod = lod; }
+    this.frameId++;
+    const candidates = [];
+    if (world && world.chunks) {
+      world.chunks.forEach((c) => {
+        if (!c || !c.bs) return;
+        const ccx = (c.cx << 4) + 8, ccz = (c.cz << 4) + 8;
+        const dx = ccx - tx, dz = ccz - tz;
+        if (Math.abs(dx) > range || Math.abs(dz) > range) return;
+        const vx = ccx - camX, vy = (ty - camY), vz = ccz - camZ;
+        const front = vx * Fx + vy * Fy + vz * Fz;
+        candidates.push({ ch: c, dc: Math.hypot(dx, dz), front });
+      });
+    }
+    candidates.sort((a, b) => a.dc - b.dc);
+    const budget = (g && g.ui && typeof touchOn === 'function' && touchOn(g)) ? 6 : 9;
+    const t0 = performance.now();
+    let builtNow = 0, remaining = 0;
+    const entries = [];
+    for (const it of candidates) {
+      const c = it.ch, key = c.cx + ',' + c.cz, ver = c.__mmVer | 0;
+      let e = this.cache.get(key);
+      if (e && (e.ch !== c || e.ver !== ver || e.lod !== lod)) { this.delMesh(e.op); this.delMesh(e.tr); this.cache.delete(key); e = null; }
+      if (!e) {
+        if (it.front < -90) { remaining++; continue; }
+        if (builtNow >= 1 && performance.now() - t0 > budget) { remaining++; continue; }
+        e = this.buildChunk(world, c, lod, dim); this.cache.set(key, e); builtNow++;
+      }
+      e.last = this.frameId;
+      entries.push(e);
+    }
+    if (this.frameId % 180 === 0 && this.cache.size > 360) {
+      for (const [key, e] of this.cache) {
+        if (this.frameId - e.last > 200) { this.delMesh(e.op); this.delMesh(e.tr); this.cache.delete(key); }
+      }
+    }
+    // GL 绘制
+    const q = this.q = 2, pw = Math.max(1, Math.round(cw * q)), ph = Math.max(1, Math.round(chh * q));
+    if (this.canvas.width !== pw || this.canvas.height !== ph) { this.canvas.width = pw; this.canvas.height = ph; }
+    gl.viewport(0, 0, pw, ph);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE); gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(this.prog);
+    const U = this.uni;
+    gl.uniform3f(U.uCam, camX - tx, camY - ty, camZ - tz);
+    gl.uniform3f(U.uRight, Rx, Ry, Rz); gl.uniform3f(U.uUp, Ux, Uy, Uz); gl.uniform3f(U.uFwd, Fx, Fy, Fz);
+    gl.uniform1f(U.uFocal, focalLy * q); gl.uniform1f(U.uHalfW, pw / 2); gl.uniform1f(U.uHalfH, ph / 2);
+    gl.uniform1f(U.uNear, near); gl.uniform1f(U.uFar, far);
+    gl.uniform2f(U.uAtlas, this.atlasW, this.atlasH); gl.uniform1f(U.uCols, this.cols);
+    gl.uniform3f(U.uFog, fogC[0] / 255, fogC[1] / 255, fogC[2] / 255);
+    gl.uniform1f(U.uFogStart, fgStart); gl.uniform1f(U.uFogEnd, fgEnd);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlasTex); gl.uniform1i(U.uTex, 0);
+    // 不透明
+    gl.uniform1f(U.uMode, 0); gl.uniform1f(U.uCut, 0.5);
+    for (const e of entries) {
+      if (!e.op) continue;
+      gl.uniform3f(U.uChunkOff, (e.ch.cx << 4) - tx, -ty, (e.ch.cz << 4) - tz);
+      gl.bindVertexArray(e.op.vao); gl.drawElements(gl.TRIANGLES, e.op.count, gl.UNSIGNED_INT, 0);
+    }
+    // 半透明（水、冰、染色玻璃）
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    gl.uniform1f(U.uMode, 1); gl.uniform1f(U.uCut, 0.01);
+    for (const e of entries) {
+      if (!e.tr) continue;
+      gl.uniform3f(U.uChunkOff, (e.ch.cx << 4) - tx, -ty, (e.ch.cz << 4) - tz);
+      gl.bindVertexArray(e.tr.vao); gl.drawElements(gl.TRIANGLES, e.tr.count, gl.UNSIGNED_INT, 0);
+    }
+    gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
+    ctx.drawImage(this.canvas, R.x, R.y, cw, chh);
+    const total = (world && world.chunks) ? world.chunks.size : 0;
+    let visible = 0; for (const e of entries) if ((e.op && e.op.count) || (e.tr && e.tr.count)) visible++;
+    this.lastStats = { total, built: entries.length, visible, loading: remaining > 0, unloaded: candidates.length === 0 && total > 0, near: entries.length };
+  }
+}
+
 class SeedMapScreen extends MenuScreen {
   constructor(game, parent, opts) {
     super(game, '');
@@ -291,17 +921,20 @@ class SeedMapScreen extends MenuScreen {
     this.seedNum = parseSeed(this.seed || '0');
     this.dim = (opts.dim && SM_DIMS.includes(opts.dim)) ? opts.dim : (SM_DIMS.includes(s.seedMapDim) ? s.seedMapDim : 'overworld');
     this.mode = (opts.mode || (s.seedMap3d ? '3d' : '2d')) === '3d' ? '3d' : '2d';
+    // 游玩中打开 3D：直接显示当前所在维度、当前世界的真实方块
+    if (this.mode === '3d' && game.state === 'play' && game.world) this.dim = game.dim || 'overworld';
     const p = game.player;
     this.view = { cx: 0, cz: 0 };
     if (game.state === 'play' && p && p.pos) { this.view.cx = Math.floor(p.pos[0]); this.view.cz = Math.floor(p.pos[2]); }
     else if (wm && wm.spawn) { this.view.cx = Math.floor(wm.spawn[0] || 0); this.view.cz = Math.floor(wm.spawn[2] || 0); }
-    this.ppb = this.mode === '3d' ? 1.5 : 1.8; // 每方块占多少逻辑像素
+    this.ppb = this.mode === '3d' ? 1.8 : 1.8; // 每方块占多少逻辑像素
     this.yaw3 = -0.65; this.tilt3 = 0.62;
     this.grid = null; this.gkey = ''; this.inflight = false; this.lastKey = ''; this.lastReq = 0;
     this.pool = null; this.poolSeed = '';
     this.markers = []; this.locIdx = 0; this.locBusy = false;
     this.note = ''; this.noteAt = 0; this.drag = null;
     this.s3d = null; this.s3dDirty = true; this.s3dKey = '';
+    this.live3d = null;
     this.R = { x: 4, y: 26, w: 300, h: 150 };
     this.touchDrag = true; // 手机上单指按住地图直接拖动（2D 平移 / 3D 旋转），不当作滚轮
     this.t0 = performance.now();
@@ -326,7 +959,7 @@ class SeedMapScreen extends MenuScreen {
   }
   panBy(dir, amt) {
     const y = this.yaw3, cs = Math.cos(y), sn = Math.sin(y);
-    const k = amt === undefined ? 34 : amt;
+    const k = amt === undefined ? Math.max(4, 48 / Math.max(0.05, this.ppb)) : amt;
     let dx = 0, dz = 0;
     if (dir === 'right') { dx = cs; dz = -sn; }
     else if (dir === 'left') { dx = -cs; dz = sn; }
@@ -344,10 +977,10 @@ class SeedMapScreen extends MenuScreen {
     const fit = (t, n) => (typeof fitText === 'function' ? fitText(t, n) : t);
     const b = (i, row, label, fn, tip) => ({ x: bx(i), y: row === 1 ? y1 : y2, w: bw, h: bh, label: typeof label === 'function' ? () => fit(label(), bw - 4) : fit(label, bw - 4), onClick: fn, tip });
     this.widgets = [
-      b(0, 1, () => '种子:' + this.seed, () => this.promptSeed(), ['点击输入世界种子（数字或文字都可以，文字会按原版一样哈希）']),
-      b(1, 1, () => '维度:' + SM_DIM_CN[this.dim], () => this.cycleDim(), ['主世界 / 下界 / 末地 循环切换']),
-      b(2, 1, () => this.mode === '3d' ? '切到2D平面' : '切到3D立体', () => this.toggleMode(), ['2D 平面群系图 ⇄ 3D 立体地形（像游戏内一样的透视视角）', '3D 里左键/单指拖动旋转，右键/左下方向键平移，滚轮/按钮缩放']),
-      b(3, 1, () => '找:' + this.locLabel(), () => this.locateNext(), ['定位最近的结构并在地图上标出来（点一次换一种）']),
+      b(0, 1, () => this.live3D() ? '世界:实景' : '种子:' + this.seed, () => this.promptSeed(), ['3D 实景直接读取当前世界方块；切到 2D 可按种子预览', '2D 下点击可输入世界种子（数字或文字，文字按原版规则哈希）']),
+      b(1, 1, () => '维度:' + SM_DIM_CN[this.dim], () => this.cycleDim(), ['主世界 / 下界 / 末地 循环切换（3D 实景跟随当前所在维度）']),
+      b(2, 1, () => this.mode === '3d' ? '切到2D平面' : '切到3D实景', () => this.toggleMode(), ['2D 平面群系图 ⇄ 3D 实景世界（直接显示当前世界的真实方块和原版贴图）', '3D 里左键/单指拖动旋转，右键/左下方向键平移，滚轮/按钮缩放', '缩放范围 0.05x ~ 16x，拉近看单个方块，拉远看全局']),
+      b(3, 1, () => '找:' + (this.live3D() ? '实景' : this.locLabel()), () => this.locateNext(), ['3D 实景直接显示当前世界；结构定位在 2D 平面图下使用']),
       b(0, 2, '缩小 -', () => this.zoomBy(1 / 1.3), ['缩小地图（也可用鼠标滚轮）']),
       b(1, 2, '放大 +', () => this.zoomBy(1.3), ['放大地图（也可用鼠标滚轮）']),
       b(2, 2, '回中', () => this.recenter(), ['回到玩家位置（标题画面下回到 0, 0）']),
@@ -363,10 +996,18 @@ class SeedMapScreen extends MenuScreen {
     this.closed = true;
     try { this.game.ui.hideInput(); } catch (e) { }
     if (this.pool) { try { this.pool.terminate(); } catch (e) { } this.pool = null; }
+    if (this.live3d) { try { this.live3d.dispose(); } catch (e) { } this.live3d = null; }
+    if (this.game && this.game.mapStream && this.game.mapStream.screen === this) this.game.mapStream = null;
   }
   say(text) { this.note = String(text || ''); this.noteAt = performance.now(); }
+  // 3D 实景：游玩中直接读取当前世界的方块（超平坦 / 单一生物群系 / 虚空 / 默认世界通用）
+  live3D() {
+    const g = this.game;
+    return this.mode === '3d' && g && g.state === 'play' && !!g.world && (g.dim || 'overworld') === this.dim;
+  }
   // ---- 状态切换 ----
   promptSeed() {
+    if (this.live3D()) { this.say('3D 实景直接显示当前世界的真实方块；要按种子预览请切到 2D 平面图'); return; }
     const u = this.game.ui, w = u.w;
     const bw = Math.min(170, w - 8), x = Math.max(4, Math.floor(w / 2 - bw / 2));
     this.seedDraft = this.seed;
@@ -385,6 +1026,7 @@ class SeedMapScreen extends MenuScreen {
     this.say('种子已设为 ' + this.seed + '（' + this.seedNum + '）');
   }
   cycleDim() {
+    if (this.live3D()) { this.say('3D 实景跟随你当前所在的维度；要切换预览维度请先切回 2D'); return; }
     this.dim = SM_DIMS[(SM_DIMS.indexOf(this.dim) + 1) % SM_DIMS.length];
     const s = this.game.settings || (this.game.settings = {}); s.seedMapDim = this.dim; try { this.game.saveSettings(); } catch (e) { }
     this.markers = []; this.locIdx = 0; this.lastKey = ''; this.s3dDirty = true;
@@ -393,24 +1035,44 @@ class SeedMapScreen extends MenuScreen {
   toggleMode() {
     this.mode = this.mode === '3d' ? '2d' : '3d';
     const s = this.game.settings || (this.game.settings = {}); s.seedMap3d = this.mode === '3d'; try { this.game.saveSettings(); } catch (e) { }
-    this.ppb = this.mode === '3d' ? 1.5 : 1.8;
+    const g = this.game;
+    if (this.mode === '3d' && g.state === 'play' && g.world) {
+      this.dim = g.dim || 'overworld';
+      const p = g.player; if (p && p.pos) { this.view.cx = Math.floor(p.pos[0]); this.view.cz = Math.floor(p.pos[2]); }
+      this.ppb = 1.8;
+      this.say('3D 实景：实时显示当前世界已加载的真实方块与原版贴图（滚轮/按钮缩放 0.05x~16x）');
+    } else {
+      this.ppb = this.mode === '3d' ? 1.5 : 1.8;
+      this.say(this.mode === '3d' ? '已切到 3D 立体视角：拖动旋转，左下方向键平移' : '已切回 2D 平面群系图');
+    }
     this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
-    this.say(this.mode === '3d' ? '已切到 3D 立体视角：拖动旋转，左下方向键平移' : '已切回 2D 平面群系图');
   }
   zoomBy(f) {
-    const min = this.mode === '3d' ? 0.42 : 0.25, max = this.mode === '3d' ? 4.2 : 16;
+    const live = this.live3D();
+    const min = this.mode === '3d' ? (live ? 0.05 : 0.42) : 0.25;
+    const max = this.mode === '3d' ? (live ? 16 : 4.2) : 16;
     this.ppb = Math.max(min, Math.min(max, this.ppb * f));
     this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
   }
   recenter() {
     const g = this.game, p = g.player;
-    if (g.state === 'play' && p && p.pos && (g.dim || 'overworld') === this.dim) { this.view.cx = Math.floor(p.pos[0]); this.view.cz = Math.floor(p.pos[2]); }
-    else { const wm = g.worldMeta; this.view.cx = wm && wm.spawn ? Math.floor(wm.spawn[0] || 0) : 0; this.view.cz = wm && wm.spawn ? Math.floor(wm.spawn[2] || 0) : 0; }
-    this.say('已回到中心 (0, 0)');
+    if (this.live3D() && g.state === 'play' && p && p.pos) {
+      this.dim = g.dim || 'overworld';
+      this.view.cx = Math.floor(p.pos[0]); this.view.cz = Math.floor(p.pos[2]);
+      this.say('已回到玩家位置');
+    } else if (g.state === 'play' && p && p.pos && (g.dim || 'overworld') === this.dim) {
+      this.view.cx = Math.floor(p.pos[0]); this.view.cz = Math.floor(p.pos[2]);
+      this.say('已回到玩家位置');
+    } else {
+      const wm = g.worldMeta; this.view.cx = wm && wm.spawn ? Math.floor(wm.spawn[0] || 0) : 0; this.view.cz = wm && wm.spawn ? Math.floor(wm.spawn[2] || 0) : 0;
+      this.say('已回到出生点');
+    }
+    this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
   }
   locList() { return SM_LOCATE[this.dim] || []; }
   locLabel() { const l = this.locList(), e = l[this.locIdx % l.length]; return e ? e[1] : '结构'; }
   locateNext() {
+    if (this.live3D()) { this.say('3D 实景只显示当前已加载区块的真实方块；要按种子找结构请切到 2D 平面图'); return; }
     const list = this.locList(); if (!list.length) return;
     const [key, cn] = list[this.locIdx % list.length];
     this.locIdx = (this.locIdx + 1) % list.length;
@@ -555,19 +1217,31 @@ class SeedMapScreen extends MenuScreen {
   draw(ui) { super.draw(ui); }
   drawExtra(ui) {
     const g = this.game, c = ui.ctx, R = this.R;
-    this.tickRequest(ui);
+    // 游玩中 3D 永远跟随当前所在维度
+    if (this.mode === '3d' && g.state === 'play' && g.world && g.dim && g.dim !== this.dim) { this.dim = g.dim; this.markers = []; this.s3dDirty = true; this.s3dKey = ''; }
+    const isLive = this.live3D();
+    if (!isLive && g.mapStream && g.mapStream.screen === this) g.mapStream = null;
+    if (!isLive) this.tickRequest(ui);
     // 顶栏文字
-    Font.draw(c, fitText('种子地图  ' + this.seed + (this.mode === '3d' ? '  [3D 立体]' : '  [2D 平面]'), ui.w - 8), 4, 5, '#FFFF80', false);
+    const title = isLive ? ('世界实景  ' + SM_DIM_CN[this.dim] + '  [3D 真实方块·实时]') : ('种子地图  ' + this.seed + (this.mode === '3d' ? '  [3D 立体]' : '  [2D 平面]'));
+    Font.draw(c, fitText(title, ui.w - 8), 4, 5, '#FFFF80', false);
     if (this.note) Font.draw(c, fitText(this.note, ui.w - 8), 4, 14, (performance.now() - this.noteAt < 5000) ? '#A8D8FF' : '#78889A', false);
+    else if (isLive) {
+      const nch = g.world && g.world.chunks ? g.world.chunks.size : 0;
+      const wt = g.world ? (g.world.voidWorld ? '虚空' : (g.world.flatAll || g.world.flat ? '超平坦' : (g.world.fixedBiome != null ? '单一生物群系' : '默认'))) : '';
+      Font.draw(c, fitText(`${SM_DIM_CN[this.dim]}${wt ? '·' + wt : ''} · 已加载 ${nch} 区块 · ${this.ppb.toFixed(2)} px/格 · 原版贴图${this.dim === 'nether' ? ' · 已隐去顶部岩层' : ''}`, ui.w - 8), 4, 14, '#9AA8B8', false);
+    }
     else Font.draw(c, fitText(`${SM_DIM_CN[this.dim]} · 中心 ${Math.round(this.view.cx)}, ${Math.round(this.view.cz)} · ${this.ppb.toFixed(2)} px/格`, ui.w - 8), 4, 14, '#9AA8B8', false);
     // 地图区域
     c.save(); c.beginPath(); c.rect(R.x, R.y, R.w, R.h); c.clip();
     if (this.mode === '3d') this.draw3D(ui, R); else this.draw2D(ui, R);
     c.restore();
     c.strokeStyle = 'rgba(150,170,200,0.5)'; c.lineWidth = 1; c.strokeRect(R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1);
-    // 加载提示
-    if (!this.grid || this.grid.dim !== this.dim) Font.center(c, '正在生成地形…', R.x + R.w / 2, R.y + R.h / 2, '#C8D4E4');
-    else if (this.inflight) Font.draw(c, '更新中…', R.x + R.w - Font.width('更新中…') - 4, R.y + R.h - 11, '#8FA8C0', false);
+    // 加载提示（种子 2D 生成用；3D 实景在 draw3DLive 里自带提示）
+    if (!isLive) {
+      if (!this.grid || this.grid.dim !== this.dim) Font.center(c, '正在生成地形…', R.x + R.w / 2, R.y + R.h / 2, '#C8D4E4');
+      else if (this.inflight) Font.draw(c, '更新中…', R.x + R.w - Font.width('更新中…') - 4, R.y + R.h - 11, '#8FA8C0', false);
+    }
   }
   draw2D(ui, R) {
     const c = ui.ctx, grid = this.grid;
@@ -872,6 +1546,83 @@ class SeedMapScreen extends MenuScreen {
     Font.draw(c, hint, cw - hwd, ch - 13, '#B8C8D8', false);
     this.s3dDirty = false; this.s3dKey = this.s3dSig(grid);
   }
+  // ---- 3D 实景：当前世界真实方块（WebGL + 原版贴图）+ 标记 / 玩家 / 指北针 ----
+  draw3DLive(ui, R) {
+    const g = this.game, world = g.world, c = ui.ctx;
+    if (!world) return;
+    if (!this.live3d) this.live3d = new LiveWorld3D();
+    const live = this.live3d;
+    // 按地图视野范围请求流式加载区块（围绕当前视图中心，桌面最多 21×21 区块，手机 13×13；玩家周围始终保留）
+    const halfDiag = Math.hypot(R.w, R.h) / 2 / Math.max(0.05, this.ppb || 1.8);
+    const touch = this.touchUI();
+    const capR = touch ? 6 : 9;
+    const need = Math.ceil(halfDiag / 16) + 1;
+    const rd = (g.settings && g.settings.renderDist | 0) || 8;
+    const mr = Math.max(2, Math.min(capR, Math.max(need, Math.min(rd, capR))));
+    g.mapStream = { cx: Math.floor(this.view.cx) >> 4, cz: Math.floor(this.view.cz) >> 4, r: mr, world, screen: this };
+    live.render(c, R, world, this.view, { ppb: this.ppb, yaw: this.yaw3, tilt: this.tilt3, dim: this.dim }, g);
+    const cw = R.w, ch = R.h;
+    const ls = live.lastStats || {};
+    if (ls.unloaded) {
+      Font.center(c, '正在加载这片区域的区块…', R.x + R.w / 2, R.y + R.h / 2 - 6, '#DCE8F8');
+      Font.center(c, '按当前视野流式读取世界，可继续拖动浏览，或点「回中」返回玩家', R.x + R.w / 2, R.y + R.h / 2 + 6, '#9FB4CC');
+    } else if (ls.total > 0 && ls.built === 0) {
+      Font.center(c, '正在构建实景地形…', R.x + R.w / 2, R.y + R.h / 2, '#C8D4E4');
+    } else if (ls.loading) {
+      const txt = '实景加载中 ' + ls.built + '/' + ls.total;
+      const tw = Font.width(txt) + 8;
+      c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(R.x + 4, R.y + 4, tw, 12);
+      Font.draw(c, txt, R.x + 8, R.y + 5, '#CFE0F4', false);
+    } else if (ls.total > 0 && ls.visible === 0 && !ls.unloaded) {
+      Font.center(c, '当前区域没有可显示的方块（虚空 / 未生成地形）', R.x + R.w / 2, R.y + R.h / 2, '#C8D4E4');
+    }
+    const proj = (x, y, z) => (live.project ? live.project(x, y, z) : null);
+    // 结构标记
+    for (const m of this.markers) {
+      let top = null;
+      try { top = live.columnTop(world, Math.floor(m.x), Math.floor(m.z), this.dim === 'nether' ? 120 : undefined); } catch (e) { top = null; }
+      if (!top) continue;
+      const q = proj(m.x, top.top + 2.5, m.z); if (!q) continue;
+      const mx = q.x, my = q.y; if (mx < R.x - 20 || mx > R.x + cw + 20 || my < R.y - 20 || my > R.y + ch + 20) continue;
+      c.strokeStyle = '#000'; c.lineWidth = 2; c.beginPath(); c.moveTo(mx, my + 8); c.lineTo(mx, my + 1); c.stroke();
+      c.beginPath(); c.moveTo(mx, my - 5); c.lineTo(mx + 4, my); c.lineTo(mx, my + 5); c.lineTo(mx - 4, my); c.closePath();
+      c.fillStyle = m.col || '#FFD24A'; c.fill(); c.lineWidth = 1; c.strokeStyle = '#000'; c.stroke();
+      if (m.name) {
+        const lx = Math.max(R.x + 2, Math.min(R.x + cw - Font.width(m.name) - 6, mx + 6)), ly = Math.max(R.y + 2, Math.min(R.y + ch - 12, my - 6));
+        c.fillStyle = 'rgba(0,0,0,0.62)'; c.fillRect(lx - 2, ly - 1, Font.width(m.name) + 4, 10);
+        Font.draw(c, m.name, lx, ly, '#FFFFFF', false);
+      }
+    }
+    // 玩家位置
+    const pl = g.player;
+    if (g.state === 'play' && pl && pl.pos) {
+      const q = proj(pl.pos[0], pl.pos[1] + 1.6, pl.pos[2]);
+      if (q) {
+        const pyaw = pl.yaw || 0, fwx = -Math.sin(pyaw), fwz = -Math.cos(pyaw);
+        const q2 = proj(pl.pos[0] + fwx * 4, pl.pos[1] + 1.6, pl.pos[2] + fwz * 4);
+        let dx = 0, dy = -1;
+        if (q2) { dx = q2.x - q.x; dy = q2.y - q.y; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; }
+        const bx = -dy, by = dx;
+        c.beginPath(); c.moveTo(q.x + dx * 7, q.y + dy * 7); c.lineTo(q.x - dx * 4 + bx * 4, q.y - dy * 4 + by * 4); c.lineTo(q.x - dx * 2, q.y - dy * 2); c.lineTo(q.x - dx * 4 - bx * 4, q.y - dy * 4 - by * 4); c.closePath();
+        c.fillStyle = '#FFFFFF'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1.2; c.stroke();
+      }
+    }
+    // 指北针（随镜头旋转）
+    const cam = live.lastCam;
+    if (cam) {
+      const nx = -cam.Rz, ny = cam.Uz, nl = Math.hypot(nx, ny) || 1, ndx = nx / nl, ndy = ny / nl, ccx = R.x + cw - 19, ccy = R.y + 19;
+      c.fillStyle = 'rgba(8,12,20,0.62)'; c.beginPath(); c.arc(ccx, ccy, 13, 0, 6.3); c.fill();
+      c.strokeStyle = 'rgba(200,210,230,0.45)'; c.lineWidth = 1; c.stroke();
+      c.fillStyle = '#FF6B6B'; c.beginPath(); c.moveTo(ccx + ndx * 10, ccy + ndy * 10); c.lineTo(ccx - ndy * 3.2 - ndx * 3, ccy + ndx * 3.2 - ndy * 3); c.lineTo(ccx + ndy * 3.2 - ndx * 3, ccy - ndx * 3.2 - ndy * 3); c.closePath(); c.fill();
+      Font.center(c, 'N', ccx, ccy - 4, '#FFFFFF', false);
+    }
+    this.drawPanPad(c, R);
+    // 操作提示
+    const hint = this.touchUI() ? '单指拖动旋转 · 左下方向键平移 · 底部按钮缩放' : '左键拖动旋转 · 右键平移 · 滚轮缩放 0.05x~16x';
+    const hwd = Math.min(cw - 8, Font.width(hint) + 8);
+    c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(R.x + cw - hwd - 4, R.y + ch - 14, hwd, 12);
+    Font.draw(c, hint, R.x + cw - hwd, R.y + ch - 13, '#B8C8D8', false);
+  }
   projectOnGrid(grid, wx, wz, yOverride) {
     const cam = this._cam3; if (!cam) return null;
     let h = yOverride;
@@ -886,27 +1637,30 @@ class SeedMapScreen extends MenuScreen {
     return { x: cam.hw + (vx * cam.Rx + vy * cam.Ry + vz * cam.Rz) * cam.focal / dep, y: cam.hh - (vx * cam.Ux + vy * cam.Uy + vz * cam.Uz) * cam.focal / dep, d: dep };
   }
   draw3D(ui, R) {
+    if (this.live3D()) return this.draw3DLive(ui, R);
     const c = ui.ctx, grid = this.grid;
     c.fillStyle = '#0b1018'; c.fillRect(R.x, R.y, R.w, R.h);
     if (!grid || grid.dim !== this.dim) return;
     const sig = this.s3dSig(grid);
     if (this.s3dDirty || this.s3dKey !== sig || !this.s3d) this.render3D(grid);
     if (this.s3d) c.drawImage(this.s3d, R.x, R.y);
-    // 触屏 3D 平移方向键（左下角；电脑上隐藏，用右键拖动 / WASD 平移）
-    if (this.touchUI()) {
-      const P = this.panPadRects();
-      for (const d in P) {
-        const r = P[d];
-        c.fillStyle = 'rgba(10,16,26,0.62)'; c.fillRect(r.x, r.y, r.w, r.h);
-        c.strokeStyle = 'rgba(210,222,238,0.5)'; c.lineWidth = 1; c.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-        const cx = r.x + r.w / 2, cy = r.y + r.h / 2, s = r.w * 0.22;
-        c.fillStyle = '#E8F0FF'; c.beginPath();
-        if (d === 'up') { c.moveTo(cx, cy - s); c.lineTo(cx + s * 0.85, cy + s * 0.55); c.lineTo(cx - s * 0.85, cy + s * 0.55); }
-        else if (d === 'down') { c.moveTo(cx, cy + s); c.lineTo(cx + s * 0.85, cy - s * 0.55); c.lineTo(cx - s * 0.85, cy - s * 0.55); }
-        else if (d === 'left') { c.moveTo(cx - s, cy); c.lineTo(cx + s * 0.55, cy + s * 0.85); c.lineTo(cx + s * 0.55, cy - s * 0.85); }
-        else { c.moveTo(cx + s, cy); c.lineTo(cx - s * 0.55, cy + s * 0.85); c.lineTo(cx - s * 0.55, cy - s * 0.85); }
-        c.closePath(); c.fill();
-      }
+    this.drawPanPad(c, R);
+  }
+  // 触屏 3D 平移方向键（左下角；电脑上隐藏，用右键拖动 / WASD 平移）
+  drawPanPad(c, R) {
+    if (!this.touchUI()) return;
+    const P = this.panPadRects();
+    for (const d in P) {
+      const r = P[d];
+      c.fillStyle = 'rgba(10,16,26,0.62)'; c.fillRect(r.x, r.y, r.w, r.h);
+      c.strokeStyle = 'rgba(210,222,238,0.5)'; c.lineWidth = 1; c.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+      const cx = r.x + r.w / 2, cy = r.y + r.h / 2, s = r.w * 0.22;
+      c.fillStyle = '#E8F0FF'; c.beginPath();
+      if (d === 'up') { c.moveTo(cx, cy - s); c.lineTo(cx + s * 0.85, cy + s * 0.55); c.lineTo(cx - s * 0.85, cy + s * 0.55); }
+      else if (d === 'down') { c.moveTo(cx, cy + s); c.lineTo(cx + s * 0.85, cy - s * 0.55); c.lineTo(cx - s * 0.85, cy - s * 0.55); }
+      else if (d === 'left') { c.moveTo(cx - s, cy); c.lineTo(cx + s * 0.55, cy + s * 0.85); c.lineTo(cx + s * 0.55, cy - s * 0.85); }
+      else { c.moveTo(cx + s, cy); c.lineTo(cx - s * 0.55, cy + s * 0.85); c.lineTo(cx - s * 0.55, cy - s * 0.85); }
+      c.closePath(); c.fill();
     }
   }
 }
