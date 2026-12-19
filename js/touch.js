@@ -289,6 +289,9 @@ class TouchControls {
     L.pause = { x: W - 4 - ts, y: 4, w: ts, h: ts };
     L.chat = { x: W - 4 - 2 * ts - gp, y: 4, w: ts, h: ts };
     L.view = { x: W - 4 - 3 * ts - 2 * gp, y: 4, w: ts, h: ts };
+    // 手机触屏入口：种子地图 + 小地图开关（电脑上默认由 F7 / M 或改键后的快捷键打开）
+    L.seed = { x: L.view.x - ts - gp, y: 4, w: ts, h: ts };
+    L.map = { x: L.seed.x - ts - gp, y: 4, w: ts, h: ts };
     // 联机时多一个“玩家”按钮：手机没有 Tab，点它也能看在场的人和延迟。放在暂停键下面，避开 F3 / 表情。
     if (g.net || g.p2pHost || g.p2pGuest) L.players = { x: W - 4 - ts, y: 4 + 2 * (ts + gp), w: ts, h: ts };
     if (g.mode !== 'spectator') {
@@ -323,7 +326,7 @@ class TouchControls {
   startPlay(s) {
     const g = this.g, th = g.touchHeld, L = this.layout(), x = s.x, y = s.y;
     s.kind = 'look';
-    for (const id of ['pause', 'chat', 'view', 'players', 'inv', 'interact']) if (this.hitL(L[id], x, y)) { s.kind = 'button'; s.btn = id; return; }
+    for (const id of ['pause', 'chat', 'view', 'players', 'seed', 'map', 'inv', 'interact']) if (this.hitL(L[id], x, y)) { s.kind = 'button'; s.btn = id; return; }
     if (L.hotbar && this.hitL(L.hotbar, x, y, 0)) { s.kind = 'hotbar'; this.hotbarAt(s); return; }
     if (this.hitL(L.jump, x, y)) { s.kind = 'jump'; th.jump = true; pressAction(g, 'jump'); return; }
     if (L.descend && this.hitL(L.descend, x, y)) { s.kind = 'descend'; th.down = true; return; }
@@ -373,6 +376,13 @@ class TouchControls {
       case 'players': Extras.tapListUntil = performance.now() + 5000; break;
       case 'inv': pressAction(g, 'inventory'); break;
       case 'interact': this.click(2); break;
+      case 'map': {
+        const s = g.settings || (g.settings = {});
+        s.minimap = s.minimap === false; try { g.saveSettings(); } catch (e) { }
+        g.ui.message('小地图：' + (s.minimap === false ? '关' : '开'), '#FFFF55');
+        break;
+      }
+      case 'seed': if (typeof SeedMapScreen !== 'undefined') g.ui.open(new SeedMapScreen(g, null)); break;
     }
   }
   // timers: long presses, one-tick taps
@@ -477,6 +487,8 @@ class TouchControls {
     this.btn(c, L.chat, 'chat', active.has('chat'));
     this.btn(c, L.view, 'view', active.has('view'));
     if (L.players) this.btn(c, L.players, null, active.has('players'), '玩家');
+    if (L.seed) this.btn(c, L.seed, null, false, '种子');
+    if (L.map) this.btn(c, L.map, null, !!(typeof Minimap !== 'undefined' && Minimap.on(g)), '地图');
     if (L.inv) {
       const r = L.inv;
       this.btn(c, { x: r.x, y: r.y + 1, w: r.w, h: r.h - 2 }, 'inv', active.has('inv'));

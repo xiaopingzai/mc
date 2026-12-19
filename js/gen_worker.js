@@ -93,8 +93,18 @@
           post({ type: 'biomes', id: m.id, qy: QY, data: out }, [out.buffer]);
         } else if (m.type === 'seedmap') {
           // 种子地图：一块 cols × rows 的区域，每个格子取一个方块坐标（步长 step），返回群系索引和地表高度
-          const G = genFor(m.dim || 'overworld'), cols = Math.max(1, m.cols | 0), rows = Math.max(1, m.rows | 0), step = Math.max(1, +m.step || 1);
-          const x0 = Math.round(+m.x0 || 0), z0 = Math.round(+m.z0 || 0), dim = G.dim;
+          const wantDim = m.dim || 'overworld', cols = Math.max(1, m.cols | 0), rows = Math.max(1, m.rows | 0), step = Math.max(1, +m.step || 1);
+          const x0 = Math.round(+m.x0 || 0), z0 = Math.round(+m.z0 || 0);
+          // 末地没有原版噪声设置（地形由 endterrain.js 的外岛密度 + 主岛生成，不是 WorldGen 的噪声区块），
+          // 这里直接给群系占位与固定高度；3D 末地浮岛由种子地图根据同一套岛屿公式绘制
+          if (wantDim === 'end') {
+            const ei = (gen && gen.biomeIdx && gen.biomeIdx.get('end_highlands')) || 0;
+            const bio = new Uint8Array(cols * rows); bio.fill(ei);
+            const hgt = m.heights ? new Int16Array(cols * rows) : null; if (hgt) hgt.fill(64);
+            post({ type: 'seedmap', id: m.id, cols, rows, step, x0, z0, dim: 'end', biomes: bio, heights: hgt, query: m.query || null, key: m.key || null }, hgt ? [bio.buffer, hgt.buffer] : [bio.buffer]);
+            return;
+          }
+          const G = genFor(wantDim), dim = G.dim;
           const bio = new Uint8Array(cols * rows), hgt = m.heights ? new Int16Array(cols * rows) : null;
           const isNether = dim === 'nether', isEnd = dim === 'end';
           G.rs.endChunk();

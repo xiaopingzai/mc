@@ -259,6 +259,18 @@ const SM_LOCATE = {
   end: [['end_city', '末地城']],
 };
 const SM_MARK_COLORS = ['#FFD24A', '#FF6B4A', '#6FD3FF', '#9CFF5A', '#FF7AD9', '#FFE97A', '#B98CFF', '#FFA24A'];
+// 种子地图 3D 视图用：稳定的二维哈希 / 值噪声（下界、末地的预览高度只有常数，用它们补出起伏）
+function smHash2(x, z, s) {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(z | 0, 668265263) ^ Math.imul((s | 0) + 12345, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function smNoise2(x, z, s) {
+  const xi = Math.floor(x), zi = Math.floor(z), tx = x - xi, tz = z - zi;
+  const u = tx * tx * (3 - 2 * tx), v = tz * tz * (3 - 2 * tz);
+  const a = smHash2(xi, zi, s), b = smHash2(xi + 1, zi, s), c = smHash2(xi, zi + 1, s), d = smHash2(xi + 1, zi + 1, s);
+  return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+}
 
 class SeedMapScreen extends MenuScreen {
   constructor(game, parent, opts) {
@@ -291,8 +303,37 @@ class SeedMapScreen extends MenuScreen {
     this.note = ''; this.noteAt = 0; this.drag = null;
     this.s3d = null; this.s3dDirty = true; this.s3dKey = '';
     this.R = { x: 4, y: 26, w: 300, h: 150 };
+    this.touchDrag = true; // 手机上单指按住地图直接拖动（2D 平移 / 3D 旋转），不当作滚轮
     this.t0 = performance.now();
     this.closed = false;
+  }
+  touchUI() { return typeof touchOn === 'function' && touchOn(this.game); }
+  panPadRects() {
+    const R = this.R, bs = Math.round(Math.max(18, Math.min(28, Math.min(R.w, R.h) * 0.09))), gp = 2;
+    const total = 3 * bs + 2 * gp, x0 = R.x + 6, y0 = R.y + R.h - 6 - total;
+    return {
+      up: { x: x0 + bs + gp, y: y0, w: bs, h: bs },
+      left: { x: x0, y: y0 + bs + gp, w: bs, h: bs },
+      right: { x: x0 + 2 * (bs + gp), y: y0 + bs + gp, w: bs, h: bs },
+      down: { x: x0 + bs + gp, y: y0 + 2 * (bs + gp), w: bs, h: bs },
+    };
+  }
+  panPadAt(mx, my) {
+    if (this.mode !== '3d' || !this.touchUI()) return null;
+    const P = this.panPadRects();
+    for (const d in P) { const r = P[d]; if (mx >= r.x - 2 && my >= r.y - 2 && mx < r.x + r.w + 2 && my < r.y + r.h + 2) return d; }
+    return null;
+  }
+  panBy(dir, amt) {
+    const y = this.yaw3, cs = Math.cos(y), sn = Math.sin(y);
+    const k = amt === undefined ? 34 : amt;
+    let dx = 0, dz = 0;
+    if (dir === 'right') { dx = cs; dz = -sn; }
+    else if (dir === 'left') { dx = -cs; dz = sn; }
+    else if (dir === 'up') { dx = -sn; dz = -cs; }
+    else if (dir === 'down') { dx = sn; dz = cs; }
+    this.view.cx += dx * k; this.view.cz += dz * k;
+    this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
   }
   layout() {
     const u = this.game.ui, w = u.w, h = u.h;
@@ -305,7 +346,7 @@ class SeedMapScreen extends MenuScreen {
     this.widgets = [
       b(0, 1, () => '种子:' + this.seed, () => this.promptSeed(), ['点击输入世界种子（数字或文字都可以，文字会按原版一样哈希）']),
       b(1, 1, () => '维度:' + SM_DIM_CN[this.dim], () => this.cycleDim(), ['主世界 / 下界 / 末地 循环切换']),
-      b(2, 1, () => this.mode === '3d' ? '视图:3D' : '视图:2D', () => this.toggleMode(), ['2D 平面群系图 / 3D 立体高度图', '3D 里左键拖动旋转，右键拖动平移']),
+      b(2, 1, () => this.mode === '3d' ? '切到2D平面' : '切到3D立体', () => this.toggleMode(), ['2D 平面群系图 ⇄ 3D 立体地形（像游戏内一样的透视视角）', '3D 里左键/单指拖动旋转，右键/左下方向键平移，滚轮/按钮缩放']),
       b(3, 1, () => '找:' + this.locLabel(), () => this.locateNext(), ['定位最近的结构并在地图上标出来（点一次换一种）']),
       b(0, 2, '缩小 -', () => this.zoomBy(1 / 1.3), ['缩小地图（也可用鼠标滚轮）']),
       b(1, 2, '放大 +', () => this.zoomBy(1.3), ['放大地图（也可用鼠标滚轮）']),
@@ -354,11 +395,12 @@ class SeedMapScreen extends MenuScreen {
     const s = this.game.settings || (this.game.settings = {}); s.seedMap3d = this.mode === '3d'; try { this.game.saveSettings(); } catch (e) { }
     this.ppb = this.mode === '3d' ? 1.5 : 1.8;
     this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
+    this.say(this.mode === '3d' ? '已切到 3D 立体视角：拖动旋转，左下方向键平移' : '已切回 2D 平面群系图');
   }
   zoomBy(f) {
-    const min = this.mode === '3d' ? 0.35 : 0.25, max = this.mode === '3d' ? 8 : 16;
+    const min = this.mode === '3d' ? 0.42 : 0.25, max = this.mode === '3d' ? 4.2 : 16;
     this.ppb = Math.max(min, Math.min(max, this.ppb * f));
-    this.s3dDirty = true;
+    this.lastKey = ''; this.s3dDirty = true; this.s3dKey = '';
   }
   recenter() {
     const g = this.game, p = g.player;
@@ -401,11 +443,18 @@ class SeedMapScreen extends MenuScreen {
   }
   // ---- 地图数据请求 ----
   desired(ui) {
-    const R = this.R;
-    const blocksW = R.w / this.ppb, blocksH = R.h / this.ppb;
-    const maxCells = this.mode === '3d' ? 40 : 72;
-    let step = 1; while (blocksW / step > maxCells || blocksH / step > maxCells) step <<= 1;
-    const cols = Math.max(2, Math.min(90, Math.ceil(blocksW / step) + 2)), rows = Math.max(2, Math.min(90, Math.ceil(blocksH / step) + 2));
+    const R = this.R, is3d = this.mode === '3d';
+    // 3D 透视要看到地平线附近，采样范围比屏幕大一圈；格子步长取 1/2/3/4/6/8/12/16... 里能装下的最小值
+    const cover = is3d ? 1.7 : 1;
+    const blocksW = R.w / this.ppb * cover, blocksH = R.h / this.ppb * cover;
+    const maxCells = is3d ? (this.touchUI() ? 42 : 56) : 72;
+    let step;
+    if (is3d) {
+      step = 64;
+      for (const c of [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64]) { if (blocksW / c <= maxCells && blocksH / c <= maxCells) { step = c; break; } }
+    } else { step = 1; while (blocksW / step > maxCells || blocksH / step > maxCells) step <<= 1; }
+    const lim = is3d ? 72 : 90;
+    const cols = Math.max(2, Math.min(lim, Math.ceil(blocksW / step) + 2)), rows = Math.max(2, Math.min(lim, Math.ceil(blocksH / step) + 2));
     const x0 = Math.floor((this.view.cx - blocksW / 2) / step) * step, z0 = Math.floor((this.view.cz - blocksH / 2) / step) * step;
     return { type: 'seedmap', x0, z0, step, cols, rows, dim: this.dim, heights: true, key: [this.seedNum, this.dim, step, x0, z0, cols, rows].join('|') };
   }
@@ -434,8 +483,11 @@ class SeedMapScreen extends MenuScreen {
   // ---- 输入 ----
   inMap(mx, my) { const R = this.R; return mx >= R.x && mx < R.x + R.w && my >= R.y && my < R.y + R.h; }
   mouseDown(ui, mx, my, button, shift) {
+    // 3D 左下角的触屏方向键（手机上平移视野；电脑上隐藏，用右键或 Shift 拖动平移）
+    const pad = this.panPadAt(mx, my);
+    if (pad) { this.panBy(pad); Sound.init && Sound.click && Sound.click(); return; }
     if (this.inMap(mx, my) && !ui.inputBox) {
-      const pan = button === 2 || (button === 0 && (this.mode !== '3d' || shift));
+      const pan = button === 2 || shift;
       if (button === 0 || button === 2) {
         this.drag = { mx, my, cx: this.view.cx, cz: this.view.cz, yaw: this.yaw3, tilt: this.tilt3, pan };
         return;
@@ -446,18 +498,23 @@ class SeedMapScreen extends MenuScreen {
   mouseMove(ui, mx, my) {
     const d = this.drag;
     if (d) {
-      const yaw = this.mode === '3d' ? d.yaw : 0;
-      if (!d.pan && this.mode === '3d') {
-        this.yaw3 = d.yaw + (mx - d.mx) * 0.008;
-        this.tilt3 = Math.max(0.3, Math.min(1.15, d.tilt + (my - d.my) * 0.004));
-        this.s3dDirty = true;
+      const dx0 = mx - d.mx, dy0 = my - d.my;
+      if (this.mode === '3d' && !d.pan) {
+        // 3D 自由环绕：左右拖动转视角，上下拖动改俯仰
+        this.yaw3 = d.yaw + dx0 * 0.008;
+        this.tilt3 = Math.max(0.18, Math.min(1.3, d.tilt + dy0 * 0.004));
+      } else if (this.mode === '3d') {
+        // 3D 平移：右键（或 Shift+左键）拖动，沿当前镜头朝向移动地面中心
+        const y = this.yaw3, cs = Math.cos(y), sn = Math.sin(y), k = 0.55 / this.ppb;
+        this.view.cx = d.cx + (-dx0 * cs - dy0 * sn) * k;
+        this.view.cz = d.cz + (dx0 * sn - dy0 * cs) * k;
+        this.lastKey = '';
       } else {
-        const sx = -(mx - d.mx) / this.ppb, sy = -(my - d.my) / (this.ppb * (this.mode === '3d' ? Math.max(0.3, this.tilt3) : 1));
-        const cos = Math.cos(yaw), sin = Math.sin(yaw);
-        const dx = sx * cos + sy * sin, dz = -sx * sin + sy * cos;
-        this.view.cx = d.cx + dx; this.view.cz = d.cz + dz;
-        this.s3dDirty = true;
+        // 2D：拖动画布平移
+        this.view.cx = d.cx - dx0 / this.ppb; this.view.cz = d.cz - dy0 / this.ppb;
+        this.lastKey = '';
       }
+      this.s3dDirty = true; this.s3dKey = '';
       return;
     }
     super.mouseMove(ui, mx, my);
@@ -471,11 +528,20 @@ class SeedMapScreen extends MenuScreen {
   key(ui, ev) {
     if (ui.inputBox) return false;
     const k = ev.key;
-    const pan = 60 / this.ppb;
-    if (k === 'ArrowLeft' || k === 'a' || k === 'A') { this.view.cx -= pan; this.s3dDirty = true; return true; }
-    if (k === 'ArrowRight' || k === 'd' || k === 'D') { this.view.cx += pan; this.s3dDirty = true; return true; }
-    if (k === 'ArrowUp' || k === 'w' || k === 'W') { this.view.cz -= pan; this.s3dDirty = true; return true; }
-    if (k === 'ArrowDown' || k === 's' || k === 'S') { this.view.cz += pan; this.s3dDirty = true; return true; }
+    if (this.mode === '3d') {
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') { this.panBy('left'); return true; }
+      if (k === 'ArrowRight' || k === 'd' || k === 'D') { this.panBy('right'); return true; }
+      if (k === 'ArrowUp' || k === 'w' || k === 'W') { this.panBy('up'); return true; }
+      if (k === 'ArrowDown' || k === 's' || k === 'S') { this.panBy('down'); return true; }
+      if (k === 'q' || k === 'Q') { this.yaw3 -= 0.18; this.s3dDirty = true; return true; }
+      if (k === 'e' || k === 'E') { this.yaw3 += 0.18; this.s3dDirty = true; return true; }
+    } else {
+      const pan = 60 / this.ppb;
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') { this.view.cx -= pan; this.lastKey = ''; return true; }
+      if (k === 'ArrowRight' || k === 'd' || k === 'D') { this.view.cx += pan; this.lastKey = ''; return true; }
+      if (k === 'ArrowUp' || k === 'w' || k === 'W') { this.view.cz -= pan; this.lastKey = ''; return true; }
+      if (k === 'ArrowDown' || k === 's' || k === 'S') { this.view.cz += pan; this.lastKey = ''; return true; }
+    }
     if (k === '+' || k === '=') { this.zoomBy(1.25); return true; }
     if (k === '-' || k === '_') { this.zoomBy(1 / 1.25); return true; }
     if (k === 'm' || k === 'M') { this.toggleMode(); return true; }
@@ -491,7 +557,7 @@ class SeedMapScreen extends MenuScreen {
     const g = this.game, c = ui.ctx, R = this.R;
     this.tickRequest(ui);
     // 顶栏文字
-    Font.draw(c, fitText('种子地图  ' + this.seed, ui.w - 8), 4, 5, '#FFFF80', false);
+    Font.draw(c, fitText('种子地图  ' + this.seed + (this.mode === '3d' ? '  [3D 立体]' : '  [2D 平面]'), ui.w - 8), 4, 5, '#FFFF80', false);
     if (this.note) Font.draw(c, fitText(this.note, ui.w - 8), 4, 14, (performance.now() - this.noteAt < 5000) ? '#A8D8FF' : '#78889A', false);
     else Font.draw(c, fitText(`${SM_DIM_CN[this.dim]} · 中心 ${Math.round(this.view.cx)}, ${Math.round(this.view.cz)} · ${this.ppb.toFixed(2)} px/格`, ui.w - 8), 4, 14, '#9AA8B8', false);
     // 地图区域
@@ -552,114 +618,272 @@ class SeedMapScreen extends MenuScreen {
       }
     }
   }
-  // ---- 3D 视图 ----
-  s3dSig(grid) { return [this.ppb, this.yaw3, this.tilt3, grid.key || '', this.view.cx.toFixed(0), this.view.cz.toFixed(0), this.markers.length, this.game.dim].join('|'); }
+  // ---- 3D 视图：像游戏内一样的透视方块地形（天空、雾、水面、森林、下界熔岩海、末地浮岛）----
+  s3dSig(grid) { return [this.ppb, this.yaw3.toFixed(4), this.tilt3.toFixed(4), grid.key || '', this.view.cx.toFixed(0), this.view.cz.toFixed(0), this.markers.length, this.dim, this.touchUI() ? 1 : 0, this.R.w, this.R.h].join('|'); }
   render3D(grid) {
-    const cw = Math.max(1, Math.floor(this.R.w)), ch = Math.max(1, Math.floor(this.R.h));
+    const R = this.R, cw = Math.max(1, Math.floor(R.w)), ch = Math.max(1, Math.floor(R.h));
     if (!this.s3d) this.s3d = document.createElement('canvas');
     const cv = this.s3d; if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
     const c = cv.getContext('2d');
-    c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#0b1018'; c.fillRect(0, 0, cw, ch);
-    const cols = grid.cols, rows = grid.rows, H = grid.heights, names = (typeof WG_DATA !== 'undefined' && WG_DATA.biome_order) || [];
-    if (!H) return;
-    // 顶点高度：格点高度 = 周围格子的平均
-    const VW = cols + 1, VH = rows + 1, VHt = new Float32Array(VW * VH);
-    for (let vj = 0; vj < VH; vj++) for (let vi = 0; vi < VW; vi++) {
-      let s = 0, n = 0;
-      for (let dj = -1; dj <= 0; dj++) for (let di = -1; di <= 0; di++) {
-        const i = vi + di, j = vj + dj;
-        if (i >= 0 && i < cols && j >= 0 && j < rows) { s += H[j * cols + i]; n++; }
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    const cols = grid.cols, rows = grid.rows, step = grid.step, n = cols * rows;
+    const names = (typeof WG_DATA !== 'undefined' && WG_DATA.biome_order) || [];
+    const dim = this.dim || 'overworld', seed = this.seedNum;
+    const clamp01 = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+    // ---- 天空 / 雾配色 ----
+    let skyTop, skyHor, fogC, sea = 63;
+    if (dim === 'nether') { skyTop = [42, 10, 10]; skyHor = [142, 48, 26]; fogC = [116, 36, 22]; }
+    else if (dim === 'end') { skyTop = [6, 5, 16]; skyHor = [44, 32, 76]; fogC = [36, 26, 62]; }
+    else { skyTop = [48, 104, 210]; skyHor = [188, 224, 250]; fogC = [176, 214, 244]; }
+    const fogR = fogC[0], fogG = fogC[1], fogB = fogC[2];
+    const grad = c.createLinearGradient(0, 0, 0, ch);
+    grad.addColorStop(0, 'rgb(' + skyTop.join(',') + ')'); grad.addColorStop(0.6, 'rgb(' + skyHor.join(',') + ')'); grad.addColorStop(1, 'rgb(' + fogC.join(',') + ')');
+    c.fillStyle = grad; c.fillRect(0, 0, cw, ch);
+    if (dim === 'end') {
+      for (let i = 0; i < 90; i++) {
+        const sx = Math.floor(smHash2(i, 1, seed + 7) * cw), sy = Math.floor(smHash2(i, 2, seed + 7) * ch * 0.66), hsh = smHash2(i, 4, seed + 7);
+        c.fillStyle = 'rgba(228,222,255,' + (0.22 + smHash2(i, 3, seed + 7) * 0.68).toFixed(2) + ')';
+        c.fillRect(sx, sy, hsh > 0.82 ? 2 : 1, hsh > 0.82 ? 2 : 1);
       }
-      VHt[vj * VW + vi] = n ? s / n : 64;
     }
-    // 平均高度作为基准
-    let sum = 0, cnt = 0; for (let k = 0; k < H.length; k++) { sum += H[k]; cnt++; }
-    const hBase = cnt ? sum / cnt : 64;
-    const k = this.ppb, cos = Math.cos(this.yaw3), sin = Math.sin(this.yaw3), tilt = this.tilt3, hy = Math.max(0.5, k * 0.42);
-    const cx = cw / 2, cy0 = ch * 0.58, step = grid.step;
-    const gx0 = grid.x0, gz0 = grid.z0, vcx = this.view.cx, vcz = this.view.cz;
-    const px = new Float32Array(VW * VH), py = new Float32Array(VW * VH), depth = new Float32Array(VW * VH);
-    for (let vj = 0; vj < VH; vj++) for (let vi = 0; vi < VW; vi++) {
-      const dx = (gx0 + vi * step - vcx) * k, dz = (gz0 + vj * step - vcz) * k;
-      const rx = dx * cos - dz * sin, rz = dx * sin + dz * cos, hrel = (VHt[vj * VW + vi] - hBase) * hy;
-      const idx = vj * VW + vi;
-      px[idx] = cx + rx; py[idx] = cy0 + rz * tilt - hrel; depth[idx] = rz;
-    }
-    // 格子按深度从远到近画
-    const cells = [];
+    // ---- 每格高度 / 类型（0 陆地 1 水 2 熔岩 3 虚空无方块）----
+    const Hd = new Float32Array(n), kind = new Uint8Array(n);
+    let minH = 1e9, maxH = -1e9, sumH = 0, cntH = 0;
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
-      const idx = j * cols + i, hc = H[idx];
-      const dx = (gx0 + (i + 0.5) * step - vcx) * k, dz = (gz0 + (j + 0.5) * step - vcz) * k;
-      cells.push([dx * sin + dz * cos, i, j]);
+      const k = j * cols + i, wx = grid.x0 + i * step, wz = grid.z0 + j * step;
+      let h, kd = 0;
+      if (dim === 'overworld') {
+        h = grid.heights ? grid.heights[k] : 64;
+        const nm = names[grid.biomes[k]] || '';
+        const water = /ocean|river/.test(nm) || h < 61;
+        if (water) { h = sea - 0.02; kd = 1; } else { if (h < 1) h = 1; kd = 0; }
+      } else if (dim === 'nether') {
+        h = 33 + smNoise2(wx * 0.018, wz * 0.018, seed) * 16 + smNoise2(wx * 0.06, wz * 0.06, seed + 3) * 7;
+        if (h < 32.2) { h = 32.2; kd = 2; } else kd = 0;
+      } else {
+        const r = Math.hypot(wx, wz), n1 = smNoise2(wx * 0.022, wz * 0.022, seed + 11), n2 = smNoise2(wx * 0.065, wz * 0.065, seed + 17);
+        const main = r < 92 + 34 * (n1 - 0.5) * 2;
+        const outer = r > 128 && n1 > 0.54 && n2 > 0.28;
+        if (!main && !outer) { kind[k] = 3; Hd[k] = -999; continue; }
+        h = main ? 58 + 15 * n1 + 5 * n2 - Math.max(0, r - 98) * 0.035 : 54 + 11 * n2;
+        h = Math.max(40, h); kd = 0;
+      }
+      Hd[k] = h; kind[k] = kd;
+      if (h < minH) minH = h; if (h > maxH) maxH = h; sumH += h; cntH++;
     }
-    cells.sort((a, b) => a[0] - b[0]);
-    this._p3 = { cos, sin, tilt, hy, k, cx, cy0, hBase, gx0, gz0, step, cols, rows, H, cw, ch };
-    const viewH = rows * step;
-    for (const cell of cells) {
-      const i = cell[1], j = cell[2];
-      const a = j * VW + i, b2 = a + 1, d2 = a + VW, e = d2 + 1;
-      // 视口外跳过
-      const minx = Math.min(px[a], px[b2], px[d2], px[e]), maxx = Math.max(px[a], px[b2], px[d2], px[e]);
-      const miny = Math.min(py[a], py[b2], py[d2], py[e]), maxy = Math.max(py[a], py[b2], py[d2], py[e]);
-      if (maxx < -4 || minx > cw + 4 || maxy < -4 || miny > ch + 4) continue;
-      const idx = j * cols + i, bi = grid.biomes[idx], name = names[bi] || '';
-      const rgb = mmBiomeRGB(name), hc = H[idx];
-      // 明暗：西北高则亮（假想光从左上照）
-      const hup = j > 0 ? H[idx - cols] : hc, hlf = i > 0 ? H[idx - 1] : hc;
-      const sh = Math.max(-0.55, Math.min(0.55, ((hc - hup) + (hc - hlf)) * 0.018 + (hc - hBase) * 0.0015));
-      c.fillStyle = mmShadeStr(rgb, sh);
-      c.beginPath(); c.moveTo(px[a], py[a]); c.lineTo(px[b2], py[b2]); c.lineTo(px[e], py[e]); c.lineTo(px[d2], py[d2]); c.closePath(); c.fill();
-      // 正面（离镜头最近的一条边）往下补侧壁，形成台阶感
-      const edges = [[a, b2, -1, 0], [b2, e, 0, 1], [e, d2, 1, 0], [d2, a, 0, -1]];
-      let front = null, fz = -1e9;
-      for (const ed of edges) { const zavg = (depth[ed[0]] + depth[ed[1]]) / 2; if (zavg > fz) { fz = zavg; front = ed; } }
-      if (front) {
-        const ni = i + front[2], nj = j + front[3];
-        const nh = (ni >= 0 && ni < cols && nj >= 0 && nj < rows) ? H[nj * cols + ni] : hc;
-        const drop = Math.max(1.2, Math.min(46, (hc - nh) * hy + 1.2));
-        c.fillStyle = mmShadeStr(rgb, sh - 0.5);
-        c.beginPath(); c.moveTo(px[front[0]], py[front[0]]); c.lineTo(px[front[1]], py[front[1]]);
-        c.lineTo(px[front[1]], py[front[1]] + drop); c.lineTo(px[front[0]], py[front[0]] + drop); c.closePath(); c.fill();
+    const hBase = cntH ? sumH / cntH : 64;
+    const baseY = Math.max(-64, minH - Math.max(10, step * 1.4));
+    // ---- 透视相机：围绕地面中心 (view.cx, hBase, view.cz) 的轨道相机 ----
+    const span = Math.max(cols, rows) * step;
+    const focal = Math.max(80, Math.min(cw * 0.92, ch * 1.35) * 0.82);
+    const dist = Math.max(40, focal / (Math.max(0.3, this.ppb) * 1.12));
+    const tx = this.view.cx, tz = this.view.cz, ty = hBase + 4;
+    let pitch = Math.max(0.18, Math.min(1.3, this.tilt3));
+    const altNeed = (maxH + 12 - ty) / Math.max(1, dist);
+    if (altNeed > Math.sin(pitch)) pitch = Math.min(1.42, Math.asin(Math.min(0.985, altNeed)));
+    const yaw = this.yaw3, cs = Math.cos(yaw), sn = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const camX = tx + sn * cp * dist, camY = ty + sp * dist, camZ = tz + cs * cp * dist;
+    const Fx = -sn * cp, Fy = -sp, Fz = -cs * cp;         // 前
+    const Rx = cs, Ry = 0, Rz = -sn;                       // 右
+    const Ux = -sn * sp, Uy = cp, Uz = -cs * sp;           // 上
+    const hw = cw / 2, hh = ch / 2;
+    const proj = (wx, wy, wz) => {
+      const vx = wx - camX, vy = wy - camY, vz = wz - camZ;
+      const dep = vx * Fx + vy * Fy + vz * Fz;
+      if (dep <= 0.6) return null;
+      return [hw + (vx * Rx + vy * Ry + vz * Rz) * focal / dep, hh - (vx * Ux + vy * Uy + vz * Uz) * focal / dep, dep];
+    };
+    this._cam3 = { camX, camY, camZ, Fx, Fy, Fz, Rx, Ry, Rz, Ux, Uy, Uz, focal, hw, hh, hBase, step, cols, rows, x0: grid.x0, z0: grid.z0, Hd, kind };
+    // 太阳（固定世界方向，转动视角时在天上移动）
+    if (dim === 'overworld') {
+      const sl = Math.hypot(0.45, 0.52, 0.72), sx = -0.45 / sl, sy = 0.52 / sl, sz = -0.72 / sl;
+      const fw = sx * Fx + sy * Fy + sz * Fz;
+      if (fw > 0.12) {
+        const px = hw + (sx * Rx + sy * Ry + sz * Rz) / fw * focal * 0.6, py = hh - (sx * Ux + sy * Uy + sz * Uz) / fw * focal * 0.6;
+        if (py < ch * 0.62 && py > -120 && px > -120 && px < cw + 120) {
+          const sg = c.createRadialGradient(px, py, 2, px, py, 36);
+          sg.addColorStop(0, 'rgba(255,250,215,0.95)'); sg.addColorStop(0.35, 'rgba(255,244,190,0.42)'); sg.addColorStop(1, 'rgba(255,240,180,0)');
+          c.fillStyle = sg; c.beginPath(); c.arc(px, py, 36, 0, 6.3); c.fill();
+          c.fillStyle = '#FFF8D8'; c.beginPath(); c.arc(px, py, 6, 0, 6.3); c.fill();
+        }
+      }
+      // 云层（在高空，透视投到天空里；画在地形前，被山挡住）
+      const cloudY = Math.max(maxH + 48, hBase + 72);
+      for (let q = 0; q < 14; q++) {
+        const wx = tx + (smHash2(q, 21, seed + 41) - 0.5) * span * 1.5, wz = tz + (smHash2(q, 22, seed + 42) - 0.5) * span * 1.5;
+        const wy = cloudY + smHash2(q, 23, seed + 43) * 26, ww = 22 + smHash2(q, 24, seed + 44) * 36, dd = 10 + smHash2(q, 25, seed + 45) * 18;
+        const pa = proj(wx - ww / 2, wy, wz - dd / 2), pb = proj(wx + ww / 2, wy, wz - dd / 2), pd = proj(wx + ww / 2, wy, wz + dd / 2), pe = proj(wx - ww / 2, wy, wz + dd / 2);
+        if (!pa || !pb || !pd || !pe) continue;
+        if ((pa[1] + pb[1] + pd[1] + pe[1]) / 4 > ch * 0.58) continue;
+        c.fillStyle = 'rgba(255,255,255,0.42)'; c.beginPath(); c.moveTo(pa[0], pa[1]); c.lineTo(pb[0], pb[1]); c.lineTo(pd[0], pd[1]); c.lineTo(pe[0], pe[1]); c.closePath(); c.fill();
       }
     }
-    // 标记与玩家（画在 3D 画布上）
-    const p3 = this._p3;
+    // ---- 每格配色：顶面 = 群系色（水面偏蓝），侧面 = 泥土/岩石色；带雾与方块明暗变化 ----
+    const earth = dim === 'nether' ? [78, 42, 34] : (dim === 'end' ? [122, 114, 88] : [108, 84, 58]);
+    const baseR = new Uint8Array(n), baseG = new Uint8Array(n), baseB = new Uint8Array(n);
+    const sideR = new Uint8Array(n), sideG = new Uint8Array(n), sideB = new Uint8Array(n);
+    for (let k = 0; k < n; k++) {
+      if (kind[k] === 3) continue;
+      let rgb;
+      if (kind[k] === 2) rgb = [236, 104, 26];
+      else rgb = mmBiomeRGB(names[grid.biomes[k]] || '');
+      let r = rgb[0], g = rgb[1], b = rgb[2];
+      if (kind[k] === 1) {
+        r = Math.max(20, Math.min(255, Math.round(r * 0.92 + 6))); g = Math.max(30, Math.min(255, Math.round(g * 0.95 + 8))); b = Math.max(60, Math.min(255, Math.round(b + 16)));
+      }
+      baseR[k] = r; baseG[k] = g; baseB[k] = b;
+      if (kind[k] === 1) { sideR[k] = Math.round(r * 0.55); sideG[k] = Math.round(g * 0.66); sideB[k] = Math.round(b * 0.86); }
+      else if (kind[k] === 2) { sideR[k] = Math.round(r * 0.72); sideG[k] = Math.round(g * 0.62); sideB[k] = Math.round(b * 0.56); }
+      else { sideR[k] = Math.round(r * 0.42 + earth[0] * 0.58); sideG[k] = Math.round(g * 0.42 + earth[1] * 0.58); sideB[k] = Math.round(b * 0.42 + earth[2] * 0.58); }
+    }
+    const styles = new Map(), FSH = [1.0, 0.80, 0.64, 0.86, 0.69]; // 顶 / +X / -X / +Z / -Z
+    const styleOf = (k, face, varq, fq) => {
+      const key = ((baseR[k] << 16) | (baseG[k] << 8) | baseB[k]) + '|' + kind[k] + '|' + face + '|' + varq + '|' + fq;
+      let st = styles.get(key); if (st) return st;
+      let r = face === 0 ? baseR[k] : sideR[k], g = face === 0 ? baseG[k] : sideG[k], b = face === 0 ? baseB[k] : sideB[k];
+      const mult = FSH[face] * (0.92 + varq * 0.022);
+      r = Math.max(0, Math.min(255, Math.round(r * mult))); g = Math.max(0, Math.min(255, Math.round(g * mult))); b = Math.max(0, Math.min(255, Math.round(b * mult)));
+      const f = fq / 12;
+      r = Math.round(r + (fogR - r) * f); g = Math.round(g + (fogG - g) * f); b = Math.round(b + (fogB - b) * f);
+      st = 'rgb(' + r + ',' + g + ',' + b + ')'; styles.set(key, st); return st;
+    };
+    const rawMStyle = (r, g, b, mult, f) => {
+      r = Math.max(0, Math.min(255, Math.round(r * mult))); g = Math.max(0, Math.min(255, Math.round(g * mult))); b = Math.max(0, Math.min(255, Math.round(b * mult)));
+      r = Math.round(r + (fogR - r) * f); g = Math.round(g + (fogG - g) * f); b = Math.round(b + (fogB - b) * f);
+      return 'rgb(' + r + ',' + g + ',' + b + ')';
+    };
+    const fgStart = dist * 1.02, fgEnd = dist * 2.35 + span * 0.30;
+    const D = new Float32Array(n), order = [];
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const k = j * cols + i; if (kind[k] === 3) continue;
+      const wx = grid.x0 + i * step, wz = grid.z0 + j * step, h = Hd[k];
+      const vx = wx - camX, vy = h - camY, vz = wz - camZ;
+      D[k] = vx * Fx + vy * Fy + vz * Fz;
+      if (D[k] >= 1) order.push(k);
+    }
+    order.sort((a, b) => D[b] - D[a]);
+    const hAt = (i, j) => { if (i < 0 || i >= cols || j < 0 || j >= rows) return -1e9; const k2 = j * cols + i; return kind[k2] === 3 ? -1e9 : Hd[k2]; };
+    const quad = (p1, p2, p3, p4, style, stroke) => {
+      if (!p1 || !p2 || !p3 || !p4) return;
+      c.fillStyle = style; c.beginPath(); c.moveTo(p1[0], p1[1]); c.lineTo(p2[0], p2[1]); c.lineTo(p3[0], p3[1]); c.lineTo(p4[0], p4[1]); c.closePath(); c.fill();
+      if (stroke) { c.strokeStyle = style; c.lineWidth = stroke; c.stroke(); }
+    };
+    const hs = step / 2;
+    for (const k of order) {
+      const j = (k / cols) | 0, i = k - j * cols;
+      const wx = grid.x0 + i * step, wz = grid.z0 + j * step, h = Hd[k], kd = kind[k];
+      const x0 = wx - hs, x1 = wx + hs, z0 = wz - hs, z1 = wz + hs;
+      const pa = proj(x0, h, z0), pb = proj(x1, h, z0), pc = proj(x1, h, z1), pd = proj(x0, h, z1);
+      if (!pa || !pb || !pc || !pd) continue;
+      // 视口外整格跳过
+      const minx = Math.min(pa[0], pb[0], pc[0], pd[0]), maxx = Math.max(pa[0], pb[0], pc[0], pd[0]);
+      const miny = Math.min(pa[1], pb[1], pc[1], pd[1]), maxy = Math.max(pa[1], pb[1], pc[1], pd[1]);
+      if (maxx < -8 || minx > cw + 8 || maxy < -8 || miny > ch + 8) continue;
+      const varq = kd === 1 ? (2 + ((i + j) & 1)) : Math.floor(smHash2(i * 3 + 1, j * 5 + 7, seed + 3) * 7);
+      const fq = Math.max(0, Math.min(10, Math.round(clamp01((D[k] - fgStart) / (fgEnd - fgStart)) * 0.86 * 12)));
+      // 只画朝向镜头的那一侧（+X / -X 二选一，+Z / -Z 二选一），高度差形成悬崖/海岸侧面
+      if (camX < x0) {
+        const hn = hAt(i - 1, j), yb = hn < -1e8 ? baseY : hn;
+        if (yb < h - 0.02) quad(pa, pd, proj(x0, yb, z1), proj(x0, yb, z0), styleOf(k, 2, varq, fq), 0.6);
+      } else if (camX > x1) {
+        const hn = hAt(i + 1, j), yb = hn < -1e8 ? baseY : hn;
+        if (yb < h - 0.02) quad(pc, pb, proj(x1, yb, z0), proj(x1, yb, z1), styleOf(k, 1, varq, fq), 0.6);
+      }
+      if (camZ < z0) {
+        const hn = hAt(i, j - 1), yb = hn < -1e8 ? baseY : hn;
+        if (yb < h - 0.02) quad(pb, pa, proj(x0, yb, z0), proj(x1, yb, z0), styleOf(k, 4, varq, fq), 0.6);
+      } else if (camZ > z1) {
+        const hn = hAt(i, j + 1), yb = hn < -1e8 ? baseY : hn;
+        if (yb < h - 0.02) quad(pd, pc, proj(x1, yb, z1), proj(x0, yb, z1), styleOf(k, 3, varq, fq), 0.6);
+      }
+      // 顶面
+      quad(pa, pb, pc, pd, styleOf(k, 0, varq, fq), 0.6);
+      // 水面高光小闪光
+      if (kd === 1 && smHash2(i * 9 + 2, j * 7 + 5, seed + 13) > 0.86) {
+        const mx = (pa[0] + pc[0]) / 2, my = (pa[1] + pc[1]) / 2; c.fillStyle = 'rgba(220,240,255,0.35)'; c.fillRect(mx - 1.5, my - 1, 3, 2);
+      }
+      // 森林：在格子里加一棵小方块树（像游戏里的树冠），让远景更像游戏内地形
+      const nm = names[grid.biomes[k]] || '';
+      if (kd === 0 && dim === 'overworld' && h > 62 && !/ocean|river|beach|desert|badlands|ice|peaks|snowy_plains|stony|mushroom|lava/.test(nm)) {
+        let td = 0;
+        if (/(^|_)(forest|birch_forest|dark_forest|flower_forest|taiga|jungle|bamboo_jungle|pale_garden|cherry_grove|mangrove_swamp|meadow|savanna|windswept_forest|grove|old_growth)/.test(nm)) td = 0.27;
+        else if (/forest|jungle|taiga|woods/.test(nm)) td = 0.22;
+        if (td && smHash2(i * 131 + 7, j * 71 + 3, seed + 9) < td) {
+          const ox = (smHash2(i * 13 + 1, j * 7 + 2, seed + 1) - 0.5) * step * 0.40, oz = (smHash2(i * 5 + 3, j * 11 + 4, seed + 2) - 0.5) * step * 0.40;
+          const tw = Math.max(1.8, step * 0.13), thT = Math.max(6, step * 0.42), mx = wx + ox, mz = wz + oz, yb = h, yt = h + thT;
+          let tc = nm === 'cherry_grove' ? [235, 174, 205] : (nm === 'pale_garden' ? [122, 138, 122] : (/snow|taiga|grove/.test(nm) ? [82, 112, 96] : [44, 104, 46]));
+          const bri = mmBiomeRGB(nm); tc = [tc[0] * 0.72 + bri[0] * 0.28, tc[1] * 0.72 + bri[1] * 0.28, tc[2] * 0.72 + bri[2] * 0.28];
+          const tf = fq / 12;
+          const tA = proj(mx - tw, yt, mz - tw), tB = proj(mx + tw, yt, mz - tw), tC = proj(mx + tw, yt, mz + tw), tD = proj(mx - tw, yt, mz + tw);
+          if (tA && tB && tC && tD) {
+            if (camX < mx) quad(tA, tD, proj(mx - tw, yb, mz + tw), proj(mx - tw, yb, mz - tw), rawMStyle(tc[0], tc[1], tc[2], 0.62, tf), 0.5);
+            else quad(tC, tB, proj(mx + tw, yb, mz - tw), proj(mx + tw, yb, mz + tw), rawMStyle(tc[0], tc[1], tc[2], 0.74, tf), 0.5);
+            if (camZ < mz) quad(tB, tA, proj(mx - tw, yb, mz - tw), proj(mx + tw, yb, mz - tw), rawMStyle(tc[0], tc[1], tc[2], 0.68, tf), 0.5);
+            else quad(tD, tC, proj(mx + tw, yb, mz + tw), proj(mx - tw, yb, mz + tw), rawMStyle(tc[0], tc[1], tc[2], 0.84, tf), 0.5);
+            quad(tA, tB, tC, tD, rawMStyle(tc[0], tc[1], tc[2], 1.04, tf), 0.5);
+          }
+        }
+      }
+    }
+    // ---- 结构标记与玩家（画在 3D 地形上）----
+    const hNear = (wx, wz) => {
+      const fi = (wx - grid.x0) / step, fj = (wz - grid.z0) / step;
+      if (fi < -0.5 || fj < -0.5 || fi > cols - 0.5 || fj > rows - 0.5) return null;
+      const i = Math.max(0, Math.min(cols - 1, Math.round(fi))), j = Math.max(0, Math.min(rows - 1, Math.round(fj))), k2 = j * cols + i;
+      return kind[k2] === 3 ? null : Hd[k2];
+    };
     for (const m of this.markers) {
-      const q = this.projectOnGrid(grid, m.x, m.z, 0);
-      if (!q) continue;
-      const mx = q.x, my = q.y;
-      if (mx < -10 || mx > cw + 10 || my < -10 || my > ch + 10) continue;
-      c.beginPath(); c.moveTo(mx, my - 7); c.lineTo(mx + 4, my - 2); c.lineTo(mx, my + 3); c.lineTo(mx - 4, my - 2); c.closePath();
+      const hm = hNear(m.x, m.z); if (hm === null) continue;
+      const q = proj(m.x, hm + 4, m.z); if (!q) continue;
+      const mx = q[0], my = q[1]; if (mx < -20 || mx > cw + 20 || my < -20 || my > ch + 20) continue;
+      c.strokeStyle = '#000'; c.lineWidth = 2; c.beginPath(); c.moveTo(mx, my + 8); c.lineTo(mx, my + 1); c.stroke();
+      c.beginPath(); c.moveTo(mx, my - 5); c.lineTo(mx + 4, my); c.lineTo(mx, my + 5); c.lineTo(mx - 4, my); c.closePath();
       c.fillStyle = m.col || '#FFD24A'; c.fill(); c.lineWidth = 1; c.strokeStyle = '#000'; c.stroke();
-      c.lineWidth = 2; c.strokeStyle = '#000'; c.beginPath(); c.moveTo(mx, my + 2); c.lineTo(mx, my + 9); c.stroke();
+      if (m.name) {
+        const lx = Math.max(2, Math.min(cw - Font.width(m.name) - 6, mx + 6)), ly = Math.max(2, Math.min(ch - 12, my - 6));
+        c.fillStyle = 'rgba(0,0,0,0.62)'; c.fillRect(lx - 2, ly - 1, Font.width(m.name) + 4, 10);
+        Font.draw(c, m.name, lx, ly, '#FFFFFF', false);
+      }
     }
     const g = this.game, pl = g.player;
     if (g.state === 'play' && pl && pl.pos && (g.dim || 'overworld') === this.dim) {
-      const q = this.projectOnGrid(grid, pl.pos[0], pl.pos[2], 0);
-      if (q && q.x > -8 && q.x < cw + 8 && q.y > -8 && q.y < ch + 8) {
-        c.beginPath(); c.moveTo(q.x, q.y - 7); c.lineTo(q.x + 4.5, q.y); c.lineTo(q.x, q.y + 7); c.lineTo(q.x - 4.5, q.y); c.closePath();
-        c.fillStyle = '#FFFFFF'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke();
+      const hp = hNear(pl.pos[0], pl.pos[2]);
+      if (hp !== null) {
+        const q = proj(pl.pos[0], hp + 2.5, pl.pos[2]);
+        const pyaw = pl.yaw || 0, fwx = -Math.sin(pyaw), fwz = -Math.cos(pyaw);
+        const q2 = proj(pl.pos[0] + fwx * 10, hp + 2.5, pl.pos[2] + fwz * 10);
+        if (q && q2) {
+          let dx = q2[0] - q[0], dy = q2[1] - q[1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; const bx = -dy, by = dx;
+          c.beginPath(); c.moveTo(q[0] + dx * 7, q[1] + dy * 7); c.lineTo(q[0] - dx * 4 + bx * 4, q[1] - dy * 4 + by * 4); c.lineTo(q[0] - dx * 2, q[1] - dy * 2); c.lineTo(q[0] - dx * 4 - bx * 4, q[1] - dy * 4 - by * 4); c.closePath();
+          c.fillStyle = '#FFFFFF'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1.2; c.stroke();
+        }
       }
     }
-    // 方向（N）提示
-    const nx = -sin * (cw / 2 - 10), ny = cy0 + (-cos) * tilt * (ch / 2) - (ch * 0.58 - ch * 0.42) * 0; // 简化：屏幕上方为正北投影
-    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(cw - 16, 3, 13, 12);
-    Font.center(c, 'N', cw - 10, 4, '#FF6B6B', false);
-    c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(3, ch - 13, Math.min(cw - 6, 118), 11);
-    Font.draw(c, '拖动旋转 · 右键平移 · 滚轮缩放', 6, ch - 12, '#A8B8C8', false);
+    // ---- 指北针（随镜头旋转）----
+    const nx = -Rz, ny = Uz, nl = Math.hypot(nx, ny) || 1, ndx = nx / nl, ndy = ny / nl, ccx = cw - 19, ccy = 19;
+    c.fillStyle = 'rgba(8,12,20,0.62)'; c.beginPath(); c.arc(ccx, ccy, 13, 0, 6.3); c.fill();
+    c.strokeStyle = 'rgba(200,210,230,0.45)'; c.lineWidth = 1; c.stroke();
+    c.fillStyle = '#FF6B6B'; c.beginPath(); c.moveTo(ccx + ndx * 10, ccy + ndy * 10); c.lineTo(ccx - ndy * 3.2 - ndx * 3, ccy + ndx * 3.2 - ndy * 3); c.lineTo(ccx + ndy * 3.2 - ndx * 3, ccy - ndx * 3.2 - ndy * 3); c.closePath(); c.fill();
+    Font.center(c, 'N', ccx, ccy - 4, '#FFFFFF', false);
+    // ---- 操作提示 ----
+    const hint = this.touchUI() ? '单指拖动旋转 · 左下方向键平移 · 底部按钮缩放' : '左键拖动旋转 · 右键平移 · 滚轮缩放';
+    const hwd = Math.min(cw - 8, Font.width(hint) + 8);
+    c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(cw - hwd - 4, ch - 14, hwd, 12);
+    Font.draw(c, hint, cw - hwd, ch - 13, '#B8C8D8', false);
     this.s3dDirty = false; this.s3dKey = this.s3dSig(grid);
   }
   projectOnGrid(grid, wx, wz, yOverride) {
-    const p = this._p3; if (!p) return null;
-    const half = grid.step / 2;
-    const dx = (wx - this.view.cx) * this.ppb, dz = (wz - this.view.cz) * this.ppb;
-    const rx = dx * Math.cos(this.yaw3) - dz * Math.sin(this.yaw3), rz = dx * Math.sin(this.yaw3) + dz * Math.cos(this.yaw3);
-    // 取附近格子高度
-    let i = Math.round((wx - grid.x0) / grid.step), j = Math.round((wz - grid.z0) / grid.step);
-    i = Math.max(0, Math.min(grid.cols - 1, i)); j = Math.max(0, Math.min(grid.rows - 1, j));
-    const h = grid.heights ? grid.heights[j * grid.cols + i] : p.hBase;
-    const hy = Math.max(0.5, this.ppb * 0.42);
-    return { x: p.cw / 2 + rx, y: p.ch * 0.58 + rz * this.tilt3 - (h - p.hBase) * hy };
+    const cam = this._cam3; if (!cam) return null;
+    let h = yOverride;
+    if (h === undefined || h === null || h === 0) {
+      const fi = (wx - grid.x0) / grid.step, fj = (wz - grid.z0) / grid.step;
+      const i = Math.max(0, Math.min(grid.cols - 1, Math.round(fi))), j = Math.max(0, Math.min(grid.rows - 1, Math.round(fj)));
+      const k = j * grid.cols + i, hd = cam.Hd && cam.Hd[k];
+      h = (hd !== undefined && hd > -900) ? hd : cam.hBase;
+    }
+    const vx = wx - cam.camX, vy = h - cam.camY, vz = wz - cam.camZ;
+    const dep = vx * cam.Fx + vy * cam.Fy + vz * cam.Fz; if (dep <= 0.6) return null;
+    return { x: cam.hw + (vx * cam.Rx + vy * cam.Ry + vz * cam.Rz) * cam.focal / dep, y: cam.hh - (vx * cam.Ux + vy * cam.Uy + vz * cam.Uz) * cam.focal / dep, d: dep };
   }
   draw3D(ui, R) {
     const c = ui.ctx, grid = this.grid;
@@ -668,6 +892,22 @@ class SeedMapScreen extends MenuScreen {
     const sig = this.s3dSig(grid);
     if (this.s3dDirty || this.s3dKey !== sig || !this.s3d) this.render3D(grid);
     if (this.s3d) c.drawImage(this.s3d, R.x, R.y);
+    // 触屏 3D 平移方向键（左下角；电脑上隐藏，用右键拖动 / WASD 平移）
+    if (this.touchUI()) {
+      const P = this.panPadRects();
+      for (const d in P) {
+        const r = P[d];
+        c.fillStyle = 'rgba(10,16,26,0.62)'; c.fillRect(r.x, r.y, r.w, r.h);
+        c.strokeStyle = 'rgba(210,222,238,0.5)'; c.lineWidth = 1; c.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+        const cx = r.x + r.w / 2, cy = r.y + r.h / 2, s = r.w * 0.22;
+        c.fillStyle = '#E8F0FF'; c.beginPath();
+        if (d === 'up') { c.moveTo(cx, cy - s); c.lineTo(cx + s * 0.85, cy + s * 0.55); c.lineTo(cx - s * 0.85, cy + s * 0.55); }
+        else if (d === 'down') { c.moveTo(cx, cy + s); c.lineTo(cx + s * 0.85, cy - s * 0.55); c.lineTo(cx - s * 0.85, cy - s * 0.55); }
+        else if (d === 'left') { c.moveTo(cx - s, cy); c.lineTo(cx + s * 0.55, cy + s * 0.85); c.lineTo(cx + s * 0.55, cy - s * 0.85); }
+        else { c.moveTo(cx + s, cy); c.lineTo(cx - s * 0.55, cy + s * 0.85); c.lineTo(cx - s * 0.55, cy - s * 0.85); }
+        c.closePath(); c.fill();
+      }
+    }
   }
 }
 if (typeof window !== 'undefined') { window.Minimap = Minimap; window.SeedMapScreen = SeedMapScreen; window.mmDrawHud = mmDrawHud; }

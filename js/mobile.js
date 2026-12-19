@@ -180,6 +180,9 @@ Object.assign(TOUCH_ICONS, {
     L.emote = { x: L.view.x - ts - gp, y: top, w: ts, h: ts };
     // vanilla's F3 screen (coordinates, facing, biome...): a button of its own (the user, 11-03)
     L.f3 = { x: L.emote.x - ts - gp, y: top, w: ts, h: ts };
+    // 触屏快捷入口：种子地图 / 小地图开关，排在顶部按钮最左边（手机没有 F7 / M 键盘）
+    L.seed = { x: L.f3.x - ts - gp, y: top, w: ts, h: ts };
+    L.map = { x: L.seed.x - ts - gp, y: top, w: ts, h: ts };
     if (g.mode !== 'spectator') {
       L.attack = { x: L.jump.x - B - gp, y: L.jump.y - B - gp, w: B, h: B };
       L.use = { x: L.jump.x, y: L.jump.y - B - gp, w: B, h: B };
@@ -187,7 +190,7 @@ Object.assign(TOUCH_ICONS, {
     }
     // kept clear of the safe area (the Toy capsule top right, a notch, the home bar)
     const sf = this.ui.safe();
-    for (const id of ['pause', 'chat', 'view', 'players', 'emote', 'f3']) if (L[id]) { L[id].x -= sf.r; L[id].y += sf.t; }
+    for (const id of ['pause', 'chat', 'view', 'players', 'emote', 'f3', 'seed', 'map']) if (L[id]) { L[id].x -= sf.r; L[id].y += sf.t; }
     for (const id of ['jump', 'descend', 'sprint', 'attack', 'use', 'interact']) if (L[id]) { L[id].x -= sf.r; L[id].y -= sf.b; }
     if (L.stickHome) { L.stickHome.x += sf.l; L.stickHome.y -= sf.b; L.stickZone.x += sf.l; }
     if (L.sneak) { L.sneak.x += sf.l; L.sneak.y -= sf.b; }
@@ -465,7 +468,7 @@ class TouchLayoutScreen extends MenuScreen {
   setScale(id, k) { const s = this.game.settings; s.touchScale = Object.assign({}, s.touchScale || {}, { [id]: Math.round(clamp(k, 0.5, 4) * 100) / 100 }); }
   save() { this.game.saveSettings(); if (this.done) { const d = this.done; this.done = null; d(); } else this.game.ui.open(this.parent); }
   discard() { const s = this.game.settings; s.touchLayout = JSON.parse(this.was.layout); s.touchScale = JSON.parse(this.was.scale); this.game.saveSettings(); this.game.ui.open(this.parent); }
-  ids() { return ['stick', 'dpad', 'sneak', 'jump', 'descend', 'sprint', 'attack', 'use', 'interact', 'inv', 'pause', 'chat', 'emote', 'f3', 'view']; }
+  ids() { return ['stick', 'dpad', 'sneak', 'jump', 'descend', 'sprint', 'attack', 'use', 'interact', 'inv', 'pause', 'chat', 'emote', 'f3', 'view', 'seed', 'map']; }
   rects() {
     const tc = this.game.ui.touch, L = tc.layout(), out = {};
     for (const id of this.ids()) {
@@ -516,7 +519,7 @@ class TouchLayoutScreen extends MenuScreen {
   }
   mouseUp() { if (this.drag) this.drag = null; }
   drawExtra(ui) {
-    const c = ui.ctx, R = this.rects(), names = { stick: '摇杆', dpad: '方向键', sneak: '潜行', jump: '跳跃', descend: '下降', sprint: '疾跑', attack: '攻击', use: '使用', interact: '互动', inv: '背包', pause: '暂停', chat: '聊天', emote: '快捷聊天', f3: 'F3', view: '视角' };
+    const c = ui.ctx, R = this.rects(), names = { stick: '摇杆', dpad: '方向键', sneak: '潜行', jump: '跳跃', descend: '下降', sprint: '疾跑', attack: '攻击', use: '使用', interact: '互动', inv: '背包', pause: '暂停', chat: '聊天', emote: '快捷聊天', seed: '种子地图', map: '小地图', f3: 'F3', view: '视角' };
     Font.center(c, fitText(this.sel ? '拖动按钮换位置；用 － ＋ 调这个按钮的大小' : '拖动按钮到顺手的位置；点一个按钮可以调它的大小', ui.w - 8), ui.w / 2, this.infoY !== undefined ? this.infoY : 30, '#FFFFFF');
     for (const id in R) {
       const r = R[id];
