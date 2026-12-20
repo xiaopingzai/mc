@@ -115,7 +115,7 @@ Game.prototype.collectDimSave = function () {
 // the entities a save keeps, and the record each is saved as (restoreMob reads it back)
 Game.prototype.isSavedEntity = function (e) { return (e instanceof Mob && e.persistent) || e instanceof EnderDragon || e instanceof EndCrystal || e.isVehicle || e.keepSaved; };
 Game.prototype.mobRecord = function (e) {
-  return { type: e.type, pos: [...e.pos], yaw: e.yaw, health: e.health, sheared: e.sheared, wool: e.woolColor, baby: e.baby ? e.growT : 0, size: typeof e.size === 'number' ? e.size : undefined, x: e.saveData ? e.saveData() : undefined, ride: e.vehicleRef && !e.remote ? 1 : undefined };
+  return { type: e.type, pos: [...e.pos], yaw: e.yaw, health: e.health, sheared: e.sheared, wool: e.woolColor, ignited: e.ignited || undefined, fuse: e.fuse >= 0 ? e.fuse : undefined, baby: e.baby ? e.growT : 0, size: typeof e.size === 'number' ? e.size : undefined, x: e.saveData ? e.saveData() : undefined, ride: e.vehicleRef && !e.remote ? 1 : undefined };
 };
 // Chunks that unload take their entities with them, like vanilla's: the saved kinds go back to the pending
 // list (restored when the chunk loads again, and saved from there), mobs that may despawn are dropped (they
@@ -142,7 +142,7 @@ Game.prototype.restoreMob = function (m) {
   e.yaw = m.yaw || 0;
   if (m.health != null && e.health != null) e.health = m.health;
   if (e instanceof Mob) {
-    e.sheared = m.sheared; e.woolColor = m.wool || 0;
+    e.sheared = m.sheared; e.woolColor = m.wool || 0; if (m.ignited) e.ignited = true; if (m.fuse !== undefined) e.fuse = m.fuse | 0;
     if (m.baby) { e.makeBaby(); e.growT = m.baby; }
     if (m.size && e.setSize) { e.setSize(m.size); e.health = m.health; }
     if (m.x && e.loadData) e.loadData(m.x);

@@ -2252,6 +2252,17 @@ class Game {
         if (e.give(held)) { if (this.mode !== 'creative') { held.count--; if (!held.count) p.inv.slots[p.inv.sel] = null; } p.swing(); }
         return;
       }
+      // 原版 Creeper.mobInteract：对苦力怕使用 flint_and_steel / fire_charge（ItemTags.CREEPER_IGNITERS）会点燃它
+      if (e.type === 'creeper' && e instanceof Mob && def && (def.key === 'flint_and_steel' || def.key === 'fire_charge')) {
+        const snd = def.key === 'fire_charge' ? 'item.firecharge.use' : 'item.flintandsteel.use';
+        try { Sound.ev(snd, e.pos, 1, 0.8 + Math.random() * 0.4) || Sound.fuse(e.pos); } catch (err) { }
+        e.ignite();
+        if (this.mode !== 'creative') {
+          if (def.key === 'flint_and_steel') this.damageHeld(1);
+          else { held.count--; if (!held.count) p.inv.slots[p.inv.sel] = null; }
+        }
+        p.swing(); return;
+      }
       if (def.key === 'shears' && e.type === 'sheep' && !e.sheared) {
         e.sheared = true;
         for (let i = 0, n = 1 + ((Math.random() * 3) | 0); i < n; i++) this.dropItem(e.pos[0], e.pos[1] + 1, e.pos[2], makeStack(128 + e.woolColor, 1));

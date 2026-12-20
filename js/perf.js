@@ -508,15 +508,25 @@ Game.prototype.graphicsChanged = function () {
 // to the old copy command, which works there)
 function copyText(text) {
   const old = () => {
+    let prev = null;
+    try { prev = document.activeElement; } catch (e) { }
+    let t = null;
     try {
-      const t = document.createElement('textarea'); t.value = text; t.readOnly = true;
+      t = document.createElement('textarea'); t.value = text; t.readOnly = true;
       t.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;';
       document.body.appendChild(t); t.focus(); t.select(); t.setSelectionRange(0, text.length);
-      const ok = document.execCommand('copy'); t.remove(); return ok;
+      const ok = document.execCommand('copy'); t.remove(); t = null;
+      return ok;
     } catch (e) { return false; }
+    finally { if (t) t.remove(); try { if (prev && prev.focus) prev.focus(); } catch (e) { } }
   };
-  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(() => true, () => old());
-  return Promise.resolve(old());
+  // execCommand 必须在点击事件里同步调用：在豆包 Web 的 iframe / 手机浏览器里，先等异步剪贴板 Promise 被拒后
+  // 用户手势已经丢失，再走旧的 copy 命令会被浏览器静默拒绝（种子地图“复制坐标”点了没反应）。
+  if (old()) return Promise.resolve(true);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { return navigator.clipboard.writeText(text).then(() => true, () => false); } catch (e) { return Promise.resolve(false); }
+  }
+  return Promise.resolve(false);
 }
 // F3 + L (vanilla starts a 10 s profile with it too): record 10 s, then copy the report
 Game.prototype.perfReport = function (ms = 10000) {

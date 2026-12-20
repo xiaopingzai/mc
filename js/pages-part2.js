@@ -5169,7 +5169,7 @@ class Mob extends Living {
     this.fireproof = !!T.fireproof;
     this.yaw = Math.random() * Math.PI * 2; this.bodyYaw = this.yaw;
     this.target = null; this.wander = null; this.wanderT = 0; this.panic = 0; this.attackCd = 0;
-    this.fuse = -1; this.prevFuse = -1; this.sheared = false; this.woolColor = 0;
+    this.fuse = -1; this.prevFuse = -1; this.ignited = false; this.sheared = false; this.woolColor = 0;
     this.persistent = !!T.passive;
     this.idleSound = 100 + Math.random() * 300;
     this.stuck = 0; this.eggT = 6000 + Math.random() * 6000;
@@ -5228,7 +5228,7 @@ class Mob extends Living {
     const dP = this.distTo(p);
     const day = (T.burns || this.type === 'spider') && g.isDay(); // (only those two ask - it was worked out for every mob)
     // despawn hostiles far away
-    if (!this.persistent && (dP > 100 || (dP > 40 && this.age > 600 && Math.random() < 0.001))) { this.dead = true; return; }
+    if (!this.persistent && !this.ignited && (dP > 100 || (dP > 40 && this.age > 600 && Math.random() < 0.001))) { this.dead = true; return; }
     // burn in daylight
     if (T.burns && day && !this.inWater && this.age % 20 === 0) {
       const sky = this.world.skyAt(Math.floor(this.pos[0]), Math.floor(this.pos[1] + this.h), Math.floor(this.pos[2]));
@@ -5263,9 +5263,12 @@ class Mob extends Living {
         this.turnTo(want, 0.4);
         // vanilla SwellGoal: lit within 3 blocks of a target it sees, it swells on while that one stays within 7 and in
         // sight, and back down otherwise - out of sight it went on and blew up behind the wall
-        const dt = this.distTo(t);
-        if (dt < 3 && this.sees(t)) { if (this.fuse < 0) { this.fuse = 0; Sound.fuse(this.pos); } }
-        else if (this.fuse >= 0 && (dt > 7 || !this.sees(t))) this.fuse = Math.max(-1, this.fuse - 2);
+        // 打火石 / 火焰弹点燃后（ignited）一直接着涨，不再随目标丢失而回退
+        if (!this.ignited) {
+          const dt = this.distTo(t);
+          if (dt < 3 && this.sees(t)) { if (this.fuse < 0) { this.fuse = 0; Sound.fuse(this.pos); } }
+          else if (this.fuse >= 0 && (dt > 7 || !this.sees(t))) this.fuse = Math.max(-1, this.fuse - 2);
+        }
         if (this.fuse < 0) fwd = 1;
       } else {
         this.turnTo(want, 0.4);
@@ -5294,7 +5297,7 @@ class Mob extends Living {
     }
     // (SwellGoal with no target: back down too - one lit at a player who then went creative, died or got away blew up
     // all the same, 2026-11-04 review)
-    if (this.fuse >= 0 && !this.target && this.type === 'creeper') this.fuse = Math.max(-1, this.fuse - 2);
+    if (this.fuse >= 0 && !this.target && !this.ignited && this.type === 'creeper') this.fuse = Math.max(-1, this.fuse - 2);
     if (this.creeperTick()) return;
     // in water: up (vanilla FloatGoal) - not the zombie and skeleton kinds, which sink
     const sinks = this.inWater && SINKING_MOBS.test(this.type);
@@ -5356,6 +5359,15 @@ class Mob extends Living {
     this.animate();
   }
   makeBaby() { this.baby = true; this.growT = 6000; this.w = this.T.w * 0.5; this.h = this.T.h * 0.5; return this; }
+  // 原版 Creeper.ignite：打火石 / 火焰弹在苦力怕身上点火，引信从 0 开始涨，30 tick 后爆炸
+  ignite() {
+    if (this.type !== 'creeper' || this.dead) return false;
+    if (!this.ignited) {
+      this.ignited = true;
+      if (this.fuse < 0) { this.fuse = 0; Sound.fuse(this.pos); }
+    } else if (this.fuse < 0) this.fuse = 0;
+    return true;
+  }
   creeperTick() {
     if (this.type !== 'creeper' || this.fuse < 0) { this.prevFuse = this.fuse; return false; }
     this.prevFuse = this.fuse;
@@ -11604,6 +11616,17 @@ class Game {
       if (typeof Piglin !== 'undefined' && e instanceof Piglin && held.id === ITEM_KEY.gold_ingot) {
         if (e.give(held)) { if (this.mode !== 'creative') { held.count--; if (!held.count) p.inv.slots[p.inv.sel] = null; } p.swing(); }
         return;
+      }
+      // 原版 Creeper.mobInteract：对苦力怕使用 flint_and_steel / fire_charge（ItemTags.CREEPER_IGNITERS）会点燃它
+      if (e.type === 'creeper' && e instanceof Mob && def && (def.key === 'flint_and_steel' || def.key === 'fire_charge')) {
+        const snd = def.key === 'fire_charge' ? 'item.firecharge.use' : 'item.flintandsteel.use';
+        try { Sound.ev(snd, e.pos, 1, 0.8 + Math.random() * 0.4) || Sound.fuse(e.pos); } catch (err) { }
+        e.ignite();
+        if (this.mode !== 'creative') {
+          if (def.key === 'flint_and_steel') this.damageHeld(1);
+          else { held.count--; if (!held.count) p.inv.slots[p.inv.sel] = null; }
+        }
+        p.swing(); return;
       }
       if (def.key === 'shears' && e.type === 'sheep' && !e.sheared) {
         e.sheared = true;

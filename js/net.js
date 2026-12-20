@@ -2189,7 +2189,7 @@ function netApplyMeta(net, e, m) {
   if (k === 'pillager' && has('is_charging_crossbow')) e.charging = !!m.is_charging_crossbow;
   if (k === 'witch' && has('using_item')) e.drinkT = m.using_item ? 10 : 0;
   if (k === 'ghast' && has('is_charging')) e.charge = m.is_charging ? 20 : 0;
-  if (k === 'creeper' && has('swell_dir')) { if (m.swell_dir > 0 && e.fuse < 0) e.fuse = 0; if (m.swell_dir < 0) e.fuse = -1; }
+  if (k === 'creeper' && has('swell_dir')) { if (m.swell_dir > 0) { e.ignited = true; if (e.fuse < 0) e.fuse = 0; } else { e.ignited = false; e.fuse = -1; } }
   if (k === 'polar_bear' && has('standing')) e.stand = m.standing ? 20 : 0;
   if (k === 'ocelot' && has('trusting')) e.trusting = !!m.trusting;
   if (k === 'allay' && has('dancing')) e.dance = !!m.dancing;
