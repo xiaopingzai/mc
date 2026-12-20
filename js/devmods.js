@@ -1301,45 +1301,76 @@ function devClearHostile(g, radius) {
     if (!s.devChunkBorders && !s.devHitboxes && !s.devLightMark) return;
     if (ui.hideHud) return;
     const p = this.player, v = [];
-    const L = (a, b, col) => v.push(a[0], a[1], a[2], col[0], col[1], col[2], col[3], b[0], b[1], b[2], col[0], col[1], col[2], col[3]);
-    const box = (x, y, z, w, h, d, col) => {
+    const pushLine = (arr, a, b, col) => arr.push(a[0], a[1], a[2], col[0], col[1], col[2], col[3], b[0], b[1], b[2], col[0], col[1], col[2], col[3]);
+    const L = (a, b, col) => pushLine(v, a, b, col);
+    const box = (x, y, z, w, h, d, col, arr = v) => {
       const c = [[x, y, z], [x + w, y, z], [x + w, y, z + d], [x, y, z + d], [x, y + h, z], [x + w, y + h, z], [x + w, y + h, z + d], [x, y + h, z + d]];
-      for (let i = 0; i < 4; i++) { L(c[i], c[(i + 1) % 4], col); L(c[i + 4], c[(i + 1) % 4 + 4], col); L(c[i], c[i + 4], col); }
+      for (let i = 0; i < 4; i++) { pushLine(arr, c[i], c[(i + 1) % 4], col); pushLine(arr, c[i + 4], c[(i + 1) % 4 + 4], col); pushLine(arr, c[i], c[i + 4], col); }
     };
+    // 原版 26.3 ChunkBorderRenderer（F3+G）：按玩家所在区块的原版几何与配色绘制，全高度包围、每 2 格细网格、每 16 格主环、玩家所在 16³ 子区块立方体
+    const cbRed = [], cbThin = [], cbMajor = [], cbTop = [];
     if (s.devChunkBorders) {
-      const col = [0.25, 0.95, 1, 0.75], pcx = Math.floor(p.pos[0]) >> 4, pcz = Math.floor(p.pos[2]) >> 4, y0 = Math.floor(p.pos[1]) - 1;
-      const R = 2;
-      for (let cx = pcx - R; cx <= pcx + R; cx++) for (let cz = pcz - R; cz <= pcz + R; cz++) {
-        const x = cx * 16, z = cz * 16;
-        L([x, y0, z], [x + 16, y0, z], col); L([x + 16, y0, z], [x + 16, y0, z + 16], col);
-        L([x + 16, y0, z + 16], [x, y0, z + 16], col); L([x, y0, z + 16], [x, y0, z], col);
-        L([x, y0, z], [x, y0 + 6, z], col); L([x + 16, y0, z], [x + 16, y0 + 6, z], col);
-        L([x, y0, z + 16], [x, y0 + 6, z + 16], col); L([x + 16, y0, z + 16], [x + 16, y0 + 6, z + 16], col);
+      const bx = Math.floor(p.pos[0] / 16) * 16, bz = Math.floor(p.pos[2] / 16) * 16;
+      const TEAL = [0, 155 / 255, 155 / 255, 1], YELLOW = [1, 1, 0, 1], RED = [1, 0, 0, 0.5], MAJOR = [0.25, 0.25, 1, 1];
+      const line = (arr, x1, y1, z1, x2, y2, z2, col) => pushLine(arr, [x1, y1, z1], [x2, y2, z2], col);
+      const yMax = HEIGHT;
+      // 1) 16 格粗红柱（4x4 个区块交点），半透明、线宽 4
+      for (let i = -16; i <= 32; i += 16) for (let j = -16; j <= 32; j += 16) line(cbRed, bx + i, 0, bz + j, bx + i, yMax, bz + j, RED);
+      // 2) 玩家区块四面：每 2 格一根细竖线，4 的倍数为青色，其余黄色
+      for (let i = 2; i < 16; i += 2) {
+        const col = i % 4 === 0 ? TEAL : YELLOW;
+        line(cbThin, bx + i, 0, bz, bx + i, yMax, bz, col);
+        line(cbThin, bx + i, 0, bz + 16, bx + i, yMax, bz + 16, col);
+        line(cbThin, bx, 0, bz + i, bx, yMax, bz + i, col);
+        line(cbThin, bx + 16, 0, bz + i, bx + 16, yMax, bz + i, col);
+      }
+      // 3) 全高度每 2 格一圈方形细环，8 的倍数为青色，其余黄色
+      for (let y = 0; y <= yMax; y += 2) {
+        const col = y % 8 === 0 ? TEAL : YELLOW;
+        line(cbThin, bx, y, bz, bx, y, bz + 16, col);
+        line(cbThin, bx, y, bz + 16, bx + 16, y, bz + 16, col);
+        line(cbThin, bx + 16, y, bz + 16, bx + 16, y, bz, col);
+        line(cbThin, bx + 16, y, bz, bx, y, bz, col);
+      }
+      // 4) 玩家区块四角粗主线（蓝紫白，线宽 4）
+      for (const i of [0, 16]) for (const j of [0, 16]) line(cbMajor, bx + i, 0, bz + j, bx + i, yMax, bz + j, MAJOR);
+      // 5) 玩家所在 16×16×16 子区块立方体（永远在最上层，线宽 1）
+      const sy = Math.floor(p.pos[1] / 16) * 16;
+      box(bx, sy, bz, 16, 16, 16, MAJOR, cbTop);
+      // 6) 每 16 格高度一圈粗主环（线宽 4）
+      for (let y = 0; y <= yMax; y += 16) {
+        line(cbMajor, bx, y, bz, bx, y, bz + 16, MAJOR);
+        line(cbMajor, bx, y, bz + 16, bx + 16, y, bz + 16, MAJOR);
+        line(cbMajor, bx + 16, y, bz + 16, bx + 16, y, bz, MAJOR);
+        line(cbMajor, bx + 16, y, bz, bx, y, bz, MAJOR);
       }
     }
     if (s.devHitboxes) {
-      // 原版 F3+B：白色碰撞箱 + 蓝色视线（眼高沿朝向 2 格）
-      const col = [1, 1, 1, 0.9], eyeCol = [0.28, 0.58, 1, 1];
+      // 原版 F3+B：白色碰撞箱、红色眼高带、纯蓝视线箭头（2 格）；第一人称不画自己，第三人称才画自己
+      const col = [1, 1, 1, 1], bandCol = [1, 0, 0, 1], eyeCol = [0, 0, 1, 1];
+      const eyeVal = (e, h) => { const x = e.eye; return (typeof x === 'function' ? x() : (typeof x === 'number' ? x : h * 0.85)); };
       const eyeLine = (px, py, pz, yaw, pitch) => {
         const y = yaw || 0, pt = pitch || 0, cp = Math.cos(pt);
         const d = [-Math.sin(y) * cp, Math.sin(pt), -Math.cos(y) * cp];
         L([px, py, pz], [px + d[0] * 2, py + d[1] * 2, pz + d[2] * 2], eyeCol);
       };
       const shaft = (e, dx, dz, dist2) => {
-        if (!e || e.dead || e.deathTime > 0) return;
+        if (!e || e.dead || e.deathTime > 0 || e.invisible) return;
         if (dx * dx + dz * dz > dist2) return;
-        const w = (e.w || 0.6) / 2, h = e.h || 1.8;
+        const w = (e.w || 0.6) / 2, h = e.h || 1.8, eh = eyeVal(e, h);
         box(e.pos[0] - w, e.pos[1], e.pos[2] - w, w * 2, h, w * 2, col);
-        const ey = e.pos[1] + (e.eye ? e.eye() : h * 0.85);
-        if (e.yaw !== undefined || e.pitch !== undefined) eyeLine(e.pos[0], ey, e.pos[2], e.yaw || 0, e.pitch || 0);
+        box(e.pos[0] - w, e.pos[1] + eh - 0.01, e.pos[2] - w, w * 2, 0.02, w * 2, bandCol);
+        if (e.yaw !== undefined || e.pitch !== undefined) eyeLine(e.pos[0], e.pos[1] + eh, e.pos[2], e.yaw || 0, e.pitch || 0);
       };
-      // 玩家自己的碰撞箱（第三人称也能看到）
-      const pw = (p.w || 0.6) / 2, ph = p.h || 1.8;
-      box(p.pos[0] - pw, p.pos[1], p.pos[2] - pw, pw * 2, ph, pw * 2, col);
-      const dir = this.lookDir ? this.lookDir() : [0, 0, -1];
-      const ex = p.pos[0], ey = p.pos[1] + (p.eye ? p.eye() : 1.62), ez = p.pos[2];
-      L([ex, ey, ez], [ex + dir[0] * 2, ey + dir[1] * 2, ez + dir[2] * 2], eyeCol);
-      for (const e of this.entities) shaft(e, e.pos[0] - p.pos[0], e.pos[2] - p.pos[2], 64 * 64);
+      if (this.perspective > 0) {
+        const pw = (p.w || 0.6) / 2, ph = p.h || 1.8, peh = eyeVal(p, ph);
+        box(p.pos[0] - pw, p.pos[1], p.pos[2] - pw, pw * 2, ph, pw * 2, col);
+        box(p.pos[0] - pw, p.pos[1] + peh - 0.01, p.pos[2] - pw, pw * 2, 0.02, pw * 2, bandCol);
+        const dir = this.lookDir ? this.lookDir() : [0, 0, -1];
+        const ex = p.pos[0], ey = p.pos[1] + peh, ez = p.pos[2];
+        L([ex, ey, ez], [ex + dir[0] * 2, ey + dir[1] * 2, ez + dir[2] * 2], eyeCol);
+      }
+      for (const e of this.entities) shaft(e, e.pos[0] - p.pos[0], e.pos[2] - p.pos[2], 128 * 128);
     }
     if (s.devLightMark) {
       const now = performance.now();
@@ -1363,8 +1394,53 @@ function devClearHostile(g, radius) {
       const col = [1, 0.3, 0.3, 0.9];
       for (const [x, y, z] of this._devLightCache || []) box(x + 0.08, y + 0.02, z + 0.08, 0.84, 0.12, 0.84, col);
     }
-    if (!v.length) return;
     const gl = r.gl;
+    // WebGL 的线宽被固定为 1px，原版 F3+G 的线宽 4 用屏幕空间等宽四边形还原（粗红柱、粗蓝紫主柱/主环）
+    const thickQuads = (src) => {
+      if (!src.length) return [];
+      const out = [], cam = r.camPos, f = this.lookDir ? this.lookDir() : [0, 0, -1];
+      const fl = Math.hypot(f[0], f[1], f[2]) || 1, fx = f[0] / fl, fy = f[1] / fl, fz = f[2] / fl;
+      const H = Math.max(1, r.canvas.height), fov = (this.curFov || s.fov || 70) * Math.PI / 180;
+      const pxScale = 2 * Math.tan(fov / 2) / H; // 每像素对应的深度比例（半宽 2px，即 4px 线宽）
+      for (let i = 0; i + 13 < src.length; i += 14) {
+        let a = [src[i], src[i + 1], src[i + 2]], b = [src[i + 7], src[i + 8], src[i + 9]], col = [src[i + 3], src[i + 4], src[i + 5], src[i + 6]];
+        const lx = b[0] - a[0], ly = b[1] - a[1], lz = b[2] - a[2], ll = Math.hypot(lx, ly, lz);
+        if (ll < 1e-6) continue;
+        let da = (a[0] - cam[0]) * fx + (a[1] - cam[1]) * fy + (a[2] - cam[2]) * fz;
+        let db = (b[0] - cam[0]) * fx + (b[1] - cam[1]) * fy + (b[2] - cam[2]) * fz;
+        const near = 0.05;
+        if (da < near && db < near) continue;
+        if (da < near) { const t = (near - da) / (db - da); a = [a[0] + lx * t, a[1] + ly * t, a[2] + lz * t]; da = near; }
+        else if (db < near) { const t = (near - db) / (da - db); b = [b[0] - lx * t, b[1] - ly * t, b[2] - lz * t]; db = near; }
+        const off = (P, depth, sgn) => {
+          const vx = P[0] - cam[0], vy = P[1] - cam[1], vz = P[2] - cam[2];
+          // cross(L, V) = 投影到屏幕上与线垂直的方向
+          let nx = ly * vz - lz * vy, ny = lz * vx - lx * vz, nz = lx * vy - ly * vx;
+          const nl = Math.hypot(nx, ny, nz);
+          if (nl < 1e-5) { nx = 1; ny = 0; nz = 0; }
+          const half = 2 * pxScale * Math.max(near, depth);
+          const inv = half / (nl < 1e-5 ? 1 : nl);
+          nx *= inv; ny *= inv; nz *= inv;
+          return [P[0] + nx * sgn, P[1] + ny * sgn, P[2] + nz * sgn];
+        };
+        const a1 = off(a, da, 1), a2 = off(a, da, -1), b1 = off(b, db, 1), b2 = off(b, db, -1);
+        const push = (P) => out.push(P[0], P[1], P[2], col[0], col[1], col[2], col[3]);
+        push(a1); push(a2); push(b1); push(a1); push(b1); push(b2);
+      }
+      return out;
+    };
+    // 原版 Gizmos 线默认参与深度测试，只有玩家所在子区块立方体 alwaysOnTop
+    if (cbRed.length || cbThin.length || cbMajor.length || cbTop.length) {
+      gl.enable(gl.DEPTH_TEST);
+      try {
+        const redT = thickQuads(cbRed), majorT = thickQuads(cbMajor);
+        if (redT.length) r.drawLines(redT, [1, 1, 1, 1], gl.TRIANGLES);
+        if (cbThin.length) { gl.lineWidth(1); r.drawLines(cbThin, [1, 1, 1, 1]); }
+        if (majorT.length) r.drawLines(majorT, [1, 1, 1, 1], gl.TRIANGLES);
+        if (cbTop.length) { gl.disable(gl.DEPTH_TEST); r.drawLines(cbTop, [1, 1, 1, 1]); }
+      } finally { gl.lineWidth(1); gl.enable(gl.DEPTH_TEST); }
+    }
+    if (!v.length) return;
     gl.disable(gl.DEPTH_TEST);
     try { r.drawLines(v, [1, 1, 1, 1]); } finally { gl.enable(gl.DEPTH_TEST); }
   };
