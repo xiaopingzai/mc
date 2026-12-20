@@ -96,6 +96,8 @@ class TouchControls {
     // 启动页是原生 HTML 层（启动动画 / 「点击开始」按钮）。这里不能 preventDefault，
     // 否则手机浏览器不会合成 click，玩家就会觉得「点击开始」完全没反应。
     if (e.target && e.target.closest && e.target.closest('#boot')) return;
+    // 复制坐标兜底弹窗（原生 textarea）：把手势留给系统长按/选区菜单，不能 preventDefault 吃掉
+    if (e.target && e.target.closest && e.target.closest('#opus-copy-sheet')) return;
     ui.lastTouch = performance.now();
     const play = this.playing();
     if (play && !this.on()) return; // touch controls off: leave the browser's mouse emulation alone

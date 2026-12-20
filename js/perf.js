@@ -507,26 +507,104 @@ Game.prototype.graphicsChanged = function () {
 // (the clipboard API refused - inside the Toy page's frame on Edge, feedback 2026-11-01 「识别码复制不了」 - falls back
 // to the old copy command, which works there)
 function copyText(text) {
-  const old = () => {
+  text = String(text == null ? '' : text);
+  // 旧 copy 命令：必须在点击产生的同一次调用栈里同步执行。iOS Safari 上只读/透明 textarea 有时选不中，
+  // 再叠一层 contentEditable 选区兜底；仅当 copy 事件确实触发时才认为成功。
+  const legacy = () => {
     let prev = null;
     try { prev = document.activeElement; } catch (e) { }
-    let t = null;
-    try {
-      t = document.createElement('textarea'); t.value = text; t.readOnly = true;
-      t.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;';
-      document.body.appendChild(t); t.focus(); t.select(); t.setSelectionRange(0, text.length);
-      const ok = document.execCommand('copy'); t.remove(); t = null;
-      return ok;
-    } catch (e) { return false; }
-    finally { if (t) t.remove(); try { if (prev && prev.focus) prev.focus(); } catch (e) { } }
+    const attempt = (editable) => {
+      let t = null, fired = false;
+      const onCopy = () => { fired = true; };
+      try {
+        t = document.createElement(editable ? 'div' : 'textarea');
+        if (editable) { t.contentEditable = 'true'; t.setAttribute('inputmode', 'none'); t.textContent = text; }
+        else { t.value = text; t.readOnly = true; t.setAttribute('inputmode', 'none'); }
+        t.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;padding:0;border:0;margin:0;opacity:0.01;font-size:16px;line-height:1;color:transparent;background:transparent;z-index:2147483647;overflow:hidden;white-space:pre;-webkit-user-select:text;user-select:text;caret-color:transparent;';
+        document.body.appendChild(t);
+        try { t.focus({ preventScroll: true }); } catch (e) { try { t.focus(); } catch (e2) { } }
+        if (editable) {
+          const r = document.createRange(); r.selectNodeContents(t);
+          const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        } else {
+          t.select(); try { t.setSelectionRange(0, text.length); } catch (e) { }
+        }
+        document.addEventListener('copy', onCopy, true);
+        const res = !!document.execCommand('copy');
+        document.removeEventListener('copy', onCopy, true);
+        return res && fired;
+      } catch (e) { try { document.removeEventListener('copy', onCopy, true); } catch (e2) { } return false; }
+      finally { if (t) { try { t.remove(); } catch (e) { } } }
+    };
+    let ok = attempt(false);
+    if (!ok) ok = attempt(true);
+    try { if (prev && prev.focus) prev.focus({ preventScroll: true }); } catch (e) { try { if (prev && prev.focus) prev.focus(); } catch (e2) { } }
+    return ok;
   };
-  // execCommand 必须在点击事件里同步调用：在豆包 Web 的 iframe / 手机浏览器里，先等异步剪贴板 Promise 被拒后
-  // 用户手势已经丢失，再走旧的 copy 命令会被浏览器静默拒绝（种子地图“复制坐标”点了没反应）。
-  if (old()) return Promise.resolve(true);
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    try { return navigator.clipboard.writeText(text).then(() => true, () => false); } catch (e) { return Promise.resolve(false); }
-  }
-  return Promise.resolve(false);
+  // Clipboard API 也在同一手势里同步发起（先拿 Promise 再跑旧命令，不 await 以免丢失用户手势）；
+  // 在支持的环境里 writeText 成功即确认写入，旧命令失败也不影响；两边都失败才返回 false 走手动复制面板。
+  let clipP = null;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      const p = navigator.clipboard.writeText(text);
+      if (p && p.then) clipP = p;
+    }
+  } catch (e) { clipP = null; }
+  const ok = legacy();
+  if (clipP) return clipP.then(() => true, () => ok);
+  return Promise.resolve(ok);
+}
+// 剪贴板被 iframe / 手机 WebView 彻底拦截时的兜底：显示一个可长按/全选/右键复制的原生文本框。
+function closeCopySheet() { try { const e = document.getElementById('opus-copy-sheet'); if (e) e.remove(); } catch (err) { } }
+function showCopySheet(text, label) {
+  text = String(text == null ? '' : text);
+  closeCopySheet();
+  const box = document.createElement('div');
+  box.id = 'opus-copy-sheet';
+  box.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.58);padding:16px;box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;';
+  const card = document.createElement('div');
+  card.style.cssText = 'width:min(360px,100%);box-sizing:border-box;background:#1d2738;border:2px solid #6f8bb0;border-radius:10px;padding:14px;color:#eaf2ff;box-shadow:0 8px 30px rgba(0,0,0,.5);';
+  const title = document.createElement('div');
+  title.textContent = label ? ('复制坐标 · ' + label) : '复制坐标';
+  title.style.cssText = 'font-size:16px;font-weight:700;margin-bottom:6px;color:#ffe28a;';
+  const tip = document.createElement('div');
+  tip.textContent = '浏览器拦截了自动复制：请长按或点选下面坐标，再点“全选/复制”。';
+  tip.style.cssText = 'font-size:12px;line-height:1.5;color:#aebdd2;margin-bottom:10px;';
+  const ta = document.createElement('textarea');
+  ta.readOnly = true; ta.value = text; ta.rows = 2;
+  ta.style.cssText = 'width:100%;box-sizing:border-box;font:700 20px/1.4 ui-monospace,Consolas,monospace;color:#ffffff;background:#0c1320;border:1px solid #4c6b92;border-radius:6px;padding:10px 8px;text-align:center;resize:none;outline:none;-webkit-user-select:text;user-select:text;touch-action:auto;';
+  const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;margin-top:10px;';
+  const btn = (txt, bg, fg) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = txt;
+    b.style.cssText = 'flex:1;min-height:40px;border:1px solid #55739b;border-radius:6px;background:' + bg + ';color:' + fg + ';font:600 14px system-ui,sans-serif;cursor:pointer;touch-action:manipulation;';
+    return b;
+  };
+  const copyB = btn('重新复制', '#3d6b3a', '#ffffff');
+  const selB = btn('全选', '#2b3a52', '#dce8f8');
+  const closeB = btn('关闭', '#2b3a52', '#dce8f8');
+  row.append(copyB, selB, closeB);
+  card.append(title, tip, ta, row); box.appendChild(card); document.body.appendChild(box);
+  const selectAll = () => {
+    try { ta.focus({ preventScroll: true }); } catch (e) { try { ta.focus(); } catch (e2) { } }
+    try { ta.select(); ta.setSelectionRange(0, ta.value.length); } catch (e) { }
+  };
+  setTimeout(selectAll, 30);
+  selB.addEventListener('click', (e) => { e.preventDefault(); selectAll(); });
+  closeB.addEventListener('click', (e) => { e.preventDefault(); closeCopySheet(); });
+  copyB.addEventListener('click', (e) => {
+    e.preventDefault();
+    Promise.resolve(typeof copyText === 'function' ? copyText(text) : false).then((ok) => {
+      if (ok) {
+        copyB.textContent = '已复制 ✓'; copyB.style.background = '#2f6b3a';
+        tip.textContent = '已复制到剪贴板，可以粘贴坐标了。';
+        setTimeout(closeCopySheet, 550);
+      } else {
+        tip.textContent = '浏览器仍拦截自动复制：请长按上面的坐标手动复制。';
+        selectAll();
+      }
+    });
+  });
+  box.addEventListener('click', (e) => { if (e.target === box) closeCopySheet(); });
 }
 // F3 + L (vanilla starts a 10 s profile with it too): record 10 s, then copy the report
 Game.prototype.perfReport = function (ms = 10000) {

@@ -5,8 +5,10 @@
 function bindInput(g) {
   const canvas = g.canvas, ui = g.ui;
   const locked = () => document.pointerLockElement === canvas;
+  const inCopySheet = (e) => !!(e && e.target && e.target.closest && e.target.closest('#opus-copy-sheet'));
   window.addEventListener('keydown', (e) => {
     if (document.activeElement === ui.input) return;
+    if (inCopySheet(e)) return;
     Sound.init();
     const code = e.code;
     if (code === 'Escape' && !e.repeat) g.escHeld = performance.now();
@@ -69,6 +71,7 @@ function bindInput(g) {
   });
   const freeMouse = () => g.lockFails > 0 && !locked() && !touchOn(g);
   window.addEventListener('mousemove', (e) => {
+    if (inCopySheet(e)) return;
     if ((locked() || freeMouse()) && !ui.screen && g.state === 'play') {
       const p = g.player, st = g.settings, s = st.sens * 0.006 + 0.0006;
       if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return; // browser glitch spikes
@@ -79,10 +82,10 @@ function bindInput(g) {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   ui.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   // (Edge's mouse gestures start from a right-button drag on the page: the right button and its menu kept from it)
-  window.addEventListener('contextmenu', (e) => { if (e.target !== ui.input) e.preventDefault(); }, true);
-  window.addEventListener('mousedown', (e) => { if (e.button === 2 && e.target !== ui.input) e.preventDefault(); }, true);
+  window.addEventListener('contextmenu', (e) => { if (e.target !== ui.input && !inCopySheet(e)) e.preventDefault(); }, true);
+  window.addEventListener('mousedown', (e) => { if (e.button === 2 && e.target !== ui.input && !inCopySheet(e)) e.preventDefault(); }, true);
   window.addEventListener('mousedown', (e) => {
-    if (e.target === ui.input) return;
+    if (e.target === ui.input || inCopySheet(e)) return;
     Sound.init();
     if (ui.screen) { ui.mouseDown(e); return; }
     if (g.state !== 'play') return;
@@ -92,11 +95,13 @@ function bindInput(g) {
     for (const act of bindingsFor(g, 'Mouse' + e.button)) pressAction(g, act, e);
   });
   window.addEventListener('mouseup', (e) => {
+    if (inCopySheet(e)) return;
     if (ui.screen) { ui.mouseUp(e); }
     if (g.rawMouse) g.rawMouse[e.button] = false;
     for (const act of bindingsFor(g, 'Mouse' + e.button)) releaseAction(g, act);
   });
   window.addEventListener('wheel', (e) => {
+    if (inCopySheet(e)) return;
     if (ui.screen) { ui.wheelShift = e.shiftKey; ui.wheel(e.deltaY); return; }
     if (g.state !== 'play') return;
     // vanilla scroll: wheel sensitivity scales the steps, discrete scrolling counts one step per notch

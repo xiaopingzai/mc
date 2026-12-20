@@ -183,7 +183,7 @@ function sfStateName(id, meta) {
   // 否则导出的 NBT palette 是空属性，重新导入时朝向、top/bottom、axis 全丢。
   if (!props) {
     if (b.stairs) props = { facing: ['east', 'west', 'south', 'north'][meta & 3] || 'east', half: (meta & 4) ? 'top' : 'bottom', shape: stairShapeOf(meta) };
-    else if (b.ladder) props = { facing: ({ 0: 'west', 1: 'east', 4: 'north', 5: 'south' })[meta] || 'north' };
+    else if (b.ladder) props = { facing: ({ 0: 'east', 1: 'west', 4: 'south', 5: 'north' })[meta] || 'north' };
     else if (b.slab) props = { type: ['bottom', 'top', 'double'][meta & 3] || 'bottom' };
     else if (b.axis) props = { axis: ['y', 'x', 'z'][meta & 3] || 'y' };
     else props = {};
@@ -208,8 +208,8 @@ function sfStateId(name, props) {
   if (!b.states || !b.states.length) {
     if (b.stairs) return [id, stairMeta(props && props.facing, props && props.half, props && props.shape)];
     if (b.ladder) {
-      const lf = { west: 0, east: 1, north: 4, south: 5 }[props && props.facing];
-      return [id, lf === undefined ? 2 : lf];
+      const lf = { east: 0, west: 1, south: 4, north: 5 }[props && props.facing];
+      return [id, lf === undefined ? 3 : lf];
     }
     if (b.slab) {
       const t = ['bottom', 'top', 'double'].indexOf(props && props.type);
@@ -218,6 +218,11 @@ function sfStateId(name, props) {
     if (b.axis) {
       const a = ['y', 'x', 'z'].indexOf(props && props.axis);
       return [id, a < 0 ? 0 : a];
+    }
+    if (b.facing && props && props.facing) {
+      let m = { west: 0, east: 1, north: 4, south: 5 }[props.facing] ?? 0;
+      if (b.chestLike) { if (props.type === 'left') m |= 16; else if (props.type === 'right') m |= 32; }
+      return [id, m];
     }
     return [id, 0];
   }

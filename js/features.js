@@ -64,12 +64,14 @@ const Features = (() => {
     if (id === undefined) { stateCache.set(key, null); return null; }
     const b = BLOCKS[id];
     let meta = 0;
-    if (b && b.states) {
+    if (b && b.states && b.states.length) {
       let best = 0, bestScore = -1;
       b.states.forEach((s, i) => { let sc = 0; for (const k in p) if (s[k] === String(p[k])) sc++; else if (k in s) sc -= 10; if (sc > bestScore) { bestScore = sc; best = i; } });
       meta = best;
     } else if (b && b.stairs && p.facing) meta = stairMeta(p.facing, p.half, p.shape);
     else if (b && b.axis && p.axis) meta = { y: 0, x: 1, z: 2 }[p.axis];
+    else if (b && b.ladder && p.facing) { const m = { east: 0, west: 1, south: 4, north: 5 }[p.facing]; meta = m === undefined ? 3 : m; }
+    else if (b && b.facing && p.facing) meta = { west: 0, east: 1, north: 4, south: 5 }[p.facing] ?? 0;
     else if (name === 'snow' && p.layers) meta = 0;
     r = [id, meta];
     stateCache.set(key, r);

@@ -1812,7 +1812,8 @@ class World {
     if (!props) return 0;
     const p = Object.assign({}, props);
     const DIRS4 = ['north', 'east', 'south', 'west'];
-    const turn = (f) => DIRS4[(DIRS4.indexOf(f) + rot / 90 + 4) % 4];
+    // 原版 Rotation.rotate(Direction)：仅水平方向随时钟旋转；末地烛 facing=up/down 绝不能进 DIRS4 索引
+    const turn = (f) => { const i = DIRS4.indexOf(f); return i < 0 ? f : DIRS4[(i + rot / 90) % 4]; };
     if (rot && p.facing) p.facing = turn(p.facing);
     if (rot && key === 'purpur_pillar' && p.axis && p.axis !== 'y') p.axis = rot % 180 ? (p.axis === 'x' ? 'z' : 'x') : p.axis;
     // 通用：在方块自己的 states 表里找属性全匹配的那一项。
@@ -1822,9 +1823,11 @@ class World {
     if (b && b.states) {
       for (let i = 0; i < b.states.length; i++) {
         const st = b.states[i] || {};
-        let ok = true;
-        for (const k in p) if (String(st[k]) !== String(p[k])) { ok = false; break; }
-        if (ok) return i;
+        let ok = true, cmp = 0;
+        // 只比较状态表里认识的属性：模板有时带 powered/waterlogged 等附加属性（例如末地船的龙首带 powered=false），
+        // 游戏内方块状态表没有这一项时不能因此整项匹配失败退回默认朝北。
+        for (const k in st) if (p[k] !== undefined) { cmp++; if (String(st[k]) !== String(p[k])) { ok = false; break; } }
+        if (ok && cmp > 0) return i;
       }
     }
     if (key === 'purpur_pillar') return p.axis === 'x' ? 1 : p.axis === 'z' ? 2 : 0;
@@ -1833,7 +1836,13 @@ class World {
       return stairMeta(p.facing, p.half, p.shape || 'straight');
     }
     if (key === 'purpur_slab') return p.type === 'top' ? 1 : 0;
-    if (key === 'ladder') { const lm = { west: 0, east: 1, north: 4, south: 5 }[p.facing]; return lm === undefined ? 2 : lm; }
+    // 新版 ladder 的 facing 是「梯子朝外的一侧」，旧版 meta 记录的是贴墙侧（0西 1东 4北 5南），两者相反
+    if (key === 'ladder') { const lm = { west: 1, east: 0, north: 5, south: 4 }[p.facing]; return lm === undefined ? 2 : lm; }
+    // 箱子/末影箱/熔炉等旧版 facing 方块：meta 就是正面朝向的 DIRS 索引
+    if (b && b.facing && p.facing) {
+      const fm = { west: 0, east: 1, north: 4, south: 5 }[p.facing];
+      if (fm !== undefined) return fm;
+    }
     return 0;
   }
   // ===================== 末地城：26.2 EndCityPieces 完整递归生成器的复刻 =====================
@@ -1846,19 +1855,19 @@ class World {
   // transform 的 pivot 是 BlockPos.ZERO，所以这里就是纯旋转、不做 bbox 归零——
   // 归零会让不同尺寸的父子 piece 之间产生 (sx-1)/(sz-1) 的偏移，整座城会散架。
   endCityRot(x, z, rot) {
-    // 26.3 StructureTemplate.transform / Rotation.CLOCKWISE_90：
-    //   90° -> (z, -x)，270° -> (-z, x)。之前写反了（90° 当成了逆时针），
-    //   所有桥 / 塔的连接件都按反方向旋转，桥尾台阶会朝错边，看上去像没接上。
-    if (rot === 90) return [z, -x];
+    // 26.3 StructureTemplate.transform（反编译核对）：
+    //   Rotation.CLOCKWISE_90 -> (-z, x)，COUNTERCLOCKWISE_90 -> (z, -x)。
+    // 这里 rot 按原版 Rotation 枚举：90=顺时针、270=逆时针。和 structgen.js rotPos 一致。
+    if (rot === 90) return [-z, x];
     if (rot === 180) return [-x, -z];
-    if (rot === 270) return [-z, x];
+    if (rot === 270) return [z, -x];
     return [x, z];
   }
   // addPiece 的原点差：calculateConnectedPosition 里两次尺寸补偿相减抵消，只剩纯旋转
   endCityDelta(x, y, z, rot) {
-    if (rot === 90) return [z, y, -x];
+    if (rot === 90) return [-z, y, x];
     if (rot === 180) return [-x, y, -z];
-    if (rot === 270) return [-z, y, x];
+    if (rot === 270) return [z, y, -x];
     return [x, y, z];
   }
   // 原版 bbox = fromCorners(transform(0,0,0), transform(sx-1,sy-1,sz-1)).move(origin)，
@@ -1867,9 +1876,9 @@ class World {
     const t = this.endCityTpl(name); if (!t) return null;
     const ax = t.s[0] - 1, az = t.s[2] - 1;
     let x0 = x, z0 = z, x1 = x, z1 = z;
-    if (rot === 90) { x1 = x + az; z0 = z - ax; }
+    if (rot === 90) { x0 = x - az; z1 = z + ax; }
     else if (rot === 180) { x0 = x - ax; z0 = z - az; }
-    else if (rot === 270) { x0 = x - az; z1 = z + ax; }
+    else if (rot === 270) { x1 = x + az; z0 = z - ax; }
     else { x1 = x + ax; z1 = z + az; }
     return [x0, y, z0, x1, y + t.s[1] - 1, z1];
   }

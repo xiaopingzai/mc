@@ -634,14 +634,24 @@ Game.prototype.spawnMobsDim = function () {
   const hostiles = this.entities.filter(e => e instanceof Mob && e.T.hostile).length;
   if (this.dim === 'end') {
     if (hostiles >= 24) return;
-    for (let k = 0; k < 2; k++) {
-      const a = Math.random() * Math.PI * 2, d = 16 + Math.random() * 40;
+    // 原版末地外岛会持续在实心末地石表面刷末影人：多试几个落点（含玩家附近 6~48 格），
+    // 避开紫颂树/建筑顶和虚空，保证小岛上也能正常刷出，而不是落在海量虚空采样里被直接丢弃。
+    let made = 0;
+    for (let k = 0; k < 14 && made < 2; k++) {
+      const a = Math.random() * Math.PI * 2, d = k < 8 ? 6 + Math.random() * 26 : 16 + Math.random() * 32;
       const x = Math.floor(p.pos[0] + Math.sin(a) * d), z = Math.floor(p.pos[2] + Math.cos(a) * d);
       if (!w.isLoaded(x, z)) continue;
-      const y = w.surfaceY(x, z) + 1;
-      if (y < 10 || w.getBlock(x, y - 1, z) !== 172) continue;
+      let y = w.surfaceY(x, z) + 1;
+      if (y < 4) continue;
+      // 紫颂树、箱子或建筑顶面：向下找最近的可站立末地石表面
+      let down = 0;
+      while (down++ < 8 && y > 4 && w.getBlock(x, y - 1, z) !== 172) y--;
+      if (y < 4 || w.getBlock(x, y - 1, z) !== 172) continue;
+      if (w.getBlock(x, y, z) !== 0 || w.getBlock(x, y + 1, z) !== 0) continue;
       const m = new Enderman(this, x + 0.5, y, z + 0.5);
-      if (!m.collides(m.box())) this.entities.push(m);
+      if (m.collides(m.box())) continue;
+      m.persistent = false;
+      this.entities.push(m); made++;
     }
     return;
   }

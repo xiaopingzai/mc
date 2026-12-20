@@ -13050,8 +13050,9 @@ function mapVanillaState(str) {
   if ((id === WATER || id === LAVA) && props.level !== undefined) { const l = +props.level || 0; return [id, l >= 8 ? 8 : l]; }
   const b = BLOCKS[id];
   if (key === 'redstone_wire' && +props.power > 0 && typeof WIRE_ID !== 'undefined') { const r = Features.stateOf({ Name: key, Properties: props }) || [id, 0]; return [WIRE_ID[+props.power], r[1]]; }
-  if (b.states) return Features.stateOf({ Name: key, Properties: props }) || [id, 0];
+  if (b.states && b.states.length) return Features.stateOf({ Name: key, Properties: props }) || [id, 0];
   if (b.stairs && props.facing) return [id, stairMeta(props.facing, props.half, props.shape)];
+  if (b.ladder && props.facing) { const m = { east: 0, west: 1, south: 4, north: 5 }[props.facing]; return [id, m === undefined ? 3 : m]; }
   if (b.facing && props.facing) {
     let m = FACE_META[props.facing] ?? 0;
     if (b.chestLike) { if (props.type === 'left') m |= 16; else if (props.type === 'right') m |= 32; }
@@ -13908,12 +13909,14 @@ const Features = (() => {
     if (id === undefined) { stateCache.set(key, null); return null; }
     const b = BLOCKS[id];
     let meta = 0;
-    if (b && b.states) {
+    if (b && b.states && b.states.length) {
       let best = 0, bestScore = -1;
       b.states.forEach((s, i) => { let sc = 0; for (const k in p) if (s[k] === String(p[k])) sc++; else if (k in s) sc -= 10; if (sc > bestScore) { bestScore = sc; best = i; } });
       meta = best;
     } else if (b && b.stairs && p.facing) meta = stairMeta(p.facing, p.half, p.shape);
     else if (b && b.axis && p.axis) meta = { y: 0, x: 1, z: 2 }[p.axis];
+    else if (b && b.ladder && p.facing) { const m = { east: 0, west: 1, south: 4, north: 5 }[p.facing]; meta = m === undefined ? 3 : m; }
+    else if (b && b.facing && p.facing) meta = { west: 0, east: 1, north: 4, south: 5 }[p.facing] ?? 0;
     else if (name === 'snow' && p.layers) meta = 0;
     r = [id, meta];
     stateCache.set(key, r);

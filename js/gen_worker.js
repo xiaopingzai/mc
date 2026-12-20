@@ -20,6 +20,11 @@
     f.int = (n) => Math.floor(f() * n);
     return f;
   }
+  function endColTopOk(EN, x, z) {
+    // 等价于原版 EndCityStructure 的 5×5 列最低地表 >=60 检查；先用稀疏密度探测，省掉完整 column 扫描
+    for (let y = 124; y >= 60; y -= 8) if (EN.density(x, y, z) > 0) return true;
+    return false;
+  }
   function endCityAnchorAt(seedI, gx, gz) {
     const SP = 16, SEP = 9;
     let h = (seedI | 0) ^ (gx * 374761393) ^ (gz * 668265263);
@@ -28,6 +33,14 @@
     const px = gx * SP + gr.int(SP - SEP), pz = gz * SP + gr.int(SP - SEP);
     const bx = px * 16 + 7, bz = pz * 16 + 7;
     if (Math.hypot(bx, bz) < 1024) return null;
+    // 与 world.js endCityAnchorRaw 对齐：城市必须落在外岛实地上，虚空中的候选锚点不显示
+    const EN = (typeof ENDNOISE !== 'undefined') ? ENDNOISE : (self.ENDNOISE || null);
+    if (EN) {
+      for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+        const x = bx + dx, z = bz + dz;
+        if (x * x + z * z < 1024 * 1024 || !endColTopOk(EN, x, z)) return null;
+      }
+    }
     return { cx: px, cz: pz, x: bx, z: bz };
   }
   function endFeaturesIn(seedStr, x0, z0, x1, z1) {
@@ -158,17 +171,20 @@
             const iv = (gen && gen.biomeIdx && gen.biomeIdx.get('the_void'));
             const bio = new Uint8Array(cols * rows);
             const hgt = m.heights ? new Int16Array(cols * rows) : null; if (hgt) hgt.fill(64);
+            const dens = new Float32Array(cols * rows);
             const EN = (typeof ENDNOISE !== 'undefined') ? ENDNOISE : (self.ENDNOISE || null);
             if (EN && iv !== undefined) {
-              // 与原版末地外岛同一套密度函数：y=56 附近有实心末地石即岛屿，其余是虚空
+              // 与原版末地外岛同一套密度函数：y=56/64 附近有实心末地石即岛屿，其余是虚空；
+              // dens 保留有符号密度供 2D 种子地图做平滑海岸线和地形明暗
               for (let j = 0; j < rows; j++) for (let c = 0; c < cols; c++) {
-                const x = x0 + c * step, z = z0 + j * step;
-                let land = EN.density(x, 56, z) > 0;
-                if (!land && EN.density(x, 64, z) > 0) land = true;
-                bio[j * cols + c] = land ? ei : iv;
+                const x = x0 + c * step, z = z0 + j * step, k = j * cols + c;
+                const d1 = EN.density(x, 56, z), d2 = EN.density(x, 64, z), d = d1 > d2 ? d1 : d2;
+                dens[k] = d;
+                bio[k] = d > 0 ? ei : iv;
               }
-            } else bio.fill(ei);
-            post({ type: 'seedmap', id: m.id, cols, rows, step, x0, z0, dim: 'end', biomes: bio, heights: hgt, query: m.query || null, key: m.key || null }, hgt ? [bio.buffer, hgt.buffer] : [bio.buffer]);
+            } else { bio.fill(ei); dens.fill(1); }
+            const tr = [bio.buffer, dens.buffer]; if (hgt) tr.push(hgt.buffer);
+            post({ type: 'seedmap', id: m.id, cols, rows, step, x0, z0, dim: 'end', biomes: bio, dens, heights: hgt, query: m.query || null, key: m.key || null }, tr);
             return;
           }
           const G = genFor(wantDim), dim = G.dim;
