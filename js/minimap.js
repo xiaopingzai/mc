@@ -1393,8 +1393,38 @@ function smIsSlimeChunk(seedNum, cx, cz) {
   } catch (e) { return false; }
 }
 const SM_ICONS = new Map();
+// 种子地图结构图标：和主流种子地图（Chunkbase 等）一样直接用原版物品/方块图标，而不是手绘像素块
+const SM_FEAT_ITEM = {
+  village: 'bell', outpost: 'crossbow', ancient_city: 'sculk_shrieker', trial_chambers: 'trial_spawner',
+  monument: 'sea_lantern', mansion: 'dark_oak_door', ruined_portal: 'crying_obsidian', desert_pyramid: 'sandstone',
+  jungle_pyramid: 'mossy_cobblestone', swamp_hut: 'cauldron', igloo: 'snow_block', shipwreck: 'oak_boat',
+  ocean_ruin: 'prismarine_shard', buried_treasure: 'chest', mineshaft: 'rail', trail_ruins: 'brush',
+  abandoned_camp: 'campfire', fortress: 'nether_bricks', bastion: 'gilded_blackstone', nether_fossil: 'bone',
+  end_city: 'purpur_block', end_ship: 'elytra', stronghold: 'ender_eye', slime_chunk: 'slime_block',
+  spawn: 'compass', pos: 'target',
+};
+function smItemFeatIcon(name) {
+  try {
+    if (typeof item !== 'function' || typeof ITEMS === 'undefined') return null;
+    const id = item(name);
+    const gm = (typeof game !== 'undefined') ? game : null;
+    if (!(id >= 0) || !ITEMS[id] || !gm || !gm.ui || !gm.ui.itemIcon) return null;
+    const src = gm.ui.itemIcon(id);
+    if (!src) return null;
+    const cv = document.createElement('canvas'); cv.width = 20; cv.height = 20;
+    const k = cv.getContext('2d');
+    k.imageSmoothingEnabled = true; k.imageSmoothingQuality = 'high';
+    k.drawImage(src, 1, 1, 18, 18);
+    return cv;
+  } catch (e) { return null; }
+}
 function smFeatIcon(key) {
   let cv = SM_ICONS.get(key); if (cv) return cv;
+  const itemName = SM_FEAT_ITEM[key];
+  if (itemName) {
+    cv = smItemFeatIcon(itemName);
+    if (cv) { SM_ICONS.set(key, cv); return cv; }
+  }
   cv = document.createElement('canvas'); cv.width = 20; cv.height = 20;
   const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
   const q = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
@@ -2513,11 +2543,11 @@ class SeedMapScreen extends MenuScreen {
     this.say((SM_FEATS[k] && SM_FEATS[k].cn || k) + (this.featOn(k) ? '：显示' : '：隐藏'));
   }
   addBiomeY(d) {
-    if (this.dim !== 'overworld') { this.say('群系高度层只对主世界有效'); return; }
     this.biomeY = smClamp(this.biomeY + d, -64, 320);
-    this.tiles = new Map(); this.tileNeed = []; this.tileBusy = 0;
-    this.say('主世界群系采样高度层 Y=' + this.biomeY + '（范围 -64 ~ 320）');
+    if (this.dim === 'overworld') { this.tiles = new Map(); this.tileNeed = []; this.tileBusy = 0; }
+    this.say((this.dim === 'overworld' ? '群系采样高度层' : '当前 Y 层') + ' Y=' + this.biomeY + '（复制坐标会使用这个 Y，范围 -64 ~ 320）');
   }
+  copyY() { const y = Math.round(Number(this.biomeY)); return isFinite(y) ? y : 64; }
   waypoints() {
     const s = this.game.settings || (this.game.settings = {});
     const all = s.smWaypoints || (s.smWaypoints = {});
@@ -2577,7 +2607,9 @@ class SeedMapScreen extends MenuScreen {
   }
   promptCoord() {
     const u = this.game.ui, w = u.w, bw = Math.min(230, w - 8), ix = Math.max(4, Math.floor(w / 2 - bw / 2));
-    this.coordDraft = Math.round(this.view.cx) + ',' + Math.round(this.view.cz);
+    this.coordDraft = this.mode === '2d'
+      ? (Math.round(this.view.cx) + ' ' + this.copyY() + ' ' + Math.round(this.view.cz))
+      : (Math.round(this.view.cx) + ',' + Math.round(this.view.cz));
     u.showInput(ix, 5, bw, 13, this.coordDraft, (v) => {
       u.hideInput();
       if (!this.applyCoord(v != null ? v : this.coordDraft)) this.say('坐标格式：X Y Z（原版坐标可直接粘贴，如 -17 68 25），或 X,Z（如 120,-340）');
@@ -2602,23 +2634,24 @@ class SeedMapScreen extends MenuScreen {
       this.copyTextSay(x + ' ' + y + ' ' + z, '视野中心');
     } else {
       const x = Math.round(this.view.cx), z = Math.round(this.view.cz);
-      this.copyTextSay(x + ', ' + z, '视野中心');
+      this.copyTextSay(x + ' ' + this.copyY() + ' ' + z, '视野中心');
     }
   }
-  markCoordText(m) {
+  markCoordText(m, fallbackY) {
     if (!m) return '';
-    const y = (m.y != null && isFinite(+m.y)) ? Math.round(+m.y) : null;
+    let y = (m.y != null && isFinite(+m.y)) ? Math.round(+m.y) : null;
+    if (y == null && fallbackY != null && isFinite(+fallbackY)) y = Math.round(+fallbackY);
     return y != null ? (Math.round(m.x) + ' ' + y + ' ' + Math.round(m.z)) : (Math.round(m.x) + ', ' + Math.round(m.z));
   }
   copyHoverOrView() {
     if (this.mode === '2d' && this.hoverMark) {
       const m = this.hoverMark;
-      this.copyTextSay(this.markCoordText(m), m.label ? '[' + m.label + ']' : '');
+      this.copyTextSay(this.markCoordText(m, this.copyY()), m.label ? '[' + m.label + ']' : '');
       return;
     }
     if (this.mode === '2d' && this.hover2) {
       const x = Math.floor(this.hover2.wx), z = Math.floor(this.hover2.wz);
-      this.copyTextSay(x + ', ' + z, '光标处');
+      this.copyTextSay(x + ' ' + this.copyY() + ' ' + z, '光标处');
       return;
     }
     if (this.mode === '3d' && this.hoverBlock) {
@@ -2728,8 +2761,7 @@ class SeedMapScreen extends MenuScreen {
     if (d && d.mode === '2d' && !d.moved && button === 0 && this.mode === '2d') {
       const hit = this.findMarkAt(mx, my);
       this.selMark = hit ? { kind: hit.kind, label: hit.label, x: hit.x, z: hit.z } : null;
-      if (hit && hit.kind === 'loc') this.copyTextSay(this.markCoordText(hit), hit.label ? '[' + hit.label + ']' : '');
-      else if (hit) this.copyTextSay(this.markCoordText(hit), hit.label ? '[' + hit.label + ']' : '');
+      if (hit) this.copyTextSay(this.markCoordText(hit, this.copyY()), hit.label ? '[' + hit.label + ']' : '');
     } else if (d && d.mode === '3d' && !d.moved && button === 0 && this.mode === '3d' && this.inMap(mx, my) && !this.hitHud3D(mx, my)) {
       // 点击方块：返回名称/坐标，可存为路径点
       const g = this.game;
@@ -2836,7 +2868,7 @@ class SeedMapScreen extends MenuScreen {
   markTipLines(m) {
     const lines = [m.label];
     if (m.y != null && isFinite(m.y)) lines.push('X: ' + Math.round(m.x) + '   Y: ' + Math.round(m.y) + '   Z: ' + Math.round(m.z));
-    else lines.push('X: ' + Math.round(m.x) + '   Z: ' + Math.round(m.z));
+    else lines.push('X: ' + Math.round(m.x) + '   Y: ' + this.copyY() + '（当前层）   Z: ' + Math.round(m.z));
     if (m.detail) for (const ln of String(m.detail).split('\n')) if (ln) lines.push(ln);
     if (m.d > 0) lines.push('距离: ' + Math.round(m.d) + ' 格');
     else {
@@ -2935,13 +2967,13 @@ class SeedMapScreen extends MenuScreen {
       status = (SM_FEATS[k] && SM_FEATS[k].cn || k) + (this.featOn(k) ? '：显示中（点击隐藏）' : '：已隐藏（点击显示）');
     } else if (this.hoverChip) {
       const id = this.hoverChip.id;
-      status = id === 'coord' ? '跳转坐标：输入 X Y Z 或 X,Z（快捷键 G）' : id === 'copy' ? '复制坐标（K）：复制视野中心 X, Z；点击标记或悬停按 K 可复制该点坐标' : id === 'mark' ? '在视野中心添加路径点；右键地图可直接标记（B）' : '主世界群系采样高度层（-64 ~ 320，也可按 [ ]）';
+      status = id === 'coord' ? '跳转坐标：输入 X Y Z 或 X,Z（快捷键 G）' : id === 'copy' ? '复制坐标（K）：复制视野中心 X Y Z（Y 用当前层）；点击标记或悬停按 K 也带 Y' : id === 'mark' ? '在视野中心添加路径点；右键地图可直接标记（B）' : '当前 Y 层（-64 ~ 320，也可按 [ ]）；复制坐标会使用这个 Y';
     } else if (this.hover2) {
       const h = this.hover2;
-      status = `X: ${Math.floor(h.wx)}  Z: ${Math.floor(h.wz)}${h.biome ? '  [' + h.biome + ']' : ''}${this.dim === 'overworld' ? '  · 群系层 Y=' + this.biomeY : ''}${this.hoverMark ? '  · ' + this.hoverMark.label : ''}`;
+      status = `X: ${Math.floor(h.wx)}  Y: ${this.copyY()}  Z: ${Math.floor(h.wz)}${h.biome ? '  [' + h.biome + ']' : ''}${this.hoverMark ? '  · ' + this.hoverMark.label : ''}`;
     } else {
       const bppTxt = this.bpp2 >= 10 ? this.bpp2.toFixed(0) : (this.bpp2 >= 1 ? this.bpp2.toFixed(1) : this.bpp2.toFixed(2));
-      status = `${SM_DIM_CN[this.dim]} · ${bppTxt} 格/像素 · 中心 ${Math.round(this.view.cx)}, ${Math.round(this.view.cz)}`;
+      status = `${SM_DIM_CN[this.dim]} · ${bppTxt} 格/像素 · 中心 ${Math.round(this.view.cx)}, ${this.copyY()}, ${Math.round(this.view.cz)}`;
       if (this.dim === 'overworld') status += ' · 群系层 Y=' + this.biomeY;
       if (this.tileLoaded < this.tileTotal) status += ` · 群系生成中 ${this.tileLoaded}/${this.tileTotal}`;
       else if (this.scale <= 4 && this.featNeed && this.featNeed.length) status += ' · 结构加载中…';
@@ -2952,9 +2984,9 @@ class SeedMapScreen extends MenuScreen {
       const ch = this.hoverChip, id = ch.id, lines = [];
       if (!is3d) {
         if (id === 'coord') lines.push('跳转到坐标', '支持粘贴原版坐标 X Y Z（如 -17 68 25）', '也可只输 X,Z 直接跳到地图中心（G）', '3D 下填了 Y 会同步调整 Y 切层');
-        else if (id === 'copy') lines.push('复制坐标（快捷键 K）', '复制当前视野中心坐标 X, Z', '鼠标悬停在地图上按 K 可复制光标处坐标', '点击地图上的标记也会直接复制该点坐标');
+        else if (id === 'copy') lines.push('复制坐标（快捷键 K）', '复制当前视野中心坐标 X Y Z（Y=' + this.copyY() + '）', '鼠标悬停地图或标记按 K 也复制 X Y Z', '点击地图上的标记同样复制带 Y 的坐标');
         else if (id === 'mark') lines.push('添加路径点', '在视野中心打点；右键地图可标记任意位置（B）');
-        else lines.push('群系采样高度层 Y=' + this.biomeY, '主世界群系按该高度层采样（-64 ~ 320）', '点击上/下切换 16 格，也可按 [ ]');
+        else lines.push('当前 Y 层 Y=' + this.biomeY, '主世界群系按该高度层采样；复制坐标使用这个 Y', '点击上/下切换 16 格，也可按 [ ]');
       } else if (id === 'coord') {
         lines.push('跳转到坐标', '支持直接粘贴原版 X Y Z 三坐标（如 -17 68 25）', '也可输 X,Z 两坐标（如 120,-340）', '3D 下填了 Y 会同步调整 Y 切层到该高度附近（G）');
       } else if (id === 'copy') {
