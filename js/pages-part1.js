@@ -7031,7 +7031,54 @@ for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) {
 }
 const AO_V = new Float64Array(4), AO_SK = new Float64Array(4), AO_BK = new Float64Array(4);
 const VM_HAS = new Uint8Array(MAX_BLOCKS); // 0 not looked up yet, 1 no vanilla model, 2 one (Mesher.block)
-window.vmResetCache = function () { VM_HAS.fill(0); };
+// 更完整的面剔除：相邻方块即使不是完整立方体，只要它的不透明盒模型恰好盖住当前这一面，也跳过。
+// 每格（id,meta）按 6 个方向缓存 16 行 x 16 列覆盖掩码，面坐标都是 1/16 格整数网格。
+const OCC_FACE = new Map();
+function occFaceRows(id, meta, face) {
+  const key = id * 256 + (meta & 255);
+  let e = OCC_FACE.get(key);
+  if (!e) { e = new Array(6); OCC_FACE.set(key, e); }
+  if (e[face] !== undefined) return e[face];
+  let rows = null;
+  const nb = BLOCKS[id];
+  if (nb && nb.render === 'opaque' && nb.shape === SH_BOXES && nb.boxes && !nb.beRender && !nb.fence && !nb.portal) {
+    rows = new Uint16Array(16);
+    const fill = (u0, v0, u1, v1) => {
+      u0 = Math.max(0, Math.min(16, Math.round(u0) | 0)); u1 = Math.max(0, Math.min(16, Math.round(u1) | 0));
+      v0 = Math.max(0, Math.min(16, Math.round(v0) | 0)); v1 = Math.max(0, Math.min(16, Math.round(v1) | 0));
+      if (u0 >= u1 || v0 >= v1) return;
+      const mask = ((1 << (u1 - u0)) - 1) << u0;
+      for (let v = v0; v < v1; v++) rows[v] |= mask;
+    };
+    let boxes = null;
+    try { boxes = nb.boxes(meta); } catch (_) { boxes = null; }
+    for (const bx of boxes || []) {
+      const x0 = bx[0], y0 = bx[1], z0 = bx[2], x1 = bx[3], y1 = bx[4], z1 = bx[5];
+      switch (face) {
+        case 0: if (x0 <= 0) fill(z0, y0, z1, y1); break;
+        case 1: if (x1 >= 16) fill(z0, y0, z1, y1); break;
+        case 2: if (y0 <= 0) fill(x0, z0, x1, z1); break;
+        case 3: if (y1 >= 16) fill(x0, z0, x1, z1); break;
+        case 4: if (z0 <= 0) fill(x0, y0, x1, y1); break;
+        case 5: if (z1 >= 16) fill(x0, y0, x1, y1); break;
+      }
+    }
+  }
+  e[face] = rows;
+  return rows;
+}
+function occFaceCovered(id, meta, face, u0, u1, v0, v1) {
+  const rows = occFaceRows(id, meta, face);
+  if (!rows) return false;
+  u0 = Math.max(0, Math.min(16, Math.round(u0) | 0)); u1 = Math.max(0, Math.min(16, Math.round(u1) | 0));
+  v0 = Math.max(0, Math.min(16, Math.round(v0) | 0)); v1 = Math.max(0, Math.min(16, Math.round(v1) | 0));
+  if (u0 >= u1 || v0 >= v1) return false;
+  const mask = ((1 << (u1 - u0)) - 1) << u0;
+  for (let v = v0; v < v1; v++) if ((rows[v] & mask) !== mask) return false;
+  return true;
+}
+window.meshFaceReset = function () { OCC_FACE.clear(); };
+window.vmResetCache = function () { VM_HAS.fill(0); OCC_FACE.clear(); };
 // 图形品质 流畅 (vanilla's fast leaves): leaves are drawn solid (the overlay field's top bit tells the shaders
 // to skip the alpha test) and the faces between two leaf blocks are left out - inside a canopy most of them
 const LEAF_BLOCK = new Uint8Array(MAX_BLOCKS), SOLID_LEAF = 0x8000;
@@ -7327,10 +7374,15 @@ const Mesher = {
     const fast = FAST_LEAVES && !single && LEAF_BLOCK[id];
     for (let f = 0; f < 6; f++) {
       const F = FACES[f], n = F.n;
-      const nid = ids[this.P(x + n[0], y + n[1], z + n[2])];
+      const np = this.P(x + n[0], y + n[1], z + n[2]);
+      const nid = ids[np];
       if (SOLIDCUBE[nid]) continue;
       if (b.cullSame && nid === id) continue;
       if (fast && LEAF_BLOCK[nid]) continue;
+      // 快速树叶模式里树叶被当作实心不透明面绘制：它后面不透明方块的面（石头/木板等）看不见，也一并剔除
+      if (FAST_LEAVES && !single && LEAF_BLOCK[nid] && b.render === 'opaque') continue;
+      // 相邻方块是不透明盒模型（双层台阶/楼梯/雪层等），若它正好盖满整面，同样剔除
+      if (nid && occFaceCovered(nid, this.metas[np], f ^ 1, 0, 16, 0, 16)) continue;
       // a translucent cube's faces against a fluid are drawn, as in vanilla: leaving them all out showed the water's side in
       // place of the ice's (feedback 2026-11-03「冰紧挨水的那一面缺失 / 被画成水的贴图」, 6 reports; packed and blue ice are
       // opaque, so only ice had it). Not the bottom over a fluid with air above: from below the top face shows through (the
@@ -7548,10 +7600,20 @@ const Mesher = {
         const onEdge = (f === 0 && x0 === 0) || (f === 1 && x1 === 1) || (f === 2 && y0 === 0) || (f === 3 && y1 === 1) || (f === 4 && z0 === 0) || (f === 5 && z1 === 1);
         let light = own;
         if (onEdge) {
-          const nid = ids[this.P(x + n[0], y + n[1], z + n[2])];
+          const np = this.P(x + n[0], y + n[1], z + n[2]);
+          const nid = ids[np];
           if (SOLIDCUBE[nid] && !single) continue;
           if (nid === id && b.cullSame) continue;
-          light = lights[this.P(x + n[0], y + n[1], z + n[2])];
+          // 相邻不透明盒模型（台阶、楼梯、雪层、传送门框架等）把当前盒子的这一面完整盖住时剔除
+          if (!single && nid) {
+            const b0 = bx[0], b1 = bx[1], b2 = bx[2], b3 = bx[3], b4 = bx[4], b5 = bx[5];
+            let cu0, cv0, cu1, cv1;
+            if (f === 0 || f === 1) { cu0 = b2; cu1 = b5; cv0 = b1; cv1 = b4; }
+            else if (f === 2 || f === 3) { cu0 = b0; cu1 = b3; cv0 = b2; cv1 = b5; }
+            else { cu0 = b0; cu1 = b3; cv0 = b1; cv1 = b4; }
+            if (occFaceCovered(nid, this.metas[np], f ^ 1, cu0, cu1, cv0, cv1)) continue;
+          }
+          light = lights[np];
           if (SOLIDCUBE[nid]) light = own;
         }
         if (b.slab && (meta & 3) === 2 && !onEdge) continue;
@@ -7613,6 +7675,9 @@ const Mesher = {
     out.u8.set(ob.u8.subarray(0, ob.n * VSTRIDE), 0); out.n = ob.n;
     return out;
   },
+
+  // 相邻方块对给定世界面矩形的覆盖查询（供单元测试及后续模型/流体剔除使用）
+  faceCoveredBy(id, meta, face, u0, u1, v0, v1) { return occFaceCovered(id, meta, face, u0, u1, v0, v1); },
 
   fire(b, meta, x, y, z, ox, oy, oz) {
     const buf = this.opaqueBuf, light = 0xFF;

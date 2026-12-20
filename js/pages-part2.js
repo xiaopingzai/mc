@@ -222,11 +222,26 @@ Mesher.vmodel = function (b, meta, x, y, z, ox, oy, oz, single) {
   const fast = FAST_LEAVES && !single && LEAF_BLOCK[ids[this.P(x, y, z)]], ovl = fast ? SOLID_LEAF : 0;
   for (const quads of parts) for (const q of quads) {
     if (!single && q.cull >= 0) {
-      const n = FACES[q.cull].n, nid = ids[this.P(x + n[0], y + n[1], z + n[2])];
+      const F = FACES[q.cull], n = F.n, np = this.P(x + n[0], y + n[1], z + n[2]);
+      const nid = ids[np];
       if (SOLIDCUBE[nid] || (fast && LEAF_BLOCK[nid])) continue;
+      // 快速树叶模式：树叶画成实心不透明，后面不透明方块的面也剔除
+      if (FAST_LEAVES && LEAF_BLOCK[nid] && b.render === 'opaque') continue;
       // half-transparent blocks hide the faces they share with their own kind (vanilla skipRendering): without it
       // the inner faces of a heap of powder snow, drawn later in the translucent pass, covered its top
       if (b.cullSame && nid === b.id) continue;
+      // 更完整的面剔除：相邻不透明盒模型（台阶、楼梯、双层台阶、雪层等）盖满当前模型面时也跳过
+      if (nid) {
+        const axis = n[0] ? 0 : n[1] ? 1 : 2, plane = n[axis] > 0 ? 1 : 0;
+        let flush = true;
+        for (let k = 0; k < 4; k++) if (Math.abs(q.p[k][axis] - plane) > 1e-4) { flush = false; break; }
+        if (flush) {
+          const ua = axis === 0 ? 2 : 0, va = axis === 0 ? 1 : axis === 1 ? 2 : 1;
+          let u0 = 1, u1 = 0, v0 = 1, v1 = 0;
+          for (let k = 0; k < 4; k++) { const p = q.p[k]; if (p[ua] < u0) u0 = p[ua]; if (p[ua] > u1) u1 = p[ua]; if (p[va] < v0) v0 = p[va]; if (p[va] > v1) v1 = p[va]; }
+          if (occFaceCovered(nid, metas[np], q.cull ^ 1, Math.round(u0 * 16), Math.round(u1 * 16), Math.round(v0 * 16), Math.round(v1 * 16))) continue;
+        }
+      }
     }
     let r = 255, g = 255, bl = 255;
     if (q.tint >= 0) { const tc = tintC || this.tintOf({ tint: 'grass' }, x, z); r = tc[0]; g = tc[1]; bl = tc[2]; }
@@ -5767,7 +5782,9 @@ class Particles {
     // full: a stand-in that is never drawn, so the callers that set something on the new one (a torch's flame: .life =
     // 12) don't throw - undefined here stopped the rest of the tick while thousands of kelp were washed out ("Cannot
     // set properties of undefined (setting 'life')", telemetry 11-03: 99 devices)
-    if (this.list.length > 3000) return this.spare || (this.spare = { type, x, y, z, px: x, py: y, pz: z, vx: 0, vy: 0, vz: 0, age: 0, life: 0, size: 0, grav: 0, layer: 0, u0: 0, v0: 0, us: 1, col: [255, 255, 255], bright: false, frames: 0, base: 0 });
+    // 触屏设备（手机/平板）把同屏粒子上限从 3000 收到 1200，避免爆炸/下雨时 CPU 和内存峰值拖慢手机
+    const cap = (typeof touchOn === 'function' && this.game && touchOn(this.game)) ? 1200 : 3000;
+    if (this.list.length > cap) return this.spare || (this.spare = { type, x, y, z, px: x, py: y, pz: z, vx: 0, vy: 0, vz: 0, age: 0, life: 0, size: 0, grav: 0, layer: 0, u0: 0, v0: 0, us: 1, col: [255, 255, 255], bright: false, frames: 0, base: 0 });
     const p = { type, x, y, z, px: x, py: y, pz: z, vx, vy, vz, age: 0, life: 20, size: 0.1, grav: 0, layer: 0, u0: 0, v0: 0, us: 1, col: [255, 255, 255], bright: false, frames: 0, base: 0 };
     const r = Math.random;
     switch (type) {
@@ -5847,8 +5864,13 @@ class Particles {
   // build billboard quads into a MeshBuffer
   build(mb, a, cam, right, up) {
     mb.reset();
+    const g = this.game, R = g && g.settings ? (g.settings.renderDist || 8) : 8;
+    const maxD = Math.max(32, Math.min(128, R * 16)), maxD2 = maxD * maxD;
     for (const p of this.list) {
       const x = lerp(p.px, p.x, a), y = lerp(p.py, p.y, a), z = lerp(p.pz, p.z, a);
+      // 超出视野距离的微小粒子不再写顶点（最远 128 格；移动端渲染距离更小时同步缩短）
+      const cdx = x - cam[0], cdy = y - cam[1], cdz = z - cam[2];
+      if (cdx * cdx + cdy * cdy + cdz * cdz > maxD2) continue;
       let layer = p.layer;
       if (p.frames) {
         const f = Math.min(p.frames - 1, Math.floor((p.age + a) / p.life * p.frames));

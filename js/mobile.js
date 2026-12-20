@@ -56,7 +56,12 @@ const Stage = {
       s.transform = ''; s.left = '0px'; s.top = '0px'; s.width = '100%'; s.height = '100%';
     }
     const was = this.rot; this.rot = rot;
-    if (was !== rot || true) { const g = typeof game !== 'undefined' && game; if (g && g.renderer) g.resize(); }
+    // 手机键盘弹出/收起、浏览器地址栏伸缩、视口高度 1px 抖动都会触发 resize；尺寸/旋转没真变时不重复整屏布局
+    const key = rot + '|' + this.w() + 'x' + this.h();
+    if (was !== rot || this.sizeKey !== key) {
+      this.sizeKey = key;
+      const g = typeof game !== 'undefined' && game; if (g && g.renderer) g.resize();
+    }
   },
   w() { return this.el ? this.el.clientWidth : innerWidth; },
   h() { return this.el ? this.el.clientHeight : innerHeight; },
@@ -77,7 +82,13 @@ UI.prototype.safe = function () {
 })();
 // the renderer and the interface size themselves from the stage
 Renderer.prototype.resize = function () {
-  const dpr = screenPixelRatio(this.resScale);
+  let dpr = screenPixelRatio(this.resScale);
+  // 低端手机（<=4GB 内存或 <=6 线程）把 3D 画布像素密度封顶 1.5 倍：高 DPI 屏幕上直接少约 44% 的片元着色工作量，
+  // 界面文字画布不受影响；高端机仍按原 2 倍
+  if (!this.forceSize && typeof TouchDevice !== 'undefined' && (TouchDevice.kind === 'phone' || TouchDevice.kind === 'tablet')) {
+    const mem = navigator.deviceMemory || 0, cores = navigator.hardwareConcurrency || 0;
+    if ((mem && mem <= 4) || (cores && cores <= 6)) dpr = Math.min(dpr, 1.5);
+  }
   let w = Math.floor(Stage.w() * dpr * this.resScale), h = Math.floor(Stage.h() * dpr * this.resScale);
   if (this.forceSize) [w, h] = this.forceSize; // panorama capture
   w = Math.max(1, w); h = Math.max(1, h);
@@ -113,7 +124,12 @@ UI.prototype.resize = function () {
   this.scale = Math.max(1, this.scale);
   this.w = Math.ceil(this.canvas.width / this.scale); this.h = Math.ceil(this.canvas.height / this.scale);
   this.dpr = dpr;
-  if (this.screen && this.screen.layout) this.screen.layout();
+  // 视口/键盘/地址栏引起的无变化 resize 不重复跑屏幕布局（屏幕本身切换时 open() 会 layout）
+  const lk = cw + 'x' + ch + '|' + dpr + '|' + this.scale + '|' + (pref || 0);
+  if (this.screen && this.screen.layout && (this.layoutKey !== lk || this.layoutScreen !== this.screen)) {
+    this.layoutKey = lk; this.layoutScreen = this.screen;
+    this.screen.layout();
+  } else if (!this.screen) { this.layoutKey = lk; this.layoutScreen = null; }
 };
 // page points -> the stage's: mouse events here; touches once, as they come in (the touch layer and the clicks it
 // makes up then work in stage pixels, marked so they are not turned again)

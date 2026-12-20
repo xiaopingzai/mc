@@ -1304,7 +1304,9 @@ class Particles {
     // full: a stand-in that is never drawn, so the callers that set something on the new one (a torch's flame: .life =
     // 12) don't throw - undefined here stopped the rest of the tick while thousands of kelp were washed out ("Cannot
     // set properties of undefined (setting 'life')", telemetry 11-03: 99 devices)
-    if (this.list.length > 3000) return this.spare || (this.spare = { type, x, y, z, px: x, py: y, pz: z, vx: 0, vy: 0, vz: 0, age: 0, life: 0, size: 0, grav: 0, layer: 0, u0: 0, v0: 0, us: 1, col: [255, 255, 255], bright: false, frames: 0, base: 0 });
+    // 触屏设备（手机/平板）把同屏粒子上限从 3000 收到 1200，避免爆炸/下雨时 CPU 和内存峰值拖慢手机
+    const cap = (typeof touchOn === 'function' && this.game && touchOn(this.game)) ? 1200 : 3000;
+    if (this.list.length > cap) return this.spare || (this.spare = { type, x, y, z, px: x, py: y, pz: z, vx: 0, vy: 0, vz: 0, age: 0, life: 0, size: 0, grav: 0, layer: 0, u0: 0, v0: 0, us: 1, col: [255, 255, 255], bright: false, frames: 0, base: 0 });
     const p = { type, x, y, z, px: x, py: y, pz: z, vx, vy, vz, age: 0, life: 20, size: 0.1, grav: 0, layer: 0, u0: 0, v0: 0, us: 1, col: [255, 255, 255], bright: false, frames: 0, base: 0 };
     const r = Math.random;
     switch (type) {
@@ -1384,8 +1386,13 @@ class Particles {
   // build billboard quads into a MeshBuffer
   build(mb, a, cam, right, up) {
     mb.reset();
+    const g = this.game, R = g && g.settings ? (g.settings.renderDist || 8) : 8;
+    const maxD = Math.max(32, Math.min(128, R * 16)), maxD2 = maxD * maxD;
     for (const p of this.list) {
       const x = lerp(p.px, p.x, a), y = lerp(p.py, p.y, a), z = lerp(p.pz, p.z, a);
+      // 超出视野距离的微小粒子不再写顶点（最远 128 格；移动端渲染距离更小时同步缩短）
+      const cdx = x - cam[0], cdy = y - cam[1], cdz = z - cam[2];
+      if (cdx * cdx + cdy * cdy + cdz * cdz > maxD2) continue;
       let layer = p.layer;
       if (p.frames) {
         const f = Math.min(p.frames - 1, Math.floor((p.age + a) / p.life * p.frames));

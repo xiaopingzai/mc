@@ -214,11 +214,26 @@ Mesher.vmodel = function (b, meta, x, y, z, ox, oy, oz, single) {
   const fast = FAST_LEAVES && !single && LEAF_BLOCK[ids[this.P(x, y, z)]], ovl = fast ? SOLID_LEAF : 0;
   for (const quads of parts) for (const q of quads) {
     if (!single && q.cull >= 0) {
-      const n = FACES[q.cull].n, nid = ids[this.P(x + n[0], y + n[1], z + n[2])];
+      const F = FACES[q.cull], n = F.n, np = this.P(x + n[0], y + n[1], z + n[2]);
+      const nid = ids[np];
       if (SOLIDCUBE[nid] || (fast && LEAF_BLOCK[nid])) continue;
+      // 快速树叶模式：树叶画成实心不透明，后面不透明方块的面也剔除
+      if (FAST_LEAVES && LEAF_BLOCK[nid] && b.render === 'opaque') continue;
       // half-transparent blocks hide the faces they share with their own kind (vanilla skipRendering): without it
       // the inner faces of a heap of powder snow, drawn later in the translucent pass, covered its top
       if (b.cullSame && nid === b.id) continue;
+      // 更完整的面剔除：相邻不透明盒模型（台阶、楼梯、双层台阶、雪层等）盖满当前模型面时也跳过
+      if (nid) {
+        const axis = n[0] ? 0 : n[1] ? 1 : 2, plane = n[axis] > 0 ? 1 : 0;
+        let flush = true;
+        for (let k = 0; k < 4; k++) if (Math.abs(q.p[k][axis] - plane) > 1e-4) { flush = false; break; }
+        if (flush) {
+          const ua = axis === 0 ? 2 : 0, va = axis === 0 ? 1 : axis === 1 ? 2 : 1;
+          let u0 = 1, u1 = 0, v0 = 1, v1 = 0;
+          for (let k = 0; k < 4; k++) { const p = q.p[k]; if (p[ua] < u0) u0 = p[ua]; if (p[ua] > u1) u1 = p[ua]; if (p[va] < v0) v0 = p[va]; if (p[va] > v1) v1 = p[va]; }
+          if (occFaceCovered(nid, metas[np], q.cull ^ 1, Math.round(u0 * 16), Math.round(u1 * 16), Math.round(v0 * 16), Math.round(v1 * 16))) continue;
+        }
+      }
     }
     let r = 255, g = 255, bl = 255;
     if (q.tint >= 0) { const tc = tintC || this.tintOf({ tint: 'grass' }, x, z); r = tc[0]; g = tc[1]; bl = tc[2]; }

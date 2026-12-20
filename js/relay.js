@@ -49,11 +49,14 @@ class RelayLink {
   }
   maxSize() { return 262144; }
   backlog() { return this.ws ? this.ws.bufferedAmount : 0; }
+  // 中继只有一条 WebSocket 通道：和 P2P 一样提供 sendBulk，欢迎/元数据/区块分片才能走中继正常下发
+  sendBulk(o) { return this.send(o); }
   send(o) {
     const ws = this.ws; if (!ws || ws.readyState !== 1) return false; if (ws.bufferedAmount > 8 << 20) return false;
     const data = o instanceof Uint8Array || typeof o === 'string' ? o : JSON.stringify(o);
-    // 与 P2PLink 一致：消息过大不发，避免把整条连接弄断
-    const n = typeof data === 'string' ? data.length : data.length;
+    // 与 P2PLink 一致：按 UTF-8 字节数检查（中文/emoji 一个字符最多 3 个 UTF-16 单元字节），超过 256 KB 不发
+    let n = data.length;
+    if (typeof data === 'string' && n > 87381) { try { n = new TextEncoder().encode(data).length; } catch (e) { n = data.length * 3; } }
     if (n > this.maxSize()) { console.warn('relay: message too large', o && o.t, n); return false; }
     try { ws.send(data); return true; } catch (e) { console.warn('relay send', e); return false; }
   }

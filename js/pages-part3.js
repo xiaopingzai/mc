@@ -36256,7 +36256,12 @@ const Stage = {
       s.transform = ''; s.left = '0px'; s.top = '0px'; s.width = '100%'; s.height = '100%';
     }
     const was = this.rot; this.rot = rot;
-    if (was !== rot || true) { const g = typeof game !== 'undefined' && game; if (g && g.renderer) g.resize(); }
+    // 手机键盘弹出/收起、浏览器地址栏伸缩、视口高度 1px 抖动都会触发 resize；尺寸/旋转没真变时不重复整屏布局
+    const key = rot + '|' + this.w() + 'x' + this.h();
+    if (was !== rot || this.sizeKey !== key) {
+      this.sizeKey = key;
+      const g = typeof game !== 'undefined' && game; if (g && g.renderer) g.resize();
+    }
   },
   w() { return this.el ? this.el.clientWidth : innerWidth; },
   h() { return this.el ? this.el.clientHeight : innerHeight; },
@@ -36277,7 +36282,13 @@ UI.prototype.safe = function () {
 })();
 // the renderer and the interface size themselves from the stage
 Renderer.prototype.resize = function () {
-  const dpr = screenPixelRatio(this.resScale);
+  let dpr = screenPixelRatio(this.resScale);
+  // 低端手机（<=4GB 内存或 <=6 线程）把 3D 画布像素密度封顶 1.5 倍：高 DPI 屏幕上直接少约 44% 的片元着色工作量，
+  // 界面文字画布不受影响；高端机仍按原 2 倍
+  if (!this.forceSize && typeof TouchDevice !== 'undefined' && (TouchDevice.kind === 'phone' || TouchDevice.kind === 'tablet')) {
+    const mem = navigator.deviceMemory || 0, cores = navigator.hardwareConcurrency || 0;
+    if ((mem && mem <= 4) || (cores && cores <= 6)) dpr = Math.min(dpr, 1.5);
+  }
   let w = Math.floor(Stage.w() * dpr * this.resScale), h = Math.floor(Stage.h() * dpr * this.resScale);
   if (this.forceSize) [w, h] = this.forceSize; // panorama capture
   w = Math.max(1, w); h = Math.max(1, h);
@@ -36313,7 +36324,12 @@ UI.prototype.resize = function () {
   this.scale = Math.max(1, this.scale);
   this.w = Math.ceil(this.canvas.width / this.scale); this.h = Math.ceil(this.canvas.height / this.scale);
   this.dpr = dpr;
-  if (this.screen && this.screen.layout) this.screen.layout();
+  // 视口/键盘/地址栏引起的无变化 resize 不重复跑屏幕布局（屏幕本身切换时 open() 会 layout）
+  const lk = cw + 'x' + ch + '|' + dpr + '|' + this.scale + '|' + (pref || 0);
+  if (this.screen && this.screen.layout && (this.layoutKey !== lk || this.layoutScreen !== this.screen)) {
+    this.layoutKey = lk; this.layoutScreen = this.screen;
+    this.screen.layout();
+  } else if (!this.screen) { this.layoutKey = lk; this.layoutScreen = null; }
 };
 // page points -> the stage's: mouse events here; touches once, as they come in (the touch layer and the clicks it
 // makes up then work in stage pixels, marked so they are not turned again)
@@ -40657,11 +40673,14 @@ class RelayLink {
   }
   maxSize() { return 262144; }
   backlog() { return this.ws ? this.ws.bufferedAmount : 0; }
+  // 中继只有一条 WebSocket 通道：和 P2P 一样提供 sendBulk，欢迎/元数据/区块分片才能走中继正常下发
+  sendBulk(o) { return this.send(o); }
   send(o) {
     const ws = this.ws; if (!ws || ws.readyState !== 1) return false; if (ws.bufferedAmount > 8 << 20) return false;
     const data = o instanceof Uint8Array || typeof o === 'string' ? o : JSON.stringify(o);
-    // 与 P2PLink 一致：消息过大不发，避免把整条连接弄断
-    const n = typeof data === 'string' ? data.length : data.length;
+    // 与 P2PLink 一致：按 UTF-8 字节数检查（中文/emoji 一个字符最多 3 个 UTF-16 单元字节），超过 256 KB 不发
+    let n = data.length;
+    if (typeof data === 'string' && n > 87381) { try { n = new TextEncoder().encode(data).length; } catch (e) { n = data.length * 3; } }
     if (n > this.maxSize()) { console.warn('relay: message too large', o && o.t, n); return false; }
     try { ws.send(data); return true; } catch (e) { console.warn('relay send', e); return false; }
   }
@@ -40847,6 +40866,13 @@ const p2pLook = (l) => {
 // a list (block changes) in as many messages as the connection takes, each one standing alone: a /fill of some 13,000
 // blocks is more than 256 KB, and the whole change was lost for the guests (measured with a 4 KB limit: 3,584 blocks,
 // 60,946 bytes, 'message too large')
+// 同一 tick 内同一坐标的多次改动只保留最后一次（红石/爆炸/连锁挖掘常重复改同一格），减少无效发包
+function p2pQueueBlock(list, map, item) {
+  const k = item[0] + ',' + item[1] + ',' + item[2];
+  const i = map.get(k);
+  if (i !== undefined) { list[i] = item; return; }
+  map.set(k, list.length); list.push(item);
+}
 function p2pSendList(link, t, list) {
   const j = JSON.stringify({ t, list });
   if (list.length < 2 || p2pBytes(j) <= link.maxSize() - 256) return link.send(j);
@@ -41226,10 +41252,13 @@ class P2PLink {
   maxSize() { const s = this.pc && this.pc.sctp; return Math.min(s && s.maxMessageSize > 0 ? s.maxMessageSize : 65536, 262144); }
   backlog() { return (this.dc ? this.dc.bufferedAmount : 0) + (this.bulk ? this.bulk.bufferedAmount : 0); }
   send(o) { return this.sendOn(this.dc, o); }
+  bulkOpen() { return !!(this.bulk && this.bulk.readyState === 'open'); }
   sendBulk(o) { if (this.bulk && this.bulk.readyState === 'open') return this.sendOn(this.bulk, o, true); return this.sendOn(this.dc, o); }
   // o: an object (sent as JSON), its JSON already made, or bytes
   sendOn(dc, o, isBulk) {
-    if (!dc || dc.readyState !== 'open') return false; if (dc.bufferedAmount > 8 << 20) return false;
+    // 游戏主通道（移动/方块/聊天/实体）最多排 1 MB，块/元数据专用通道才允许 8 MB：否则主通道积压后操作延迟越来越久
+    const bufLim = (isBulk || (this.bulk && dc === this.bulk)) ? (8 << 20) : (1 << 20);
+    if (!dc || dc.readyState !== 'open') return false; if (dc.bufferedAmount > bufLim) return false;
     const data = o instanceof Uint8Array || typeof o === 'string' ? o : JSON.stringify(o);
     const n = p2pBytes(data);
     if (n > this.maxSize()) { console.warn('p2p: message too large', o && o.t, n); return false; }
@@ -41319,7 +41348,7 @@ class GuestAvatar extends NetPlayer {
 
 // ================================== the host ==================================
 class LocalHost {
-  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.allow3d = this.opts.allow3d !== false; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.sigMode = ''; this.dimSeq = 0; }
+  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.allow3d = this.opts.allow3d !== false; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.blockIdx = new Map(); this.snapTick = -1; this.snapRows = null; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.sigMode = ''; this.dimSeq = 0; }
   async open() {
     this.state = 'connecting';
     return this.openSignal();
@@ -41767,11 +41796,11 @@ class LocalHost {
     // game rules are part of the room: a host change reaches every guest (welcome carries the initial set)
     const rj = JSON.stringify(g.gameRules || {});
     if (rj !== this.rulesJson) { this.rulesJson = rj; if (this.peers.size) this.toAll({ t: 'rules', rules: g.gameRules || {} }); }
-    if (!this.peers.size) { this.blocks.length = 0; return; }
+    if (!this.peers.size) { this.blocks.length = 0; this.blockIdx.clear(); return; }
     for (const p of this.peers.values()) if (p.link) { try { p.link.checkAlive(); } catch (e) { } }
     if (g.tickCount % 100 === 0) this.pingPeers();
     if (this.blocks.length) {
-      const list = this.blocks.splice(0);
+      const list = this.blocks.splice(0); this.blockIdx.clear();
       // （正在切换维度的客人先不收旧维度的方块改动：新维度会整份重发区块键和方块实体）
       for (const p of this.peers.values()) if (p.joined && !p.dimWait) p2pSendList(p.link, 'B', list);
     }
@@ -41800,19 +41829,32 @@ class LocalHost {
   // puts them together). One too large for it threw, and that guest got none
   sendSnapshot(p) {
     const s = this.snapshot(p), j = JSON.stringify(s), lim = p.link.maxSize() - 256;
-    if (p2pBytes(j) <= lim) { p.link.send(j); return; }
+    // 没变化（玩家和附近实体都静止）时不必 10 次/秒发一模一样的数据，留 1 秒一次心跳；房主走动时自然每次都变
+    if (p.lastSnapJ === j && this.g.tickCount % 20 !== 0) return;
+    const n = p2pBytes(j);
+    if (n <= lim) {
+      if (p.link.send(j)) p.lastSnapJ = j;
+      return;
+    }
     const parts = [], cut = (l) => { if (l.length < 2 || p2pBytes(JSON.stringify(l)) <= lim) parts.push(l); else { const h = l.length >> 1; cut(l.slice(0, h)); cut(l.slice(h)); } };
     cut(s.list);
-    parts.forEach((l, i) => p.link.send(i < parts.length - 1 ? { t: 'E', list: l, more: 1 } : { t: 'E', list: l }));
+    // 分片的整份快照走 bulk 通道（同一条通道内保持顺序），不再和移动/方块/聊天抢主通道
+    const bulk = !!(p.link.bulkOpen && p.link.bulkOpen());
+    let ok = true;
+    parts.forEach((l, i) => {
+      const msg = i < parts.length - 1 ? { t: 'E', list: l, more: 1 } : { t: 'E', list: l };
+      const sent = bulk ? p.link.sendBulk(msg) : p.link.send(msg);
+      if (!sent) ok = false;
+    });
+    if (ok) p.lastSnapJ = j;
   }
-  // the entities near a guest: mobs, items, orbs (within 64 blocks), and the other players wherever they are (vanilla
-  // tracks players out to the view distance; at 64 blocks two guests apart lost sight of each other)
-  snapshot(p) {
-    const g = this.g, a = p.avatar, R2 = 64 * 64, ents = [];
+  // 同一 tick 内所有房客共用的实体行（每个实体只构造一次，不再为每个房客重复 toFixed / 对象拼装）
+  snapshotRows() {
+    const g = this.g;
+    if (this.snapTick === g.tickCount && this.snapRows) return this.snapRows;
+    const rows = [];
     for (const e of g.entities) {
-      if (e.dead || e === a) continue;
-      const dx = e.pos[0] - a.pos[0], dz = e.pos[2] - a.pos[2];
-      if (dx * dx + dz * dz > R2 && !(e instanceof GuestAvatar)) continue;
+      if (e.dead) continue;
       if (!e.p2pId) e.p2pId = this.nextEnt++;
       const r = [e.p2pId, 0, +e.pos[0].toFixed(2), +e.pos[1].toFixed(2), +e.pos[2].toFixed(2), +(e.yaw || 0).toFixed(2)];
       if (e instanceof GuestAvatar) { r[1] = 'player'; r.push({ pid: e.peer && e.peer.id != null ? String(e.peer.id) : null, name: e.name, look: e.look || null, held: e.heldId ?? null, armor: (e.armorItems || []).map((s) => s && s.id), sneak: !!e.sneaking, swing: e.swingT > 0, pitch: e.netPitch || 0, swim: !!e.netSwim }); }
@@ -41823,11 +41865,25 @@ class LocalHost {
         r.push({ b: +(e.bodyYaw ?? e.yaw ?? 0).toFixed(2), h: +(e.headYaw || 0).toFixed(2), p: +(e.pitch || 0).toFixed(2), ls: +(e.limbSwing || 0).toFixed(2), la: +(e.limbAmt || 0).toFixed(2),
           baby: e.baby ? 1 : 0, sh: e.sheared ? 1 : 0, wc: e.woolColor || 0, sz: typeof e.size === 'number' ? e.size : undefined, fuse: e.fuse, ig: e.ignited ? 1 : 0, ht: e.hurtTime || 0, dt: e.deathTime || 0, sw: e.swingT || 0, held: e.heldId ?? (e.hand && e.hand.id), name: e.customName });
       } else continue;
-      ents.push(r);
+      rows.push({ e, x: e.pos[0], z: e.pos[2], r });
     }
     // the host itself, as a player
     const hp = g.player;
-    ents.push([-1, 'player', +hp.pos[0].toFixed(2), +hp.pos[1].toFixed(2), +hp.pos[2].toFixed(2), +hp.yaw.toFixed(2), { pid: 'host', name: this.hostName(), look: this.portableLook(), held: hp.inv.held ? hp.inv.held.id : null, armor: hp.inv.slots.slice(36, 40).map((s) => s && s.id), sneak: !!hp.sneaking, swing: hp.swingT > 0, pitch: hp.pitch, swim: !!hp.swimming }]);
+    rows.push({ e: null, host: true, x: hp.pos[0], z: hp.pos[2], r: [-1, 'player', +hp.pos[0].toFixed(2), +hp.pos[1].toFixed(2), +hp.pos[2].toFixed(2), +hp.yaw.toFixed(2), { pid: 'host', name: this.hostName(), look: this.portableLook(), held: hp.inv.held ? hp.inv.held.id : null, armor: hp.inv.slots.slice(36, 40).map((s) => s && s.id), sneak: !!hp.sneaking, swing: hp.swingT > 0, pitch: hp.pitch, swim: !!hp.swimming }] });
+    this.snapTick = g.tickCount; this.snapRows = rows;
+    return rows;
+  }
+  // the entities near a guest: mobs, items, orbs (within 64 blocks), and the other players wherever they are (vanilla
+  // tracks players out to the view distance; at 64 blocks two guests apart lost sight of each other)
+  snapshot(p) {
+    const a = p.avatar, R2 = 64 * 64, ents = [];
+    for (const row of this.snapshotRows()) {
+      const e = row.e;
+      if (e === a) continue;
+      const dx = row.x - a.pos[0], dz = row.z - a.pos[2];
+      if (!row.host && dx * dx + dz * dz > R2 && !(e instanceof GuestAvatar)) continue;
+      ents.push(row.r);
+    }
     return { t: 'E', list: ents };
   }
   // 房主的皮肤外观：按指纹缓存，避免每个快照都给自定义皮肤重新算哈希
@@ -41837,7 +41893,7 @@ class LocalHost {
     return this.portableVal;
   }
   // a block changed in the host's world (game play, not generation): to the guests, and the chunk marked changed
-  onBlock(x, y, z, id, meta, wl) { if (this.peers.size) this.blocks.push([x, y, z, id, meta, wl]); }
+  onBlock(x, y, z, id, meta, wl) { if (this.peers.size) p2pQueueBlock(this.blocks, this.blockIdx, [x, y, z, id, meta, wl]); }
   // a light roster with measured RTTs: the Tab list and the room panel use it on host and guests
   hostName() { return this.g.playerName || (Account.loggedIn && Account.name) || this.g.settings.netName || '房主'; }
   // 房主开关：是否允许房客打开 3D 地图 / 种子地图（默认允许，改完立即通知所有房客）
@@ -41884,7 +41940,7 @@ class LocalHost {
 
 // ================================== the guest ==================================
 class LocalGuest {
-  constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.state = 'connecting'; this.joined = false; this.ready = false; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; this.msig = null; this.sigMode = ''; this.switching = false; this.dimSeq = 0; this.dimKeys = null;
+  constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.outBlockIdx = new Map(); this.stateKey = null; this.state = 'connecting'; this.joined = false; this.ready = false; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; this.msig = null; this.sigMode = ''; this.switching = false; this.dimSeq = 0; this.dimKeys = null;
     this.allow3d = true;
     this.rcTries = 0; this.rcTimer = null; this.userLeft = false; this.pingHist = []; }
   async join() {
@@ -41990,7 +42046,7 @@ class LocalGuest {
     if (this.state !== 'reconnecting') return;
     this.state = 'connecting';
     p2pEv('开始自动重连（第 ' + this.rcTries + ' 次）');
-    this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = [];
+    this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.outBlockIdx = new Map(); this.stateKey = null;
     this.roster = null; this.latency = null; this.pingAt = 0;
     this.wkeys = null; this.wbes = null; this.wkeysD = null; this.wbesD = null; this.lookKey = null; this.switching = false; this.dimKeys = null; this.meta = null;
     this.msig = null; this.sigMode = ''; this.link = null; this.pieces = null;
@@ -42069,6 +42125,7 @@ class LocalGuest {
     if (m.hostLook) { const l = p2pLook(m.hostLook); if (l) this.looks.set(m.host || '房主', l); }
     if (this.helloTimer) { clearInterval(this.helloTimer); this.helloTimer = null; }
     this.rcTries = 0;
+    this.stateKey = null; this.outBlockIdx = new Map(); this.outBlocks = [];
     g.p2pGuest = this; this.joined = true; this.state = 'joined';
     p2pEv('已进入房间：' + (m.host || '房主') + '（' + (this.sigMode || '?') + ' 信令）');
     await g.loadWorld(id);
@@ -42265,9 +42322,12 @@ class LocalGuest {
     const m = { t: 'state', pos: p.pos.map((v) => +v.toFixed(2)), yaw: +p.yaw.toFixed(3), pitch: +p.pitch.toFixed(3), sneak: !!p.sneaking, swing: p.swingT > 0, held: p.inv.held ? p.inv.held.id : null,
       armor: p.inv.slots.slice(36, 40).map((s) => s && s.id), mode: g.mode, dead: p.deathTime > 0, flying: !!p.flying, swim: !!p.swimming, dim: g.dim };
     // (the look is big with a custom skin's PNG: only the first state and after a change carry it)
-    const key = Skins.key(g);
-    if (final || key !== this.lookKey) { this.lookKey = key; m.look = Skins.share(g); }
-    this.send(m);
+    const key = Skins.key(g), lookChanged = final || key !== this.lookKey;
+    // 站着不动、状态没变时不重复 10 次/秒发同样的 state；每秒补一次心跳，final 或换皮肤/切维度必发
+    const sKey = m.pos[0] + ',' + m.pos[1] + ',' + m.pos[2] + ',' + m.yaw + ',' + m.pitch + ',' + (m.sneak ? 1 : 0) + (m.swing ? 1 : 0) + ',' + m.held + ',' + m.armor.join('-') + ',' + m.mode + (m.dead ? 1 : 0) + (m.flying ? 1 : 0) + (m.swim ? 1 : 0) + ',' + m.dim;
+    if (!final && !lookChanged && sKey === this.stateKey && g.tickCount % 20 !== 0) return;
+    if (lookChanged) m.look = Skins.share(g);
+    if (this.send(m)) { this.stateKey = sKey; if (lookChanged) this.lookKey = key; }
     if (final || g.tickCount % 200 === 0) this.send({ t: 'pstate', data: { pos: [...p.pos], yaw: p.yaw, pitch: p.pitch, health: p.health, food: p.food, sat: p.saturation, xp: p.xp, inv: p.inv.slots, sel: p.inv.sel, flying: p.flying, dim: g.dim, effects: [] } });
   }
   // the guest's own tick: the player and the mirrors; the host simulates the world
@@ -42301,7 +42361,7 @@ class LocalGuest {
       const t = this.picks.get(id) || 0; if (performance.now() - t < 600) continue;
       this.picks.set(id, performance.now()); this.send({ t: 'pickup', id });
     }
-    if (this.outBlocks.length && this.link) p2pSendList(this.link, 'b', this.outBlocks.splice(0));
+    if (this.outBlocks.length && this.link) { const list = this.outBlocks.splice(0); this.outBlockIdx.clear(); p2pSendList(this.link, 'b', list); }
     // block entities this player changed (a chest it put things in): to the host
     if (g.tickCount % 10 === 0) for (const [k, be] of g.blockEntities) {
       if (!beKey(k) || !p2pNearBE(k, [p.pos], 128)) continue;
@@ -42561,7 +42621,7 @@ function p2pTpExec(g, ctx, a) {
     const g = typeof game !== 'undefined' && game; if (!g || g.world !== w) return;
     const id = w.getBlock(x, y, z), meta = w.getMeta(x, y, z), wl = w.isWaterlogged(x, y, z) ? 1 : 0;
     if (g.p2pHost) g.p2pHost.onBlock(x, y, z, id, meta, wl);
-    else if (g.p2pGuest && !p2pBlocks.applying && g.p2pGuest.state === 'joined') g.p2pGuest.outBlocks.push([x, y, z, id, meta, wl]);
+    else if (g.p2pGuest && !p2pBlocks.applying && g.p2pGuest.state === 'joined') p2pQueueBlock(g.p2pGuest.outBlocks, g.p2pGuest.outBlockIdx, [x, y, z, id, meta, wl]);
   };
   World.prototype.setBlock = function (x, y, z, ...a) { const r = sb.call(this, x, y, z, ...a); if (r !== false) relay(this, x, y, z); return r; };
   World.prototype.setMeta = function (x, y, z, meta) { const before = this.getMeta(x, y, z); const r = sm.call(this, x, y, z, meta); if (before !== meta) relay(this, x, y, z); return r; };
