@@ -2401,8 +2401,13 @@ class CreateWorldScreen extends MenuScreen {
     if (this.field) {
       Font.draw(c, this.fieldLabel[0], this.field.x, this.fieldLabel[1], '#FFFFFF');
       ui.nine('text_field_hl', this.field.x, this.field.y, this.field.w, this.field.h, 1);
+      const inputOn = ui.input && ui.input.style.display !== 'none';
       if (this.tab === 1 && this.editMode) Font.draw(c, fitText(this.seed ? '种子：' + this.seed : '种子：随机', this.field.w - 8), this.field.x + 4, this.field.y + 6, '#B0B0B0');
-      else if (this.tab === 1 && !ui.input.value && document.activeElement !== ui.input) Font.draw(c, '留空以生成随机种子', this.field.x + 4, this.field.y + 6, '#707070');
+      else if (!inputOn) {
+        // 点了输入栏外收起键盘后，用状态里的值继续显示，名字/种子不能看起来被清空
+        const txt = this.tab === 0 ? this.name : this.seed;
+        Font.draw(c, fitText(txt || (this.tab === 1 ? '留空以生成随机种子' : ''), this.field.w - 8), this.field.x + 4, this.field.y + 6, txt ? '#E0E0E0' : '#707070');
+      } else if (this.tab === 1 && !ui.input.value && document.activeElement !== ui.input) Font.draw(c, '留空以生成随机种子', this.field.x + 4, this.field.y + 6, '#707070');
     }
     if (this.tab === 1 && (this.worldType === 'flat' || this.worldType === 'flat_all')) {
       const lbs = [];
@@ -3559,25 +3564,36 @@ const HELP_PAGES = [
 ];
 
 class ChatScreen extends MenuScreen {
-  constructor(game, prefill = '') { super(game, null); this.blurBg = false; this.bgDim = 0; this.isChat = true; this.prefill = prefill; this.hist = game.chatHistory || (game.chatHistory = []); this.hi = this.hist.length; game.ui.chatOff = 0; }
+  constructor(game, prefill = '') {
+    super(game, null); this.blurBg = false; this.bgDim = 0; this.isChat = true; this.prefill = prefill;
+    // 输入到一半点了别处/键盘收起/窗口缩放，文字不丢：草稿跟着聊天格走，重新打开也能接上
+    this.draft = prefill || game.chatDraft || '';
+    this.sentOut = false;
+    this.hist = game.chatHistory || (game.chatHistory = []); this.hi = this.hist.length; game.ui.chatOff = 0;
+  }
+  close() { if (!this.sentOut && this.game) this.game.chatDraft = this.draft || ''; }
   // the wheel (or a finger dragged) goes back through the last 100 messages, 7 lines a notch, 1 with shift - like
   // vanilla's ChatScreen.mouseScrolled; there was no scrolling at all (players' feedback 2026-10-31)
   wheel(ui, dy) { ui.chatOff = clamp((ui.chatOff || 0) - Math.sign(dy) * (ui.wheelShift ? 1 : 7), 0, Math.max(0, ui.chat.length - 20)); ui.wheelShift = false; }
   layout() {
-    const u = this.game.ui, send = (v) => { u.close(); if (v.trim()) { this.hist.push(v); runCommand(this.game, v.trim()); } };
+    const u = this.game.ui, send = (v) => { this.sentOut = true; this.draft = ''; this.game.chatDraft = ''; u.close(); if (v.trim()) { this.hist.push(v); runCommand(this.game, v.trim()); } };
     // (on a touch screen a 发送 button at the end of the line, and the keyboard's return key reads 发送: iOS players
     // found no way to send - feedback 2026-11-01 12:58)
     const tb = navigator.maxTouchPoints > 0 || (typeof touchOn === 'function' && touchOn(this.game)), bw = tb ? 34 : 0;
     this.widgets = tb ? [{ x: u.w - 2 - bw, y: u.h - 15, w: bw, h: 14, label: '发送', onClick: () => send(u.input.value) }] : [];
     // (laid out again - the window resized, as Android's on-screen keyboard coming up does - the text typed so far
     // stays: it went back to the prefill, "安卓打字时聊天框文字被清空", feedback 2026-11-01 09:15)
-    const v = this.shownOnce && u.input.style.display === 'block' ? u.input.value : this.prefill; this.shownOnce = true;
-    u.showInput(2, u.h - 14, u.w - 4 - (bw ? bw + 2 : 0), 12, v, send, { onEsc: () => u.close(), max: 256, enter: 'send' });
+    const first = !this.shownOnce;
+    const v = this.shownOnce && u.input.style.display === 'block' ? u.input.value : (this.draft != null ? this.draft : this.prefill); this.shownOnce = true; this.draft = v;
+    // 打开聊天/指令（包括手机点聊天按钮、按 T、按 /）第一次布局时在用户手势里同步聚焦，键盘直接弹出；
+    // 之后因输入法弹出而 resize 再布局时不再强制聚焦（用户自己按返回收键盘后不会被重新弹出来）。
+    // sticky：点聊天框之外的画面不隐藏输入条，文字一直在，焦点也自动回去。
+    u.showInput(2, u.h - 14, u.w - 4 - (bw ? bw + 2 : 0), 12, v, send, { onEsc: () => u.close(), max: 256, enter: 'send', onInput: (x) => { this.draft = x; }, autofocus: first, sticky: true });
     const el = u.input, prev = el.onkeydown;
     el.onkeydown = (e) => {
-      if (e.key === 'ArrowUp' && this.hi > 0) { this.hi--; el.value = this.hist[this.hi]; e.preventDefault(); }
-      else if (e.key === 'ArrowDown') { this.hi = Math.min(this.hist.length, this.hi + 1); el.value = this.hist[this.hi] || ''; e.preventDefault(); }
-      else if (e.key === 'Tab') { e.preventDefault(); this.complete(el); }
+      if (e.key === 'ArrowUp' && this.hi > 0) { this.hi--; el.value = this.hist[this.hi]; this.draft = el.value; e.preventDefault(); }
+      else if (e.key === 'ArrowDown') { this.hi = Math.min(this.hist.length, this.hi + 1); el.value = this.hist[this.hi] || ''; this.draft = el.value; e.preventDefault(); }
+      else if (e.key === 'Tab') { e.preventDefault(); this.complete(el); this.draft = el.value; }
       prev(e);
     };
   }
@@ -3587,7 +3603,7 @@ class ChatScreen extends MenuScreen {
     else if (parts[0] === '/summon' && parts.length === 2) { const m = Object.keys(MOB_TYPES).filter(k => k.startsWith(parts[1])); if (m.length) el.value = '/summon ' + m[0]; }
     else if (parts.length === 1) { const m = ['/gamemode', '/time', '/weather', '/give', '/tp', '/summon', '/kill', '/locate', '/tpdim', '/spawnpoint', '/seed', '/clear', '/xp', '/help'].filter(k => k.startsWith(v)); if (m.length) el.value = m[0] + ' '; }
   }
-  draw(ui) { const c = ui.ctx, b = this.widgets[0]; c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(2, ui.h - 14, ui.w - 4 - (b ? b.w + 2 : 0), 12); if (b) ui.button(b); }
+  draw(ui) { const c = ui.ctx, b = this.widgets[0]; if (ui.input) this.draft = ui.input.value || ''; c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(2, ui.h - 14, ui.w - 4 - (b ? b.w + 2 : 0), 12); if (b) ui.button(b); }
 }
 
 // leaving a world for the title (single player, a room on the server, a local room) takes its chat along, like vanilla's
@@ -3595,7 +3611,7 @@ class ChatScreen extends MenuScreen {
 // (players' feedback 2026-11-01 10:09)
 (() => {
   const st = Game.prototype.startTitle;
-  Game.prototype.startTitle = function (...a) { if (this.ui) { this.ui.chat.length = 0; this.ui.chatOff = 0; } return st.apply(this, a); };
+  Game.prototype.startTitle = function (...a) { if (this.ui) { this.ui.chat.length = 0; this.ui.chatOff = 0; } this.chatDraft = ''; this.companionChatDraft = ''; return st.apply(this, a); };
 })();
 
 // a command as typed, made what a server accepts: runs of spaces outside quotes one space, none at the ends (a taken
@@ -6815,6 +6831,7 @@ function teleportSuggest(g, ctx) {
     const cand = st.list[st.sel];
     const applied = this.sugApplyText(cand);
     el.value = applied;
+    this.draft = applied; // Tab 补全/点候选只改 el.value 不触发 oninput，草稿要同步，窗口缩放重新布局时不能回退
     const caret = st.at + cand.length;
     try { el.setSelectionRange(caret, caret); } catch (e) { }
     st.tabCycles = true;
@@ -19800,7 +19817,9 @@ class SignScreen {
   layout() { const u = this.game.ui; this.x = Math.floor(u.w / 2); this.y = 40; this.edit(); }
   edit() {
     const u = this.game.ui, s = this;
-    u.showInput(this.x - 45, this.y + 40 + this.line * 10, 90, 10, this.side.l[this.line], () => { s.line = (s.line + 1) % 4; s.edit(); }, { max: 15, onInput: (v) => { s.side.l[s.line] = v; }, onEsc: () => u.close() });
+    const first = !this._autoFocused; if (first) this._autoFocused = true;
+    // 打开告示牌编辑直接聚焦（原版一点开就能打字）；sticky 让点到告示牌/界面空白处时文字不消失、焦点自动回到正在编辑的那一行
+    u.showInput(this.x - 45, this.y + 40 + this.line * 10, 90, 10, this.side.l[this.line], () => { s.line = (s.line + 1) % 4; s.edit(); }, { max: 15, onInput: (v) => { s.side.l[s.line] = v; }, onEsc: () => u.close(), autofocus: first, sticky: true });
     const el = u.input, prev = el.onkeydown;
     el.onkeydown = (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); s.line = (s.line + (e.key === 'ArrowUp' ? 3 : 1)) % 4; s.edit(); return; } prev(e); };
   }
@@ -19818,7 +19837,8 @@ class SignScreen {
     if (im) { if (this.hanging) c.drawImage(im, 0, 0, 16, 16, this.x - 48, this.y + 22, 96, 96); else c.drawImage(im, 2, 2, 24, 12, this.x - 60, this.y + 30, 120, 60); }
     else { c.fillStyle = '#9C7F4E'; c.fillRect(this.x - 60, this.y + 30, 120, 60); }
     const col = SIGN_TEXT_RGB[this.side.c] || '#000000';
-    for (let i = 0; i < 4; i++) { if (i === this.line) continue; Font.center(c, this.side.l[i] || '', this.x, this.y + 41 + i * 10, col, false); }
+    const inputOn = ui.input && ui.input.style.display !== 'none';
+    for (let i = 0; i < 4; i++) { if (i === this.line && inputOn) continue; Font.center(c, this.side.l[i] || '', this.x, this.y + 41 + i * 10, col, false); }
     ui.drawInputText && ui.drawInputText();
     const done = { x: this.x - 100, y: this.y + 140, w: 200, h: 20 };
     ui.button({ ...done, label: '完成' });
@@ -20278,21 +20298,61 @@ class BookScreen {
   constructor(game, stack, edit, lectern) {
     this.game = game; this.st = stack; this.edit = edit; this.lectern = lectern;
     this.pages = stack.pages ? [...stack.pages] : ['']; this.page = lectern ? (lectern.page || 0) : 0; this.signing = false; this.title = '';
+    this._taPage = null; this._titleAuto = false; this._laidOut = false;
   }
-  layout() { const u = this.game.ui; this.x = Math.floor((u.w - 192) / 2); this.y = 2; if (this.edit) this.focus(); }
-  focus() {
+  layout() {
+    const u = this.game.ui; this.x = Math.floor((u.w - 192) / 2); this.y = 2;
+    if (!this.edit) return;
+    const first = !this._laidOut; this._laidOut = true;
+    if (this.signing) this.focus(false); // 键盘弹出/窗口缩放：只挪输入框位置，不重置值也不强制再弹键盘
+    else if (first) this.focus();        // 第一次打开：在打开书的同一次点击里同步聚焦，手机直接能打字
+    else this._syncArea();               // 之后 resize：只同步草稿，不打断中文输入法、不重新弹键盘
+  }
+  _syncArea() {
+    const u = this.game.ui, ta = u.bookArea;
+    if (!ta || ta.style.display !== 'block' || this._taPage == null) return;
+    const pg = this._taPage;
+    let v = ta.value.slice(0, 1024);
+    while (this.wrap(v, true).length > 14) v = v.slice(0, -1);
+    if (v !== ta.value) { const c0 = ta.selectionStart, c1 = ta.selectionEnd; ta.value = v; try { ta.setSelectionRange(Math.min(c0, v.length), Math.min(c1, v.length)); } catch (e) { } }
+    this.pages[pg] = v;
+    if (this.edit && !this.signing) this.save();
+  }
+  focus(shouldFocus = true) {
     const u = this.game.ui, s = this;
-    if (this.signing) { this.hideArea(); u.showInput(this.x + 36 + 10, this.y + 50, 100, 12, this.title, () => s.sign(), { max: 32, onInput: (v) => { s.title = v; }, onEsc: () => u.close() }); u.inputBox = null; return; }
+    if (this.signing) {
+      this.hideArea(); // 先把书页最后输入的字（包括未提交的输入法组合串）收回 pages，再切到书名栏
+      const first = !this._titleAuto && shouldFocus; if (shouldFocus) this._titleAuto = true;
+      // sticky + 首次同步聚焦：一进署名就能打字；点书名栏外文字不消失、焦点自动回来
+      u.showInput(this.x + 36 + 10, this.y + 50, 100, 12, this.title, () => s.sign(), { max: 32, onInput: (v) => { s.title = v; }, onEsc: () => u.close(), autofocus: first, sticky: true });
+      u.inputBox = null; return;
+    }
+    this._titleAuto = false;
     u.hideInput();
     // a page takes line breaks: typed into a hidden text area, drawn on the page
     let ta = u.bookArea;
     if (!ta) { ta = u.bookArea = document.createElement('textarea'); Object.assign(ta.style, { position: 'fixed', left: '-2000px', top: '0', width: '200px', height: '200px', opacity: '0' }); document.body.appendChild(ta); }
-    ta.value = this.pages[this.page] || ''; ta.style.display = 'block';
-    ta.oninput = () => { let v = ta.value.slice(0, 1024); while (s.wrap(v, true).length > 14) v = v.slice(0, -1); if (v !== ta.value) ta.value = v; s.pages[s.page] = v; s.save(); };
+    this._syncArea(); // 翻页/切回书页前先把上一页当前 textarea 里的字存回，不丢最后几个字或输入法组合串
+    if (ta.style.display !== 'block' || this._taPage !== this.page) { ta.value = this.pages[this.page] || ''; this._taPage = this.page; }
+    ta.style.display = 'block';
+    ta.oninput = () => { if (s._taPage !== s.page) s._taPage = s.page; s._syncArea(); };
+    ta.oncompositionend = () => { s._syncArea(); };
+    ta.onblur = () => { s._syncArea(); }; // 点出书页/切后台：只收键盘，文字已经写进 pages，画面和存档都不丢
     ta.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') u.close(); if (e.key === 'PageUp' && s.page > 0) { s.page--; s.turned(); } if (e.key === 'PageDown') { if (s.page === s.pages.length - 1 && s.pages.length < 100) s.pages.push(''); s.page++; s.turned(); } };
-    setTimeout(() => ta.focus(), 0);
+    if (shouldFocus) {
+      const refocus = () => {
+        if (u.screen !== this || !this.edit || this.signing || ta.style.display === 'none') return;
+        if (document.activeElement !== ta) { try { ta.focus({ preventScroll: true }); } catch (e) { try { ta.focus(); } catch (e2) { } } }
+      };
+      if (document.activeElement !== ta) { try { ta.focus({ preventScroll: true }); } catch (e) { try { ta.focus(); } catch (e2) { } } } // 触摸/按键：在手势里同步弹键盘
+      setTimeout(refocus, 0); // 桌面鼠标 mousedown 的默认动作会把焦点移回页面，等这一下结束后再把焦点还给书本输入
+    }
   }
-  hideArea() { const ta = this.game.ui.bookArea; if (ta) { ta.style.display = 'none'; ta.oninput = null; ta.onkeydown = null; ta.blur(); } }
+  hideArea() {
+    const u = this.game.ui, ta = u.bookArea;
+    if (ta) { this._syncArea(); ta.style.display = 'none'; ta.oninput = null; ta.oncompositionend = null; ta.onblur = null; ta.onkeydown = null; ta.blur(); }
+    this._taPage = null;
+  }
   save() { if (this.edit && !this.signing) this.st.pages = [...this.pages]; }
   close() { const u = this.game.ui; this.hideArea(); u.hideInput(); this.save(); if (this.edit && !this.signed) this.netSend(null); }
   // on a server the book is the server's: the pages (and the title when signed) are sent as edit_book
@@ -20318,6 +20378,8 @@ class BookScreen {
       if (b.act === 'take') { const g = this.game, l = this.lectern; if (l && l.book) { if (g.player.inv.add(l.book)) g.dropFromPlayer(l.book); l.book = null; bsetProp(g.world, ...l.pos, 'has_book', 'false'); } ui.close(); }
       return;
     }
+    // 书页编辑时点到书页/空白处：把焦点还给隐藏输入框，不用再找输入栏；页码和已输入文字都保持不变
+    if (this.edit && !this.signing) this.focus();
   }
   turned() { if (this.lectern) { this.lectern.page = this.page; Sound.ev('item.book.page_turn', this.lectern.pos, 1, 1); } else Sound.ev('item.book.page_turn', null, 1, 1); if (this.edit) this.focus(); }
   sign() {
@@ -27742,7 +27804,7 @@ class TouchControls {
   }
   focusInput() {
     const ui = this.ui;
-    if (ui.screen && ui.screen.isChat && ui.input.style.display === 'block' && document.activeElement !== ui.input) ui.input.focus();
+    if (ui.screen && (ui.screen.isChat || ui.inputSticky) && ui.input.style.display === 'block' && document.activeElement !== ui.input) ui.input.focus();
   }
 
   // ---- menus --------------------------------------------------------------------------------------
@@ -27751,7 +27813,8 @@ class TouchControls {
     s.kind = 'menu'; s.mode = 'pending';
     const cr = this.closeRect();
     if (cr && ui.hit(cr, s.x, s.y)) { s.mode = 'close'; return; }
-    if (document.activeElement === ui.input && !(ui.inputBox && ui.hit(ui.inputBox, s.x, s.y))) ui.input.blur();
+    // 正文型输入框（聊天/指令/告示牌等）点画布其它位置不主动收键盘也不隐藏文字，继续输入不用再点一下
+    if (document.activeElement === ui.input && !ui.inputSticky && !(ui.inputBox && ui.hit(ui.inputBox, s.x, s.y))) ui.input.blur();
     ui.mouse.x = s.x; ui.mouse.y = s.y;
     if (!sc) return;
     const slider = !(sc instanceof ContainerScreen) && sc.widgets && sc.widgets.some(w => w.slider && w.enabled !== false && ui.hit(w, s.x, s.y));
@@ -30003,8 +30066,11 @@ class FormScreen extends MenuScreen {
     for (const k in this.fields) {
       const r = this.fields[k];
       Font.draw(c, r.label, r.x, r.y - 11, '#A0A0A0');
-      ui.nine(this.field === k ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
-      if (this.field !== k) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + 6, '#E0E0E0');
+      // 正在编辑的字段只有在输入框真的显示时才由 drawInputText 画字；点了别处输入框收起后要接着用状态里的值画，
+      // 否则文字会从界面上“消失”
+      const active = this.field === k && ui.input && ui.input.style.display !== 'none';
+      ui.nine(active ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
+      if (!active) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + 6, '#E0E0E0');
     }
     if (this.note) Font.center(c, this.note, ui.w / 2, ui.h - 52, this.noteColor);
   }
@@ -30506,8 +30572,9 @@ class DirectConnectScreen extends MenuScreen {
     Font.draw(c, '服务器地址（服务器 IP，端口可留空）', this.boxes.url.x, this.boxes.url.y - 11, '#A0A0A0');
     for (const f of ['name', 'url']) {
       const r = this.boxes[f];
-      ui.nine(this.field === f ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
-      if (this.field !== f) {
+      const active = this.field === f && ui.input && ui.input.style.display !== 'none';
+      ui.nine(active ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
+      if (!active) {
         // 长域名不能画到框外面去：先裁剪到框内再写字
         c.save();
         c.beginPath(); c.rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4); c.clip();
@@ -31897,6 +31964,7 @@ class CommandBlockScreen extends MenuScreen {
     super(game, null); this.v = view; this.pauses = !game.net;
     this.command = view.command || ''; this.output = view.output || ''; this.track = view.track !== false;
     this.mode = view.mode || 'redstone'; this.cond = !!view.cond; this.auto = !!view.auto; this.ready = view.ready !== false;
+    this._autoFocused = false;
   }
   // updateGui: the server's data came
   fill(d) { Object.assign(this, d); this.ready = true; if (this.game.ui.screen === this) this.layout(); }
@@ -31915,7 +31983,10 @@ class CommandBlockScreen extends MenuScreen {
     W.push({ x: cx - 154, y: by, w: 150, h: 20, label: '完成', enabled: on, onClick: () => this.done() });
     W.push({ x: cx + 4, y: by, w: 150, h: 20, label: '取消', onClick: () => this.cancel() });
     this.widgets = W;
-    u.showInput(this.field.x + 4, this.field.y + 6, this.field.w - 8, 10, this.command, () => this.done(), { onInput: (v) => { this.command = v; }, onEsc: () => this.cancel(), max: 32500 });
+    // 第一次可编辑时在用户打开界面的手势里聚焦；之后 resize 不强行弹键盘。
+    // sticky：点模式/条件/保持开启等按钮或字段外空白时，命令文字不消失且焦点自动回到命令栏。
+    const first = !this._autoFocused && on; if (first) this._autoFocused = true;
+    u.showInput(this.field.x + 4, this.field.y + 6, this.field.w - 8, 10, this.command, () => this.done(), { onInput: (v) => { this.command = v; }, onEsc: () => this.cancel(), max: 32500, autofocus: first, sticky: true });
   }
   done() { if (!this.ready) return; this.v.apply({ command: this.command, mode: this.mode, track: this.track, cond: this.cond, auto: this.auto }); this.game.ui.close(); }
   cancel() { this.game.ui.close(); }
@@ -31926,6 +31997,8 @@ class CommandBlockScreen extends MenuScreen {
     Font.center(c, '设置此方块的控制台命令', cx, 20, '#FFFFFF');
     Font.draw(c, '控制台命令', cx - 149, 40, '#A0A0A0');
     ui.nine('text_field_hl', this.field.x, this.field.y, this.field.w, this.field.h, 1);
+    // 输入框被收起时（例如窗口失焦）仍从状态里画命令文字，不能空着像被删光
+    if (!ui.input || ui.input.style.display === 'none') { let cs = this.command || ''; while (cs && Font.width(cs) > this.field.w - 8) cs = cs.slice(1); Font.draw(c, cs, this.field.x + 4, this.field.y + 6, '#E0E0E0'); }
     // the previous output (shown only when there is one; "-" while output isn't tracked)
     const out = this.track ? this.output : '-';
     if (out) {
@@ -37640,14 +37713,22 @@ function wrapText(text, w) { const out = []; let line = ''; for (const ch of Str
 
 // ---- talking to it: a line at the bottom like the chat's (the chat box shows the talk) ----
 class CompanionChatScreen extends MenuScreen {
-  constructor(game) { super(game, null); this.blurBg = false; this.bgDim = 0; this.isChat = true; game.ui.chatOff = 0; }
+  constructor(game) {
+    super(game, null); this.blurBg = false; this.bgDim = 0; this.isChat = true; game.ui.chatOff = 0;
+    this.draft = game.companionChatDraft || ''; this.sentOut = false;
+  }
+  close() { if (!this.sentOut && this.game) this.game.companionChatDraft = this.draft || ''; }
   wheel(ui, dy) { ui.chatOff = clamp((ui.chatOff || 0) - Math.sign(dy) * 7, 0, Math.max(0, ui.chat.length - 20)); }
   layout() {
     const u = this.game.ui, lw = Font.width('对' + Companion.name + '说：') + 6;
-    u.showInput(2 + lw, u.h - 14, u.w - 4 - lw, 12, '', (v) => { u.close(); v = v.trim(); if (v) Companion.say(this.game, v); }, { onEsc: () => u.close(), max: 200 });
+    const first = !this.shownOnce; this.shownOnce = true;
+    const v = first ? (this.draft || '') : (u.input && u.input.style.display === 'block' ? u.input.value : this.draft || '');
+    this.draft = v;
+    u.showInput(2 + lw, u.h - 14, u.w - 4 - lw, 12, v, (x) => { this.sentOut = true; this.draft = ''; this.game.companionChatDraft = ''; u.close(); x = x.trim(); if (x) Companion.say(this.game, x); },
+      { onEsc: () => u.close(), onInput: (x) => { this.draft = x; }, max: 200, autofocus: first, sticky: true });
   }
   draw(ui) {
-    const c = ui.ctx, t = '对' + Companion.name + '说：';
+    const c = ui.ctx, t = '对' + Companion.name + '说：'; if (ui.input) this.draft = ui.input.value || '';
     c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(2, ui.h - 14, ui.w - 4, 12);
     Font.draw(c, t, 4, ui.h - 12, '#7FE3FF');
     if (Companion.busy) Font.draw(c, Companion.name + '正在想…', 4, ui.h - 26, '#AAAAAA');

@@ -409,7 +409,9 @@ class SignScreen {
   layout() { const u = this.game.ui; this.x = Math.floor(u.w / 2); this.y = 40; this.edit(); }
   edit() {
     const u = this.game.ui, s = this;
-    u.showInput(this.x - 45, this.y + 40 + this.line * 10, 90, 10, this.side.l[this.line], () => { s.line = (s.line + 1) % 4; s.edit(); }, { max: 15, onInput: (v) => { s.side.l[s.line] = v; }, onEsc: () => u.close() });
+    const first = !this._autoFocused; if (first) this._autoFocused = true;
+    // 打开告示牌编辑直接聚焦（原版一点开就能打字）；sticky 让点到告示牌/界面空白处时文字不消失、焦点自动回到正在编辑的那一行
+    u.showInput(this.x - 45, this.y + 40 + this.line * 10, 90, 10, this.side.l[this.line], () => { s.line = (s.line + 1) % 4; s.edit(); }, { max: 15, onInput: (v) => { s.side.l[s.line] = v; }, onEsc: () => u.close(), autofocus: first, sticky: true });
     const el = u.input, prev = el.onkeydown;
     el.onkeydown = (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); s.line = (s.line + (e.key === 'ArrowUp' ? 3 : 1)) % 4; s.edit(); return; } prev(e); };
   }
@@ -427,7 +429,8 @@ class SignScreen {
     if (im) { if (this.hanging) c.drawImage(im, 0, 0, 16, 16, this.x - 48, this.y + 22, 96, 96); else c.drawImage(im, 2, 2, 24, 12, this.x - 60, this.y + 30, 120, 60); }
     else { c.fillStyle = '#9C7F4E'; c.fillRect(this.x - 60, this.y + 30, 120, 60); }
     const col = SIGN_TEXT_RGB[this.side.c] || '#000000';
-    for (let i = 0; i < 4; i++) { if (i === this.line) continue; Font.center(c, this.side.l[i] || '', this.x, this.y + 41 + i * 10, col, false); }
+    const inputOn = ui.input && ui.input.style.display !== 'none';
+    for (let i = 0; i < 4; i++) { if (i === this.line && inputOn) continue; Font.center(c, this.side.l[i] || '', this.x, this.y + 41 + i * 10, col, false); }
     ui.drawInputText && ui.drawInputText();
     const done = { x: this.x - 100, y: this.y + 140, w: 200, h: 20 };
     ui.button({ ...done, label: '完成' });

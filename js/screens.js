@@ -715,8 +715,13 @@ class CreateWorldScreen extends MenuScreen {
     if (this.field) {
       Font.draw(c, this.fieldLabel[0], this.field.x, this.fieldLabel[1], '#FFFFFF');
       ui.nine('text_field_hl', this.field.x, this.field.y, this.field.w, this.field.h, 1);
+      const inputOn = ui.input && ui.input.style.display !== 'none';
       if (this.tab === 1 && this.editMode) Font.draw(c, fitText(this.seed ? '种子：' + this.seed : '种子：随机', this.field.w - 8), this.field.x + 4, this.field.y + 6, '#B0B0B0');
-      else if (this.tab === 1 && !ui.input.value && document.activeElement !== ui.input) Font.draw(c, '留空以生成随机种子', this.field.x + 4, this.field.y + 6, '#707070');
+      else if (!inputOn) {
+        // 点了输入栏外收起键盘后，用状态里的值继续显示，名字/种子不能看起来被清空
+        const txt = this.tab === 0 ? this.name : this.seed;
+        Font.draw(c, fitText(txt || (this.tab === 1 ? '留空以生成随机种子' : ''), this.field.w - 8), this.field.x + 4, this.field.y + 6, txt ? '#E0E0E0' : '#707070');
+      } else if (this.tab === 1 && !ui.input.value && document.activeElement !== ui.input) Font.draw(c, '留空以生成随机种子', this.field.x + 4, this.field.y + 6, '#707070');
     }
     if (this.tab === 1 && (this.worldType === 'flat' || this.worldType === 'flat_all')) {
       const lbs = [];
@@ -1873,25 +1878,36 @@ const HELP_PAGES = [
 ];
 
 class ChatScreen extends MenuScreen {
-  constructor(game, prefill = '') { super(game, null); this.blurBg = false; this.bgDim = 0; this.isChat = true; this.prefill = prefill; this.hist = game.chatHistory || (game.chatHistory = []); this.hi = this.hist.length; game.ui.chatOff = 0; }
+  constructor(game, prefill = '') {
+    super(game, null); this.blurBg = false; this.bgDim = 0; this.isChat = true; this.prefill = prefill;
+    // 输入到一半点了别处/键盘收起/窗口缩放，文字不丢：草稿跟着聊天格走，重新打开也能接上
+    this.draft = prefill || game.chatDraft || '';
+    this.sentOut = false;
+    this.hist = game.chatHistory || (game.chatHistory = []); this.hi = this.hist.length; game.ui.chatOff = 0;
+  }
+  close() { if (!this.sentOut && this.game) this.game.chatDraft = this.draft || ''; }
   // the wheel (or a finger dragged) goes back through the last 100 messages, 7 lines a notch, 1 with shift - like
   // vanilla's ChatScreen.mouseScrolled; there was no scrolling at all (players' feedback 2026-10-31)
   wheel(ui, dy) { ui.chatOff = clamp((ui.chatOff || 0) - Math.sign(dy) * (ui.wheelShift ? 1 : 7), 0, Math.max(0, ui.chat.length - 20)); ui.wheelShift = false; }
   layout() {
-    const u = this.game.ui, send = (v) => { u.close(); if (v.trim()) { this.hist.push(v); runCommand(this.game, v.trim()); } };
+    const u = this.game.ui, send = (v) => { this.sentOut = true; this.draft = ''; this.game.chatDraft = ''; u.close(); if (v.trim()) { this.hist.push(v); runCommand(this.game, v.trim()); } };
     // (on a touch screen a 发送 button at the end of the line, and the keyboard's return key reads 发送: iOS players
     // found no way to send - feedback 2026-11-01 12:58)
     const tb = navigator.maxTouchPoints > 0 || (typeof touchOn === 'function' && touchOn(this.game)), bw = tb ? 34 : 0;
     this.widgets = tb ? [{ x: u.w - 2 - bw, y: u.h - 15, w: bw, h: 14, label: '发送', onClick: () => send(u.input.value) }] : [];
     // (laid out again - the window resized, as Android's on-screen keyboard coming up does - the text typed so far
     // stays: it went back to the prefill, "安卓打字时聊天框文字被清空", feedback 2026-11-01 09:15)
-    const v = this.shownOnce && u.input.style.display === 'block' ? u.input.value : this.prefill; this.shownOnce = true;
-    u.showInput(2, u.h - 14, u.w - 4 - (bw ? bw + 2 : 0), 12, v, send, { onEsc: () => u.close(), max: 256, enter: 'send' });
+    const first = !this.shownOnce;
+    const v = this.shownOnce && u.input.style.display === 'block' ? u.input.value : (this.draft != null ? this.draft : this.prefill); this.shownOnce = true; this.draft = v;
+    // 打开聊天/指令（包括手机点聊天按钮、按 T、按 /）第一次布局时在用户手势里同步聚焦，键盘直接弹出；
+    // 之后因输入法弹出而 resize 再布局时不再强制聚焦（用户自己按返回收键盘后不会被重新弹出来）。
+    // sticky：点聊天框之外的画面不隐藏输入条，文字一直在，焦点也自动回去。
+    u.showInput(2, u.h - 14, u.w - 4 - (bw ? bw + 2 : 0), 12, v, send, { onEsc: () => u.close(), max: 256, enter: 'send', onInput: (x) => { this.draft = x; }, autofocus: first, sticky: true });
     const el = u.input, prev = el.onkeydown;
     el.onkeydown = (e) => {
-      if (e.key === 'ArrowUp' && this.hi > 0) { this.hi--; el.value = this.hist[this.hi]; e.preventDefault(); }
-      else if (e.key === 'ArrowDown') { this.hi = Math.min(this.hist.length, this.hi + 1); el.value = this.hist[this.hi] || ''; e.preventDefault(); }
-      else if (e.key === 'Tab') { e.preventDefault(); this.complete(el); }
+      if (e.key === 'ArrowUp' && this.hi > 0) { this.hi--; el.value = this.hist[this.hi]; this.draft = el.value; e.preventDefault(); }
+      else if (e.key === 'ArrowDown') { this.hi = Math.min(this.hist.length, this.hi + 1); el.value = this.hist[this.hi] || ''; this.draft = el.value; e.preventDefault(); }
+      else if (e.key === 'Tab') { e.preventDefault(); this.complete(el); this.draft = el.value; }
       prev(e);
     };
   }
@@ -1901,7 +1917,7 @@ class ChatScreen extends MenuScreen {
     else if (parts[0] === '/summon' && parts.length === 2) { const m = Object.keys(MOB_TYPES).filter(k => k.startsWith(parts[1])); if (m.length) el.value = '/summon ' + m[0]; }
     else if (parts.length === 1) { const m = ['/gamemode', '/time', '/weather', '/give', '/tp', '/summon', '/kill', '/locate', '/tpdim', '/spawnpoint', '/seed', '/clear', '/xp', '/help'].filter(k => k.startsWith(v)); if (m.length) el.value = m[0] + ' '; }
   }
-  draw(ui) { const c = ui.ctx, b = this.widgets[0]; c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(2, ui.h - 14, ui.w - 4 - (b ? b.w + 2 : 0), 12); if (b) ui.button(b); }
+  draw(ui) { const c = ui.ctx, b = this.widgets[0]; if (ui.input) this.draft = ui.input.value || ''; c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(2, ui.h - 14, ui.w - 4 - (b ? b.w + 2 : 0), 12); if (b) ui.button(b); }
 }
 
 // leaving a world for the title (single player, a room on the server, a local room) takes its chat along, like vanilla's
@@ -1909,7 +1925,7 @@ class ChatScreen extends MenuScreen {
 // (players' feedback 2026-11-01 10:09)
 (() => {
   const st = Game.prototype.startTitle;
-  Game.prototype.startTitle = function (...a) { if (this.ui) { this.ui.chat.length = 0; this.ui.chatOff = 0; } return st.apply(this, a); };
+  Game.prototype.startTitle = function (...a) { if (this.ui) { this.ui.chat.length = 0; this.ui.chatOff = 0; } this.chatDraft = ''; this.companionChatDraft = ''; return st.apply(this, a); };
 })();
 
 // a command as typed, made what a server accepts: runs of spaces outside quotes one space, none at the ends (a taken

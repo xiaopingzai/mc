@@ -1179,8 +1179,11 @@ class FormScreen extends MenuScreen {
     for (const k in this.fields) {
       const r = this.fields[k];
       Font.draw(c, r.label, r.x, r.y - 11, '#A0A0A0');
-      ui.nine(this.field === k ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
-      if (this.field !== k) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + 6, '#E0E0E0');
+      // 正在编辑的字段只有在输入框真的显示时才由 drawInputText 画字；点了别处输入框收起后要接着用状态里的值画，
+      // 否则文字会从界面上“消失”
+      const active = this.field === k && ui.input && ui.input.style.display !== 'none';
+      ui.nine(active ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
+      if (!active) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + 6, '#E0E0E0');
     }
     if (this.note) Font.center(c, this.note, ui.w / 2, ui.h - 52, this.noteColor);
   }
@@ -1682,8 +1685,9 @@ class DirectConnectScreen extends MenuScreen {
     Font.draw(c, '服务器地址（服务器 IP，端口可留空）', this.boxes.url.x, this.boxes.url.y - 11, '#A0A0A0');
     for (const f of ['name', 'url']) {
       const r = this.boxes[f];
-      ui.nine(this.field === f ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
-      if (this.field !== f) {
+      const active = this.field === f && ui.input && ui.input.style.display !== 'none';
+      ui.nine(active ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
+      if (!active) {
         // 长域名不能画到框外面去：先裁剪到框内再写字
         c.save();
         c.beginPath(); c.rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4); c.clip();

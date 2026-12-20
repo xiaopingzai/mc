@@ -197,14 +197,22 @@ function wrapText(text, w) { const out = []; let line = ''; for (const ch of Str
 
 // ---- talking to it: a line at the bottom like the chat's (the chat box shows the talk) ----
 class CompanionChatScreen extends MenuScreen {
-  constructor(game) { super(game, null); this.blurBg = false; this.bgDim = 0; this.isChat = true; game.ui.chatOff = 0; }
+  constructor(game) {
+    super(game, null); this.blurBg = false; this.bgDim = 0; this.isChat = true; game.ui.chatOff = 0;
+    this.draft = game.companionChatDraft || ''; this.sentOut = false;
+  }
+  close() { if (!this.sentOut && this.game) this.game.companionChatDraft = this.draft || ''; }
   wheel(ui, dy) { ui.chatOff = clamp((ui.chatOff || 0) - Math.sign(dy) * 7, 0, Math.max(0, ui.chat.length - 20)); }
   layout() {
     const u = this.game.ui, lw = Font.width('对' + Companion.name + '说：') + 6;
-    u.showInput(2 + lw, u.h - 14, u.w - 4 - lw, 12, '', (v) => { u.close(); v = v.trim(); if (v) Companion.say(this.game, v); }, { onEsc: () => u.close(), max: 200 });
+    const first = !this.shownOnce; this.shownOnce = true;
+    const v = first ? (this.draft || '') : (u.input && u.input.style.display === 'block' ? u.input.value : this.draft || '');
+    this.draft = v;
+    u.showInput(2 + lw, u.h - 14, u.w - 4 - lw, 12, v, (x) => { this.sentOut = true; this.draft = ''; this.game.companionChatDraft = ''; u.close(); x = x.trim(); if (x) Companion.say(this.game, x); },
+      { onEsc: () => u.close(), onInput: (x) => { this.draft = x; }, max: 200, autofocus: first, sticky: true });
   }
   draw(ui) {
-    const c = ui.ctx, t = '对' + Companion.name + '说：';
+    const c = ui.ctx, t = '对' + Companion.name + '说：'; if (ui.input) this.draft = ui.input.value || '';
     c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(2, ui.h - 14, ui.w - 4, 12);
     Font.draw(c, t, 4, ui.h - 12, '#7FE3FF');
     if (Companion.busy) Font.draw(c, Companion.name + '正在想…', 4, ui.h - 26, '#AAAAAA');

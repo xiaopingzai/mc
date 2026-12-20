@@ -165,7 +165,7 @@ class TouchControls {
   }
   focusInput() {
     const ui = this.ui;
-    if (ui.screen && ui.screen.isChat && ui.input.style.display === 'block' && document.activeElement !== ui.input) ui.input.focus();
+    if (ui.screen && (ui.screen.isChat || ui.inputSticky) && ui.input.style.display === 'block' && document.activeElement !== ui.input) ui.input.focus();
   }
 
   // ---- menus --------------------------------------------------------------------------------------
@@ -174,7 +174,8 @@ class TouchControls {
     s.kind = 'menu'; s.mode = 'pending';
     const cr = this.closeRect();
     if (cr && ui.hit(cr, s.x, s.y)) { s.mode = 'close'; return; }
-    if (document.activeElement === ui.input && !(ui.inputBox && ui.hit(ui.inputBox, s.x, s.y))) ui.input.blur();
+    // 正文型输入框（聊天/指令/告示牌等）点画布其它位置不主动收键盘也不隐藏文字，继续输入不用再点一下
+    if (document.activeElement === ui.input && !ui.inputSticky && !(ui.inputBox && ui.hit(ui.inputBox, s.x, s.y))) ui.input.blur();
     ui.mouse.x = s.x; ui.mouse.y = s.y;
     if (!sc) return;
     const slider = !(sc instanceof ContainerScreen) && sc.widgets && sc.widgets.some(w => w.slider && w.enabled !== false && ui.hit(w, s.x, s.y));

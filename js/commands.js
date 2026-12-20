@@ -2571,6 +2571,7 @@ function teleportSuggest(g, ctx) {
     const cand = st.list[st.sel];
     const applied = this.sugApplyText(cand);
     el.value = applied;
+    this.draft = applied; // Tab 补全/点候选只改 el.value 不触发 oninput，草稿要同步，窗口缩放重新布局时不能回退
     const caret = st.at + cand.length;
     try { el.setSelectionRange(caret, caret); } catch (e) { }
     st.tabCycles = true;

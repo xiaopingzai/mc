@@ -7362,24 +7362,40 @@ class UI {
   dim(a = 0.55) { this.ctx.fillStyle = `rgba(16,16,16,${a})`; this.ctx.fillRect(0, 0, this.w, this.h); }
   showInput(x, y, w, h, value, onEnter, opts = {}) {
     const el = this.input, s = this.scale / this.dpr;
-    this.inputBox = { x, y, w, h, t0: performance.now() };
+    const wasShown = el.style.display === 'block', nv = value == null ? '' : String(value);
+    // 同一输入框因键盘弹出/窗口缩放重新布局时：值没变就别清空重填（会丢光标、也会打断中文输入法候选）
+    const same = wasShown && el.value === nv;
+    const pS = el.selectionStart, pE = el.selectionEnd, hadFocus = document.activeElement === el;
+    this.inputBox = { x, y, w, h, t0: this.inputBox && same ? this.inputBox.t0 : performance.now() };
+    this.inputSticky = !!opts.sticky; // 聊天/指令/告示牌/书等“正文型”输入：点画布其它地方只收键盘，不隐藏文字
     el.style.display = 'block';
     el.style.left = (x * s) + 'px'; el.style.top = (y * s) + 'px'; el.style.width = (w * s) + 'px'; el.style.height = (h * s) + 'px';
     // (the field's own text is invisible - drawInputText draws it. On a touch screen at least 16px: iPhones zoom the
     // whole page in on a field with smaller text when it is focused)
     el.style.fontSize = Math.max(navigator.maxTouchPoints > 0 ? 16 : 12, (h - 6) * s) + 'px';
-    el.value = value || ''; el.maxLength = opts.max || 100; el.enterKeyHint = opts.enter || 'done';
+    if (!same) el.value = nv;
+    el.maxLength = opts.max || 100; el.enterKeyHint = opts.enter || 'done';
     if (opts.numeric) el.setAttribute('inputmode', 'numeric'); else el.removeAttribute('inputmode');
     // (Esc in a field: marked as held, as main.js does for the window's keys - the field keeps its keys to itself - so a
     // screen it closes takes the mouse lock back only when the key comes up. Taken while it was down, the browser read
     // the same Esc as leaving the lock and opened the pause menu: chat open + Esc did that, feedback 2026-11-01 14:13)
     el.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') onEnter(el.value); if (e.key === 'Escape') { if (!e.repeat) this.game.escHeld = performance.now(); if (opts.onEsc) opts.onEsc(); } };
     el.oninput = () => { if (opts.onInput) opts.onInput(el.value); };
-    // 手机 / 平板：输入框先显示，但绝不自动聚焦。旧逻辑在打开“选择世界”“创建世界”“多人游戏”
-    // 等界面时一秒内 focus 输入框，手机输入法会自己弹出来；键盘又触发 resize -> layout -> focus，
-    // 结果键盘关不掉。现在只有用户真的点输入框才聚焦；桌面端保留自动聚焦，聊天等明确要求时用 autofocus。
+    // 手机 / 平板：普通界面（选世界、创建世界、联机列表）仍不自动弹键盘，只有真的点输入框才聚焦。
+    // 但聊天/指令等明确要求 autofocus 的编辑框必须在用户打开它的同一次点击/按键里同步 focus：
+    // iOS 只在手势调用栈里允许弹键盘，setTimeout 里的 focus 会被拒绝，表现就是“非得再点一下输入栏才能打字”。
     const touch = navigator.maxTouchPoints > 0;
-    if (document.activeElement !== el && (!touch || opts.autofocus)) setTimeout(() => { if (this.input === el && el.style.display !== 'none') { el.focus(); if (opts.select) el.select(); } }, 0);
+    if (opts.autofocus) {
+      if (document.activeElement !== el) { try { el.focus(); } catch (e) { } }
+      if (opts.select) { try { el.select(); } catch (e) { } }
+      else if (same && hadFocus) { try { el.setSelectionRange(pS, pE); } catch (e) { } }
+      // 某些 WebView 要等一帧才把焦点落上；仅在同一个框还显示且用户没有主动收键盘时补一次
+      setTimeout(() => { if (this.input === el && el.style.display !== 'none' && document.activeElement !== el && !el._blurredByUser) { try { el.focus(); if (opts.select) el.select(); } catch (e) { } } }, 0);
+    } else if (!same && document.activeElement !== el && !touch) {
+      setTimeout(() => { if (this.input === el && el.style.display !== 'none' && document.activeElement !== el && !el._blurredByUser) { el.focus(); if (opts.select) el.select(); } }, 0);
+    } else if (same && document.activeElement === el) {
+      try { el.setSelectionRange(pS, pE); } catch (e) { }
+    }
   }
   hideInput() {
     const el = this.input;
@@ -7389,6 +7405,7 @@ class UI {
     try { el.blur(); } catch (e) { }
     el.style.display = 'none';
     this.inputBox = null;
+    this.inputSticky = false;
   }
   // vanilla-style text field contents: pixel font, scrolled to keep the caret visible, blinking caret
   drawInputText() {
@@ -7966,10 +7983,26 @@ class UI {
   }
   mouseDown(ev) {
     [this.mouse.x, this.mouse.y] = this.toGui(ev);
-    // 手机输入法打开时，点画布空白/按钮先收起键盘；点输入框本身由 main.js 过滤，不会进来
-    if (this.input && this.input.style.display === 'block' && ev.target !== this.input) this.hideInput();
+    // 手机输入法打开时，点画布空白/按钮先收起键盘；点输入框本身由 main.js 过滤，不会进来。
+    // 聊天/指令/告示牌/书正文等 sticky 输入框不能隐藏（会把已经打好的文字从画面上抹掉）：
+    // 点其它地方文字保留，处理完这次点击后自动把焦点放回输入框，接着打字不会丢。
+    const hadSticky = !!(this.inputSticky && this.input && this.input.style.display === 'block');
+    // 桌面真实鼠标点击画布：阻止 mousedown 默认的“把焦点移回页面”动作，正在编辑的聊天/指令/告示牌输入框保持焦点
+    if (hadSticky && ev.target !== this.input && ev.preventDefault) ev.preventDefault();
+    if (this.input && this.input.style.display === 'block' && ev.target !== this.input && !this.inputSticky) this.hideInput();
     this.mouse.down = true; this.mouse.button = ev.button;
-    if (this.screen && this.screen.mouseDown) this.screen.mouseDown(this, this.mouse.x, this.mouse.y, ev.button, ev.shiftKey);
+    const scr = this.screen;
+    if (scr && scr.mouseDown) scr.mouseDown(this, this.mouse.x, this.mouse.y, ev.button, ev.shiftKey);
+    if (hadSticky && this.screen === scr) {
+      const back = () => {
+        // 桌面鼠标 mousedown 的默认动作在事件派发后把焦点移回页面；等这一下结束再把焦点放回输入框，
+        // 这样点一下聊天框/指令输入框外面，不用再点输入栏，接着打字仍然有效。
+        if (this.screen === scr && this.inputSticky && this.input.style.display === 'block' && document.activeElement !== this.input) {
+          try { this.input.focus(); } catch (e) { }
+        }
+      };
+      back(); setTimeout(back, 0);
+    }
   }
   mouseUp(ev) {
     [this.mouse.x, this.mouse.y] = this.toGui(ev);

@@ -420,21 +420,61 @@ class BookScreen {
   constructor(game, stack, edit, lectern) {
     this.game = game; this.st = stack; this.edit = edit; this.lectern = lectern;
     this.pages = stack.pages ? [...stack.pages] : ['']; this.page = lectern ? (lectern.page || 0) : 0; this.signing = false; this.title = '';
+    this._taPage = null; this._titleAuto = false; this._laidOut = false;
   }
-  layout() { const u = this.game.ui; this.x = Math.floor((u.w - 192) / 2); this.y = 2; if (this.edit) this.focus(); }
-  focus() {
+  layout() {
+    const u = this.game.ui; this.x = Math.floor((u.w - 192) / 2); this.y = 2;
+    if (!this.edit) return;
+    const first = !this._laidOut; this._laidOut = true;
+    if (this.signing) this.focus(false); // 键盘弹出/窗口缩放：只挪输入框位置，不重置值也不强制再弹键盘
+    else if (first) this.focus();        // 第一次打开：在打开书的同一次点击里同步聚焦，手机直接能打字
+    else this._syncArea();               // 之后 resize：只同步草稿，不打断中文输入法、不重新弹键盘
+  }
+  _syncArea() {
+    const u = this.game.ui, ta = u.bookArea;
+    if (!ta || ta.style.display !== 'block' || this._taPage == null) return;
+    const pg = this._taPage;
+    let v = ta.value.slice(0, 1024);
+    while (this.wrap(v, true).length > 14) v = v.slice(0, -1);
+    if (v !== ta.value) { const c0 = ta.selectionStart, c1 = ta.selectionEnd; ta.value = v; try { ta.setSelectionRange(Math.min(c0, v.length), Math.min(c1, v.length)); } catch (e) { } }
+    this.pages[pg] = v;
+    if (this.edit && !this.signing) this.save();
+  }
+  focus(shouldFocus = true) {
     const u = this.game.ui, s = this;
-    if (this.signing) { this.hideArea(); u.showInput(this.x + 36 + 10, this.y + 50, 100, 12, this.title, () => s.sign(), { max: 32, onInput: (v) => { s.title = v; }, onEsc: () => u.close() }); u.inputBox = null; return; }
+    if (this.signing) {
+      this.hideArea(); // 先把书页最后输入的字（包括未提交的输入法组合串）收回 pages，再切到书名栏
+      const first = !this._titleAuto && shouldFocus; if (shouldFocus) this._titleAuto = true;
+      // sticky + 首次同步聚焦：一进署名就能打字；点书名栏外文字不消失、焦点自动回来
+      u.showInput(this.x + 36 + 10, this.y + 50, 100, 12, this.title, () => s.sign(), { max: 32, onInput: (v) => { s.title = v; }, onEsc: () => u.close(), autofocus: first, sticky: true });
+      u.inputBox = null; return;
+    }
+    this._titleAuto = false;
     u.hideInput();
     // a page takes line breaks: typed into a hidden text area, drawn on the page
     let ta = u.bookArea;
     if (!ta) { ta = u.bookArea = document.createElement('textarea'); Object.assign(ta.style, { position: 'fixed', left: '-2000px', top: '0', width: '200px', height: '200px', opacity: '0' }); document.body.appendChild(ta); }
-    ta.value = this.pages[this.page] || ''; ta.style.display = 'block';
-    ta.oninput = () => { let v = ta.value.slice(0, 1024); while (s.wrap(v, true).length > 14) v = v.slice(0, -1); if (v !== ta.value) ta.value = v; s.pages[s.page] = v; s.save(); };
+    this._syncArea(); // 翻页/切回书页前先把上一页当前 textarea 里的字存回，不丢最后几个字或输入法组合串
+    if (ta.style.display !== 'block' || this._taPage !== this.page) { ta.value = this.pages[this.page] || ''; this._taPage = this.page; }
+    ta.style.display = 'block';
+    ta.oninput = () => { if (s._taPage !== s.page) s._taPage = s.page; s._syncArea(); };
+    ta.oncompositionend = () => { s._syncArea(); };
+    ta.onblur = () => { s._syncArea(); }; // 点出书页/切后台：只收键盘，文字已经写进 pages，画面和存档都不丢
     ta.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') u.close(); if (e.key === 'PageUp' && s.page > 0) { s.page--; s.turned(); } if (e.key === 'PageDown') { if (s.page === s.pages.length - 1 && s.pages.length < 100) s.pages.push(''); s.page++; s.turned(); } };
-    setTimeout(() => ta.focus(), 0);
+    if (shouldFocus) {
+      const refocus = () => {
+        if (u.screen !== this || !this.edit || this.signing || ta.style.display === 'none') return;
+        if (document.activeElement !== ta) { try { ta.focus({ preventScroll: true }); } catch (e) { try { ta.focus(); } catch (e2) { } } }
+      };
+      if (document.activeElement !== ta) { try { ta.focus({ preventScroll: true }); } catch (e) { try { ta.focus(); } catch (e2) { } } } // 触摸/按键：在手势里同步弹键盘
+      setTimeout(refocus, 0); // 桌面鼠标 mousedown 的默认动作会把焦点移回页面，等这一下结束后再把焦点还给书本输入
+    }
   }
-  hideArea() { const ta = this.game.ui.bookArea; if (ta) { ta.style.display = 'none'; ta.oninput = null; ta.onkeydown = null; ta.blur(); } }
+  hideArea() {
+    const u = this.game.ui, ta = u.bookArea;
+    if (ta) { this._syncArea(); ta.style.display = 'none'; ta.oninput = null; ta.oncompositionend = null; ta.onblur = null; ta.onkeydown = null; ta.blur(); }
+    this._taPage = null;
+  }
   save() { if (this.edit && !this.signing) this.st.pages = [...this.pages]; }
   close() { const u = this.game.ui; this.hideArea(); u.hideInput(); this.save(); if (this.edit && !this.signed) this.netSend(null); }
   // on a server the book is the server's: the pages (and the title when signed) are sent as edit_book
@@ -460,6 +500,8 @@ class BookScreen {
       if (b.act === 'take') { const g = this.game, l = this.lectern; if (l && l.book) { if (g.player.inv.add(l.book)) g.dropFromPlayer(l.book); l.book = null; bsetProp(g.world, ...l.pos, 'has_book', 'false'); } ui.close(); }
       return;
     }
+    // 书页编辑时点到书页/空白处：把焦点还给隐藏输入框，不用再找输入栏；页码和已输入文字都保持不变
+    if (this.edit && !this.signing) this.focus();
   }
   turned() { if (this.lectern) { this.lectern.page = this.page; Sound.ev('item.book.page_turn', this.lectern.pos, 1, 1); } else Sound.ev('item.book.page_turn', null, 1, 1); if (this.edit) this.focus(); }
   sign() {
