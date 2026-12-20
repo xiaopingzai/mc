@@ -1299,7 +1299,7 @@ function devClearHostile(g, radius) {
   Game.prototype.drawDevOverlay = function () {
     const s = this.settings, r = this.renderer, ui = this.ui;
     if (!s.devChunkBorders && !s.devHitboxes && !s.devLightMark) return;
-    if (ui.hideHud || this.perspective === 2) return;
+    if (ui.hideHud) return;
     const p = this.player, v = [];
     const L = (a, b, col) => v.push(a[0], a[1], a[2], col[0], col[1], col[2], col[3], b[0], b[1], b[2], col[0], col[1], col[2], col[3]);
     const box = (x, y, z, w, h, d, col) => {
@@ -1318,14 +1318,28 @@ function devClearHostile(g, radius) {
       }
     }
     if (s.devHitboxes) {
-      const col = [1, 0.85, 0.2, 0.85];
-      for (const e of this.entities) {
-        if (!e || e === p || e.dead) continue;
-        const dx = e.pos[0] - p.pos[0], dz = e.pos[2] - p.pos[2];
-        if (dx * dx + dz * dz > 40 * 40) continue;
+      // 原版 F3+B：白色碰撞箱 + 蓝色视线（眼高沿朝向 2 格）
+      const col = [1, 1, 1, 0.9], eyeCol = [0.28, 0.58, 1, 1];
+      const eyeLine = (px, py, pz, yaw, pitch) => {
+        const y = yaw || 0, pt = pitch || 0, cp = Math.cos(pt);
+        const d = [-Math.sin(y) * cp, Math.sin(pt), -Math.cos(y) * cp];
+        L([px, py, pz], [px + d[0] * 2, py + d[1] * 2, pz + d[2] * 2], eyeCol);
+      };
+      const shaft = (e, dx, dz, dist2) => {
+        if (!e || e.dead || e.deathTime > 0) return;
+        if (dx * dx + dz * dz > dist2) return;
         const w = (e.w || 0.6) / 2, h = e.h || 1.8;
         box(e.pos[0] - w, e.pos[1], e.pos[2] - w, w * 2, h, w * 2, col);
-      }
+        const ey = e.pos[1] + (e.eye ? e.eye() : h * 0.85);
+        if (e.yaw !== undefined || e.pitch !== undefined) eyeLine(e.pos[0], ey, e.pos[2], e.yaw || 0, e.pitch || 0);
+      };
+      // 玩家自己的碰撞箱（第三人称也能看到）
+      const pw = (p.w || 0.6) / 2, ph = p.h || 1.8;
+      box(p.pos[0] - pw, p.pos[1], p.pos[2] - pw, pw * 2, ph, pw * 2, col);
+      const dir = this.lookDir ? this.lookDir() : [0, 0, -1];
+      const ex = p.pos[0], ey = p.pos[1] + (p.eye ? p.eye() : 1.62), ez = p.pos[2];
+      L([ex, ey, ez], [ex + dir[0] * 2, ey + dir[1] * 2, ez + dir[2] * 2], eyeCol);
+      for (const e of this.entities) shaft(e, e.pos[0] - p.pos[0], e.pos[2] - p.pos[2], 64 * 64);
     }
     if (s.devLightMark) {
       const now = performance.now();

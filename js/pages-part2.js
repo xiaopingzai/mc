@@ -7389,8 +7389,18 @@ class UI {
     let end = start;
     while (end < v.length && Font.width(v.slice(start, end + 1)) <= maxW) end++;
     Font.draw(c, v.slice(start, end), b.x + 2, ty, '#E0E0E0');
+    const cx = b.x + 2 + Font.width(v.slice(start, caret));
+    // inline ghost completion suffix (vanilla CommandSuggestions renders the rest of the selected suggestion in gray)
+    const gh = this.screen && this.screen.sugGhost;
+    if (gh && caret >= v.length) {
+      const room = b.x + b.w - 4 - cx;
+      if (room > 0) {
+        let gtxt = gh;
+        while (gtxt.length && Font.width(gtxt) > room) gtxt = gtxt.slice(0, -1);
+        if (gtxt) Font.draw(c, gtxt, cx, ty, '#808080');
+      }
+    }
     if (Math.floor((performance.now() - b.t0) / 300) % 2 === 0) {
-      const cx = b.x + 2 + Font.width(v.slice(start, caret));
       if (caret >= v.length) Font.draw(c, '_', cx, ty, '#E0E0E0');
       else { c.fillStyle = '#D0D0D0'; c.fillRect(cx, ty - 1, 1, 10); }
     }
@@ -7576,7 +7586,7 @@ class UI {
       const t = '点击画面继续游戏', tw = Font.width(t);
       c.globalAlpha = 0.6; c.fillStyle = '#000'; c.fillRect(Math.floor(W / 2 - tw / 2 - 6), Math.floor(H / 2) + 14, tw + 12, 14); c.globalAlpha = 1;
       Font.center(c, t, W / 2, Math.floor(H / 2) + 17, '#FFFFFF');
-    } else if (!this.screen && g.state === 'play' && unlocked && !g.debugPause && !touchOn(g) && !g.noLockPause && !g.lockFails && !escWait) {
+    } else if (!this.screen && g.state === 'play' && unlocked && g.settings.pauseOnLostFocus !== false && !g.debugPause && !touchOn(g) && !g.noLockPause && !g.lockFails && !escWait) {
       const now = performance.now();
       if (!this.unlockedAt) this.unlockedAt = now;
       else if (now - this.unlockedAt > 250) { this.unlockedAt = 0; this.open(new PauseScreen(g)); }
@@ -7765,7 +7775,7 @@ class UI {
       if (s) { const w = Font.width(s), x0 = this.w - w - 2; c.fillStyle = 'rgba(80,80,80,0.55)'; c.fillRect(x0 - 1, yy - 1, w + 2, 10); Font.draw(c, s, x0, yy, col, false); }
       yy += 10;
     }
-    PerfMon.drawGraph(c, 2, this.h - 2, Math.min(240, Math.floor(this.w / 2) - 4), 60, g);
+    if (!g.f3Charts || g.f3Charts.fps !== false) PerfMon.drawGraph(c, 2, this.h - 2, Math.min(240, Math.floor(this.w / 2) - 4), 60, g);
   }
 
   // ---- frame ------------------------------------------------------------------------------
@@ -9364,7 +9374,7 @@ class Game {
   constructor() {
     const saved = this.loadSettings();
     this.hadSettings = Object.keys(saved).length > 0;
-    this.settings = Object.assign({ fov: 70, renderDist: 8, sens: 0.5, volume: 0.8, musicVolume: 0.5, gamma: 0.5, guiScale: 0, clouds: true, bobbing: true, improvedFog: true, advTooltips: false, resScale: 1, shaders: 0,
+    this.settings = Object.assign({ fov: 70, renderDist: 8, sens: 0.5, volume: 0.8, musicVolume: 0.5, gamma: 0.5, guiScale: 0, clouds: true, bobbing: true, improvedFog: true, advTooltips: false, pauseOnLostFocus: true, improvedTransparency: false, resScale: 1, shaders: 0,
       maxFps: 0, vsync: true, graphics: 'fancy', dynRes: false, rotatePortrait: true, rotatePortraitUiVersion: 5,
       // 语言（简繁字形转换）与聊天显示设置（原版“聊天设置”页）
       lang: 'zh_cn', chatVisibility: 'full', chatOpacity: 0.5, chatWidth: 1, chatHeight: 10, chatFocusHeight: 20, chatColors: true,

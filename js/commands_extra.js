@@ -379,42 +379,7 @@ CMD_RUN.fillbiome = function (ctx, a) {
 };
 CMD_RUN.place = function (ctx, a) { cmdFail('本版 /place 只支持结构方块放置；请用结构方块保存/加载，或 /setblock、/fill'); };
 
-if (typeof CMDS_LOCAL !== 'undefined') CMDS_LOCAL.push(
-  ['scoreboard', '/scoreboard objectives|players …', '计分板：添加计分项、设置分数、侧边栏显示',
-    [['objectives', 'players'], (g, ws) => {
-      const sub = ws && ws[1];
-      if (sub === 'objectives') return ['add', 'remove', 'list', 'setdisplay', 'modify'];
-      if (sub === 'players') return ['set', 'add', 'remove', 'get', 'reset', 'list', 'enable', 'operation'];
-      return ['objectives', 'players'];
-    }, [], (g, ws) => {
-      const sub = ws && ws[1], act = ws && ws[2];
-      if (sub === 'objectives' && act === 'setdisplay') return ['sidebar', 'list', 'below_name', 'belowname'];
-      return [];
-    }]],
-  ['team', '/team add|join|leave|list|modify …', '队伍与成员', [['add', 'remove', 'empty', 'join', 'leave', 'list', 'modify']]],
-  ['data', '/data get|merge|modify entity|block|storage …', 'NBT 数据查看与修改', [['get', 'merge', 'modify'], ['entity', 'block', 'storage']]],
-  ['item', '/item modify|replace …', '用数据包修改器改物品，或替换物品栏/容器槽位', [['modify', 'replace'], ['entity', 'block'], ['weapon.mainhand', 'weapon.offhand', 'armor.head', 'armor.chest', 'armor.legs', 'armor.feet', 'hotbar.0'], (g) => (typeof DataPacks !== 'undefined' && DataPacks.itemModifiers ? Object.keys(DataPacks.itemModifiers) : [])]],
-  ['loot', '/loot give|spawn|insert|replace …', '生成战利品表', [['give', 'spawn', 'insert', 'replace']]],
-  ['advancement', '/advancement grant|revoke|list …', '授予或撤销进度', [['grant', 'revoke', 'list']]],
-  ['attribute', '/attribute <目标> <属性> get|base|modifier …', '查看或设置属性', [['get', 'base', 'modifier']]],
-  ['worldborder', '/worldborder get|set|center|damage|warning …', '世界边界', [['get', 'set', 'center', 'damage', 'warning']]],
-  ['forceload', '/forceload add|remove|query <x z>', '强制加载区块', [['add', 'remove', 'query']]],
-  ['spectate', '/spectate [目标]', '旁观实体', [CMD_SEL]],
-  ['bossbar', '/bossbar add|remove|list|set|get …', 'Boss 条', [['add', 'remove', 'list', 'set', 'get']]],
-  ['trigger', '/trigger <计分项> [add|set] [值]', '触发计分项', [['add', 'set']]],
-  ['schedule', '/schedule function <命令> <时间>', '计划执行', [['function', 'clear']]],
-  ['function', '/function <命名空间>:<路径>', '执行数据包里的函数（创建世界 -> 更多 -> 数据包）', [() => (typeof DataPacks !== 'undefined' ? DataPacks.names() : [])]],
-  ['datapack', '/datapack list|enable|disable <名字>', '查看或开关数据包（创建世界 -> 更多 -> 数据包 导入）', [['list', 'enable', 'disable'], () => (typeof DataPacks !== 'undefined' ? DataPacks.packs.map((p) => p.name) : [])]],
-  ['place', '/place structure <结构> [x y z] [旋转]', '把数据包里的结构贴到世界（创建世界 -> 更多 -> 数据包 导入）', [['structure', 'template'], () => (typeof DPStruct !== 'undefined' ? [...DPStruct.cache.keys()] : [])]],
-  ['save', '/save', '立即保存世界', []],
-  ['reload', '/reload', '重新加载内置数据', []],
-  ['spreadplayers', '/spreadplayers <x> <z> <距离> <最大> [目标]', '把实体分散到区域内', [CMD_SEL]],
-  ['fillbiome', '/fillbiome <x1> <y1> <z1> <x2> <z2> <群系>', '填充生物群系', []],
-  ['op', '/op [玩家]', '设为管理员', []],
-  ['deop', '/deop [玩家]', '取消管理员', []],
-  ['kick', '/kick <玩家>', '房主移出房间成员', []],
-  ['save', '/save', '立即保存世界', []],
-);
+// （命令补全规格已全部移入 commands.js，按原版 26.3 命令树实现；这里只保留执行器与 HUD）
 
 // ---- HUD：侧边栏计分板 + Boss 条 + 世界边界提示 ----
 const _hud2 = UI.prototype.drawHUD;

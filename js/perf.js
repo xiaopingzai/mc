@@ -289,12 +289,28 @@ const PerfMon = {
     Font.draw(c, (1000 / target).toFixed(0) + ' fps', x + 2, y - target * scale - 9, '#FFFFFF', false);
     Font.draw(c, '绿：帧时间  蓝：区块加载', x + 2, y - h + 2, '#C0C0C0', false);
   },
-  // record for `ms` and hand the report to cb
+  // record for `ms` and hand the report to cb; F3 + L again stops the profile early (vanilla)
   record(g, ms, cb) {
     if (this.rec) return false;
     this.rec = []; this.rec.gpu = [];
     const was = this.gpuOn; this.gpuOn = true;
-    setTimeout(() => { const rows = this.rec; this.rec = null; this.gpuOn = was; cb(this.report(g, rows, ms)); }, ms);
+    const started = performance.now();
+    const finish = () => {
+      if (!this.rec) return;
+      clearTimeout(this.recTimer); this.recTimer = 0; this.recFinish = null;
+      const rows = this.rec, elapsed = Math.max(1, performance.now() - started);
+      this.rec = null; this.gpuOn = was;
+      cb(this.report(g, rows, elapsed));
+    };
+    this.recFinish = finish;
+    this.recTimer = setTimeout(finish, ms);
+    return true;
+  },
+  // F3 + L while a profile is running: stop now and hand back the report
+  stopRecord(g, cb) {
+    if (!this.rec || !this.recFinish) return false;
+    while (this.rec.length < 2) { const dt = 1000 / Math.max(1, (g.pacer && g.pacer.hz) || 60); this.rec.push([dt, dt, 0, 0]); }
+    this.recFinish();
     return true;
   },
   report(g, rows, ms) {
@@ -509,7 +525,7 @@ Game.prototype.perfReport = function (ms = 10000) {
     console.log(text);
     copyText(text).then(ok => ui.message(ok ? '[调试]：性能报告已复制到剪贴板' : '[调试]：性能报告已输出到浏览器控制台（无法写入剪贴板）', '#FFFF55'));
   })) return;
-  ui.message(`[调试]：正在记录性能数据（${ms / 1000} 秒）…`, '#FFFF55');
+  ui.message(`[调试]：性能分析已开始，持续 ${ms / 1000} 秒；再按 F3 + L 可提前结束`, '#FFFF55');
 };
 
 // ---- long-run test (PERF_PLAN.md) ----------------------------------------------------------------------------

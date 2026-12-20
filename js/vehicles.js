@@ -340,7 +340,7 @@ class Minecart extends Vehicle {
     const len = Math.hypot(dx, dz);
     if (v[0] * dx + v[2] * dz < 0) { dx = -dx; dz = -dz; }
     const imp = !!(this.game.worldMeta && this.game.worldMeta.experiments && this.game.worldMeta.experiments.minecart_improvements);
-    const gmax = Math.max(1, Math.min(1000, Number(this.game.rule('minecart_max_speed')) || 8));
+    const gmax = Math.max(1, Math.min(1000, Number(this.game.rule('max_minecart_speed')) || 8));
     let sp = Math.min(imp ? Math.max(2, gmax / 20 * 1.5) : 2, Math.hypot(v[0], v[2]));
     v[0] = sp * dx / len; v[2] = sp * dz / len;
     // the rider pushes it off from standing

@@ -21,7 +21,7 @@ class Game {
   constructor() {
     const saved = this.loadSettings();
     this.hadSettings = Object.keys(saved).length > 0;
-    this.settings = Object.assign({ fov: 70, renderDist: 8, sens: 0.5, volume: 0.8, musicVolume: 0.5, gamma: 0.5, guiScale: 0, clouds: true, bobbing: true, improvedFog: true, advTooltips: false, resScale: 1, shaders: 0,
+    this.settings = Object.assign({ fov: 70, renderDist: 8, sens: 0.5, volume: 0.8, musicVolume: 0.5, gamma: 0.5, guiScale: 0, clouds: true, bobbing: true, improvedFog: true, advTooltips: false, pauseOnLostFocus: true, improvedTransparency: false, resScale: 1, shaders: 0,
       maxFps: 0, vsync: true, graphics: 'fancy', dynRes: false, rotatePortrait: true, rotatePortraitUiVersion: 5,
       // 语言（简繁字形转换）与聊天显示设置（原版“聊天设置”页）
       lang: 'zh_cn', chatVisibility: 'full', chatOpacity: 0.5, chatWidth: 1, chatHeight: 10, chatFocusHeight: 20, chatColors: true,

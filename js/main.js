@@ -11,6 +11,12 @@ function bindInput(g) {
     const code = e.code;
     if (code === 'Escape' && !e.repeat) g.escHeld = performance.now();
     if (bindingsFor(g, code).length || code === 'F3' || (e.ctrlKey && ['KeyS', 'KeyD', 'KeyW', 'KeyA'].includes(code))) e.preventDefault();
+    // F3 组合键在打开界面时也可用（例如 F3+F6 调试选项、F3+F4 游戏模式）
+    if (code === 'F3') { g.keys.F3 = true; if (!e.repeat) g.f3Used = false; return; }
+    if (g.keys.F3 && code !== 'F3' && !(code === 'Escape' && ui.screen) && typeof f3DebugKey === 'function') {
+      g.f3Used = true;
+      if (f3DebugKey(g, e)) return;
+    }
     if (ui.screen) {
       if (ui.key(e)) return;
       if (code === 'Escape' || (bindingsFor(g, code).includes('inventory') && ui.screen instanceof ContainerScreen)) {
@@ -23,19 +29,15 @@ function bindInput(g) {
     if (e.repeat && !code.startsWith('Digit')) { g.keys[code] = true; return; }
     g.keys[code] = true;
     const p = g.player, now = performance.now();
-    if (code === 'Escape') { ui.open(new PauseScreen(g)); return; }
+    if (code === 'Escape') {
+      if (g.keys.F3 && typeof f3DebugKey === 'function' && f3DebugKey(g, e)) return;
+      ui.open(new PauseScreen(g)); return;
+    }
     // vanilla F3 combos: F3 toggles the debug screen on release unless used as a modifier
     if (g.keys.F3 && code !== 'F3') {
       g.f3Used = true;
-      if (code === 'KeyH') { g.settings.advTooltips = !g.settings.advTooltips; g.saveSettings(); ui.message('[调试]：高级提示框：' + (g.settings.advTooltips ? '显示' : '隐藏'), '#FFFF55'); return; }
-      if (code === 'KeyN' || code === 'F4') {
-        if (!g.cheats && !g.net) { ui.message('[调试]：无法切换游戏模式；没有权限', '#FF5555'); return; }
-        g.requestMode(code === 'KeyN' ? (g.mode === 'spectator' ? (g.prevMode && g.prevMode !== 'spectator' ? g.prevMode : 'creative') : 'spectator') : MODE_NEXT[g.mode]); return;
-      }
-      if (code === 'KeyL') { g.perfReport(); return; }
-      if (code === 'KeyQ') { ui.message('F3 + H = 高级提示框，F3 + N = 旁观模式切换，F3 + F4 = 切换游戏模式，F3 + L = 记录 10 秒性能报告', '#FFFF55'); return; }
+      if (typeof f3DebugKey === 'function' && f3DebugKey(g, e)) return;
     }
-    if (code === 'F3') g.f3Used = false;
     // everything else goes through the key bindings (选项 → 按键控制 → 按键绑定)
     for (const act of bindingsFor(g, code)) if (pressAction(g, act, e)) { e.preventDefault(); return; }
   });
@@ -46,11 +48,15 @@ function bindInput(g) {
     for (const act of bindingsFor(g, e.code)) releaseAction(g, act);
   });
   const releaseAll = () => { g.keys = {}; g.rawMouse = [false, false, false]; g.mouseBtn = [false, false, false]; g.sprintToggle = false; };
-  window.addEventListener('blur', releaseAll);
+  window.addEventListener('blur', () => {
+    releaseAll();
+    // F3 + P：失去焦点时暂停（原版 pauseOnLostFocus 默认开启）
+    if (g.state === 'play' && !ui.screen && !touchOn(g) && g.settings.pauseOnLostFocus !== false) ui.open(new PauseScreen(g));
+  });
   document.addEventListener('pointerlockchange', () => {
     // (not when the lock went because the game is now played by touch - see touch.js)
     if (locked()) g.lockFails = 0;
-    if (!locked()) { releaseAll(); if (g.state === 'play' && !ui.screen && !touchOn(g)) ui.open(new PauseScreen(g)); }
+    if (!locked()) { releaseAll(); if (g.state === 'play' && !ui.screen && !touchOn(g) && g.settings.pauseOnLostFocus !== false) ui.open(new PauseScreen(g)); }
   });
   // the browser refuses the mouse lock (some browsers and app web views never give it): played with the mouse free
   // instead of the pause menu coming back each time "back to game" is clicked (players' feedback 2026-10-31, ~10)

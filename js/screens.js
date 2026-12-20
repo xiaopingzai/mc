@@ -1236,12 +1236,17 @@ const RULE_LABEL = {
   ender_pearls_vanish_on_death: '末影珍珠死亡消失', projectiles_can_break_blocks: '投掷物破坏方块', show_advancement_messages: '进度消息',
   limited_crafting: '限制合成', respawn_radius: '重生半径', max_block_modifications: '方块修改上限', fire_spread_radius_around_player: '火焰蔓延半径',
   locator_bar: '定位条', reduced_debug_info: '简化调试信息', max_snow_accumulation_height: '最大积雪高度', command_blocks_work: '命令方块启用',
-  command_block_output: '命令方块输出', max_command_sequence_length: '命令链长度', minecart_max_speed: '矿车最高速度',
+  command_block_output: '命令方块输出', max_command_sequence_length: '命令链长度', max_command_forks: '命令分支上限', max_minecart_speed: '矿车最高速度',
+  allow_entering_nether_using_portals: '允许通过传送门进入下界', block_explosion_drop_decay: '方块爆炸掉落衰减', elytra_movement_check: '鞘翅移动检测',
+  global_sound_events: '全局声音事件', log_admin_commands: '记录管理员命令', mob_explosion_drop_decay: '生物爆炸掉落衰减', player_movement_check: '玩家移动检测',
+  players_nether_portal_creative_delay: '创造模式传送门等待', players_nether_portal_default_delay: '生存模式传送门等待', spawner_blocks_work: '刷怪笼工作',
+  spectators_generate_chunks: '旁观者生成区块', tnt_explosion_drop_decay: 'TNT 爆炸掉落衰减',
 };
 const RULE_STEPS = {
   random_tick_speed: [0, 1, 3, 5, 10], max_entity_cramming: [0, 8, 16, 24, 32, 64], players_sleeping_percentage: [0, 25, 50, 75, 100],
   respawn_radius: [0, 5, 10, 15, 20, 50], max_block_modifications: [0, 1024, 32768, 65536], fire_spread_radius_around_player: [0, 64, 128, 256],
-  max_snow_accumulation_height: [0, 1, 2, 4], max_command_sequence_length: [1024, 65536, 131072], minecart_max_speed: [8, 16, 32, 100, 1000],
+  max_snow_accumulation_height: [0, 1, 2, 4], max_command_sequence_length: [1024, 65536, 131072], max_command_forks: [1024, 65536, 131072],
+  max_minecart_speed: [8, 16, 32, 100, 1000], players_nether_portal_creative_delay: [0, 20, 80, 160], players_nether_portal_default_delay: [0, 80, 160, 320],
 };
 const RULE_ORDER = Object.keys(RULE_LABEL);
 class GameRulesScreen extends MenuScreen {

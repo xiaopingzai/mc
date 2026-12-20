@@ -20,7 +20,11 @@ const GAME_RULES = {
   max_entity_cramming: 24, players_sleeping_percentage: 100, spread_vines: true, water_source_conversion: true, lava_source_conversion: false,
   ender_pearls_vanish_on_death: true, projectiles_can_break_blocks: true, show_advancement_messages: true, limited_crafting: false, respawn_radius: 10,
   max_block_modifications: 32768, fire_spread_radius_around_player: 128, locator_bar: true, reduced_debug_info: false, max_snow_accumulation_height: 1,
-  command_blocks_work: true, command_block_output: true, max_command_sequence_length: 65536, minecart_max_speed: 8,
+  command_blocks_work: true, command_block_output: true, max_command_sequence_length: 65536,
+  allow_entering_nether_using_portals: true, block_explosion_drop_decay: true, elytra_movement_check: true, global_sound_events: true,
+  log_admin_commands: true, max_command_forks: 65536, max_minecart_speed: 8, mob_explosion_drop_decay: true, player_movement_check: true,
+  players_nether_portal_creative_delay: 0, players_nether_portal_default_delay: 80, spawner_blocks_work: true,
+  spectators_generate_chunks: true, tnt_explosion_drop_decay: false,
 };
 const RULE_ALIAS = {
   doDaylightCycle: 'advance_time', doWeatherCycle: 'advance_weather', keepInventory: 'keep_inventory', doMobSpawning: 'spawn_mobs', spawnMonsters: 'spawn_monsters',
@@ -28,12 +32,18 @@ const RULE_ALIAS = {
   naturalRegeneration: 'natural_health_regeneration', fallDamage: 'fall_damage', fireDamage: 'fire_damage', drowningDamage: 'drowning_damage',
   freezeDamage: 'freeze_damage', doImmediateRespawn: 'immediate_respawn', showDeathMessages: 'show_death_messages', mobGriefing: 'mob_griefing',
   randomTickSpeed: 'random_tick_speed', doMobLoot: 'mob_drops', doTileDrops: 'block_drops', doEntityDrops: 'entity_drops', tntExplodes: 'tnt_explodes',
+  allowEnteringNetherUsingPortals: 'allow_entering_nether_using_portals', blockExplosionDropDecay: 'block_explosion_drop_decay',
+  elytraMovementCheck: 'elytra_movement_check', globalSoundEvents: 'global_sound_events', logAdminCommands: 'log_admin_commands',
+  maxCommandForks: 'max_command_forks', maxMinecartSpeed: 'max_minecart_speed', mobExplosionDropDecay: 'mob_explosion_drop_decay',
+  playerMovementCheck: 'player_movement_check', playersNetherPortalCreativeDelay: 'players_nether_portal_creative_delay',
+  playersNetherPortalDefaultDelay: 'players_nether_portal_default_delay', spawnerBlocksWork: 'spawner_blocks_work',
+  spectatorsGenerateChunks: 'spectators_generate_chunks', tntExplosionDropDecay: 'tnt_explosion_drop_decay',
   sendCommandFeedback: 'send_command_feedback', universalAnger: 'universal_anger', forgiveDeadPlayers: 'forgive_dead_players', maxEntityCramming: 'max_entity_cramming',
   playersSleepingPercentage: 'players_sleeping_percentage', doVinesSpread: 'spread_vines', waterSourceConversion: 'water_source_conversion',
   lavaSourceConversion: 'lava_source_conversion', enderPearlsVanishOnDeath: 'ender_pearls_vanish_on_death', projectilesCanBreakBlocks: 'projectiles_can_break_blocks',
   announceAdvancements: 'show_advancement_messages', doLimitedCrafting: 'limited_crafting', spawnRadius: 'respawn_radius', commandModificationBlockLimit: 'max_block_modifications',
   locatorBar: 'locator_bar', reducedDebugInfo: 'reduced_debug_info', snowAccumulationHeight: 'max_snow_accumulation_height',
-  commandBlocksEnabled: 'command_blocks_work', commandBlockOutput: 'command_block_output', maxCommandChainLength: 'max_command_sequence_length', minecartMaxSpeed: 'minecart_max_speed',
+  commandBlocksEnabled: 'command_blocks_work', commandBlockOutput: 'command_block_output', maxCommandChainLength: 'max_command_sequence_length', minecartMaxSpeed: 'max_minecart_speed',
 };
 // a game rule's value in this world (the default when never set)
 Game.prototype.rule = function (k) { const r = this.gameRules; return r && r[k] !== undefined ? r[k] : GAME_RULES[k]; };
@@ -368,7 +378,8 @@ const CMD_RUN = {
     const named = { day: 1000, noon: 6000, night: 13000, midnight: 18000, sunrise: 23000, sunset: 12000 };
     if (this.p2pGuest && a[0] !== 'query') cmdFail('房间里的时间由房主同步，客人不能修改');
     if (a[0] === 'set' || a[0] === 'add') {
-      const v = named[a[1]] ?? cmdTime(a[1]);
+      const tn = String(a[1] || '').replace(/^minecraft:/, '');
+      const v = named[tn] ?? cmdTime(tn);
       if (a[0] === 'set') this.worldTime = Math.floor(this.worldTime / 24000) * 24000 + v; else this.worldTime += v;
       ctx.say('已将时间设为 ' + (((this.worldTime % 24000) + 24000) % 24000));
     } else if (a[0] === 'query') {
