@@ -23,6 +23,20 @@
   self.CAMP263_GSTATES = GS;
   for (const k in (self.CAMP263_LOOT || {})) if (!D.loot[k]) D.loot[k] = self.CAMP263_LOOT[k];
 
+  // 16 cushion colours (the templates store vanilla cushion entities; the game has thin cushion blocks)
+  const COLS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
+  const CN = { white: '白色', orange: '橙色', magenta: '品红色', light_blue: '淡蓝色', yellow: '黄色', lime: '黄绿色', pink: '粉红色', gray: '灰色', light_gray: '淡灰色', cyan: '青色', purple: '紫色', blue: '蓝色', brown: '棕色', green: '绿色', red: '红色', black: '黑色' };
+  const CUSHION_KEYS = COLS.map((c) => c + '_cushion');
+  for (const key of CUSHION_KEYS) {
+    const st = key;
+    if (!stateIndex.has(st)) {
+      const i = D.states.length;
+      D.states.push(st); stateIndex.set(st, i);
+      D.rot.push([i, i, i, i]); D.mir.push([i, i]);
+    }
+  }
+  self.CUSHION_KEYS = CUSHION_KEYS;
+
   const CAMP_BIOMES = ['meadow', 'cherry_grove', 'forest', 'birch_forest', 'old_growth_birch_forest', 'flower_forest',
     'windswept_forest', 'dappled_forest', 'taiga', 'snowy_taiga', 'old_growth_spruce_taiga', 'old_growth_pine_taiga',
     'sparse_jungle', 'bamboo_jungle', 'swamp', 'savanna', 'wooded_badlands', 'pale_garden'];
@@ -47,46 +61,60 @@
       if (y < gen.sea) return null;
       const biome = gen.biomeAt(x, y, z);
       const data = self.CAMP263_DATA[biome] || self.CAMP263_DATA.forest;
-      if (!data || !data.tents.length || !data.camps.length) return null;
+      if (!data || !data.tents.length) return null;
+      const defs = self.CAMP263_DEFAULT_CAMPS || [];
+      const pool = defs.length ? data.camps.concat(defs) : data.camps;
+      if (!pool.length) return null;
       const tent = data.tents[r.nextInt(data.tents.length)];
-      const camp = data.camps[r.nextInt(data.camps.length)];
-      const cw = camp.s[0] - 1, W = tent.s[0] + cw, Dp = Math.max(tent.s[2], camp.s[2] + 1);
-      const P = H.scattered(x - Math.floor(W / 2), 64, z - Math.floor(Dp / 2), 0, W, 14, Dp);
+      const camp = pool[r.nextInt(pool.length)];
+      // Jigsaw connectors: the tent's west-facing connector is at local (0,0,3); the camp's
+      // east-facing end_connector (w-1, y, z) must sit in the block directly west of it.
+      const tc = (tent.c && tent.c.length) ? tent.c : [0, 0, 3];
+      const cc = (camp.c && camp.c.length) ? camp.c : [camp.s[0] - 1, 0, 4];
+      const ox = tc[0] - 1 - cc[0], oy = tc[1] - cc[1], oz = tc[2] - cc[2];
+      const tw = tent.s[0], td = tent.s[2], th = tent.s[1];
+      const cw = camp.s[0], cd = camp.s[2], ch = camp.s[1];
+      const minX = Math.min(0, ox), maxX = Math.max(tw - 1, ox + cw - 1);
+      const minZ = Math.min(0, oz), maxZ = Math.max(td - 1, oz + cd - 1);
+      const sxo = -minX, szo = -minZ, W = maxX - minX + 1, Dp = maxZ - minZ + 1;
+      const topY = Math.max(th, oy + ch) + 1, Ht = Math.max(16, topY + 2);
+      const px0 = x - Math.floor(W / 2), pz0 = z - Math.floor(Dp / 2);
+      // Direct template-space mapping (no mirrored/rotated coordinates): every state string in
+      // the template is written exactly where the vanilla NBT puts it, so stairs, straw beds,
+      // chests, barrels and statues keep their original facing/half/part.
+      const P = {
+        box: [px0, 64, pz0, px0 + W - 1, 64 + Ht - 1, pz0 + Dp - 1],
+        wx: (lx, lz) => px0 + lx,
+        wz: (lx, lz) => pz0 + lz,
+        st: (key) => { const g = stateIndex.get(key); return g === undefined ? 0 : g; },
+      };
       const dy = H.avgGround(gen, P.box) - P.box[1];
       P.box[1] += dy; P.box[4] += dy;
-      const occ = new Set(), fires = [];
-      const put = (B, t, ox, oz) => {
-        const b = t.b, p = t.p;
-        for (let i = 0; i < b.length; i += 4) {
-          const st = self.CAMP263_STATES[p[b[i + 3]]];
-          if (st && st !== AIR) {
-            B.set(b[i] + ox, b[i + 1], b[i + 2] + oz, st);
-            occ.add((b[i] + ox) + ',' + b[i + 1] + ',' + (b[i + 2] + oz));
-            if (/campfire/.test(st)) fires.push([b[i] + ox, b[i + 1], b[i + 2] + oz]);
-          }
-        }
-        for (let i = 0; i < t.l.length; i += 5) B.chest(t.l[i] + ox, t.l[i + 1], t.l[i + 2] + oz, t.l[i + 3], t.l[i + 4]);
-      };
       return H.start(name, def, [H.codePiece(P, (B) => {
-        put(B, tent, 0, 0);
-        put(B, camp, -cw, -1);
-        // 原版营地：坐垫就在篝火一两格内，颜色随机
-        const CH = self.CUSHION_KEYS || [];
-        for (const [fx, fy, fz] of fires) {
-          if (!CH.length) break;
-          let placed = 0;
-          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
-            if (placed >= 2) break;
-            const k = (fx + dx) + ',' + fy + ',' + (fz + dz);
-            if (occ.has(k)) continue;
-            if (r.nextInt(3) === 0) continue;
-            B.set(fx + dx, fy, fz + dz, 'minecraft:' + CH[r.nextInt(CH.length)]);
-            occ.add(k); placed++;
+        const put = (t, bx, by, bz) => {
+          const b = t.b, p = t.p;
+          for (let i = 0; i < b.length; i += 4) {
+            const key = self.CAMP263_STATES[p[b[i + 3]]];
+            if (!key || key === 'structure_void' || key === 'structure_block' || key === 'jigsaw') continue;
+            if (!stateIndex.has(key)) continue;
+            B.set(b[i] + bx, b[i + 1] + by, b[i + 2] + bz, key);
           }
-        }
-        // the tent's corner posts reach down to the ground (the vanilla structure's
-        // terrain adaptation would otherwise leave them hanging over a slope)
-        for (const [lx, lz] of [[0, 0], [tent.s[0] - 1, 0], [0, tent.s[2] - 1], [tent.s[0] - 1, tent.s[2] - 1]]) B.down(lx, -1, lz, 'dirt');
+          for (let i = 0; i < t.l.length; i += 5) {
+            const key = t.l[i + 3];
+            if (!stateIndex.has(key)) continue;
+            B.chest(t.l[i] + bx, t.l[i + 1] + by, t.l[i + 2] + bz, key, t.l[i + 4]);
+          }
+          for (let i = 0; i < t.e.length; i += 4) {
+            const col = t.e[i + 3] || 'white', key = col + '_cushion';
+            if (!stateIndex.has(key)) continue;
+            // NBT blockPos is the ground block the cushion sits on; our thin cushion block occupies the cell above it.
+            B.set(t.e[i] + bx, t.e[i + 1] + by + 1, t.e[i + 2] + bz, key);
+          }
+        };
+        put(tent, sxo, 0, szo);
+        put(camp, sxo + ox, oy, szo + oz);
+        // let the tent's corner posts reach down to the ground on slopes
+        for (const [lx, lz] of [[0, 0], [tw - 1, 0], [0, td - 1], [tw - 1, td - 1]]) B.down(sxo + lx, -1, szo + lz, 'dirt');
       })], 'beard_thin');
     };
   }
@@ -95,11 +123,8 @@
   if (typeof defBlock !== 'function' || typeof ITEMS === 'undefined' || typeof BID === 'undefined') return;
 
   // ---- 16 cushions (low blocks, right-click to sit) ------------------------
-  const COLS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
-  const CN = { white: '白色', orange: '橙色', magenta: '品红色', light_blue: '淡蓝色', yellow: '黄色', lime: '黄绿色', pink: '粉红色', gray: '灰色', light_gray: '淡灰色', cyan: '青色', purple: '紫色', blue: '蓝色', brown: '棕色', green: '绿色', red: '红色', black: '黑色' };
-  const CUSHION_KEYS = [];
   for (let i = 0; i < COLS.length; i++) {
-    const c = COLS[i], key = c + '_cushion';
+    const c = COLS[i], key = CUSHION_KEYS[i];
     const b = defBlock(3100 + i, key, CN[c] + '坐垫', {
       // 26.3 的坐垫：薄薄一层、没有碰撞、不挡光，能和其他装饰叠在一起；
       // 支撑方块没了就掉下来，任何击打都能拿走
@@ -107,19 +132,8 @@
       render: 'opaque', opaque: false, opacity: 0, solid: false, collide: () => [],
       hardness: 0.1, sound: 'wool', flammable: true, onUse: 'cushion', stack: 16, needsSupport: true,
     });
-    CUSHION_KEYS.push(key);
     if (ITEM_DATA) ITEM_DATA.push({ key, tab: 'building_blocks', exp: 'c263_test', id: 3100 + i, cn: CN[c] + '坐垫' });
     if (typeof shaped === 'function') shaped(key, 1, ['###'], { '#': c + '_wool_slab' });
-  }
-  self.CUSHION_KEYS = CUSHION_KEYS;
-  // 营地结构数据里没有坐垫，这里把 16 个坐垫状态补进结构状态表，生成器才能写进去
-  for (const key of CUSHION_KEYS) {
-    const st = 'minecraft:' + key;
-    if (!stateIndex.has(st)) {
-      const i = D.states.length;
-      D.states.push(st); stateIndex.set(st, i);
-      D.rot.push([i, i, i, i]); D.mir.push([i, i]);
-    }
   }
 
   // a small invisible seat entity, so the existing riding animation and the

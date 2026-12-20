@@ -2149,6 +2149,12 @@ class World {
     }
   }
   endTop(x, z) { const d = Math.hypot(x, z), R = 100 + this.nEnd.fbm2(x / 40, z / 40, 3) * 12; return Math.round(60 + this.nEnd.n2(x / 60 + 50, z / 60) * 3 - Math.pow(Math.min(1, d / R), 4) * 6); }
+  wallTorchId() { const B = typeof BID !== 'undefined' ? BID : {}; return B.wall_torch !== undefined ? B.wall_torch : B.torch; }
+  wallTorchMeta(facing) {
+    const id = this.wallTorchId(), b = BLOCKS[id];
+    if (b && b.states) for (let i = 0; i < b.states.length; i++) if (b.states[i] && b.states[i].facing === facing) return i;
+    return { east: 0, north: 1, south: 2, west: 3 }[facing] || 0;
+  }
   generateEnd(cx, cz) {
     const ch = new Chunk(cx, cz).beginFlat(), B = ch.blocks;
     const x0 = cx * 16, z0 = cz * 16;
@@ -2195,20 +2201,28 @@ class World {
         }
       }
     }
-    // exit portal fountain (inactive)
-    const yb = this.endTop0 + 1;
-    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) {
-      const wx = x, wz = z;
-      if (wx < x0 || wx > x0 + 15 || wz < z0 || wz > z0 + 15) continue;
-      const d = Math.hypot(x, z), lx = wx - x0, lz = wz - z0;
-      if (d <= 3.5) B[(yb << 8) | (lz << 4) | lx] = 6;
-      if (d > 2.5 && d <= 3.5) B[((yb + 1) << 8) | (lz << 4) | lx] = 6;
-      else if (d <= 2.5) B[((yb + 1) << 8) | (lz << 4) | lx] = AIR;
-      for (let y = yb + 2; y <= yb + 6; y++) if (d <= 3.5) B[(y << 8) | (lz << 4) | lx] = AIR;
-      if (x === 0 && z === 0) for (let y = yb + 1; y <= yb + 4; y++) B[(y << 8) | (lz << 4) | lx] = 6;
-    }
-    for (const [dx, dz, m] of [[1, 0, 0], [-1, 0, 1], [0, 1, 4], [0, -1, 5]]) {
-      if (dx >= x0 && dx <= x0 + 15 && dz >= z0 && dz <= z0 + 15) { const i = ((yb + 3) << 8) | ((dz - z0) << 4) | (dx - x0); B[i] = 21; ch.meta[i] = m; }
+    // exit portal podium (inactive) — 逐字复刻 26.3 EndPodiumFeature(active=false)：
+    // origin 是 (0,0) 地表顶层方块 (EndDragonFight 用 heightmap.below() 得到)；
+    // 距离判定是三维 Euclidean：insideRim < 2.5，rim < 3.5；y<origin 填基岩/末地石，
+    // y==origin 内部清空、外环基岩，y>origin 半径 3.5 球内清空；最后中心柱 4 格基岩，
+    // 柱顶下方一格(origin+2)的四邻墙火把 FACING 分别朝外。
+    {
+      const yb = this.endTop0, BED = BID.bedrock, ES = BID.end_stone, TORCH = BID.torch;
+      const put = (wx, wy, wz, id, m) => {
+        if (wx < x0 || wx > x0 + 15 || wz < z0 || wz > z0 + 15 || wy < 0 || wy >= HEIGHT) return;
+        const i = (wy << 8) | ((wz - z0) << 4) | (wx - x0); B[i] = id; ch.meta[i] = m || 0;
+      };
+      for (let dy = -1; dy <= 32; dy++) for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) {
+        const d2 = dx * dx + dy * dy + dz * dz;
+        const inside = d2 < 6.25, rim = d2 < 12.25;
+        if (!inside && !rim) continue;
+        if (dy < 0) put(dx, yb + dy, dz, inside ? BED : ES, 0);
+        else if (dy > 0) put(dx, yb + dy, dz, AIR, 0);
+        else put(dx, yb, dz, inside ? AIR : BED, 0);
+      }
+      for (let k = 0; k < 4; k++) put(0, yb + k, 0, BED, 0);
+      // 原版 WallTorchBlock：使用独立的 wall_torch 方块和 facing 状态（不能再拿火把 21 的旧伪墙元数据）
+      for (const [dx, dz, f] of [[1, 0, 'east'], [-1, 0, 'west'], [0, 1, 'south'], [0, -1, 'north']]) put(dx, yb + 2, dz, this.wallTorchId(), this.wallTorchMeta(f));
     }
     ch.recount();
     return ch;

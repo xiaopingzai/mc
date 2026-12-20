@@ -1410,7 +1410,7 @@ const SM_FEATS = {
   end_ship: { cn: '末地船' }, pos: { cn: '定位点' },
 };
 const SM_DIM_FEATS = {
-  overworld: ['village', 'outpost', 'ancient_city', 'trial_chambers', 'monument', 'mansion', 'ruined_portal', 'desert_pyramid', 'jungle_pyramid', 'swamp_hut', 'igloo', 'shipwreck', 'ocean_ruin', 'buried_treasure', 'mineshaft', 'trail_ruins', 'abandoned_camp', 'slime_chunk', 'spawn'],
+  overworld: ['village', 'outpost', 'ancient_city', 'trial_chambers', 'monument', 'mansion', 'stronghold', 'ruined_portal', 'desert_pyramid', 'jungle_pyramid', 'swamp_hut', 'igloo', 'shipwreck', 'ocean_ruin', 'buried_treasure', 'mineshaft', 'trail_ruins', 'abandoned_camp', 'slime_chunk', 'spawn'],
   nether: ['fortress', 'bastion', 'ruined_portal', 'nether_fossil', 'spawn'],
   end: ['end_city', 'end_ship', 'spawn'],
 };
@@ -1449,6 +1449,28 @@ function smFeatRank(kind) {
     case 'village': case 'outpost': case 'ancient_city': case 'trial_chambers': case 'monument': case 'mansion': case 'stronghold': case 'end_city': case 'end_ship': case 'fortress': case 'bastion': case 'desert_pyramid': case 'jungle_pyramid': case 'spawn': return 3;
     default: return 2;
   }
+}
+// 缩放分级：越缩小（bpp 越大）越只保留重要结构，和 Chunkbase 等种子地图一样。
+// 最大缩放只留林地府邸 + 要塞（下界留要塞/堡垒，末地留末地城），逐级放大再显示其余结构。
+const SM_FEAT_MAX_BPP = {
+  mansion: 1e9, stronghold: 1e9, end_city: 1e9,
+  fortress: 64, bastion: 64,
+  village: 10, outpost: 10, ancient_city: 10, trial_chambers: 10, monument: 10,
+  desert_pyramid: 10, jungle_pyramid: 10, swamp_hut: 10, igloo: 10, abandoned_camp: 10,
+  trail_ruins: 10, end_ship: 10, nether_fossil: 10,
+  shipwreck: 6, ocean_ruin: 6, buried_treasure: 6, mineshaft: 6, ruined_portal: 6,
+};
+function smFeatVisibleAt(kind, bpp) { return bpp <= (SM_FEAT_MAX_BPP[kind] || 6); }
+function smFeatCellSize(bpp) { return bpp <= 4 ? 512 : bpp <= 16 ? 2048 : bpp <= 64 ? 8192 : 32768; }
+function smFeatPrefixes(dim, bpp) {
+  const kinds = SM_DIM_FEATS[dim] || [];
+  const out = [];
+  for (const kind of kinds) {
+    if (!SM_FEAT_MAX_BPP[kind] || kind === 'slime_chunk' || kind === 'spawn' || kind === 'stronghold') continue;
+    if (!smFeatVisibleAt(kind, bpp)) continue;
+    for (const [pf, k] of SM_PREFIX_KIND) if (k === kind && out.indexOf(pf) < 0) out.push(pf);
+  }
+  return out;
 }
 let _smPalCache = null;
 function smPalette(names) {
@@ -2280,18 +2302,24 @@ class SeedMapScreen extends MenuScreen {
     }
     return best ? { x: best.x, z: best.z, d: bd, detail: '史莱姆区块（区块中心）' } : null;
   }
-  locateStronghold(cx, cz) {
-    let best = null, bd = Infinity;
+  strongholdList() {
+    const out = [];
     try {
       const r = RNG(hashStr('strongholds' + seed32(String(this.seedNum)))), a0 = r() * Math.PI * 2;
       for (let i = 0; i < 3; i++) {
         const a = a0 + i * Math.PI * 2 / 3 + (r() - 0.5) * 0.5, d = 640 + r() * 420;
         r.int(10);
-        const x = Math.floor(Math.cos(a) * d / 16) * 16 + 8, z = Math.floor(Math.sin(a) * d / 16) * 16 + 8;
-        const dd = Math.hypot(x - cx, z - cz);
-        if (dd < bd) { bd = dd; best = { x, z, d: dd, detail: '要塞（该世界 3 座环形要塞之一）' }; }
+        out.push({ x: Math.floor(Math.cos(a) * d / 16) * 16 + 8, z: Math.floor(Math.sin(a) * d / 16) * 16 + 8 });
       }
-    } catch (e) { best = null; }
+    } catch (e) { }
+    return out;
+  }
+  locateStronghold(cx, cz) {
+    let best = null, bd = Infinity;
+    for (const s of this.strongholdList()) {
+      const dd = Math.hypot(s.x - cx, s.z - cz);
+      if (dd < bd) { bd = dd; best = { x: s.x, z: s.z, d: dd, detail: '要塞（该世界 3 座环形要塞之一）' }; }
+    }
     return best;
   }
   locateSpawn(cx, cz) {
@@ -2685,24 +2713,24 @@ class SeedMapScreen extends MenuScreen {
       } catch (e) { this.tileBusy = Math.max(0, this.tileBusy - 1); this.say('地图请求失败：' + (e && e.message || e)); break; }
     }
     const scale = smScaleFor(this.bpp2);
-    if (scale <= 4 && this.featBusy < 1 && this.featNeed.length) {
+    const maxFeat = Math.max(1, Math.min(3, nw));
+    while (this.featBusy < maxFeat && this.featNeed.length) {
       const cell = this.featNeed.shift();
-      if (!this.featCells.has(cell.key)) {
-        this.featBusy = 1;
-        const key = cell.key;
-        try {
-          this.pool.request({ type: 'seedfeatures', x0: cell.x0, z0: cell.z0, x1: cell.x1, z1: cell.z1, dim: this.dim }, (m) => {
-            this.featBusy = 0;
-            if (this.closed) return;
-            if (m && m.type === 'seedfeatures') {
-              this.featCells.set(key, m.r || []);
-              if (this.featCells.size > 160) {
-                for (const k of this.featCells.keys()) { if (k === key) continue; this.featCells.delete(k); if (this.featCells.size <= 120) break; }
-              }
+      if (this.featCells.has(cell.key)) continue;
+      this.featBusy++;
+      const key = cell.key, prefs = cell.prefixes || null;
+      try {
+        this.pool.request({ type: 'seedfeatures', x0: cell.x0, z0: cell.z0, x1: cell.x1, z1: cell.z1, dim: this.dim, prefixes: prefs }, (m) => {
+          this.featBusy = Math.max(0, this.featBusy - 1);
+          if (this.closed) return;
+          if (m && m.type === 'seedfeatures') {
+            this.featCells.set(key, m.r || []);
+            if (this.featCells.size > 260) {
+              for (const k of this.featCells.keys()) { if (k === key) continue; this.featCells.delete(k); if (this.featCells.size <= 200) break; }
             }
-          });
-        } catch (e) { this.featBusy = 0; }
-      }
+          }
+        });
+      } catch (e) { this.featBusy = Math.max(0, this.featBusy - 1); }
     }
   }
   // ---- 2D 交互辅助 ----
@@ -3151,7 +3179,7 @@ class SeedMapScreen extends MenuScreen {
       status = `${SM_DIM_CN[this.dim]} · ${bppTxt} 格/像素 · 中心 ${Math.round(this.view.cx)}, ${this.copyY()}, ${Math.round(this.view.cz)}`;
       if (this.dim === 'overworld') status += ' · 群系层 Y=' + this.biomeY;
       if (this.tileLoaded < this.tileTotal) status += ` · 群系生成中 ${this.tileLoaded}/${this.tileTotal}`;
-      else if (this.scale <= 4 && this.featNeed && this.featNeed.length) status += ' · 结构加载中…';
+      else if (this.featNeed && this.featNeed.length) status += ' · 结构加载中…';
     }
     Font.draw(c, fitText(status, ui.w - 8), 4, 14, freshNote ? '#A8D8FF' : ((this.hover2 || this.hoverMark || this.hoverBlock) ? '#DCE8FF' : '#9AA8B8'), false);
     // 提示框
@@ -3268,18 +3296,25 @@ class SeedMapScreen extends MenuScreen {
     this._drawnFeats = []; this._drawnMarks = [];
     // 结构图标（512×512 格分块缓存）
     this.featNeed = [];
-    const fix0 = Math.floor(left / SM_FCELL), fix1 = Math.floor((left + R.w * bpp) / SM_FCELL), fiz0 = Math.floor(top / SM_FCELL), fiz1 = Math.floor((top + R.h * bpp) / SM_FCELL);
-    if (scale <= 4) {
-      const fcNeed = [], fCx = this.view.cx / SM_FCELL, fCz = this.view.cz / SM_FCELL;
+    const fcell = smFeatCellSize(bpp);
+    const prefs = smFeatPrefixes(this.dim, bpp);
+    const tier = prefs.join(',');
+    const fix0 = Math.floor(left / fcell), fix1 = Math.floor((left + R.w * bpp) / fcell), fiz0 = Math.floor(top / fcell), fiz1 = Math.floor((top + R.h * bpp) / fcell);
+    {
+      const fcNeed = [], fCx = this.view.cx / fcell, fCz = this.view.cz / fcell;
+      const cellCap = bpp > 64 ? 90 : 220;
       for (let iz = fiz0; iz <= fiz1; iz++) for (let ix = fix0; ix <= fix1; ix++) {
-        const key = this.seedNum + '|' + this.dim + '|' + ix + '|' + iz;
+        const key = this.seedNum + '|' + this.dim + '|' + fcell + '|' + tier + '|' + ix + '|' + iz;
         const list = this.featCells.get(key);
-        if (!list) { fcNeed.push({ key, d: Math.abs(ix + .5 - fCx) + Math.abs(iz + .5 - fCz), x0: ix * SM_FCELL, z0: iz * SM_FCELL, x1: (ix + 1) * SM_FCELL, z1: (iz + 1) * SM_FCELL }); continue; }
+        if (!list) {
+          if (fcNeed.length < cellCap) fcNeed.push({ key, d: Math.abs(ix + .5 - fCx) + Math.abs(iz + .5 - fCz), x0: ix * fcell, z0: iz * fcell, x1: (ix + 1) * fcell, z1: (iz + 1) * fcell, prefixes: prefs });
+          continue;
+        }
         for (const s of list) {
           const kind = smFeatKindOf(s.name); if (!kind) continue;
           // 末地船：worker 只列末地城，船的坐标由末地城布局在主线程按同一种子算（按格子缓存）
           // 独立于末地城开关：关掉末地城时只要开着末地船仍单独显示船的位置
-          if (kind === 'end_city' && this.featOn('end_ship')) {
+          if (kind === 'end_city' && this.featOn('end_ship') && smFeatVisibleAt('end_ship', bpp)) {
             try {
               const cell = this.endCityCell(Math.floor(Math.floor(s.x / 16) / 16), Math.floor(Math.floor(s.z / 16) / 16));
               if (cell && cell.ship && s.name.indexOf('ship') < 0) {
@@ -3288,7 +3323,7 @@ class SeedMapScreen extends MenuScreen {
               }
             } catch (e) { }
           }
-          if (!this.featOn(kind)) continue;
+          if (!this.featOn(kind) || !smFeatVisibleAt(kind, bpp)) continue;
           const sx = R.x + (s.x - left) * ppb, sy = R.y + (s.z - top) * ppb;
           if (sx < R.x - 14 || sx > R.x + R.w + 14 || sy < R.y - 14 || sy > R.y + R.h + 14) continue;
           const label = (SM_FEATS[kind] && SM_FEATS[kind].cn) || s.name;
@@ -3296,8 +3331,27 @@ class SeedMapScreen extends MenuScreen {
         }
       }
       fcNeed.sort((a, b) => a.d - b.d); this.featNeed = fcNeed;
+      // 要塞走原版同心环放置（不在随机散布结构集里），由种子直接算出 3 座的位置，所有缩放层级都显示
+      if (this.dim === 'overworld' && this.featOn('stronghold') && smFeatVisibleAt('stronghold', bpp)) {
+        for (const sh of this.strongholdList()) {
+          const sx = R.x + (sh.x - left) * ppb, sy = R.y + (sh.z - top) * ppb;
+          if (sx < R.x - 14 || sx > R.x + R.w + 14 || sy < R.y - 14 || sy > R.y + R.h + 14) continue;
+          this._drawnFeats.push({ kind: 'stronghold', label: '要塞', x: sh.x, z: sh.z, sx, sy });
+        }
+      }
       // 同一格/边缘的图标较多时按结构重要度叠放；全部原生 20×20 绘制，避免 18/16 非整数缩放丢像素
       this._drawnFeats.sort((a, b) => smFeatRank(a.kind) - smFeatRank(b.kind));
+      // 缩小时的图标避让：同屏位置挨得太近只保留重要度更高的一枚，避免缩到很远时糊成一片
+      if (bpp >= 6 && this._drawnFeats.length > 1) {
+        const occ = new Set(), kept = [], step = bpp > 32 ? 22 : bpp > 12 ? 17 : 13;
+        for (let i = this._drawnFeats.length - 1; i >= 0; i--) {
+          const f = this._drawnFeats[i];
+          const ck = Math.round((f.sx - R.x) / step) + ',' + Math.round((f.sy - R.y) / step);
+          if (occ.has(ck)) continue;
+          occ.add(ck); kept.push(f);
+        }
+        this._drawnFeats = kept.sort((a, b) => smFeatRank(a.kind) - smFeatRank(b.kind));
+      }
     }
     // 地图内容统一裁剪在 R 以内，图标不会越过地图压到顶部开关/按钮
     c.save(); c.beginPath(); c.rect(R.x, R.y, R.w, R.h); c.clip();

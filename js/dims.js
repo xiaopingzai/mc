@@ -460,6 +460,9 @@ Game.prototype.setupDragonFight = function () {
       const c = new EndCrystal(this, pl.x + 0.5, pl.h + 1, pl.z + 0.5);
       this.entities.push(c);
     }
+  }
+  // 无论战斗标记之前被哪条路径（种子地图预览/旧存档/调试）碰过，只要第一次真正踏进末地且场内没有龙就必须补出
+  if (!this.entities.some(e => e instanceof EnderDragon && !e.dead)) {
     this.entities.push(new EnderDragon(this, 0, w.flatAll ? w.flatTopY() + (w.minY || 0) + 10 : 110, -60));
     this.ui.message('末影龙出现了……', '#AA55FF');
   }
@@ -469,20 +472,30 @@ Game.prototype.dragon = function () { return this.dim === 'end' ? this.entities.
 // 永远不生成。若末地战斗已开始、龙尚未被击败但场内没有龙，稍等片刻后把龙重新放回，避免存档卡死。
 Game.prototype.endWatchdog = function () {
   const end = this.worldMeta && this.worldMeta.end, w = this.world;
-  if (this.dim !== 'end' || !end || !end.dragonSpawned || end.dragonKilled) { if (end) end._dragonWatch = 0; return; }
-  if (this.entities.some((e) => e instanceof EnderDragon)) { end._dragonWatch = 0; return; }
+  if (this.dim !== 'end' || !end || end.dragonKilled) { if (end) end._dragonWatch = 0; return; }
+  if (this.entities.some((e) => e instanceof EnderDragon && !e.dead)) { end._dragonWatch = 0; return; }
+  // 不依赖 dragonSpawned 标记：哪怕标记已被旧逻辑置位、龙却没真正留下，也在一秒内补回
   end._dragonWatch = (end._dragonWatch || 0) + 1;
-  if (end._dragonWatch < 100) return;
-  end._dragonWatch = 0;
+  if (end._dragonWatch < 20) return;
+  end._dragonWatch = 0; end.dragonSpawned = true;
   this.entities.push(new EnderDragon(this, 0, w.flatAll ? w.flatTopY() + (w.minY || 0) + 10 : 110, -60));
   this.ui.message('末影龙重新出现了……', '#AA55FF');
 };
 Game.prototype.onDragonKilled = function (dr) {
   const w = this.world, end = this.worldMeta.end, first = !end.dragonKilled;
   end.dragonKilled = true;
-  const yb = w.endTop0 + 1;
-  for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) { const d = Math.hypot(x, z); if (d <= 2.5 && (x || z)) w.setBlock(x, yb + 1, z, 175, 0); }
-  if (first) { w.setBlock(0, yb + 5, 0, 176, 0); this.dropXp(0.5, yb + 3, 0.5, 12000); } else this.dropXp(0.5, yb + 3, 0.5, 500);
+  // 返回传送门激活：逐字复刻 EndPodiumFeature(active=true)，origin 与初始祭坛一致 (0, endTop0, 0)
+  const yb = w.endTop0, BED = BID.bedrock, ES = BID.end_stone, EP = BID.end_portal !== undefined ? BID.end_portal : 175, TORCH = BID.torch;
+  for (let dy = -1; dy <= 32; dy++) for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) {
+    const d2 = dx * dx + dy * dy + dz * dz, inside = d2 < 6.25;
+    if (!inside && d2 >= 12.25) continue;
+    if (dy < 0) w.setBlock(dx, yb + dy, dz, inside ? BED : ES, 0);
+    else if (dy > 0) w.setBlock(dx, yb + dy, dz, 0, 0);
+    else w.setBlock(dx, yb, dz, inside ? EP : BED, 0);
+  }
+  for (let k = 0; k < 4; k++) w.setBlock(0, yb + k, 0, BED, 0);
+  for (const [dx, dz, f] of [[1, 0, 'east'], [-1, 0, 'west'], [0, 1, 'south'], [0, -1, 'north']]) w.setBlock(dx, yb + 2, dz, w.wallTorchId(), w.wallTorchMeta(f));
+  if (first) { w.setBlock(0, yb + 4, 0, BID.dragon_egg !== undefined ? BID.dragon_egg : 176, 0); this.dropXp(0.5, yb + 4, 0.5, 12000); } else this.dropXp(0.5, yb + 4, 0.5, 500);
   // 主岛出口折跃门：原版 EnderDragonFight——20 个位点，半径 96、y 固定 75，
   // 角度 2*(-PI + PI/20*idx)，位点顺序由世界种子洗牌决定，每击杀一次龙开启下一个
   let order = end.gatewayOrder;
@@ -513,15 +526,30 @@ Game.prototype.onDragonKilled = function (dr) {
 };
 // 重生仪式：返回传送门基座的四角站位（水晶实体落点）。
 Game.prototype.endRespawnCorners = function () {
-  const yb = this.world.endTop0 + 1;
-  return [[-2, yb + 2, -2], [2, yb + 2, -2], [-2, yb + 2, 2], [2, yb + 2, 2]];
+  // 原版 EnderDragonFight.tryRespawn：exitPortalLocation.above(1) 的四个水平方向 3 格处（基岩外环上）
+  const y = this.world.endTop0 + 1;
+  return [[0, y, -3], [0, y, 3], [-3, y, 0], [3, y, 0]];
 };
 // 四角水晶齐套后复位战斗状态，重新刷出末影龙与柱顶治疗水晶。
 Game.prototype.respawnDragon = function () {
   const w = this.world, end = this.worldMeta.end;
-  for (const e of this.entities) if (e.type === 'end_crystal' && e.respawn) e.dead = true;
+  // 原版重生结束时清掉四颗仪式水晶并把柱顶水晶恢复成完整一套（旧柱顶水晶不被重复叠加）
+  for (const e of this.entities) if (e.type === 'end_crystal') e.dead = true;
   end.respawnSlots = null;
   end.dragonKilled = false; end.dragonSpawned = true;
+  // 原版 EnderDragonFight.respawnDragon 先 spawnExitPortal(false)：清掉激活的返回传送门，恢复未激活基座
+  {
+    const yb = w.endTop0, BED = BID.bedrock, ES = BID.end_stone, TORCH = BID.torch;
+    for (let dy = -1; dy <= 32; dy++) for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) {
+      const d2 = dx * dx + dy * dy + dz * dz, inside = d2 < 6.25;
+      if (!inside && d2 >= 12.25) continue;
+      if (dy < 0) w.setBlock(dx, yb + dy, dz, inside ? BED : ES, 0);
+      else if (dy > 0) w.setBlock(dx, yb + dy, dz, 0, 0);
+      else w.setBlock(dx, yb, dz, inside ? 0 : BED, 0);
+    }
+    for (let k = 0; k < 4; k++) w.setBlock(0, yb + k, 0, BED, 0);
+    for (const [dx, dz, f] of [[1, 0, 'east'], [-1, 0, 'west'], [0, 1, 'south'], [0, -1, 'north']]) w.setBlock(dx, yb + 2, dz, w.wallTorchId(), w.wallTorchMeta(f));
+  }
   for (const pl of (w.endPillars || [])) {
     w.setBlock(pl.x, pl.h, pl.z, 6, 0, 1);
     this.entities.push(new EndCrystal(this, pl.x + 0.5, pl.h + 1, pl.z + 0.5));

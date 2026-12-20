@@ -236,6 +236,6 @@ if (BID.end_portal_frame !== undefined) {
 }
 
 // 传送门方块：右键去末地
-if (BID.end_portal !== undefined) BLOCKS[BID.end_portal].onUse = (g) => { g.changeDimension('end'); return true; };
+if (BID.end_portal !== undefined) BLOCKS[BID.end_portal].onUse = (g) => { g.enterEndPortal(); return true; };
 
 })();

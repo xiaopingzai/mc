@@ -897,7 +897,7 @@ class Game {
     }
     this.guard('passengers', () => this.seatPassengers());
     // (every monster, as vanilla's peaceful: some count as monsters by their spawn category only - they stayed and attacked)
-    if (this.difficulty === 0) for (const e of this.entities) if (e instanceof Mob && (e.T.hostile || e.T.cat === 'monster')) e.dead = true;
+    if (this.difficulty === 0) for (const e of this.entities) if (e instanceof Mob && !(e instanceof EnderDragon) && (e.T.hostile || e.T.cat === 'monster')) e.dead = true;
     this.entities = this.entities.filter(e => !e.dead);
     this.guard('particles', () => this.particles.tick());
     this.guard('scheduled ticks', () => this.world.tickScheduled());

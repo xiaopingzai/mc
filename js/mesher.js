@@ -647,7 +647,7 @@ const Mesher = {
     for (const e of els) {
       const x0 = e.from[0] / 16, y0 = e.from[1] / 16, z0 = e.from[2] / 16, x1 = e.to[0] / 16, y1 = e.to[1] / 16, z1 = e.to[2] / 16;
       for (const fname in e.faces) {
-        const f = FN[fname], [u0, v0, u1, v1, layer] = e.faces[fname];
+        const f = FN[fname], [u0, v0, u1, v1, layer, uvRot] = e.faces[fname];
         const wf = rotDir[f];
         const n = FACES[wf].n;
         const onEdge = (f === 0 && x0 === 0) || (f === 1 && x1 === 1) || (f === 2 && y0 === 0) || (f === 3 && y1 === 1) || (f === 4 && z0 === 0) || (f === 5 && z1 === 1);
@@ -660,7 +660,8 @@ const Mesher = {
         if (single) light = 0xF0;
         const pts = FACES[f].c.map((c) => {
           const px = c[0] ? x1 : x0, py = c[1] ? y1 : y0, pz = c[2] ? z1 : z0;
-          const U = FACES[f].uv(c[0], c[1], c[2]);
+          let U = FACES[f].uv(c[0], c[1], c[2]);
+          if (uvRot === 180) U = [1 - U[0], 1 - U[1]];
           const [rx, rz] = rp(px, pz);
           return [ox + x + rx, oy + y + py, oz + z + rz, (u0 + U[0] * (u1 - u0)) / 16, (v0 + U[1] * (v1 - v0)) / 16];
         });

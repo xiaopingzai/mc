@@ -78,29 +78,25 @@
   const SB_STATES = [];
   for (let head = 0; head < 2; head++) for (const facing of ['north', 'east', 'south', 'west']) SB_STATES.push({ facing, part: head ? 'head' : 'foot', occupied: 'false' });
   const sbLayer = () => T('straw_bed');
-  const sbFace = (u0, v0, u1, v1) => [u0, v0, u1, v1, sbLayer()];
-  // vanilla straw_bed_head / straw_bed_foot: a 4px base, the head half also has a 5px pillow (frills omitted)
+  // 原版 straw_bed_head / straw_bed_foot 的全部几何（base + pillow + 四周草编毛边 frills），逐元素照搬 26.3 模型 JSON
+  const SB_HEAD = [{"from":[0,0,0],"to":[16,4,8],"faces":{"north":[2,5.25,6,6.25],"east":[0,5.25,2,6.25],"south":[8,5.25,12,6.25],"west":[6,5.25,8,6.25],"up":[6,5.25,2,3.25],"down":[10,3.25,6,5.25]}},{"from":[-2,0.065,8],"to":[0,0.065,16],"faces":{"up":[1.5,8.25,1,6.25],"down":[2,6.25,1.5,8.25]}},{"from":[-2,4.96,8],"to":[0,4.96,16],"faces":{"up":[10.5,2,10,0],"down":[11,0,10.5,2]}},{"from":[-2,0.065,8.025],"to":[0,4.95,8.025],"faces":{"north":[1,8.25,1.5,9.48125],"south":[2,8.25,1.5,9.48125]}},{"from":[-2,0.065,15.985],"to":[0,4.95,15.985],"faces":{"north":[10,3.25,10.5,4.48125],"south":[10.5,3.25,11,4.48125]}},{"from":[16,0.05,8],"to":[18,0.05,16],"faces":{"up":[0.5,8.25,0,6.25],"down":[0.5,6.25,1,8.25]}},{"from":[16,4.975,8],"to":[18,4.975,16],"faces":{"up":[0.5,2,0,0],"down":[0.5,0,1,2]}},{"from":[16,0.05,8],"to":[18,4.975,8],"faces":{"north":[0,8.25,0.5,9.48125],"south":[1,8.25,0.5,9.48125]}},{"from":[16,0.05,15.975],"to":[18,4.975,15.975],"faces":{"north":[0,3.25,0.5,4.48125],"south":[1,3.25,0.5,4.48125]}},{"from":[0,0,8],"to":[16,5,16],"faces":{"north":[2,2,6,3.25],"east":[0,2,2,3.25],"south":[8,2,12,3.25],"west":[6,2,8,3.25],"up":[6,2,2,0],"down":[10,0,6,2]}},{"from":[16,0.05,0],"to":[19,0.05,8],"faces":{"up":[12.75,6.25,12,4.25],"down":[13.5,4.25,12.75,6.25]}},{"from":[-3,0.065,0],"to":[0,0.065,8],"faces":{"up":[14.25,6.25,13.5,4.25],"down":[15,4.25,14.25,6.25]}}];
+  const SB_FOOT = [{"from":[0,0,0],"to":[16,4,16],"faces":{"north":[4,10.25,8,11.25],"east":[0,10.25,4,11.25],"west":[8,10.25,12,11.25],"up":[8,10.25,4,6.25],"down":[12,6.25,8,10.25]}},{"from":[0,0.125,-3],"to":[16,0.125,0],"faces":{"up":[0,11.25,4,12,180],"down":[0,12.75,4,12,180]}},{"from":[16,0.105,0],"to":[19,0.105,16],"faces":{"up":[12,6.25,12.75,10.25,180],"down":[12.75,10.25,13.5,6.25,180]}},{"from":[-3,0.115,0],"to":[0,0.115,16],"faces":{"up":[13.5,10.25,14.25,6.25,180],"down":[14.25,6.25,15,10.25,180]}}];
+  for (const list of [SB_HEAD, SB_FOOT]) for (const e of list) for (const k in e.faces) {
+    const f = e.faces[k], l = sbLayer();
+    e.faces[k] = f.length > 4 ? [f[0], f[1], f[2], f[3], l, f[4]] : [f[0], f[1], f[2], f[3], l];
+  }
   const strawBedModel = (m) => {
-    const head = !!(m & 4);
-    const el = (from, to, f) => ({ from, to, faces: f });
-    const base = head
-      ? el([0, 0, 0], [16, 4, 8], {
-          north: sbFace(2, 5.25, 6, 6.25), east: sbFace(0, 5.25, 2, 6.25), south: sbFace(8, 5.25, 12, 6.25), west: sbFace(6, 5.25, 8, 6.25),
-          up: sbFace(6, 5.25, 2, 3.25), down: sbFace(10, 3.25, 6, 5.25)
-        })
-      : el([0, 0, 0], [16, 4, 16], {
-          north: sbFace(4, 10.25, 8, 11.25), east: sbFace(0, 10.25, 4, 11.25), west: sbFace(8, 10.25, 12, 11.25),
-          up: sbFace(8, 10.25, 4, 6.25), down: sbFace(12, 6.25, 8, 10.25)
-        });
-    const els = [base];
-    if (head) els.push(el([0, 0, 8], [16, 5, 16], {
-      north: sbFace(2, 2, 6, 3.25), east: sbFace(0, 2, 2, 3.25), south: sbFace(8, 2, 12, 3.25), west: sbFace(6, 2, 8, 3.25),
-      up: sbFace(6, 2, 2, 0), down: sbFace(10, 0, 6, 2)
-    }));
     const f = ['north', 'east', 'south', 'west'][m & 3];
-    return { els, rot: { south: 0, west: 1, north: 2, east: 3 }[f] || 0 };
+    return { els: (m & 4) ? SB_HEAD : SB_FOOT, rot: { south: 0, west: 1, north: 2, east: 3 }[f] || 0 };
   };
-  const strawBedBoxes = (m) => (m & 4) ? [[0, 0, 0, 16, 5, 16]] : [[0, 0, 0, 16, 4, 16]];
+  // 原版碰撞/选中箱：16x4 底座，床头半边再抬高 1px 作为枕头
+  const strawBedBoxes = (m) => {
+    const base = [0, 0, 0, 16, 4, 16];
+    if (!(m & 4)) return [base];
+    const f = ['north', 'east', 'south', 'west'][m & 3];
+    const pil = f === 'north' ? [0, 4, 0, 16, 5, 8] : f === 'east' ? [8, 4, 0, 16, 5, 16] : f === 'west' ? [0, 4, 0, 8, 5, 16] : [0, 4, 8, 16, 5, 16];
+    return [base, pil];
+  };
   defBlock(3018, 'straw_bed', '草编床', { shape: SH_MODEL, model: strawBedModel, boxes: strawBedBoxes, collide: strawBedBoxes, states: SB_STATES, tex: 'straw_bed', render: 'cutout', hardness: 0.5, tool: 'hoe', sound: 'grass', bed: true, stack: 1, drops: (m) => (m & 4) ? [] : [['straw_bed', 1]] });
   EX_KEYS.push('straw_bed');
 
