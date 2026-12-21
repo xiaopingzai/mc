@@ -1,0 +1,279 @@
+{
+"gui/sprites/hud/armor_empty.png": [
+"armor_empty"
+],
+"gui/sprites/hud/armor_half.png": [
+"armor_half"
+],
+"gui/sprites/widget/button_highlighted.png": [
+"button_hl"
+],
+"gui/sprites/widget/slider_handle_highlighted.png": [
+"slider_handle_hl"
+],
+"gui/sprites/recipe_book/button.png": [
+"rb_button"
+],
+"gui/sprites/recipe_book/button_highlighted.png": [
+"rb_button_hl"
+],
+"gui/inworld_menu_background.png": [
+"menu_bg",
+"options_bg"
+],
+"gui/header_separator.png": [
+"header_sep",
+"inworld_header_sep"
+],
+"gui/footer_separator.png": [
+"footer_sep",
+"inworld_footer_sep"
+],
+"gui/inworld_menu_list_background.png": [
+"menu_list_bg",
+"inworld_list_bg"
+],
+"gui/tab_header_background.png": [
+"tab_header_bg"
+],
+"gui/sprites/widget/tab.png": [
+"tab"
+],
+"gui/sprites/widget/tab_highlighted.png": [
+"tab_hl"
+],
+"gui/sprites/widget/tab_selected.png": [
+"tab_sel"
+],
+"gui/sprites/widget/tab_selected_highlighted.png": [
+"tab_sel_hl"
+],
+"environment/clouds.png": [
+"clouds"
+],
+"entity/pig/pig_temperate.png": [
+"pig"
+],
+"entity/cow/cow_temperate.png": [
+"cow"
+],
+"entity/sheep/sheep.png": [
+"sheep"
+],
+"entity/sheep/sheep_wool.png": [
+"sheep_wool"
+],
+"entity/chicken/chicken_temperate.png": [
+"chicken"
+],
+"entity/zombie/zombie.png": [
+"zombie"
+],
+"entity/skeleton/skeleton.png": [
+"skeleton"
+],
+"entity/spider/spider.png": [
+"spider"
+],
+"entity/player/wide/steve.png": [
+"steve"
+],
+"entity/blaze/blaze.png": [
+"blaze"
+],
+"entity/ghast/ghast.png": [
+"ghast"
+],
+"entity/ghast/ghast_shooting.png": [
+"ghast_shooting"
+],
+"entity/slime/magmacube.png": [
+"magma_cube"
+],
+"entity/enderdragon/dragon_fireball.png": [
+"dragon_fireball"
+],
+"entity/end_crystal/end_crystal.png": [
+"end_crystal"
+],
+"entity/equipment/humanoid/leather.png": [
+"armor_leather"
+],
+"entity/equipment/humanoid/leather_overlay.png": [
+"armor_leather_overlay"
+],
+"entity/equipment/humanoid_leggings/leather.png": [
+"armor_leather_legs"
+],
+"entity/equipment/humanoid_leggings/leather_overlay.png": [
+"armor_leather_legs_overlay"
+],
+"entity/equipment/humanoid/iron.png": [
+"armor_iron"
+],
+"entity/equipment/humanoid_leggings/iron.png": [
+"armor_iron_legs"
+],
+"entity/equipment/humanoid/diamond.png": [
+"armor_diamond"
+],
+"entity/equipment/humanoid_leggings/diamond.png": [
+"armor_diamond_legs"
+],
+"entity/equipment/humanoid/gold.png": [
+"armor_golden"
+],
+"entity/equipment/humanoid_leggings/gold.png": [
+"armor_golden_legs"
+],
+"entity/villager/villager.png": [
+"villager"
+],
+"entity/zombie_villager/zombie_villager.png": [
+"zombie_villager"
+],
+"entity/iron_golem/iron_golem.png": [
+"iron_golem"
+],
+"entity/cat/cat_black.png": [
+"cat_black"
+],
+"entity/cat/cat_red.png": [
+"cat_red"
+],
+"entity/cat/cat_siamese.png": [
+"cat_siamese"
+],
+"entity/chest/ender.png": [
+"chest_ender"
+],
+"entity/equipment/humanoid/chainmail.png": [
+"armor_chainmail"
+],
+"entity/equipment/humanoid_leggings/chainmail.png": [
+"armor_chainmail_legs"
+],
+"mob_effect/speed.png": [
+"eff_speed"
+],
+"mob_effect/slowness.png": [
+"eff_slowness"
+],
+"mob_effect/haste.png": [
+"eff_haste"
+],
+"mob_effect/mining_fatigue.png": [
+"eff_mining_fatigue"
+],
+"mob_effect/strength.png": [
+"eff_strength"
+],
+"mob_effect/jump_boost.png": [
+"eff_jump_boost"
+],
+"mob_effect/nausea.png": [
+"eff_nausea"
+],
+"mob_effect/regeneration.png": [
+"eff_regeneration"
+],
+"mob_effect/resistance.png": [
+"eff_resistance"
+],
+"mob_effect/fire_resistance.png": [
+"eff_fire_resistance"
+],
+"mob_effect/water_breathing.png": [
+"eff_water_breathing"
+],
+"mob_effect/invisibility.png": [
+"eff_invisibility"
+],
+"mob_effect/blindness.png": [
+"eff_blindness"
+],
+"mob_effect/night_vision.png": [
+"eff_night_vision"
+],
+"mob_effect/hunger.png": [
+"eff_hunger"
+],
+"mob_effect/weakness.png": [
+"eff_weakness"
+],
+"mob_effect/poison.png": [
+"eff_poison"
+],
+"mob_effect/wither.png": [
+"eff_wither"
+],
+"mob_effect/health_boost.png": [
+"eff_health_boost"
+],
+"mob_effect/absorption.png": [
+"eff_absorption"
+],
+"mob_effect/glowing.png": [
+"eff_glowing"
+],
+"mob_effect/levitation.png": [
+"eff_levitation"
+],
+"mob_effect/luck.png": [
+"eff_luck"
+],
+"mob_effect/unluck.png": [
+"eff_unluck"
+],
+"entity/equipment/wings/elytra.png": [
+"elytra_wings"
+],
+"entity/skeleton/wither_skeleton.png": [
+"wither_skeleton"
+],
+"gui/container/anvil.png": [
+"gui_anvil"
+],
+"gui/sprites/container/slot/horse_armor.png": [
+"slot_horse_armor"
+],
+"gui/sprites/container/slot/lapis_lazuli.png": [
+"slot_lapis_lazuli"
+],
+"gui/sprites/container/slot/potion.png": [
+"slot_potion"
+],
+"gui/sprites/container/slot/saddle.png": [
+"slot_saddle"
+],
+"entity/enchantment/enchanting_table_book.png": [
+"enchanting_book"
+],
+"entity/boat/oak.png": [
+"boat_oak"
+],
+"entity/boat/spruce.png": [
+"boat_spruce"
+],
+"entity/boat/birch.png": [
+"boat_birch"
+],
+"entity/boat/jungle.png": [
+"boat_jungle"
+],
+"entity/boat/acacia.png": [
+"boat_acacia"
+],
+"entity/boat/dark_oak.png": [
+"boat_dark_oak"
+],
+"entity/minecart/minecart.png": [
+"minecart"
+],
+"entity/shield/shield_base_nopattern.png": [
+"shield_base"
+],
+"entity/projectiles/arrow_spectral.png": [
+"arrow_spectral"
+]
+}

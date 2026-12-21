@@ -159,12 +159,28 @@ const RPack = {
       r.onerror = () => rej(r.error || new Error('打不开本地材质包仓库'));
     });
   },
+  // 原版内置材质包（Programmer Art / High Contrast）：代码常量常驻，本地库只记启用状态与排序
+  builtinDefs() { return (window.VANILLA_PACKS || []).map((d) => Object.assign({}, d)); },
   async all() {
     const d = await this.db();
     return new Promise((res, rej) => {
       const q = d.transaction(this.STORE, 'readonly').objectStore(this.STORE).getAll();
       q.onsuccess = () => {
-        const list = (q.result || []).slice().sort((a, b) => {
+        const list = (q.result || []).slice();
+        const defs = this.builtinDefs();
+        for (let i = 0; i < defs.length; i++) {
+          const def = defs[i], cur = list.find((p) => p.id === def.id);
+          if (cur) {
+            cur.builtin = true; cur.title = def.title; cur.desc = def.desc; cur.version = def.version;
+            cur.count = def.count; cur.size = def.size; cur.iconData = def.iconData;
+            cur.overlay = def.overlay; cur.images = def.images;
+            if (cur.ord === undefined) cur.ord = -100000 + i;
+          } else {
+            def.builtin = true; def.enabled = false; def.ord = -100000 + i; def.changed = 0;
+            list.push(def);
+          }
+        }
+        list.sort((a, b) => {
           const ao = a.ord === undefined ? (a.changed || 0) : a.ord;
           const bo = b.ord === undefined ? (b.changed || 0) : b.ord;
           return ao - bo;
@@ -176,8 +192,10 @@ const RPack = {
   },
   async put(rec) {
     const d = await this.db();
+    let out = rec;
+    if (rec && rec.builtin) out = { id: rec.id, builtin: true, enabled: !!rec.enabled, ord: rec.ord, changed: rec.changed || 0 };
     return new Promise((res, rej) => {
-      const q = d.transaction(this.STORE, 'readwrite').objectStore(this.STORE).put(rec);
+      const q = d.transaction(this.STORE, 'readwrite').objectStore(this.STORE).put(out);
       q.onsuccess = () => res(rec); q.onerror = () => rej(q.error);
     });
   },
@@ -397,10 +415,26 @@ const RPack = {
     return this._base;
   },
   async decode(blob) {
+    if (typeof blob === 'string') return await this.loadImg(blob);
     if (typeof createImageBitmap === 'function') {
       try { return await createImageBitmap(blob); } catch (e) { }
     }
     return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('贴图解码失败')); i.src = URL.createObjectURL(blob); });
+  },
+  // 界面贴图覆盖：先恢复原版图，再按已启用材质包叠加（Programmer Art 旧界面 / High Contrast 高对比度）
+  async applyUiImages(images, base) {
+    if (!images) return 0;
+    if (base) this._uiBase = Object.assign({}, base);
+    const src = this._uiBase;
+    if (!src) return 0;
+    for (const k in src) if (images[k] !== src[k]) images[k] = src[k];
+    const want = this._uiImages || {};
+    let n = 0;
+    for (const k in want) {
+      if (!(k in src)) continue;
+      try { images[k] = await this.loadImg(want[k]); n++; } catch (e) { }
+    }
+    return n;
   },
   // 把材质包贴图压进图集（按 16x16 图块对齐，动画贴图只取第一帧）
   loadImg(url) {
@@ -464,6 +498,11 @@ const RPack = {
     const packs = (await this.all()).filter((p) => p.enabled);
     const base = this.base();
     let url = base, replaced = 0, skipped = 0;
+    const uiImages = {};
+    for (const p of packs) if (p.images) Object.assign(uiImages, p.images);
+    const prevUiKeys = this._lastUiKeys || [];
+    this._uiImages = uiImages; this._lastUiKeys = Object.keys(uiImages);
+    const changedUiKeys = Array.from(new Set(prevUiKeys.concat(this._lastUiKeys)));
     if (packs.length) {
       const img = await this.loadImg(base);
       const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
@@ -499,6 +538,16 @@ const RPack = {
     window.ASSETS.strip = url;
     window.__RPACK_N = replaced;
     const modelCount = await this.applyModels(packs);
+    if (window.game && window.game.renderer && window.game.renderer.images && this._uiBase) {
+      try {
+        await this.applyUiImages(window.game.renderer.images, this._uiBase);
+        if (window.game.renderer.refreshEntityTextures) window.game.renderer.refreshEntityTextures(changedUiKeys);
+        if (window.game.ui) {
+          if (window.game.ui.tileCache) window.game.ui.tileCache.clear();
+          if (window.game.ui.tilePatterns) window.game.ui.tilePatterns.clear();
+        }
+      } catch (e) { console.warn('界面材质包应用失败', e); }
+    }
     if (live && window.game && window.game.state === 'play' && window.game.renderer && window.game.renderer.reloadTiles) {
       await window.game.renderer.reloadTiles(url);
       await this.rebuildForModels();
@@ -932,8 +981,8 @@ class PacksScreen extends MenuScreen {
       this.widgets.push({ x: 4, y: h - 20, w: 50, h: 16, label: () => (p && p.enabled ? '停用' : '启用'), gold: !!p && !p.enabled, enabled: !!p, onClick: () => this.toggle(p) });
       this.widgets.push({ x: 56, y: h - 20, w: 40, h: 16, label: '上移', enabled: !!p && this.isel > 0, onClick: () => this.move(-1) });
       this.widgets.push({ x: 98, y: h - 20, w: 40, h: 16, label: '下移', enabled: !!p && this.isel < this.installed.length - 1, onClick: () => this.move(1) });
-      this.widgets.push({ x: 140, y: h - 20, w: 42, h: 16, label: '导出', enabled: !!p, onClick: () => this.exportIt(p) });
-      this.widgets.push({ x: 184, y: h - 20, w: 40, h: 16, label: '删除', enabled: !!p, onClick: () => this.remove(p) });
+      this.widgets.push({ x: 140, y: h - 20, w: 42, h: 16, label: '导出', enabled: !!p && !p.builtin, onClick: () => this.exportIt(p) });
+      this.widgets.push({ x: 184, y: h - 20, w: 40, h: 16, label: '删除', enabled: !!p && !p.builtin, onClick: () => this.remove(p) });
       this.widgets.push({ x: 226, y: h - 20, w: 52, h: 16, label: '从文件导入', onClick: () => this.pickFile() });
       this.widgets.push({ x: 280, y: h - 20, w: 40, h: 16, label: '返回', onClick: () => this.back() });
       this.widgets.push({ x: w - 46, y: h - 20, w: 42, h: 16, label: '重启游戏', enabled: !!p, onClick: () => { if (confirm('重新加载页面，让材质包完整生效？')) location.reload(); } });
@@ -980,8 +1029,8 @@ class PacksScreen extends MenuScreen {
       this.widgets.push({ x: 4, y: rA, w: 70, h: 16, label: () => (p && p.enabled ? '停用' : '启用'), gold: !!p && !p.enabled, enabled: !!p, onClick: () => this.toggle(p) });
       this.widgets.push({ x: 76, y: rA, w: 38, h: 16, label: '上移', enabled: !!p && this.isel > 0, onClick: () => this.move(-1) });
       this.widgets.push({ x: 116, y: rA, w: 38, h: 16, label: '下移', enabled: !!p && this.isel < this.installed.length - 1, onClick: () => this.move(1) });
-      this.widgets.push({ x: 156, y: rA, w: 35, h: 16, label: '删除', enabled: !!p, onClick: () => this.remove(p) });
-      this.widgets.push({ x: 4, y: rB, w: 34, h: 16, label: '导出', enabled: !!p, onClick: () => this.exportIt(p) });
+      this.widgets.push({ x: 156, y: rA, w: 35, h: 16, label: '删除', enabled: !!p && !p.builtin, onClick: () => this.remove(p) });
+      this.widgets.push({ x: 4, y: rB, w: 34, h: 16, label: '导出', enabled: !!p && !p.builtin, onClick: () => this.exportIt(p) });
       this.widgets.push({ x: 40, y: rB, w: 62, h: 16, label: '从文件导入', onClick: () => this.pickFile() });
       this.widgets.push({ x: 104, y: rB, w: 36, h: 16, label: '返回', onClick: () => this.back() });
       this.widgets.push({ x: 142, y: rB, w: 45, h: 16, label: '重启游戏', enabled: !!p, onClick: () => { if (confirm('重新加载页面，让材质包完整生效？')) location.reload(); } });
@@ -1062,6 +1111,7 @@ class PacksScreen extends MenuScreen {
   }
   async remove(p) {
     if (!p) return;
+    if (p.builtin) { this.note = '原版内置材质包不能删除，停用即可'; this.layout(); return; }
     if (!confirm('删除材质包「' + p.title + '」？')) return;
     await RPack.del(p.id); this.isel = -1; await this.refreshInstalled();
     try { await RPack.applyLive(true); } catch (e) { }
@@ -1069,6 +1119,7 @@ class PacksScreen extends MenuScreen {
   }
   exportIt(p) {
     if (!p) return;
+    if (p.builtin) { this.note = '原版内置材质包无需导出'; this.layout(); return; }
     const r = RPack.exportPack(p);
     if (r === 'slim') this.note = '这个包为省手机空间只存了贴图，重新下载一次才能导出';
     else if (!r) this.note = '这个包没有原始文件可导出';

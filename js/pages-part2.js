@@ -754,6 +754,29 @@ class Renderer {
     return n;
   }
 
+  // 材质包切换后刷新已缓存的实体/装备/药水图标等 2D 贴图；未缓存的在下次使用时自动取新图
+  refreshEntityTextures(keys) {
+    if (!this.images || !keys || !keys.length) return 0;
+    const gl = this.gl, rep = new Set(['rain', 'snowfall', 'end_portal_tex', 'end_sky', 'end_crystal_beam', 'beacon_beam']);
+    let n = 0;
+    for (const k of keys) {
+      if (!(k in this.images)) continue;
+      if (this.entityTex && this.entityTex[k] !== undefined) {
+        try { gl.deleteTexture(this.entityTex[k]); } catch (e) { }
+        try { this.entityTex[k] = this.tex2D(this.images[k], rep.has(k)); n++; } catch (e) { delete this.entityTex[k]; }
+      }
+    }
+    if (keys.includes('clouds') && this.images.clouds) {
+      try {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+        const x = c.getContext('2d'); x.drawImage(this.images.clouds, 0, 0);
+        const d = x.getImageData(0, 0, 256, 256).data, cm = this.cloudMap || (this.cloudMap = new Uint8Array(256 * 256));
+        for (let i = 0; i < 65536; i++) cm[i] = d[i * 4 + 3] > 128 ? 1 : 0;
+      } catch (e) { }
+    }
+    return n;
+  }
+
   // 换材质包后立即重建：纹理数组 + 物品图标（地形网格不用重建，图块编号没变）
   async reloadTiles(stripURL) {
     const old = this.texArray;
@@ -770,6 +793,8 @@ class Renderer {
     // ---- 2D images
     this.images = {};
     for (const k in ASSETS.images) this.images[k] = await loadImage(ASSETS.images[k]);
+    this.baseImages = Object.assign({}, this.images);
+    try { if (typeof RPack !== 'undefined' && RPack.applyUiImages) await RPack.applyUiImages(this.images, this.baseImages); } catch (e) { console.warn('界面材质包应用失败', e); }
     for (const k of ['pig', 'cow', 'sheep', 'sheep_wool', 'chicken', 'zombie', 'skeleton', 'creeper', 'spider', 'spider_eyes', 'steve', 'sun', 'moon0', 'moon1', 'moon2', 'moon3', 'moon4', 'moon5', 'moon6', 'moon7', 'arrow_entity', 'shadow', 'rain', 'snowfall', 'chest_normal', 'chest_left', 'chest_right', 'armor_leather', 'armor_leather_overlay', 'armor_leather_legs', 'armor_leather_legs_overlay', 'armor_iron', 'armor_iron_legs', 'armor_diamond', 'armor_diamond_legs',
       'enderman', 'enderman_eyes', 'blaze', 'ghast', 'ghast_shooting', 'zombified_piglin', 'magma_cube', 'piglin', 'hoglin', 'strider', 'strider_cold', 'armor_golden', 'armor_golden_legs', 'dragon', 'dragon_eyes', 'dragon_exploding', 'end_crystal', 'end_crystal_beam', 'end_portal_tex', 'end_sky', 'beacon_beam', 'end_gateway_beam']) {
       this.entityTex[k] = this.tex2D(this.images[k], ['rain', 'snowfall', 'end_portal_tex', 'end_sky', 'end_crystal_beam', 'beacon_beam'].includes(k));
