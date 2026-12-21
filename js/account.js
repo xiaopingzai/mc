@@ -89,6 +89,7 @@ const Account = {
     if (p === '/api/feedback') return { url: 'feedback.php' };
     if (p === '/api/event') return { url: 'checkin.php?action=status' };
     if (p === '/api/skin') return { url: 'skin.php?' + query, method: 'GET' };
+    if (p === '/api/skinimage') return { url: 'skinimage.php?' + query, method: 'GET' };
     if (p === '/api/cloud') return { url: 'cloud.php?action=list' };
     if (p === '/api/cloud/push') return { url: 'cloud.php?action=push' };
     const m = p.match(/^\/api\/cloud\/([A-Za-z0-9_\-]+)(\/delete|\/touch)?$/);

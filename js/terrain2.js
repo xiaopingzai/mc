@@ -474,7 +474,7 @@ class ChunkWorker {
   onMessage(m) {
     const g = this.game, w = this.world;
     switch (m.type) {
-      case 'ready': this.ready = true; if (m.meshOnly) { this.meshOnly = true; this.meshReady = true; } break;
+      case 'ready': this.ready = true; if (m.meshOnly) { this.meshOnly = true; this.meshReady = true; } this.opts(); break;
       case 'mesh': { this.lastMesh = performance.now(); const cb = this.meshCb.get(m.id); this.meshCb.delete(m.id); if (cb) cb(m.error ? null : m); break; }
       case 'final': {
         if (m.epoch !== this.epoch || !w || !w.protoKeys) break;

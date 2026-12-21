@@ -499,7 +499,7 @@ function genWorkerCount() {
 // 图形品质 changed: mesh again (the chunk worker meshes too)
 Game.prototype.graphicsChanged = function () {
   setFastLeaves(this.settings.graphics === 'fast');
-  if (this.chunkWorker && this.chunkWorker.ready) this.chunkWorker.opts();
+  if (this.chunkWorker) this.chunkWorker.opts();
   if (this.world) for (const ch of this.world.chunks.values()) ch.dirty = ALL_SECTIONS;
 };
 

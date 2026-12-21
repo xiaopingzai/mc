@@ -14,12 +14,16 @@ const Skins = (() => {
   const CUSTOM_KEY = 'mcjs-custom-skins';
   function customList() { try { return JSON.parse(localStorage.getItem(CUSTOM_KEY) || '[]'); } catch (e) { return []; } }
   function saveCustomList(l) { try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(l)); } catch (e) { } }
-  function importCustom(img, slim) {
+  function skinDimsOk(w, h) { return w >= 32 && h >= 16 && w % 2 === 0 && h % 2 === 0 && (w === h || w === h * 2); }
+  function importCustom(img, slim, name) {
+    const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
+    if (!skinDimsOk(sw, sh)) throw new Error('不是标准皮肤展开图（支持 64×64、64×32 或对应高清尺寸）');
     const cv = normalize(img);
     const png = cv.toDataURL('image/png');
     const list = customList();
-    const id = 'custom_' + Date.now().toString(36);
-    list.push({ id, name: '自定义 ' + (list.length + 1), png, slim: !!slim });
+    const id = 'custom_' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+    const nm = String(name || '').replace(/[\\/:*?"<>|\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20) || ('自定义 ' + (list.length + 1));
+    list.push({ id, name: nm, png, slim: !!slim });
     saveCustomList(list);
     cv.slim = !!slim;
     canv.set('u:' + id, cv);
@@ -116,7 +120,54 @@ const Skins = (() => {
     return out;
   }
 
-  const loadImg = (src) => new Promise((res, rej) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => rej(new Error('皮肤图片读不出来')); im.src = src; });
+  const loadImg = (src) => new Promise((res, rej) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.referrerPolicy = 'no-referrer'; im.onload = () => res(im); im.onerror = () => rej(new Error('皮肤图片读不出来')); im.src = src; });
+  const imgFromBlob = (blob) => new Promise((res, rej) => { const u = URL.createObjectURL(blob); const im = new Image(); im.onload = () => { URL.revokeObjectURL(u); res(im); }; im.onerror = () => { URL.revokeObjectURL(u); rej(new Error('链接不是有效的图片')); }; im.src = u; });
+  function withTimeout(p, ms) { return new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('读取超时')), ms); p.then((v) => { clearTimeout(t); res(v); }, (e) => { clearTimeout(t); rej(e); }); }); }
+  function urlSkinName(raw) {
+    try {
+      const url = String(raw || '').trim(); if (/^data:/i.test(url)) return '';
+      const u = new URL(url), seg = (u.pathname.split('/').pop() || '').replace(/\.(png|jpe?g|webp)$/i, '');
+      return decodeURIComponent(seg).replace(/[_\-]+/g, ' ').trim().slice(0, 20);
+    } catch (e) { return ''; }
+  }
+  // 从网上的 PNG 直链 / 皮肤展开图链接导入：依次尝试直接跨域读取、img 跨域、本站后端代取和公共图片代理
+  async function loadUrlSkin(raw) {
+    let url = String(raw || '').trim().replace(/^[<"'\s]+|[>"'\s]+$/g, '');
+    if (!url) throw new Error('粘贴皮肤 PNG 或展开图链接');
+    let im = null, lastErr = null;
+    if (/^data:image\//i.test(url)) {
+      try { im = await withTimeout(loadImg(url), 12000); } catch (e) { lastErr = e; }
+    } else {
+      if (!/^https?:\/\//i.test(url)) throw new Error('链接要以 http:// 或 https:// 开头');
+      // 1) 直接 fetch（允许跨域的图站最快）
+      try {
+        const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 8000);
+        try {
+          const r = await fetch(url, { mode: 'cors', credentials: 'omit', cache: 'force-cache', referrerPolicy: 'no-referrer', signal: ctrl.signal });
+          if (r.ok) { const b = await r.blob(); if (b.size > 0 && b.size <= 2600000) im = await imgFromBlob(b); }
+        } finally { clearTimeout(timer); }
+      } catch (e) { lastErr = e; }
+      // 2) img 标签跨域加载（有些图站只允许 img 跨域）
+      if (!im) { try { im = await withTimeout(loadImg(url), 10000); } catch (e) { lastErr = e; } }
+      // 3) 本站后端代取（图站禁止跨域时）
+      if (!im) {
+        try {
+          if (typeof Account !== 'undefined' && Account.api) {
+            const j = await withTimeout(Account.api('/api/skinimage?url=' + encodeURIComponent(url)), 14000);
+            if (j && typeof j.dataUrl === 'string' && /^data:image\//i.test(j.dataUrl)) im = await withTimeout(loadImg(j.dataUrl), 10000);
+          }
+        } catch (e) { lastErr = e; }
+      }
+      // 4) 公共图片代理兜底（后端暂未部署时也能导入）
+      if (!im) {
+        try { im = await withTimeout(loadImg('https://images.weserv.nl/?url=' + encodeURIComponent(url.replace(/^https?:\/\//i, ''))), 14000); } catch (e) { lastErr = e; }
+      }
+    }
+    if (!im) throw new Error('皮肤链接读取失败：请确认是图片直链（' + ((lastErr && lastErr.message) || '网络不通') + '）');
+    const w = im.naturalWidth || im.width, h = im.naturalHeight || im.height;
+    if (!skinDimsOk(w, h)) throw new Error('这张图不是皮肤展开图：需要 64×64、64×32 或对应高清尺寸');
+    return im;
+  }
   // a skin's canvas: 'p:<preset id>' or 'm:<premium name>' (loaded once, then from memory)
   function load(id) {
     if (canv.has(id)) return Promise.resolve(canv.get(id));
@@ -187,7 +238,7 @@ const Skins = (() => {
     r.models.arm_left_slim = P([{ name: 'arm', pivot: [0, 0, 0], boxes: [[32, 48, -1.5, -10, -2, 3, 12, 4], [48, 48, -1.5, -10, -2, 3, 12, 4, 0.25]] }]);
   }
   const api = {
-    presets, load, normalize, customList, importCustom, removeCustom, javaSkin: jskin,
+    presets, load, normalize, customList, importCustom, removeCustom, javaSkin: jskin, loadUrlSkin, urlSkinName,
     javaId(name) { const k = String(name || '').trim().toLowerCase(); return k ? 'j:' + k : null; },
     modelOf(g, e) { const l = lookOf(g, e); const cv = l && l.skin && canv.get(l.skin); const slim = !!(l && l.slim) || !!(cv && cv.slim); if (slim) { initModels(g.renderer); return 'steve_slim'; } return 'steve'; },
     texOf(g, e) { const l = lookOf(g, e); return tex(g.renderer, l && l.skin); },
@@ -268,7 +319,7 @@ class WardrobeScreen extends FormScreen {
     super(game, '皮肤和装饰', parent); this.titleY = 8;
     const s = (Account.data && Account.data.skin) || {};
     this.look = { skin: s.skin || null, slim: !!s.slim, cape: s.cape || null, hat: s.hat || null, pet: s.pet || null, pre: s.pre || null };
-    this.tab = 'skin'; this.page = 0; this.mojang = s.skin && s.skin.startsWith('m:') ? s.skin.slice(2) : ''; this.list = [];
+    this.tab = 'skin'; this.page = 0; this.mojang = s.skin && s.skin.startsWith('m:') ? s.skin.slice(2) : ''; this.skinUrl = ''; this.list = [];
     this.customs = Skins.customList();
     // a custom skin saved with the account on another device is not in this browser's list; show it too
     if (s.skin && s.skin.startsWith('u:') && s.png && !this.customs.some((c) => 'u:' + c.id === s.skin)) {
@@ -310,24 +361,28 @@ class WardrobeScreen extends FormScreen {
     TABS.forEach(([k, cn], i) => this.widgets.push({ x: Math.round(x0 + i * tw), y: tabY, w: Math.round(x0 + (i + 1) * tw) - Math.round(x0 + i * tw) - 2, h: 18, label: cn,
       color: this.tab === k ? '#FFFF55' : undefined, onClick: () => { this.tab = k; this.page = 0; this.layout(); } }));
     const cell = short ? 26 : 30, cols = Math.max(3, Math.floor(W / cell)), y0 = narrow ? 148 : short ? 44 : 48;
-    const maxRows = short || narrow ? Math.max(1, Math.floor((u.h - 34 - y0) / (cell + (this.tab === 'cape' ? 12 : 2)))) : 99;
+    const controlH = this.tab === 'skin' && !short ? 108 : 0;
+    const maxRows = short || narrow || this.tab === 'skin' ? Math.max(1, Math.floor((u.h - 34 - y0 - controlH) / (cell + (this.tab === 'cape' ? 12 : 2)))) : 99;
     if (this.tab === 'skin') {
       const items = [
         { id: null, name: '默认（史蒂夫）', slim: false },
         ...this.list.filter((p) => p.own).map((p) => ({ id: 'p:' + p.id, name: p.name, slim: !!p.slim })),
         ...this.customs.map((c) => ({ id: 'u:' + c.id, name: c.name, slim: !!c.slim, custom: true })),
       ];
-      items.slice(0, cols * maxRows).forEach((p, i) => {
+      const shown = items.slice(0, cols * maxRows);
+      shown.forEach((p, i) => {
         const cx = x0 + (i % cols) * cell, cy = y0 + Math.floor(i / cols) * (cell + 2);
         this.widgets.push({ x: cx, y: cy, w: cell - 2, h: cell - 2, label: '', skinIcon: p.id, sel: p.id === this.look.skin, tip: [p.name + (p.slim ? '（纤细）' : '（经典）')],
           onClick: () => { this.look.skin = p.id; this.look.slim = !!p.slim; this.layout(); } });
       });
       if (!short) {
-      const yy = y0 + Math.ceil(items.length / cols) * (cell + 2) + 6;
+      const yy = y0 + Math.ceil(shown.length / cols) * (cell + 2) + 6;
       this.widgets.push({ x: x0, y: yy, w: W, h: 18, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
       this.widgets.push({ x: x0, y: yy + 24, w: W, h: 18, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
-      this.addField('mojang', x0, yy + 66, W - 96, '', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
-      this.widgets.push({ x: x0 + W - 92, y: yy + 66, w: 92, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
+      this.addField('skinUrl', x0, yy + 50, Math.max(64, W - 68), '', 600, (v) => String(v || '').slice(0, 600));
+      this.widgets.push({ x: x0 + W - 64, y: yy + 50, w: 64, h: 20, label: () => (this.busy ? '导入中…' : '导入链接'), enabled: !this.busy, onClick: () => this.useSkinUrl() });
+      this.addField('mojang', x0, yy + 82, W - 96, '', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
+      this.widgets.push({ x: x0 + W - 92, y: yy + 82, w: 92, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
       }
     } else if (this.tab === 'cape') {
       const items = [{ id: null, name: '不穿披风' }, ...Capes.list.filter((c) => !c.admin || Capes.unlocked(c.id))];
@@ -358,6 +413,21 @@ class WardrobeScreen extends FormScreen {
       { x: bx2, y: u.h - 28, w: bw, h: 20, label: '返回', onClick: () => this.back() },
     );
   }
+  submit() { if (this.field === 'skinUrl') this.useSkinUrl(); else if (this.field === 'mojang') this.useMojang(); }
+  async useSkinUrl() {
+    const url = String(this.skinUrl || '').trim();
+    if (!url) { this.say('粘贴皮肤 PNG 或展开图链接', true); return; }
+    if (this.busy) return;
+    this.busy = true; this.say('正在读取皮肤链接…'); this.layout();
+    try {
+      const im = await Skins.loadUrlSkin(url);
+      const id = Skins.importCustom(im, this.look.slim, Skins.urlSkinName(url));
+      this.customs = Skins.customList(); this.look.skin = id;
+      this.say('已从链接导入皮肤');
+      if (Account.loggedIn && !Account.isLocal) await this.saveLook();
+    } catch (e) { this.say((e && e.message) || '皮肤链接读取失败', true); }
+    this.busy = false; this.layout();
+  }
   async useMojang() {
     const n = nameOnly(this.mojang || '');
     if (n.length < 3) { this.say('输入正版玩家名（3–16 个英文字母、数字或下划线）', true); return; }
@@ -379,8 +449,8 @@ class WardrobeScreen extends FormScreen {
     if (!file) return;
     this.busy = true; this.layout();
     try {
-      const im = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('图片读不出来，请换一张 PNG 皮肤')); im.src = URL.createObjectURL(file); });
-      const id = Skins.importCustom(im, this.look.slim);
+      const im = await new Promise((res, rej) => { const url = URL.createObjectURL(file), im = new Image(); im.onload = () => { URL.revokeObjectURL(url); res(im); }; im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('图片读不出来，请换一张 PNG 皮肤')); }; im.src = url; });
+      const id = Skins.importCustom(im, this.look.slim, String(file.name || '').replace(/\.[^.]+$/, ''));
       this.customs = Skins.customList();
       this.look.skin = id;
       this.say('已导入皮肤');
@@ -448,6 +518,10 @@ class WardrobeScreen extends FormScreen {
     if (this.tab === 'pre' && typeof Cosmetics !== 'undefined') Font.center(c, fitText(Cosmetics.preChar(this.look.pre) + ((Account.loggedIn && Account.name) || '玩家'), P.w - 4), P.x + P.w / 2, P.y + 4, '#FFFFFF');
     Font.center(c, '拖动可以转动', P.x + P.w / 2, P.y + P.h + 4, '#808080');
     this.drawFields(ui);
+    {
+      const r = this.fields && this.fields.skinUrl;
+      if (r && !this.skinUrl && this.field !== 'skinUrl') Font.draw(c, fitText('皮肤 PNG / 展开图链接', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
+    }
     {
       const r = this.fields && this.fields.mojang;
       if (r && !this.mojang && this.field !== 'mojang') Font.draw(c, fitText('正版玩家名（3–16 位）', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');

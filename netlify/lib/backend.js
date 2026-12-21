@@ -6,6 +6,8 @@
 // existing front end needs no endpoint changes.
 // ---------------------------------------------------------------------------
 const crypto = require('crypto');
+const dns = require('dns').promises;
+const net = require('net');
 
 const ADMIN_NAMES = ['xpz'];
 const DEFAULT_OWNED = [
@@ -49,6 +51,39 @@ const asObj = (v) => {
   if (v && typeof v === 'object' && !Array.isArray(v)) return v;
   return {};
 };
+// 皮肤图片代理用的公网地址校验（拒绝内网、回环、链路本地和保留地址）
+function isPublicIp(ip) {
+  ip = String(ip || '').toLowerCase();
+  if (net.isIP(ip) === 6) {
+    if (ip.startsWith('::ffff:')) return isPublicIp(ip.slice(7));
+    return /^[23][0-9a-f]{3}:/.test(ip); // 只允许 2000::/3 全球单播
+  }
+  if (net.isIP(ip) !== 4) return false;
+  const p = ip.split('.').map(Number);
+  const a = p[0], b = p[1];
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 192 && b === 0 && (p[2] === 0 || p[2] === 2)) return false;
+  if (a === 198 && (b === 18 || b === 19 || b === 51)) return false;
+  if (a === 203 && b === 0 && p[2] === 113) return false;
+  return true;
+}
+async function skinPublicUrl(raw) {
+  let u;
+  try { u = new URL(raw); } catch (e) { return null; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  if (u.username || u.password) return null;
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return null;
+  if (net.isIP(host)) return isPublicIp(host) ? u : null;
+  let addrs;
+  try { addrs = await dns.lookup(host, { all: true }); } catch (e) { return null; }
+  if (!addrs || !addrs.length || !addrs.every((a) => isPublicIp(a.address))) return null;
+  return u;
+}
 
 function identityCode() {
   const set = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -927,6 +962,39 @@ function createApi({ store, fetchImpl = fetch }) {
     return err(ctx.origin, '未知操作', 404);
   }
 
+  async function handleSkinImage(ctx) {
+    const raw = String((ctx.in && ctx.in.url) || '').trim();
+    if (!raw || raw.length > 2000) return err(ctx.origin, '图片链接格式不对');
+    let cur = raw;
+    for (let hop = 0; hop < 4; hop++) {
+      const u = await skinPublicUrl(cur);
+      if (!u) return err(ctx.origin, '图片链接不能指向内网地址或格式不对');
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 8000);
+      let r;
+      try { r = await fetchImpl(u.toString(), { method: 'GET', redirect: 'manual', signal: ctrl.signal, headers: { 'User-Agent': 'Mozilla/5.0 OpusMC-SkinImport/1.0' } }); }
+      catch (e) { clearTimeout(timer); return err(ctx.origin, '图片下载失败', 502); }
+      clearTimeout(timer);
+      if (r.status >= 300 && r.status < 400) {
+        const loc = r.headers.get('location');
+        if (!loc) return err(ctx.origin, '图片重定向失败', 502);
+        try { cur = new URL(loc, u).toString(); } catch (e) { return err(ctx.origin, '图片重定向地址不对', 502); }
+        continue;
+      }
+      if (r.status !== 200) return err(ctx.origin, '图片下载失败（HTTP ' + r.status + '）', 502);
+      let buf;
+      try { buf = Buffer.from(await r.arrayBuffer()); } catch (e) { return err(ctx.origin, '图片读取失败', 502); }
+      if (buf.length > 2600000) return err(ctx.origin, '图片太大（最多约 2.5 MB）');
+      if (buf.length < 32) return err(ctx.origin, '链接不是有效的图片');
+      let mime = '';
+      if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) mime = 'image/png';
+      else if (buf[0] === 0xff && buf[1] === 0xd8) mime = 'image/jpeg';
+      else if (buf.length >= 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') mime = 'image/webp';
+      else return err(ctx.origin, '链接不是有效的 PNG / JPG / WebP 图片');
+      return jsonReply(200, { ok: true, dataUrl: 'data:' + mime + ';base64,' + buf.toString('base64') }, ctx.origin);
+    }
+    return err(ctx.origin, '图片重定向次数太多', 502);
+  }
+
   async function handleTranslate(ctx) {
     const q = String((ctx.in && ctx.in.q) || '').trim().slice(0, 1500);
     if (!q) return jsonReply(200, { text: '', from: 'none' }, ctx.origin);
@@ -990,6 +1058,7 @@ function createApi({ store, fetchImpl = fetch }) {
       case 'news': return handleNews(ctx);
       case 'feedback': return handleFeedback(ctx);
       case 'skin': return handleSkin(ctx);
+      case 'skinimage': return handleSkinImage(ctx);
       case 'telemetry': return handleTelemetry(ctx);
       case 'p2p': return handleP2P(ctx);
       case 'translate': return handleTranslate(ctx);
