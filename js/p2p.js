@@ -2135,12 +2135,13 @@ class LocalRoomStatusScreen extends MenuScreen {
       const w = ui.w, ps0 = [...H.peers.values()].filter((p) => p.joined);
       Font.draw(c, fitText(`邀请码 ${H.code}　${ps0.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}`, w - 8), 4, 68, '#FFFF55');
       Font.draw(c, fitText(this.lan && this.lan.length ? '同一 Wi-Fi：' + this.lan[0].url : '同一 Wi-Fi：正在读取本机地址…', w - 8), 4, 81, '#80FF80');
-      const rw = [{ name: ((Account.loggedIn && Account.name) || '你') + '（房主）', host: true }, ...ps0];
+      const rw = [{ name: ((Account.loggedIn && Account.name) || '你'), host: true }, ...ps0];
       rw.forEach((p, i) => {
         const y = 96 + i * 18;
         c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, w - 8, 16);
-        const adn = i === 0 ? (typeof Account !== 'undefined' && Account.isAdmin) : (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name));
-        Font.draw(c, fitText((adn ? '★ ' : '') + p.name + (adn && i !== 0 ? '（管理员）' : ''), w - 78), 6, y + 4, adn ? '#FFD24A' : '#FFFFFF');
+        const adn = i === 0 ? (typeof Account !== 'undefined' && Account.isAdmin) : !!(p.ad || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name)));
+        const role = adn ? '管理员' : '普通玩家', tag = '（' + role + (p.host ? '·房主' : '') + '）';
+        Font.draw(c, fitText((adn ? '★ ' : '') + p.name + tag, w - 78), 6, y + 4, adn ? '#FFD24A' : '#FFFFFF');
         const txt = i === 0 ? '房主' : typeof p.latency === 'number' ? p.latency + 'ms' : '…';
         Font.draw(c, txt, w - 58 - Font.width(txt) - 2, y + 4, typeof p.latency === 'number' && p.latency > 300 ? '#FF8080' : '#80FF80');
       });
@@ -2152,12 +2153,13 @@ class LocalRoomStatusScreen extends MenuScreen {
     const ps = [...H.peers.values()].filter((p) => p.joined);
     Font.draw(c, `邀请码 ${H.code}　${ps.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}`, cx - 152, compact ? 46 : 54, '#FFFF55');
     Font.draw(c, this.lan && this.lan.length ? '同一 Wi-Fi：' + this.lan[0].url : '同一 Wi-Fi：正在读取本机地址…', cx - 152, compact ? 60 : 66, '#80FF80');
-    const rows = [{ name: ((Account.loggedIn && Account.name) || '你') + '（房主）', host: true }, ...ps];
+    const rows = [{ name: ((Account.loggedIn && Account.name) || '你'), host: true }, ...ps];
     rows.forEach((p, i) => {
       const y = (compact ? 76 : 80) + i * (compact ? 16 : 18), h = compact ? 14 : 16;
       c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 152, y, 290, h);
-      const adn = i === 0 ? (typeof Account !== 'undefined' && Account.isAdmin) : (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name));
-      Font.draw(c, fitText((adn ? '★ ' : '') + p.name + (adn && i !== 0 ? '（管理员）' : ''), 180), cx - 148, y + (compact ? 3 : 4), adn ? '#FFD24A' : '#FFFFFF');
+      const adn = i === 0 ? (typeof Account !== 'undefined' && Account.isAdmin) : !!(p.ad || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name)));
+      const role = adn ? '管理员' : '普通玩家', tag = '（' + role + (p.host ? '·房主' : '') + '）';
+      Font.draw(c, fitText((adn ? '★ ' : '') + p.name + tag, 180), cx - 148, y + (compact ? 3 : 4), adn ? '#FFD24A' : '#FFFFFF');
       const txt = i === 0 ? '房主' : typeof p.latency === 'number' ? p.latency + 'ms' : '…';
       Font.draw(c, txt, cx + 50, y + (compact ? 3 : 4), typeof p.latency === 'number' && p.latency > 300 ? '#FF8080' : '#80FF80');
     });
@@ -2675,14 +2677,14 @@ class LocalGuestRoomScreen extends MenuScreen {
     if (!G) { Font.center(c, '不在联机房间', cx, 50, '#A0A0A0'); return; }
     const nar = ui.w < 320, tx = nar ? 4 : cx - 102, tw = nar ? ui.w - 8 : 100, px = nar ? ui.w - 8 : cx + 4;
     Font.draw(c, fitText('房间邀请码 ' + G.code, nar ? ui.w - 8 : 240), tx, 54, '#FFFF55');
-    { const ha = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(G.hostName); Font.draw(c, fitText((ha ? '★ 管理员 · 房主：' : '房主：') + (G.hostName || '房主'), nar ? ui.w - 8 : 240), tx, 76, ha ? '#FFD24A' : '#FFFFFF'); }
+    { const hr = (G.roster || []).find((p) => p.host), ha = !!(hr && hr.ad) || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(G.hostName)); Font.draw(c, fitText((ha ? '★ 管理员 · 房主：' : '普通玩家 · 房主：') + (G.hostName || '房主'), nar ? ui.w - 8 : 240), tx, 76, ha ? '#FFD24A' : '#FFFFFF'); }
     const roster = (G.roster && G.roster.length) ? G.roster : [{ name: G.hostName || '房主', host: true, ping: 0 }, { name: G.name, self: true, ping: G.latency }];
     const top = 92, maxRows = Math.max(1, Math.floor((ui.h - top - 58) / 14));
     Font.draw(c, '房间成员', tx, top, '#A0A0A0');
     roster.slice(0, maxRows).forEach((p, i) => {
       const y = top + 11 + i * 14;
-      const adn = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name);
-      Font.draw(c, fitText((adn ? '★ ' : '') + (p.name || '玩家') + (adn ? '（管理员）' : '') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tw), tx, y, adn ? '#FFD24A' : '#FFFFFF');
+      const adn = !!(p.ad || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name)));
+      Font.draw(c, fitText((adn ? '★ ' : '') + (p.name || '玩家') + '（' + (adn ? '管理员' : '普通玩家') + '）' + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tw), tx, y, adn ? '#FFD24A' : '#FFFFFF');
       const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
       Font.draw(c, txt, px - (nar ? Font.width(txt) : 0), y, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
     });

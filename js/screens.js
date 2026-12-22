@@ -209,8 +209,8 @@ class TitleScreen extends MenuScreen {
     ].filter(Boolean);
     // the account (top left) and, until everything is unlocked, the way to unlock it (top right)
     if (Account.loggedIn) {
-      const adm = Account.isAdmin, lbl = (adm ? '★管理员 ' : '') + Account.name;
-      this.widgets.push({ x: 4, y: 4, w: Math.min(adm ? 150 : 120, Font.width(lbl) + 30), h: 18, label: fitText(lbl, adm ? 140 : 110), gold: adm, tip: ['账号：游戏名、识别码、退出登录'].concat(adm ? ['当前账号是管理员（xpz）'] : []), onClick: () => g.ui.open(new AccountScreen(g, this)) });
+      const adm = Account.isAdmin, lbl = (adm ? '★管理员 ' : '普通玩家 ') + Account.name;
+      this.widgets.push({ x: 4, y: 4, w: Math.min(150, Font.width(lbl) + 30), h: 18, label: fitText(lbl, 140), gold: adm, tip: ['账号：游戏名、识别码、退出登录'].concat(adm ? ['当前账号是管理员（xpz）'] : ['当前账号是普通玩家']), onClick: () => g.ui.open(new AccountScreen(g, this)) });
     }
     else this.widgets.push({ x: 4, y: 4, w: 60, h: 18, gold: true, label: '登录', tip: ['登录后可以联机、云存档、换皮肤和披风'], onClick: () => g.ui.open(new LoginScreen(g, () => g.ui.open(new TitleScreen(g)))) });
     if (Account.loggedIn && !Account.allUnlocked() && !short && !narrow) this.widgets.push({ x: u.w - 112, y: 4, w: 108, h: 18, gold: true, label: '解锁披风和联机', onClick: () => g.ui.open(new UnlockScreen(g, this)) });

@@ -501,14 +501,24 @@ class MyFeedbackScreen extends MenuScreen {
     this.layout();
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, by = u.h - 44;
+    const u = this.game.ui, cx = u.w / 2, by = u.h - 44, nar = u.w < 350;
     this.per = Math.max(2, Math.floor((u.h - 120) / 56));
-    const btns = [{ x: cx - 55, y: by, w: 110, h: 20, label: '返回', onClick: () => this.game.ui.open(this.parent) }];
-    if (u.w >= 350 && typeof Account !== 'undefined' && Account.isAdmin) btns.push({ x: cx - 175, y: by, w: 110, h: 20, gold: true, label: '反馈管理', tip: ['全部反馈、上下文和截图，标记状态、回复'], onClick: () => this.game.ui.open(new AdminFeedbackScreen(this.game, this)) });
-    if (this.items && this.items.length > this.per) {
-      const pages = Math.ceil(this.items.length / this.per);
-      if (this.page > 0) btns.push({ x: cx - 225, y: by, w: 100, h: 20, label: '上一页', onClick: () => { this.page--; this.layout(); } });
-      if (this.page < pages - 1) btns.push({ x: cx + 125, y: by, w: 100, h: 20, label: '下一页', onClick: () => { this.page++; this.layout(); } });
+    const admin = typeof Account !== 'undefined' && Account.isAdmin;
+    const btns = [], pages = this.items ? Math.ceil(this.items.length / this.per) : 0;
+    const backBtn = (x, w) => ({ x, y: by, w, h: 20, label: '返回', onClick: () => this.game.ui.open(this.parent) });
+    const admBtn = (x, w) => ({ x, y: by, w, h: 20, gold: true, label: '反馈管理', tip: ['全部反馈、上下文和截图，标记状态、回复'], onClick: () => this.game.ui.open(new AdminFeedbackScreen(this.game, this)) });
+    if (admin) {
+      if (nar) {
+        const bw = Math.min(120, Math.floor((u.w - 20) / 2)), gap = 8, x0 = Math.round(cx - (bw * 2 + gap) / 2);
+        btns.push(backBtn(x0, bw), admBtn(x0 + bw + gap, bw));
+      } else {
+        btns.push(backBtn(cx - 116, 110), admBtn(cx + 6, 110));
+      }
+    } else btns.push(backBtn(cx - 55, 110));
+    if (pages > 1) {
+      const py = by - 24, pw = Math.min(100, Math.floor((u.w - 16) / 2));
+      if (this.page > 0) btns.push({ x: cx - pw - 3, y: py, w: pw, h: 20, label: '上一页', onClick: () => { this.page--; this.layout(); } });
+      if (this.page < pages - 1) btns.push({ x: cx + 3, y: py, w: pw, h: 20, label: '下一页', onClick: () => { this.page++; this.layout(); } });
     }
     this.widgets = btns;
   }
@@ -530,7 +540,7 @@ class MyFeedbackScreen extends MenuScreen {
     let y = 46;
     for (const it of this.items.slice(this.page * this.per, this.page * this.per + this.per)) y = this.drawItem(ui, it, x0, y, W);
     const pages = Math.max(1, Math.ceil(this.items.length / this.per));
-    Font.center(ui.ctx, `第 ${this.page + 1} / ${pages} 页，共 ${this.items.length} 条`, cx, ui.h - 60, '#808080');
+    Font.center(ui.ctx, `第 ${this.page + 1} / ${pages} 页，共 ${this.items.length} 条`, cx, pages > 1 ? ui.h - 84 : ui.h - 60, '#808080');
   }
   drawItem(ui, it, x0, y, W) {
     const y0 = y;

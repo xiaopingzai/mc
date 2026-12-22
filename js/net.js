@@ -1864,11 +1864,12 @@ class RoomScreen extends MenuScreen {
         if (I2 && (I2.mutes || []).includes(lo)) tags.push('禁言');
         if (p === this.me) tags.push('你');
         const ad = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p);
-        if (ad) tags.unshift('管理员');
+        tags.unshift(ad ? '管理员' : '普通玩家');
         c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, w - 8, 34);
         const pn = typeof Cosmetics !== 'undefined' ? Cosmetics.preName(this.game, p) : p;
-        Font.draw(c, fitText(pn, w - 90), 6, y + 3, ad ? '#FFD24A' : '#FFFFFF');
-        if (tags.length) Font.draw(c, tags.join(' '), w - 8 - Font.width(tags.join(' ')), y + 3, ad ? '#FFD24A' : '#A0A0A0');
+        const tagS = tags.join(' '), tagW = Font.width(tagS);
+        Font.draw(c, fitText(pn, Math.max(24, w - 14 - tagW)), 6, y + 3, ad ? '#FFD24A' : '#FFFFFF');
+        if (tags.length) Font.draw(c, tagS, w - 8 - tagW, y + 3, ad ? '#FFD24A' : '#A0A0A0');
       });
       if (this.note) Font.center(c, fitText(this.note, w - 8), cx, ui.h - 62, this.noteColor);
       return;
@@ -1885,11 +1886,14 @@ class RoomScreen extends MenuScreen {
       if (I && (I.mutes || []).includes(lo)) tags.push('禁言');
       if (p === this.me) tags.push('你');
       const ad = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p);
-      if (ad) tags.unshift('管理员');
+      tags.unshift(ad ? '管理员' : '普通玩家');
       c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 160, y, 320, 18);
       const pn = typeof Cosmetics !== 'undefined' ? Cosmetics.preName(this.game, p) : p; // (a name prefix's icon, cosmetics.js)
-      Font.draw(c, pn, cx - 157, y + 5, ad ? '#FFD24A' : '#FFFFFF');
-      if (tags.length) Font.draw(c, tags.join(' '), cx - 157 + Font.width(pn) + 6, y + 5, ad ? '#FFD24A' : '#A0A0A0');
+      const tagS = tags.join(' '), tagW = Font.width(tagS), btnOwner = !!(R && R.isOwner) && !isOwner;
+      const pnFit = fitText(pn, btnOwner ? Math.max(28, 120 - Math.min(72, tagW)) : 240);
+      const tagX = cx - 157 + Font.width(pnFit) + 6, maxTagW = (btnOwner ? cx - 24 : cx + 110) - tagX;
+      Font.draw(c, pnFit, cx - 157, y + 5, ad ? '#FFD24A' : '#FFFFFF');
+      if (tags.length && maxTagW > 10) Font.draw(c, fitText(tagS, maxTagW), tagX, y + 5, ad ? '#FFD24A' : '#A0A0A0');
     });
     if (this.note) Font.center(c, this.note, cx, ui.h - 62, this.noteColor);
   }
