@@ -41076,7 +41076,18 @@ const p2pChunkMagic = 0x4f505332; // "OPS2"：扩展区块记录（附带群系 
 const p2pBlocks = { applying: 0 };
 // the record of a chunk <-> bytes (the save format: RLE blocks and metas, waterlogged cells;
 // OPS2 adds optional biome/tint/3D-biome bytes so a guest can load a host chunk without regenerating terrain)
-function p2pPackChunk(rec) {
+function p2pPackChunk(rec, ext = true) {
+  // ext=false：官方 TinyMC 的老格式（[b长度][m长度][w长度][b][m][w]）。
+  // 官方房客不会解析 OPS2 扩展头；房主只对发过 {t:'hello',ext:1} 的 OpusMC 房客用扩展格式。
+  if (!ext) {
+    const b = new Uint8Array(rec.b.buffer, rec.b.byteOffset, rec.b.byteLength),
+      m = new Uint8Array(rec.m.buffer, rec.m.byteOffset, rec.m.byteLength),
+      w = rec.w ? new Uint8Array(rec.w.buffer, rec.w.byteOffset, rec.w.byteLength) : new Uint8Array(0);
+    const out = new Uint8Array(12 + b.length + m.length + w.length), dv = new DataView(out.buffer);
+    dv.setUint32(0, rec.b.length); dv.setUint32(4, rec.m.length); dv.setUint32(8, rec.w ? rec.w.length : 0);
+    out.set(b, 12); out.set(m, 12 + b.length); out.set(w, 12 + b.length + m.length);
+    return out;
+  }
   const fields = [
     ['b', rec.b, Uint16Array], ['m', rec.m, Uint16Array], ['w', rec.w || null, Uint32Array],
     ['bi', rec.bi || null, Uint8Array], ['gr', rec.gr || null, Uint8Array], ['fo', rec.fo || null, Uint8Array], ['qb', rec.qb || null, Uint8Array],
@@ -41865,7 +41876,7 @@ class LocalHost {
   }
   addRelayPeer(id, name) {
     if (this.peers.has(id)) return;
-    const p = { id, name, avatar: null, state: null, look: null, joined: false, relay: true, latency: null, pingAt: 0 };
+    const p = { id, name, avatar: null, state: null, look: null, joined: false, relay: true, latency: null, pingAt: 0, extChunk: false };
     let opened = false;
     p.link = this.relay.channel(id, (m) => this.onMsg(p, m), (st) => {
       if (st === 'open' && !opened) { opened = true; this.welcome(p); }
@@ -42007,7 +42018,7 @@ class LocalHost {
       return;
     }
     this.fastUntil = Math.max(this.fastUntil || 0, performance.now() + 30000);
-    const p = { id, name, ad: admin ? 1 : 0, avatar: null, state: null, look: null, joined: false, latency: null, pingAt: 0, dimWait: false, dimSeq: 0, discTimer: null, failTimer: null };
+    const p = { id, name, ad: admin ? 1 : 0, avatar: null, state: null, look: null, joined: false, latency: null, pingAt: 0, dimWait: false, dimSeq: 0, discTimer: null, failTimer: null, extChunk: false };
     const clearTimers = () => { clearTimeout(p.discTimer); clearTimeout(p.failTimer); p.discTimer = p.failTimer = null; };
     const pcLink = p.link = new P2PLink(this.ice, (m) => this.onMsg(p, m), (st) => {
       if (p.link !== pcLink) return;
@@ -42229,6 +42240,8 @@ class LocalHost {
     if (m instanceof Uint8Array || this.peers.get(p.id) !== p) return; // (a message still on its way from a guest that was let go)
     switch (m.t) {
       case 'hello': {
+        // 协议能力：OpusMC 客户端会带 ext:1；官方 TinyMC 客户端不发 hello，按老格式回区块
+        if (m.ext || m.v >= 2 || (m.caps && m.caps.ext)) p.extChunk = true;
         if (!p.joined) this.welcome(p);
         else if (p.welcomeMsg) p.link.send(p.welcomeMsg);
         break;
@@ -42274,7 +42287,7 @@ class LocalHost {
         // a chunk the host's world changed: from memory (loaded) or the save
         const w = g.world, k = ckey(m.cx, m.cz), ch = w.chunks.get(k);
         // (a piece that didn't go: not the rest either - the guest's request times out, as for a reply that didn't go)
-        const reply = (rec) => this.sendChunkFrames(p, p2pFrames(m.id, rec ? p2pPackChunk(rec) : new Uint8Array(0), p.link.maxSize()));
+        const reply = (rec) => this.sendChunkFrames(p, p2pFrames(m.id, rec ? p2pPackChunk(rec, !!p.extChunk) : new Uint8Array(0), p.link.maxSize()));
         if (m.dim && m.dim !== g.dim) { reply(null); break; }
         if (ch) reply(encodeChunk(ch, true));
         else if (w.savedChunks && w.savedChunks.has(k)) reply(w.savedChunks.get(k));
@@ -42799,7 +42812,7 @@ class LocalGuest {
   send(o) { return this.link && this.link.send(o); }
   // 数据通道可能比 welcome 早打开；hello 让房主重发 welcome（welcome 因背压/大小被丢时不会永久卡在连接）。
   hello() {
-    this.send({ t: 'hello' });
+    this.send({ t: 'hello', ext: 1, v: 2, caps: { ext: 1 } });
     if (this.helloTimer) return;
     this.helloTimer = setInterval(() => {
       if (this.state === 'connecting') this.send({ t: 'hello' });
