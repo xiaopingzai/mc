@@ -28964,6 +28964,9 @@ window.NET_CONFIG = {
   api: 'api',
   share: '', // 留空 = 使用当前访问地址生成邀请链接（部署到哪个域名就分享哪个域名）
   relay: 'auto', // auto / '/relay' / 'ws://...'；false 关闭中继，退回旧 P2P 直连
+  // TinyMC 联机（WebSocket /p2p 信令 + 打洞失败自动改同一连接中转）；留空则只用公共 MQTT / HTTP 信令。
+  // 页面地址带 ?p2p=wss://... 可临时切换自建 TinyMC 兼容服务器。
+  p2p: 'wss://api.catmeowgo.top/tinymc',
 };
 
 
@@ -30185,7 +30188,7 @@ class MultiplayerScreen extends FormScreen {
     this.name = (typeof Account !== 'undefined' && Account.loggedIn && Account.name) || s.netName || ('Steve' + Math.floor(Math.random() * 900 + 100));
     this.code = RoomService.fromUrl() || '';
     this.list = null; this.page = 0; this.cap = null;
-    if (!RoomService.base()) this.say(location.protocol === 'http:' ? '没有配置房间服务（js/netconfig.js）：可以用下面的“直接连接”' : '还没有配置联机服务器地址（js/netconfig.js）', true);
+    if (!RoomService.base() && !(typeof p2pTinyBase === 'function' && p2pTinyBase())) this.say(location.protocol === 'http:' ? '没有配置房间服务（js/netconfig.js）：可以用下面的“直接连接”' : '还没有配置联机服务器地址（js/netconfig.js）', true);
     this.field = this.code ? 'name' : null;
     this.load();
   }
@@ -41447,6 +41450,142 @@ async function p2pMqttPublicRooms(timeoutMs) {
   return [...out.values()].sort((a, b) => (b.players - a.players) || String(a.code).localeCompare(String(b.code))).slice(0, 40);
 }
 
+// ---- TinyMC 联机信令（WebSocket /p2p）与同连接中转 -------------------------------------------------------------
+// 与 TinyMC 的 server.js 协议一致：房主/房客各开一条 WebSocket，服务器撮合房间并转发 SDP/ICE；
+// WebRTC 打洞不上（对称 NAT / 封 UDP）时，客人发 relay_req，双方改用同一连接上的 rly 帧中转。
+// 地址取 NET_CONFIG.p2p（默认 TinyMC 服务器）或页面参数 ?p2p=wss://...；留空则不启用。
+const p2pTinyBase = () => {
+  try {
+    const q = new URLSearchParams(location.search), own = q.get('p2p') || q.get('rooms');
+    const c = own || (window.NET_CONFIG && (NET_CONFIG.p2p || NET_CONFIG.roomsP2P)) || '';
+    return typeof c === 'string' ? c.trim().replace(/\/+$/, '') : '';
+  } catch (e) { return ''; }
+};
+const p2pTinyWsUrl = () => {
+  const b = p2pTinyBase(); if (!b) return '';
+  const u = b.replace(/^http/i, 'ws');
+  return /\/p2p$/i.test(u) ? u : u + '/p2p';
+};
+const p2pTinyHttpBase = () => {
+  const b = p2pTinyBase(); if (!b) return '';
+  return b.replace(/^ws/i, 'http').replace(/\/p2p$/i, '');
+};
+function p2pTinyB64Enc(u8) {
+  let s = ''; const CH = 0x8000;
+  for (let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
+  return btoa(s);
+}
+function p2pTinyB64Dec(str) {
+  const bin = atob(str), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+class P2PTinyRelayLink {
+  constructor(ws, to, onMsg) { this.ws = ws; this.to = to || null; this.onMsg = onMsg; this.isRelay = true; this.closed = false; }
+  maxSize() { return 128 * 1024; } // base64 后约 175KB，远低于服务端 900000 字符上限
+  bulkOpen() { return false; }
+  backlog() { return this.ws && this.ws.bufferedAmount ? Math.ceil(this.ws.bufferedAmount / 4) : 0; }
+  checkAlive() { }
+  send(o) {
+    const ws = this.ws;
+    if (this.closed || !ws || ws.readyState !== 1) return false;
+    const data = o instanceof Uint8Array || typeof o === 'string' ? o : JSON.stringify(o);
+    if (p2pBytes(data) > this.maxSize()) { console.warn('p2p relay: message too large', o && o.t, p2pBytes(data)); return false; }
+    let k = 'b', bytes;
+    if (data instanceof Uint8Array) bytes = data;
+    else { k = 's'; bytes = new TextEncoder().encode(data); }
+    const m = { t: 'rly', k, d: p2pTinyB64Enc(bytes) };
+    if (this.to) m.to = this.to;
+    try { ws.send(JSON.stringify(m)); return true; } catch (e) { return false; }
+  }
+  sendBulk(o) { return this.send(o); }
+  deliver(m) {
+    if (this.closed || !m || typeof m.d !== 'string') return;
+    let bytes; try { bytes = p2pTinyB64Dec(m.d); } catch (e) { return; }
+    if (m.k === 'b') { try { this.onMsg(bytes); } catch (e) { } return; }
+    try { this.onMsg(JSON.parse(new TextDecoder().decode(bytes))); } catch (e) { }
+  }
+  close() { this.closed = true; }
+}
+class P2PTinyHostSig {
+  constructor() {
+    this.ws = null; this.code = ''; this.ice = null; this.closed = false;
+    this.onPeer = null; this.onSignal = null; this.onRelayReq = null; this.onRelayData = null; this.onGone = null; this.onClosed = null;
+  }
+  open(code, name) {
+    return new Promise((res, rej) => {
+      const url = p2pTinyWsUrl(); if (!url) { rej(new Error('没有配置 TinyMC 联机地址')); return; }
+      let done = false;
+      const ws = this.ws = new WebSocket(url);
+      const fail = (why) => { if (done) return; done = true; clearTimeout(timer); try { ws.close(); } catch (e) { } rej(new Error(why || '连不上 TinyMC 联机服务器')); };
+      const timer = setTimeout(() => fail('TinyMC 联机服务器连接超时'), 7000);
+      ws.onopen = () => {
+        try {
+          ws.send(JSON.stringify({ t: 'host', code: code || '', token: (typeof Account !== 'undefined' && Account.loggedIn && !Account.isLocal && Account.token) || undefined, name: name || 'Host' }));
+        } catch (e) { fail(e && e.message); }
+      };
+      ws.onerror = () => { if (!done) fail('连不上 TinyMC 联机服务器'); };
+      ws.onclose = () => {
+        if (!done) { fail('TinyMC 联机服务器关闭了连接'); return; }
+        if (!this.closed && this.onClosed) this.onClosed('联机信令连接断开');
+      };
+      ws.onmessage = (ev) => {
+        let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (!m || typeof m !== 'object') return;
+        if (m.t === 'hosted') { done = true; clearTimeout(timer); this.code = m.code || code; this.ice = m.ice || null; res(m); }
+        else if (m.t === 'error') { if (!done) fail(m.reason || m.error || '房间服务出错'); }
+        else if (m.t === 'peer') { this.onPeer && this.onPeer(String(m.id), String(m.name || 'Guest'), !!m.admin); }
+        else if (m.t === 'signal') { this.onSignal && this.onSignal(String(m.from), m.data); }
+        else if (m.t === 'relay_req') { this.onRelayReq && this.onRelayReq(String(m.from)); }
+        else if (m.t === 'rly') { this.onRelayData && this.onRelayData(String(m.from), m); }
+        else if (m.t === 'gone') { this.onGone && this.onGone(String(m.id)); }
+        else if (m.t === 'closed') { this.onClosed && this.onClosed(m.reason || '房间已关闭'); }
+      };
+    });
+  }
+  signal(to, data) { try { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ t: 'signal', to, data })); } catch (e) { } }
+  leave(id) { try { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ t: 'leave', id })); } catch (e) { } }
+  close() { this.closed = true; try { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ t: 'leave' })); } catch (e) { } try { this.ws && this.ws.close(); } catch (e) { } }
+}
+class P2PTinyGuestSig {
+  constructor() {
+    this.ws = null; this.code = ''; this.host = ''; this.admin = false; this.ice = null; this.closed = false;
+    this.onSignal = null; this.onRelayData = null; this.onClosed = null;
+  }
+  join(code, name) {
+    return new Promise((res, rej) => {
+      const url = p2pTinyWsUrl(); if (!url) { rej(new Error('没有配置 TinyMC 联机地址')); return; }
+      let done = false;
+      const ws = this.ws = new WebSocket(url);
+      const fail = (why) => { if (done) return; done = true; clearTimeout(timer); try { ws.close(); } catch (e) { } rej(new Error(why || '连不上 TinyMC 联机服务器')); };
+      const timer = setTimeout(() => fail('TinyMC 联机服务器连接超时'), 7000);
+      ws.onopen = () => {
+        try { ws.send(JSON.stringify({ t: 'join', code, token: (typeof Account !== 'undefined' && Account.loggedIn && !Account.isLocal && Account.token) || undefined, name })); }
+        catch (e) { fail(e && e.message); }
+      };
+      ws.onerror = () => { if (!done) fail('连不上 TinyMC 联机服务器'); };
+      ws.onclose = () => {
+        if (!done) { fail('TinyMC 联机服务器关闭了连接'); return; }
+        if (!this.closed && this.onClosed) this.onClosed('联机信令连接断开', true);
+      };
+      ws.onmessage = (ev) => {
+        let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (!m || typeof m !== 'object') return;
+        if (m.t === 'joined') { done = true; clearTimeout(timer); this.host = m.host || 'Host'; this.admin = !!m.admin; this.ice = m.ice || null; res(m); }
+        else if (m.t === 'error') { if (!done) fail(m.reason || m.error || '进房失败'); else this.onClosed && this.onClosed(m.reason || m.error || '房间出错'); }
+        else if (m.t === 'signal') { this.onSignal && this.onSignal(m.data); }
+        else if (m.t === 'rly') { this.onRelayData && this.onRelayData(m); }
+        else if (m.t === 'closed') { this.onClosed && this.onClosed(m.reason || '房主关闭了房间', false); }
+        else if (m.t === 'gone') { this.onClosed && this.onClosed('房主把你移出了房间', false); }
+      };
+    });
+  }
+  signal(data) { try { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ t: 'signal', data })); } catch (e) { } }
+  relayReq() { try { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ t: 'relay_req' })); } catch (e) { } }
+  leave() { this.closed = true; try { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ t: 'leave' })); } catch (e) { } try { this.ws && this.ws.close(); } catch (e) { } }
+  close() { this.closed = true; try { this.ws && this.ws.close(); } catch (e) { } }
+}
+
 // ---- 联机事件日志（联机调试面板显示最近事件：连接/掉线/ICE 重启/维度切换/重连）----
 const P2P_LOG = [];
 function p2pEv(text) {
@@ -41639,7 +41778,7 @@ class GuestAvatar extends NetPlayer {
 
 // ================================== the host ==================================
 class LocalHost {
-  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.allow3d = this.opts.allow3d !== false; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.blockIdx = new Map(); this.snapTick = -1; this.snapRows = null; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.sigMode = ''; this.dimSeq = 0; }
+  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.allow3d = this.opts.allow3d !== false; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.blockIdx = new Map(); this.snapTick = -1; this.snapRows = null; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.tinySig = null; this.sigMode = ''; this.dimSeq = 0; }
   async open() {
     this.state = 'connecting';
     return this.openSignal();
@@ -41672,8 +41811,32 @@ class LocalHost {
     // (a peer that never opens its data channel: let go after 30s)
     setTimeout(() => { if (this.peers.get(id) === p && !p.joined) this.dropPeer(id, '没连上（中继不通）'); }, 30000);
   }
-  // 房间信令：先走公共 MQTT（不耗服务器额度、不轮询、长时间挂着也不会被超时踢掉），连不上再回退旧版 HTTP 轮询 / p2p.php。
+  // 房间信令：配置了 TinyMC 联机地址时先走其 WebSocket /p2p（同时兼作打洞失败后的中转）；
+  // 连不上再回退公共 MQTT，最后旧版 HTTP 轮询 / p2p.php。
   async openSignal() {
+    if (p2pTinyWsUrl()) {
+      try {
+        const code = (String(this.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || p2pMakeCode()).slice(0, 12);
+        const sig = new P2PTinyHostSig();
+        sig.onPeer = (id, name, admin) => this.addPeer(id, name, admin);
+        sig.onSignal = (from, data) => {
+          const p = this.peers.get(from);
+          if (p && p.link && p.link.signal) p.link.signal(data, (d) => this.sig(from, d)).catch((err) => console.warn('p2p signal', err));
+        };
+        sig.onRelayReq = (from) => this.switchRelay(from);
+        sig.onRelayData = (from, m) => { const p = this.peers.get(from); if (p && p.link && p.link.deliver) p.link.deliver(m); };
+        sig.onGone = (id) => this.dropPeer(id, '离开了', true);
+        sig.onClosed = (why) => {
+          if (this.state === 'closed') return;
+          try { this.g.ui.message('联机信令断开（' + (why || '连接中断') + '）：已在房间里的朋友不受影响，新的人暂时进不来', '#FFAA00'); } catch (e) { }
+        };
+        const m = await sig.open(code, this.hostName());
+        this.tinySig = sig; this.sigMode = 'ws'; this.code = sig.code || code;
+        this.ice = m.ice || p2pIceNow(); this.state = 'open'; this.g.cheats = true;
+        p2pEv('开房成功：' + this.code + '（TinyMC WebSocket 信令）');
+        return;
+      } catch (e) { console.warn('p2p tinymc ws signaling:', e && e.message || e); this.tinySig = null; if (this.sigMode === 'ws') this.sigMode = ''; }
+    }
     try {
       const code = (String(this.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || p2pMakeCode()).slice(0, 12);
       const sig = new MqttHostSig();
@@ -41718,10 +41881,11 @@ class LocalHost {
     else if (m.t === 'bye') this.dropPeer(m.id, '离开了', true);
   }
   sig(id, data) {
+    if (this.tinySig && this.sigMode === 'ws') { this.tinySig.signal(id, data); return; }
     if (this.msig && this.sigMode === 'mqtt') { this.msig.signal(id, data); return; }
     p2pApi('signal', { code: this.code, from: this.pid, to: id, data }).catch(() => { });
   }
-  async addPeer(id, name) {
+  async addPeer(id, name, admin) {
     if (this.relay) return this.addRelayPeer(id, name);
     if (this.peers.has(id)) {
       // 房客每隔 2 秒重发一次 join 公告直到连上：连接还没建好就补发一次 offer（防止第一个 offer 撞上对方订阅生效前丢失）
@@ -41730,33 +41894,64 @@ class LocalHost {
       return;
     }
     this.fastUntil = Math.max(this.fastUntil || 0, performance.now() + 30000);
-    const p = { id, name, avatar: null, state: null, look: null, joined: false, latency: null, pingAt: 0, dimWait: false, dimSeq: 0 };
-    p.link = new P2PLink(this.ice, (m) => this.onMsg(p, m), (st) => {
-      if (st === 'open') this.welcome(p);
+    const p = { id, name, ad: admin ? 1 : 0, avatar: null, state: null, look: null, joined: false, latency: null, pingAt: 0, dimWait: false, dimSeq: 0, discTimer: null, failTimer: null };
+    const clearTimers = () => { clearTimeout(p.discTimer); clearTimeout(p.failTimer); p.discTimer = p.failTimer = null; };
+    const pcLink = p.link = new P2PLink(this.ice, (m) => this.onMsg(p, m), (st) => {
+      if (p.link !== pcLink) return;
+      if (st === 'open') { clearTimers(); this.welcome(p); return; }
+      if (st === 'connected') { clearTimers(); return; }
+      if (this.sigMode === 'ws' && this.tinySig) {
+        // TinyMC：先等几秒，客人可能正在发 relay_req 改用信令连接中转；没等到才放弃
+        if (st === 'disconnected') {
+          if (!p.discTimer) p.discTimer = setTimeout(() => { p.discTimer = null; if (p.link === pcLink && this.peers.get(id) === p) this.dropPeer(id, '连接中断'); }, 5000);
+          return;
+        }
+        if (st === 'failed' || st === 'closed') {
+          if (this.peers.get(id) !== p) return;
+          if (!p.failTimer) p.failTimer = setTimeout(() => {
+            p.failTimer = null;
+            if (p.link === pcLink && this.peers.get(id) === p) this.dropPeer(id, st === 'failed' ? '没连上（网络不通）' : '离开了');
+          }, 6500);
+        }
+        return;
+      }
       if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.peers.get(id) === p) this.dropPeer(id, st === 'failed' ? '没连上（网络不通）' : '离开了');
     });
-    const pc = p.link.make((d) => this.sig(id, d));
-    p.link.canRestart = true;
-    p.link.wire(pc.createDataChannel('game', { ordered: true }));
-    try { p.link.wireBulk(pc.createDataChannel('bulk', { ordered: true })); } catch (e) { }
+    const pc = pcLink.make((d) => this.sig(id, d));
+    pcLink.canRestart = true;
+    pcLink.wire(pc.createDataChannel('game', { ordered: true }));
+    try { pcLink.wireBulk(pc.createDataChannel('bulk', { ordered: true })); } catch (e) { }
     this.peers.set(id, p);
     p2pEv('房客请求加入：' + (p.name || id) + '（' + this.sigMode + ' 信令）');
     await pc.setLocalDescription(await pc.createOffer());
     p.lastOffer = { sdp: pc.localDescription.toJSON() };
     this.sig(id, p.lastOffer);
     // (no answer within 30 s: let go)
-    setTimeout(() => { if (this.peers.get(id) === p && !p.joined) this.dropPeer(id, '没连上（网络不通）'); }, 30000);
+    setTimeout(() => { if (this.peers.get(id) === p && !p.joined && p.link === pcLink) this.dropPeer(id, '没连上（网络不通）'); }, 30000);
+  }
+  // 客人的 WebRTC 打洞失败，改走 TinyMC 信令 WebSocket 中转
+  switchRelay(id) {
+    const p = this.peers.get(id); if (!p || !this.tinySig || this.sigMode !== 'ws' || (p.link && p.link.isRelay)) return;
+    const old = p.link;
+    const relay = p.link = new P2PTinyRelayLink(this.tinySig.ws, id, (m) => this.onMsg(p, m));
+    clearTimeout(p.discTimer); clearTimeout(p.failTimer); p.discTimer = p.failTimer = null;
+    try { old && old.close(); } catch (e) { }
+    p2pEv(`${p.name || p.id} 已通过 TinyMC 信令连接中转`);
+    try { this.g.ui.message(`${p.name} 已通过服务器中转连接`, '#FFFF55'); } catch (e) { }
+    if (!p.joined) this.welcome(p);
   }
   dropPeer(id, why, silent) {
     const p = this.peers.get(id); if (!p) return;
     p2pEv('房客离开/掉线：' + (p.name || id) + '（' + why + '）');
     this.peers.delete(id);
+    clearTimeout(p.discTimer); clearTimeout(p.failTimer); p.discTimer = p.failTimer = null;
     if (p.farBEQ) for (let i = p.farBEI || 0; i < p.farBEQ.length; i++) this.bePendingDone(p.farBEQ[i][0]);
     p.farBEQ = null; p.metaQ = null; clearTimeout(p.metaTO);
     p.link.close();
     if (p.avatar) p.avatar.dead = true;
     if (p.joined) { this.g.ui.message(`${p.name} ${why}`, '#FFFF55'); this.toAll({ t: 'chat', sys: true, text: `${p.name} ${why}` }); }
-    if (this.msig && this.sigMode === 'mqtt') { if (!silent) this.msig.gone(id); if (this.msig.updateLobby) this.msig.updateLobby(); }
+    if (this.sigMode === 'ws' && this.tinySig) { if (!silent) this.tinySig.leave(id); }
+    else if (this.msig && this.sigMode === 'mqtt') { if (!silent) this.msig.gone(id); if (this.msig.updateLobby) this.msig.updateLobby(); }
     else if (!this.relay) p2pApi('leave', { code: this.code, peerId: id }).catch(() => { });
   }
   toAll(o, except) { for (const p of this.peers.values()) if (p.joined && p !== except) p.link.send(o); }
@@ -42239,8 +42434,13 @@ class LocalHost {
     this.state = 'closed';
     clearInterval(this.pollTimer); clearTimeout(this.pollTO); clearTimeout(this.dimRetryTO);
     if (this.msig && this.msig.close) { try { this.msig.close(); } catch (e) { } }
-    for (const p of this.peers.values()) { try { p.link.send({ t: 'closed' }); } catch (e) { } p.link.close(); if (p.avatar) p.avatar.dead = true; }
+    for (const p of this.peers.values()) {
+      try { p.link.send({ t: 'closed' }); } catch (e) { }
+      p.link.close(); clearTimeout(p.discTimer); clearTimeout(p.failTimer);
+      if (p.avatar) p.avatar.dead = true;
+    }
     this.peers.clear();
+    if (this.tinySig) { try { this.tinySig.close(); } catch (e) { } this.tinySig = null; }
     if (this.relay) this.relay.close();
     else if (this.sigMode === 'http' && this.code && this.pid) p2pApi('leave', { code: this.code, peerId: this.pid }).catch(() => { });
     if (this.g.p2pHost === this) this.g.p2pHost = null;
@@ -42249,8 +42449,8 @@ class LocalHost {
 
 // ================================== the guest ==================================
 class LocalGuest {
-  constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.outBlockIdx = new Map(); this.stateKey = null; this.state = 'connecting'; this.joined = false; this.ready = false; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; this.msig = null; this.sigMode = ''; this.switching = false; this.dimSeq = 0; this.dimKeys = null;
-    this.allow3d = true;
+  constructor(g, code, name) { this.g = g; this.code = code; this.name = name; this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.outBlockIdx = new Map(); this.stateKey = null; this.state = 'connecting'; this.joined = false; this.ready = false; this.latency = null; this.pingSeq = 0; this.pingAt = 0; this.roster = null; this.looks = new Map(); this.lookKey = null; this.msig = null; this.tinySig = null; this.sigMode = ''; this.switching = false; this.dimSeq = 0; this.dimKeys = null;
+    this.allow3d = true; this.connOK = false; this.relayTimer = null; this.discTimer = null; this.relayFailTimer = null;
     this.rcTries = 0; this.rcTimer = null; this.userLeft = false; this.pingHist = []; }
   async join() {
     this.state = 'connecting';
@@ -42274,9 +42474,22 @@ class LocalGuest {
         .catch((e) => { this.state = 'left'; rej(new Error(e.message || '连不上中继服务器')); });
     });
   }
-  // 信令：先走公共 MQTT（不耗服务器额度、不轮询，房主随时在线都能收到），连不上再回退旧版 HTTP 信令
+  // 信令：先走 TinyMC WebSocket /p2p（可中转），连不上再回退公共 MQTT，最后旧版 HTTP 信令
   async joinSignal() {
     this.state = 'connecting';
+    if (p2pTinyWsUrl()) {
+      try {
+        const sig = new P2PTinyGuestSig();
+        sig.onSignal = (data) => { if (this.link && this.link.signal) this.link.signal(data, (d) => this.sig(d)).catch((err) => console.warn('p2p', err)); };
+        sig.onRelayData = (m) => { if (this.link && this.link.deliver) this.link.deliver(m); };
+        sig.onClosed = (why, netDrop) => { if (this.state !== 'left') this.lost(why || '房主关闭了房间', !!netDrop); };
+        const j = await sig.join(this.code, this.name);
+        this.pid = 'ws-' + p2pGenPid(); this.hostName = j.host || 'Host';
+        this.tinySig = sig; this.sigMode = 'ws'; this.ice = j.ice || p2pIceNow();
+        p2pEv('已通过 TinyMC WebSocket 信令找到房间，等待房主握手');
+        return await new Promise((res, rej) => { this.res = res; this.rej = rej; this.setupLink(this.ice, 'ws'); res(); });
+      } catch (e) { console.warn('p2p tinymc ws guest:', e && e.message || e); this.tinySig = null; if (this.sigMode === 'ws') this.sigMode = ''; }
+    }
     try {
       const pid = p2pGenPid(), sig = new MqttGuestSig();
       sig.onMsg = (m) => this.onSignal(m);
@@ -42297,8 +42510,20 @@ class LocalGuest {
     });
   }
   setupLink(ice, mode) {
-    this.link = new P2PLink(ice, (x) => this.onMsg(x), (st) => {
-      if (st === 'open') this.hello();
+    this.connOK = false;
+    const pcLink = this.link = new P2PLink(ice, (x) => this.onMsg(x), (st) => {
+      if (this.link !== pcLink || this.state === 'left') return;
+      if (st === 'open') { this.connOK = true; clearTimeout(this.relayTimer); this.relayTimer = null; clearTimeout(this.discTimer); this.discTimer = null; this.hello(); return; }
+      if (st === 'connected') { this.connOK = true; clearTimeout(this.discTimer); this.discTimer = null; return; }
+      if (mode === 'ws' && this.tinySig) {
+        // TinyMC：ICE 短暂断开先等 4 秒；超过/连接失败就自动改走同一信令连接中转，不断开世界
+        if (st === 'disconnected') {
+          if (!this.discTimer) this.discTimer = setTimeout(() => { this.discTimer = null; if (this.link === pcLink && this.state !== 'left') this.useTinyRelay('连接中断'); }, 4000);
+          return;
+        }
+        if (st === 'failed' || st === 'closed') { this.useTinyRelay(st === 'failed' ? '连接失败' : '连接关闭'); return; }
+        return;
+      }
       if ((st === 'failed' || st === 'closed' || st === 'disconnected') && this.state !== 'left') this.lost(st === 'failed' ? '没连上房主（网络不通：可以换个网络再试，或者让房主开服务器上的公开房间）' : '和房主的连接断开了', true);
     });
     const pc = this.link.make((d) => this.sig(d));
@@ -42306,6 +42531,13 @@ class LocalGuest {
     pc.ondatachannel = (ev) => { if (ev.channel && ev.channel.label === 'bulk') this.link.wireBulk(ev.channel); else this.link.wire(ev.channel); };
     clearTimeout(this.conTimer);
     this.conTimer = setTimeout(() => { if (this.state === 'connecting') this.lost('连接超时：房主的网络可能不通'); }, 30000);
+    if (mode === 'ws') {
+      clearTimeout(this.relayTimer);
+      this.relayTimer = setTimeout(() => {
+        this.relayTimer = null;
+        if (!this.connOK && this.link === pcLink && this.state !== 'left') this.useTinyRelay('连接超时');
+      }, 8000);
+    }
     if (mode === 'mqtt') {
       clearTimeout(this.noHostTimer);
       this.noHostTimer = setTimeout(() => {
@@ -42313,7 +42545,35 @@ class LocalGuest {
       }, 9000);
     }
   }
+  // WebRTC 打洞失败：改走 TinyMC 信令连接中转到房主（先发 relay_req，房主随后把该房客换成中转链路并发 welcome）
+  useTinyRelay(why) {
+    if (this.state === 'left' || (this.link && this.link.isRelay) || !this.tinySig || this.sigMode !== 'ws') return;
+    clearTimeout(this.relayTimer); this.relayTimer = null;
+    clearTimeout(this.discTimer); this.discTimer = null;
+    const old = this.link, ws = this.tinySig.ws;
+    const relay = this.link = new P2PTinyRelayLink(ws, null, (x) => this.onMsg(x));
+    this.connOK = false;
+    try { old && old.close(); } catch (e) { }
+    p2pEv('WebRTC 未连通（' + why + '），改用 TinyMC 信令连接中转');
+    this.tinySig.relayReq();
+    // 已经加入后中途掉线：把还在等回复的区块请求用中转链路重发一遍
+    if (this.reqInfo && this.reqInfo.size) {
+      for (const [id, info] of this.reqInfo) {
+        if (!this.reqs.has(id)) continue;
+        if (this.pieces) this.pieces.delete(id);
+        this.send({ t: 'chunk', id, cx: info.cx, cz: info.cz, dim: info.dim || this.g.dim });
+      }
+    }
+    if (this.state === 'connecting') {
+      this.hello();
+      clearTimeout(this.relayFailTimer);
+      this.relayFailTimer = setTimeout(() => {
+        if (this.state === 'connecting' && this.link === relay) this.lost('连接超时：房主的网络可能不通');
+      }, 15000);
+    }
+  }
   sig(data) {
+    if (this.tinySig && this.sigMode === 'ws') { this.tinySig.signal(data); return; }
     if (this.msig && this.sigMode === 'mqtt') { this.msig.signal(data); return; }
     p2pApi('signal', { code: this.code, from: this.pid, to: 'host', data }).catch(() => { });
   }
@@ -42358,7 +42618,8 @@ class LocalGuest {
     this.reqs = new Map(); this.nextReq = 1; this.mirrors = new Map(); this.picks = new Map(); this.beSnap = new Map(); this.outBlocks = []; this.outBlockIdx = new Map(); this.stateKey = null;
     this.roster = null; this.latency = null; this.pingAt = 0;
     this.wkeys = null; this.wbes = null; this.wkeysD = null; this.wbesD = null; this.lookKey = null; this.switching = false; this.dimKeys = null; this.meta = null;
-    this.msig = null; this.sigMode = ''; this.link = null; this.pieces = null;
+    this.msig = null; this.tinySig = null; this.sigMode = ''; this.link = null; this.pieces = null;
+    this.connOK = false; clearTimeout(this.relayTimer); clearTimeout(this.discTimer); clearTimeout(this.relayFailTimer); this.relayTimer = this.discTimer = this.relayFailTimer = null;
     try { await this.joinSignal(); } catch (e) {
       if (this.state === 'connecting') this.lost(String(e && e.message || '连不上房主'), true);
     }
@@ -42367,11 +42628,13 @@ class LocalGuest {
     if (this.state === 'left') return;
     const was = this.state; this.state = 'left';
     clearInterval(this.pollTimer); clearTimeout(this.pollTO); clearTimeout(this.noHostTimer); clearTimeout(this.conTimer);
+    clearTimeout(this.relayTimer); clearTimeout(this.discTimer); clearTimeout(this.relayFailTimer); this.relayTimer = this.discTimer = this.relayFailTimer = null;
     if (this.helloTimer) { clearInterval(this.helloTimer); this.helloTimer = null; }
     try { this.link && this.link.close(); } catch (e) { }
     try { this.relayGuest && this.relayGuest.close(); } catch (e) { }
+    if (this.tinySig) { try { this.tinySig.close(); } catch (e) { } }
     if (this.msig && this.sigMode === 'mqtt') { try { this.msig.close(); } catch (e) { } }
-    else if (!this.relayGuest && was !== 'connecting' && this.code && this.pid) p2pApi('leave', { code: this.code, peerId: this.pid }).catch(() => { });
+    else if (!this.relayGuest && !this.tinySig && was !== 'connecting' && this.code && this.pid) p2pApi('leave', { code: this.code, peerId: this.pid }).catch(() => { });
     const g = this.g;
     p2pEv('连接断开（' + was + '）：' + why);
     // 房客的网络抖动：不断开世界，后台重连同一个房间
@@ -42391,8 +42654,10 @@ class LocalGuest {
     this.sendState(true);
     this.state = 'left';
     clearInterval(this.pollTimer); clearTimeout(this.pollTO); clearTimeout(this.noHostTimer); clearTimeout(this.conTimer);
+    clearTimeout(this.relayTimer); clearTimeout(this.discTimer); clearTimeout(this.relayFailTimer); this.relayTimer = this.discTimer = this.relayFailTimer = null;
     if (this.helloTimer) { clearInterval(this.helloTimer); this.helloTimer = null; }
-    if (this.msig && this.sigMode === 'mqtt') { try { this.msig.leave(); } catch (e) { } }
+    if (this.tinySig) { try { this.tinySig.leave(); } catch (e) { } }
+    else if (this.msig && this.sigMode === 'mqtt') { try { this.msig.leave(); } catch (e) { } }
     else if (this.relayGuest) this.relayGuest.close();
     else if (this.code && this.pid) p2pApi('leave', { code: this.code, peerId: this.pid }).catch(() => { });
     setTimeout(() => { try { this.link && this.link.close(); } catch (e) { } }, 300);
@@ -43265,10 +43530,29 @@ class RoomSettingsScreen extends FormScreen {
   const p2pWithTO = (p, ms, fb) => Promise.race([Promise.resolve(p).catch((e) => ({ err: e })), new Promise((r) => setTimeout(() => r(fb), ms))]);
   const PublicRooms = {
     async list() {
+      // TinyMC 信令服务器的本地房间（/api/public）也并进公开列表
+      const tinyP = (async () => {
+        const b = p2pTinyHttpBase(); if (!b) return [];
+        try {
+          const r = await fetch(b + '/api/public', { cache: 'no-store' });
+          if (!r.ok) return [];
+          const j = await r.json();
+          return Array.isArray(j.rooms) ? j.rooms : [];
+        } catch (e) { return []; }
+      })();
       // MQTT 大厅（retained 公告）优先：不用碰后端配额、1.5 秒内出结果；大厅没有房间时再问旧版 HTTP 接口
       let mq = [], mqOk = false;
       if (typeof p2pMqttPublicRooms === 'function') { try { mq = (await p2pMqttPublicRooms(1500)) || []; mqOk = true; } catch (e) { mqOk = false; } }
-      if (mq.length) return { rooms: mq, capacity: null };
+      const tiny = await p2pWithTO(tinyP, 1800, []);
+      const dedupe = (lists) => {
+        const out = [], seen = new Set();
+        for (const list of lists) for (const r of list || []) {
+          if (!r || !r.code) continue;
+          const c = String(r.code).toUpperCase(); if (seen.has(c)) continue; seen.add(c); out.push(Object.assign({}, r, { code: c }));
+        }
+        return out;
+      };
+      if (mq.length) return { rooms: dedupe([mq, tiny]), capacity: null };
       const httpP = (async () => {
         try {
           if (location.protocol === 'http:' || location.protocol === 'https:') {
@@ -43280,13 +43564,8 @@ class RoomSettingsScreen extends FormScreen {
         catch (e) { return { err: e }; }
       })();
       const hr = await p2pWithTO(httpP, 3500, { to: true });
-      const merge = (base) => {
-        const out = [], seen = new Set();
-        for (const r of base || []) { if (!r || !r.code) continue; const c = String(r.code).toUpperCase(); if (seen.has(c)) continue; seen.add(c); out.push(r); }
-        for (const r of mq) { if (seen.has(r.code)) continue; seen.add(r.code); out.push(r); }
-        return out;
-      };
-      if (hr && !hr.err && !hr.to) return { rooms: merge(hr.rooms), capacity: hr.capacity };
+      if (hr && !hr.err && !hr.to) return { rooms: dedupe([tiny, hr.rooms, mq]), capacity: hr.capacity };
+      if (tiny.length) return { rooms: dedupe([tiny]), capacity: null };
       if (mqOk) return { rooms: [], capacity: null }; // 大厅查询成功、只是现在没人在开公开房：这是空列表，不是错误
       if (hr && hr.err && hr.err.fromServer) return { rooms: [], capacity: null, noList: true };
       throw new Error('公开房间列表暂时连不上');
@@ -47901,6 +48180,7 @@ class NetDebugScreen extends MenuScreen {
         L.push(['当前不在本地联机房间里', '#A0A0A0']);
         L.push(['这是联机调试面板：会在房主 / 房客联机时实时显示连接状态', '#8899AA']);
         L.push(['信令服务器：', '#FFFFFF']);
+        try { const tw = (typeof p2pTinyWsUrl === 'function' && p2pTinyWsUrl()); if (tw) L.push(['  · ' + tw + '（TinyMC，兼中转）', '#A0C8FF']); } catch (e) { }
         try { for (const u of p2pMqttUrls) L.push(['  · ' + u, '#A0C8FF']); } catch (e) { }
         L.push(['网络：' + (navigator.onLine ? '已连接' : '离线') + '  ·  ICE 服务器：' + ((typeof p2pIceNow === 'function' && (p2pIceNow().iceServers || []).length) || 0) + ' 个', '#C8D4E0']);
         try { if (localStorage.getItem('omc_ice')) L.push(['ICE 配置：使用自定义（omc_ice）', '#A0C8FF']); } catch (e) { }

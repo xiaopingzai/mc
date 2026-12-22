@@ -174,6 +174,7 @@ class NetDebugScreen extends MenuScreen {
         L.push(['当前不在本地联机房间里', '#A0A0A0']);
         L.push(['这是联机调试面板：会在房主 / 房客联机时实时显示连接状态', '#8899AA']);
         L.push(['信令服务器：', '#FFFFFF']);
+        try { const tw = (typeof p2pTinyWsUrl === 'function' && p2pTinyWsUrl()); if (tw) L.push(['  · ' + tw + '（TinyMC，兼中转）', '#A0C8FF']); } catch (e) { }
         try { for (const u of p2pMqttUrls) L.push(['  · ' + u, '#A0C8FF']); } catch (e) { }
         L.push(['网络：' + (navigator.onLine ? '已连接' : '离线') + '  ·  ICE 服务器：' + ((typeof p2pIceNow === 'function' && (p2pIceNow().iceServers || []).length) || 0) + ' 个', '#C8D4E0']);
         try { if (localStorage.getItem('omc_ice')) L.push(['ICE 配置：使用自定义（omc_ice）', '#A0C8FF']); } catch (e) { }
