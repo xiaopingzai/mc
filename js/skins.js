@@ -15,6 +15,61 @@ const Skins = (() => {
   function customList() { try { return JSON.parse(localStorage.getItem(CUSTOM_KEY) || '[]'); } catch (e) { return []; } }
   function saveCustomList(l) { try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(l)); } catch (e) { } }
   function skinDimsOk(w, h) { return w >= 32 && h >= 16 && w % 2 === 0 && h % 2 === 0 && (w === h || w === h * 2); }
+  const MAX_SYNC_CUSTOMS = 24, MAX_SYNC_CHARS = 700000;
+  function cleanName(v, fallback) {
+    return String(v || '').replace(/[\\/:*?"<>|\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20) || fallback;
+  }
+  // 把账号云端保存的自定义皮肤并回本机列表：换设备登录后，皮肤库里所有已保存的皮肤都能选。
+  function absorbAccount() {
+    const s = typeof Account !== 'undefined' && Account.data && Account.data.skin;
+    if (!s || typeof s !== 'object') return false;
+    const list = customList();
+    let changed = false;
+    const put = (raw) => {
+      if (!raw || typeof raw !== 'object') return;
+      const id = String(raw.id || '').replace(/^u:/, '');
+      if (!/^[a-z0-9_]{1,40}$/.test(id) || !isPng(raw.png)) return;
+      const name = cleanName(raw.name, '云端皮肤 ' + (list.length + 1));
+      const slim = !!raw.slim;
+      const old = list.find((q) => q && q.id === id);
+      if (!old) { list.push({ id, name, png: raw.png, slim }); changed = true; }
+      else {
+        if (old.png !== raw.png) { old.png = raw.png; canv.delete('u:' + id); loading.delete('u:' + id); changed = true; }
+        if (raw.name && old.name !== name) { old.name = name; changed = true; }
+      }
+    };
+    // 旧版账号只在 skin 里带当前选中那一张 PNG；新版还带整个 customs 列表
+    if (Array.isArray(s.customs)) for (const c of s.customs) put(c);
+    if (s.skin && typeof s.skin === 'string' && s.skin.startsWith('u:') && isPng(s.png)) {
+      put({ id: s.skin.slice(2), name: s.pngName || '已保存的自定义皮肤', png: s.png, slim: !!s.slim });
+    }
+    if (changed) saveCustomList(list);
+    return changed;
+  }
+  // 保存账号外观时附上整个自定义皮肤库（选中皮肤排在最前；控制总大小，避免超过服务器请求限制）
+  function accountLook(look) {
+    const out = Object.assign({}, look);
+    const local = customList().filter((q) => q && typeof q.id === 'string' && /^[a-z0-9_]{1,40}$/.test(q.id) && isPng(q.png));
+    const a = (typeof Account !== 'undefined' && Account.data && Account.data.skin) || null;
+    let selected = null;
+    if (out.skin && out.skin.startsWith('u:')) {
+      selected = local.find((q) => 'u:' + q.id === out.skin) || null;
+      if (!selected && a && a.skin === out.skin && isPng(a.png)) selected = { id: out.skin.slice(2), name: a.pngName || '已保存的自定义皮肤', png: a.png, slim: !!out.slim };
+      if (selected) out.png = selected.png;
+    }
+    const seen = new Set(), arr = [];
+    let total = 0;
+    const add = (q) => {
+      if (!q || seen.has(q.id) || arr.length >= MAX_SYNC_CUSTOMS) return;
+      if (total + q.png.length > MAX_SYNC_CHARS) return;
+      seen.add(q.id); total += q.png.length;
+      arr.push({ id: q.id, name: cleanName(q.name, '自定义皮肤'), png: q.png, slim: !!q.slim });
+    };
+    if (selected) add(selected);
+    for (const q of local) add(q);
+    if (arr.length) out.customs = arr; else delete out.customs;
+    return out;
+  }
   function importCustom(img, slim, name) {
     const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
     if (!skinDimsOk(sw, sh)) throw new Error('不是标准皮肤展开图（支持 64×64、64×32 或对应高清尺寸）');
@@ -239,6 +294,7 @@ const Skins = (() => {
   }
   const api = {
     presets, load, normalize, customList, importCustom, removeCustom, javaSkin: jskin, loadUrlSkin, urlSkinName,
+    absorbAccount, accountLook,
     javaId(name) { const k = String(name || '').trim().toLowerCase(); return k ? 'j:' + k : null; },
     modelOf(g, e) { const l = lookOf(g, e); const cv = l && l.skin && canv.get(l.skin); const slim = !!(l && l.slim) || !!(cv && cv.slim); if (slim) { initModels(g.renderer); return 'steve_slim'; } return 'steve'; },
     texOf(g, e) { const l = lookOf(g, e); return tex(g.renderer, l && l.skin); },
@@ -280,6 +336,7 @@ const Skins = (() => {
       return [l.skin || '', l.slim ? 1 : 0, l.cape || '', l.hat || '', l.pet || '', l.pre || ''].join('|');
     },
   };
+  try { absorbAccount(); } catch (e) { }
   return api;
 })();
 
@@ -317,6 +374,7 @@ const Skins = (() => {
 class WardrobeScreen extends FormScreen {
   constructor(game, parent) {
     super(game, '皮肤和装饰', parent); this.titleY = 8;
+    try { Skins.absorbAccount(); } catch (e) { }
     const s = (Account.data && Account.data.skin) || {};
     this.look = { skin: s.skin || null, slim: !!s.slim, cape: s.cape || null, hat: s.hat || null, pet: s.pet || null, pre: s.pre || null };
     this.tab = 'skin'; this.page = 0; this.mojang = s.skin && s.skin.startsWith('m:') ? s.skin.slice(2) : ''; this.skinUrl = ''; this.list = [];
@@ -463,14 +521,7 @@ class WardrobeScreen extends FormScreen {
     if (!Account.loggedIn) { this.game.ui.open(new LoginScreen(this.game, () => this.game.ui.open(this))); return; }
     this.busy = true; this.layout();
     try {
-      const look = { ...this.look };
-      // keep the custom PNG with the account, so a reload / another device can still show it
-      if (look.skin && look.skin.startsWith('u:')) {
-        const c = Skins.customList().find((q) => 'u:' + q.id === look.skin);
-        const a = Account.data && Account.data.skin;
-        const png = (c && c.png) || (a && a.skin === look.skin && a.png);
-        if (png) look.png = png;
-      }
+      const look = Skins.accountLook(this.look);
       await Account.update({ skin: look }, { strict: true });
       this.say(Account.isLocal ? '已保存到本机' : '已保存到网站，换设备登录后也能看到');
       if (this.game.net && typeof this.game.net.sendLook === 'function') this.game.net.sendLook();
@@ -526,6 +577,6 @@ class WardrobeScreen extends FormScreen {
       const r = this.fields && this.fields.mojang;
       if (r && !this.mojang && this.field !== 'mojang') Font.draw(c, fitText('正版玩家名（3–16 位）', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
     }
-    if (!Account.loggedIn) Font.center(c, fitText('登录后才能保存（换设备、联机时别人也能看到）', ui.w - 8), ui.w / 2, ui.h - 42, '#FFD24A');
+    if (!Account.loggedIn || Account.isLocal) Font.center(c, fitText('登录账号后皮肤可同步到其他设备', ui.w - 8), ui.w / 2, ui.h - 42, '#FFD24A');
   }
 }

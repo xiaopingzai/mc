@@ -142,7 +142,7 @@ const Account = {
       ? '本站没有装账号后端：把 api/ 目录上传到游戏根目录，或切回「云端服务器」'
       : '云端接口返回的不是账号数据（HTTP ' + (notJson || 0) + '）');
   },
-  took(j) { if (j && j.token) this.token = j.token; if (j && j.account) { const a = j.account; if (!a.skin || typeof a.skin !== 'object' || Array.isArray(a.skin)) a.skin = {}; if (!a.settings || typeof a.settings !== 'object' || Array.isArray(a.settings)) a.settings = {}; this.data = a; } this.offline = false; this.codeText = undefined; this.save(); this.applySettings(); return j; },
+  took(j) { if (j && j.token) this.token = j.token; if (j && j.account) { const a = j.account; if (!a.skin || typeof a.skin !== 'object' || Array.isArray(a.skin)) a.skin = {}; if (!a.settings || typeof a.settings !== 'object' || Array.isArray(a.settings)) a.settings = {}; this.data = a; } this.offline = false; this.codeText = undefined; this.save(); this.applySettings(); try { if (typeof Skins !== 'undefined' && Skins.absorbAccount) Skins.absorbAccount(); } catch (e) { } return j; },
   // 本站账号密码登录 / 注册（register=true 时新建账号）
   async auth(name, pass, register) {
     const j = this.took(await this.api(register ? '/api/account/register' : '/api/account/login', { name, pass }));
