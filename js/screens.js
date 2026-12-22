@@ -44,7 +44,7 @@ class ImportScreen extends MenuScreen {
     line(`原版 ${m.imported.version}，种子 ${m.seed}`, '#A0A0A0');
     line('区块：' + Object.entries(s.perDim).map(([d, n]) => `${dn[d] || d} ${n}`).join('，') + `；箱子和熔炉 ${s.containers} 个；生物和载具等 ${s.entities || 0} 个`);
     if (s.entitiesMissing && s.entitiesMissing.length) line('本游戏还没有、没导入的实体：' + s.entitiesMissing.slice(0, 4).map(([n, k]) => `${n} ×${k}`).join('，'), '#A0A0A0');
-    if (s.partial || s.old || s.skipped) line(`未完成生成的区块 ${s.partial} 个（进入后由生成器补全）` + (s.old ? `，1.18 以前格式 ${s.old} 个` : '') + (s.skipped ? `，无法读取 ${s.skipped} 个` : ''), '#A0A0A0');
+    if (s.partial || s.old || s.skipped) line(`未完成生成的区块 ${s.partial} 个（进入后由生成器补全）` + (s.old ? `，无法识别格式 ${s.old} 个` : '') + (s.skipped ? `，无法读取 ${s.skipped} 个` : ''), '#A0A0A0');
     if (s.substituted && s.substituted.length) {
       line(`本游戏还没有、以相近方块代替的：${s.substituted.length} 种`, '#FFFF55');
       line(s.substituted.slice(0, 5).map(([n, k]) => `${n} ×${k}`).join('，'), '#A0A0A0');
@@ -384,7 +384,7 @@ class WorldListScreen extends MenuScreen {
         { x: 10 + hw, y: y0 + 48, w: hw, h: 20, label: '删除', enabled: has, onClick: () => this.del() },
         { x: 6, y: y0 + 72, w: hw, h: 20, label: '重建', enabled: has, onClick: () => g.ui.open(new CreateWorldScreen(g, this, list[this.sel])) },
         { x: 10 + hw, y: y0 + 72, w: hw, h: 20, label: '取消', onClick: () => this.onEsc() },
-        { x: 6, y: y0 + 96, w: W, h: 20, label: '导入原版存档（文件夹）', onClick: () => this.pick(true), tip: ['选择原版 Java 版存档的世界文件夹', '（里面有 level.dat），支持 1.18 及以上'] },
+        { x: 6, y: y0 + 96, w: W, h: 20, label: '导入原版存档（文件夹）', onClick: () => this.pick(true), tip: ['选择原版 Java 版存档的世界文件夹', '（里面有 level.dat），支持 1.6.4 及以后所有版本'] },
         { x: 6, y: y0 + 120, w: W, h: 20, label: '导入原版存档（.zip）', onClick: () => this.pick(false), tip: ['选择打包成 .zip 的原版世界存档', '手机上请用这个'] },
       ];
       this.listTop = 48; this.listBottom = y0 - 4; this.rowW = u.w - 22;
@@ -394,7 +394,7 @@ class WorldListScreen extends MenuScreen {
       return;
     }
     this.widgets = [
-      { x: cx - 154, y: u.h - 76, w: 150, h: 20, label: '导入原版存档（文件夹）', onClick: () => this.pick(true), tip: ['选择原版 Java 版存档的世界文件夹', '（里面有 level.dat），支持 1.18 及以上'] },
+      { x: cx - 154, y: u.h - 76, w: 150, h: 20, label: '导入原版存档（文件夹）', onClick: () => this.pick(true), tip: ['选择原版 Java 版存档的世界文件夹', '（里面有 level.dat），支持 1.6.4 及以后所有版本'] },
       { x: cx + 4, y: u.h - 76, w: 150, h: 20, label: '导入原版存档（.zip）', onClick: () => this.pick(false), tip: ['选择打包成 .zip 的原版世界存档', '手机上请用这个'] },
       { x: cx - 154, y: u.h - 52, w: 150, h: 20, label: '进入选中的世界', enabled: has, onClick: () => this.play() },
       { x: cx + 4, y: u.h - 52, w: 150, h: 20, label: '创建新的世界', onClick: () => g.ui.open(new CreateWorldScreen(g, this)) },

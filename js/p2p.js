@@ -110,13 +110,20 @@ const p2pBytes = (d) => (typeof d !== 'string' ? d.length : d.length * 3 <= 6553
 // version doesn't have, is left out - an older (cached) or newer game sends what this one can't draw, and a player whose
 // drawing throws is skipped: not seen at all (hats, pets and prefixes are looked up safely, cosmetics.js hasKey)
 const p2pWord = (v) => (typeof v === 'string' && /^[a-z]{3,16}$/.test(v) ? v : null);
-// a skin id: presets (p:), a Mojang name (m:), an older local custom id (u:), or an r:... id with a PNG beside it
-const p2pSkin = (v) => (typeof v === 'string' && /^(p:[a-z_]{3,20}|m:[A-Za-z0-9_]{3,16}|u:[a-z0-9_]+|r:[a-z0-9]{4,16})$/.test(v) ? v : null);
+// a skin id: presets (p:), a Mojang name (m:), a custom PNG id (u:, official TinyMC) or the older r: id
+const p2pSkin = (v) => (typeof v === 'string' && /^(p:[a-z_]{3,20}|m:[A-Za-z0-9_]{3,16}|u:[a-z0-9]{4,16}|r:[a-z0-9]{4,16})$/.test(v) ? v : null);
+const p2pWirePng = (v) => (typeof v === 'string' && v.length <= 96 * 1024 && /^data:image\//.test(v) ? v : null);
 const p2pLook = (l) => {
   if (!l || typeof l !== 'object') return null;
-  const skin = p2pSkin(l.skin);
-  // (a custom skin travels with its PNG once; Skins.accept keeps it in memory for this page)
-  if (skin && skin.startsWith('r:') && l.png) { try { Skins.accept(l); } catch (e) { } }
+  const rawSkin = typeof l.skin === 'string' ? l.skin : '';
+  let skin = p2pSkin(rawSkin);
+  const png = p2pWirePng(l.png);
+  // 旧版 OpusMC 发来 u:custom_xxx + PNG：按官方 hash 换成 u:xxxxxxx，两边都能认
+  if (!skin && png && /^u:[a-z0-9_]+$/.test(rawSkin)) {
+    try { const w = Skins.wireId && Skins.wireId(png); if (w) skin = w; } catch (e) { }
+  }
+  // (a custom skin travels with its PNG; Skins.accept keeps it for this page and for forwarding)
+  if (skin && png) { try { Skins.accept(skin === rawSkin ? l : Object.assign({}, l, { skin, png })); } catch (e) { } }
   return { skin, slim: !!l.slim, cape: p2pWord(l.cape) && typeof Capes !== 'undefined' && Capes.info(l.cape) ? l.cape : null, hat: p2pWord(l.hat), pet: p2pWord(l.pet), pre: p2pWord(l.pre), ad: l.ad ? 1 : 0 };
 };
 const p2pAd = () => (typeof Account !== 'undefined' && Account.isAdmin ? 1 : 0);
@@ -1085,7 +1092,10 @@ class LocalHost {
     // walked on normal terrain, feedback 11-01 20:36 / 20:38)
     const hostLook = Object.assign({}, Skins.share(g), { ad: p2pAd() });
     const looks = [{ name: this.hostName(), look: hostLook }];
-    for (const q of this.peers.values()) if (q.joined) looks.push({ name: q.name, look: q.skinWire || (q.look ? { ...q.look, ad: q.ad ? 1 : 0 } : null) });
+    for (const q of this.peers.values()) if (q.joined) {
+      const ql = q.skinWire || (q.look ? { ...q.look, ad: q.ad ? 1 : 0 } : null);
+      looks.push({ name: q.name, look: ql ? Skins.wireLook(ql) : null });
+    }
     this.hostLook = hostLook; this.hostLookKey = Skins.key(g);
     const wm = {
       t: 'welcome', name: m.name, seed: m.seed, gen: m.gen, flat: !!m.flat, flatLayers: m.flatLayers, flatBiome: m.flatBiome, flatOpts: m.flatOpts, biome: m.biome, worldType: m.worldType, experiments: m.experiments, gameRules: g.gameRules || m.gameRules || {},
@@ -1213,15 +1223,21 @@ class LocalHost {
         if (m.swing) a.swingT = 6; a.heldId = p2pItem(m.held); a.armorItems = (Array.isArray(m.armor) ? m.armor : []).map((id) => (p2pItem(id) == null ? null : { id, count: 1 }));
         a.creative = m.mode === 'creative'; a.spectator = m.mode === 'spectator'; a.deadGuest = !!m.dead; a.flying = !!m.flying; a.netSwim = !!m.swim;
         if (m.look) {
+          const rawPng = p2pWirePng(m.look.png);
           const look = p2pLook(m.look);
           if (look) {
             look.ad = p.ad;
             a.look = look;
             const key = [look.skin || '', look.slim ? 1 : 0, look.cape || '', look.hat || '', look.pet || '', look.pre || ''].join('|');
-            if (p.skinKey !== key || p.adKey !== p.ad) {
+            const png = rawPng && look.skin && /^(u|r):/.test(look.skin) ? rawPng : null;
+            const hasNewPng = !!(png && !(p.skinWire && p.skinWire.png === png));
+            if (p.skinKey !== key || p.adKey !== p.ad || hasNewPng) {
               p.skinKey = key; p.adKey = p.ad;
-              p.skinWire = Object.assign({}, m.look.png && look.skin && look.skin.startsWith('r:') ? { ...m.look, skin: look.skin, slim: !!look.slim } : { ...look }, { ad: p.ad });
-              this.toAll({ t: 'look', name: p.name, look: p.skinWire }, p);
+              const wire = Object.assign({}, look, { ad: p.ad });
+              const keepPng = png || (p.skinWire && p.skinWire.skin === look.skin ? p2pWirePng(p.skinWire.png) : null);
+              if (keepPng && look.skin && /^(u|r):/.test(look.skin)) wire.png = keepPng;
+              p.skinWire = wire;
+              this.toAll({ t: 'look', name: p.name, look: wire }, p);
             }
           }
         } else if (a.look && a.look.ad !== p.ad) { a.look = { ...a.look, ad: p.ad }; }
@@ -1411,12 +1427,13 @@ class LocalHost {
   // a snapshot in as many messages as the connection's message size needs (all but the last say more: 1; the guest
   // puts them together). One too large for it threw, and that guest got none
   sendSnapshot(p) {
-    const s = this.snapshot(p), j = JSON.stringify(s), lim = p.link.maxSize() - 256;
+    const s = this.snapshot(p), j = JSON.stringify(s), lim = p.link.maxSize() - 256, pending = p._snapPng || [];
+    const commit = () => { if (pending.length) { if (!p.skinPngSent) p.skinPngSent = new Set(); for (const id of pending) p.skinPngSent.add(id); } p._snapPng = null; };
     // 没变化（玩家和附近实体都静止）时不必 10 次/秒发一模一样的数据，留 1 秒一次心跳；房主走动时自然每次都变
-    if (p.lastSnapJ === j && this.g.tickCount % 20 !== 0) return;
+    if (p.lastSnapJ === j && this.g.tickCount % 20 !== 0) { p._snapPng = null; return; }
     const n = p2pBytes(j);
     if (n <= lim) {
-      if (p.link.send(j)) p.lastSnapJ = j;
+      if (p.link.send(j)) { p.lastSnapJ = j; commit(); } else p._snapPng = null;
       return;
     }
     const parts = [], cut = (l) => { if (l.length < 2 || p2pBytes(JSON.stringify(l)) <= lim) parts.push(l); else { const h = l.length >> 1; cut(l.slice(0, h)); cut(l.slice(h)); } };
@@ -1429,7 +1446,7 @@ class LocalHost {
       const sent = bulk ? p.link.sendBulk(msg) : p.link.send(msg);
       if (!sent) ok = false;
     });
-    if (ok) p.lastSnapJ = j;
+    if (ok) { p.lastSnapJ = j; commit(); } else p._snapPng = null;
   }
   // 同一 tick 内所有房客共用的实体行（每个实体只构造一次，不再为每个房客重复 toFixed / 对象拼装）
   snapshotRows() {
@@ -1460,13 +1477,31 @@ class LocalHost {
   // tracks players out to the view distance; at 64 blocks two guests apart lost sight of each other)
   snapshot(p) {
     const a = p.avatar, R2 = 64 * 64, ents = [];
+    if (!p.skinPngSent) p.skinPngSent = new Set();
+    const sent = p.skinPngSent, pending = [];
     for (const row of this.snapshotRows()) {
       const e = row.e;
       if (e === a) continue;
       const dx = row.x - a.pos[0], dz = row.z - a.pos[2];
       if (!row.host && dx * dx + dz * dz > R2 && !(e instanceof GuestAvatar)) continue;
-      ents.push(row.r);
+      let r = row.r;
+      // 官方 TinyMC 只能通过玩家实体行的 look.png 记住别人的自定义皮肤（它不处理单独的 look 消息）
+      if (row.host || e instanceof GuestAvatar) {
+        const d = r[6], look = d && d.look, sid = look && look.skin;
+        if (sid && /^(u|r):/.test(sid) && !sent.has(sid) && !pending.includes(sid)) {
+          let png = p2pWirePng(look.png);
+          if (!png && row.host && this.hostLook && this.hostLook.skin === sid) png = p2pWirePng(this.hostLook.png);
+          if (!png && typeof Skins !== 'undefined' && Skins.remotePng) png = Skins.remotePng(sid);
+          if (png) {
+            const r2 = r.slice();
+            r2[6] = Object.assign({}, d, { look: Object.assign({}, look, { png }) });
+            r = r2; pending.push(sid);
+          }
+        }
+      }
+      ents.push(r);
     }
+    p._snapPng = pending;
     return { t: 'E', list: ents };
   }
   // 房主的皮肤外观：按指纹缓存，避免每个快照都给自定义皮肤重新算哈希

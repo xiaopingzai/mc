@@ -95,13 +95,17 @@ const Skins = (() => {
   const REMOTE_KEY = 'mcjs-remote-skins';
   let remoteSaveTO = 0;
   const MAX_PNG = 700000;
+  // 联机皮肤协议跟 B 站官方 TinyMC 对齐：自定义皮肤编号只能是 u:<4-16 位小写字母数字>，图不超过 96KB
+  const WIRE_PNG = 96 * 1024;
   const isPng = (v) => typeof v === 'string' && v.length <= MAX_PNG && /^data:image\/png;base64,/.test(v);
+  const isWireId = (v) => /^(u|r):[a-z0-9]{4,16}$/.test(v || '');
+  const isWirePng = (v) => typeof v === 'string' && v.length <= WIRE_PNG && /^data:image\//.test(v);
   // 联机收到的自定义皮肤做一个很小的本机缓存（最多 8 张、300KB），重连/刷新后不用再等对方重发和解码
   function loadRemoteCache() {
     try {
       const a = JSON.parse(localStorage.getItem(REMOTE_KEY) || '[]');
       if (!Array.isArray(a)) return;
-      for (const it of a) if (it && typeof it.id === 'string' && /^r:[a-z0-9]{4,16}$/.test(it.id) && isPng(it.png)) remote.set(it.id, { png: it.png, slim: !!it.slim });
+      for (const it of a) if (it && typeof it.id === 'string' && /^(u|r):[a-z0-9]{4,16}$/.test(it.id) && isPng(it.png)) remote.set(it.id, { png: it.png, slim: !!it.slim });
     } catch (e) { }
   }
   function saveRemoteCache() {
@@ -129,10 +133,14 @@ const Skins = (() => {
     if (a && a.skin === id && isPng(a.png)) return { png: a.png, slim: !!a.slim };
     return null;
   }
-  function hashSkin(png, slim) {
-    let h = 2166136261; const s = png + (slim ? '|1' : '|0');
-    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-    return 'r:' + (h >>> 0).toString(36);
+  // 和官方 TinyMC 的 hashOf 完全一致：同一张 PNG 在两个网站得到同一个 u: 编号
+  function hashSkin(png) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < png.length; i += 4) {
+      h ^= png.charCodeAt(i) | ((png.charCodeAt(i + 1) || 0) << 8) | ((png.charCodeAt(i + 2) || 0) << 16);
+      h = h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24)) >>> 0;
+    }
+    return 'u:' + (h >>> 0).toString(36).padStart(7, '0').slice(-7);
   }
   function presets() {
     if (self.SKIN_PRESETS) return Promise.resolve(self.SKIN_PRESETS);
@@ -270,9 +278,9 @@ const Skins = (() => {
         src = v.png; slim = !!v.slim;
       }
       else if (id.startsWith('u:')) {
-        const c = customSkin(id);
-        if (!c) throw new Error('自定义皮肤已删除');
-        src = c.png; slim = !!c.slim;
+        const c = customSkin(id), v = c ? null : remote.get(id);
+        if (!c && !v) throw new Error('这张皮肤图还没收到');
+        src = c ? c.png : v.png; slim = !!(c ? c.slim : v.slim);
       } else throw new Error('皮肤编号不对');
       const cv = normalize(await loadImg(src)); cv.slim = slim;
       canv.set(id, cv);
@@ -328,12 +336,12 @@ const Skins = (() => {
     preview() { return preview; },
     // what this player wears, for the others in a room (and the decorations it owns: cosmetics.js)
     mine(g) { const l = lookOf(g, g.player) || {}; return { skin: l.skin || null, slim: !!l.slim, cape: Capes.of(g, g.player), ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) }; },
-    // a look another game can draw without this machine's custom-skin list: a custom skin becomes an r:... id
+    // a look another game can draw without this machine's custom-skin list: a custom skin becomes u:<hash> (official TinyMC)
     portable(g) {
       const l = lookOf(g, g.player) || {}, base = { skin: l.skin || null, slim: !!l.slim, cape: Capes.of(g, g.player), ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) };
       if (base.skin && base.skin.startsWith('u:')) {
         const c = customSkin(base.skin);
-        base.skin = c ? hashSkin(c.png, base.slim) : null;
+        base.skin = c ? hashSkin(c.png) : null;
       }
       return base;
     },
@@ -342,17 +350,34 @@ const Skins = (() => {
       const l = lookOf(g, g.player) || {}, out = api.portable(g);
       if (l.skin && l.skin.startsWith('u:')) {
         const c = customSkin(l.skin);
-        if (c && out.skin) out.png = c.png;
+        if (c && out.skin && isWirePng(c.png)) out.png = c.png;
       }
       return out;
     },
     // take a peer's look: remember its PNG (once) and give back the compact look kept on the entity
     accept(l) {
-      if (!l || typeof l !== 'object' || typeof l.skin !== 'string' || !l.skin.startsWith('r:') || !isPng(l.png)) return false;
-      if (!remote.has(l.skin)) { remote.set(l.skin, { png: l.png, slim: !!l.slim }); saveRemoteCache(); }
+      if (!l || typeof l !== 'object' || typeof l.skin !== 'string' || !isWireId(l.skin) || !isWirePng(l.png)) return false;
+      const old = remote.get(l.skin);
+      if (!old || old.png !== l.png) {
+        remote.set(l.skin, { png: l.png, slim: !!l.slim });
+        canv.delete(l.skin); loading.delete(l.skin);
+        saveRemoteCache();
+      }
       if (!canv.has(l.skin) && !loading.has(l.skin)) load(l.skin).catch(() => { });
       return true;
     },
+    // attach the remembered PNG when forwarding a peer's look to another client (official TinyMC only accepts u: + png)
+    wireLook(l) {
+      if (!l || typeof l !== 'object') return l;
+      if (isWirePng(l.png)) return l;
+      if (l.skin && isWireId(l.skin)) {
+        const v = remote.get(l.skin);
+        if (v && isWirePng(v.png)) return Object.assign({}, l, { png: v.png });
+      }
+      return l;
+    },
+    wireId(png) { return isWirePng(png) ? hashSkin(png) : null; },
+    remotePng(id) { const v = remote.get(id); return v && isWirePng(v.png) ? v.png : null; },
     // a cheap fingerprint of the look (no PNG): state messages only carry the look when this changes
     key(g) {
       const l = api.mine(g);
@@ -369,7 +394,7 @@ const Skins = (() => {
   // (hat, pet, pre: the decorations' names, cosmetics.js - the room service checked they are owned)
   const word = (v) => !v || /^[a-z]{3,16}$/.test(String(v));
   const skinOk = (v) => v === null || /^(p:[a-z_]{3,20}|m:[A-Za-z0-9_]{3,16}|u:[a-z0-9_]+|r:[a-z0-9]{4,16})$/.test(v || '');
-  const pngOk = (l) => !l.png || (!!l.skin && l.skin.startsWith('r:') && typeof l.png === 'string' && l.png.length <= 700000 && /^data:image\/png;base64,/.test(l.png));
+  const pngOk = (l) => !l.png || (!!l.skin && /^(u|r):[a-z0-9]{4,16}$/.test(l.skin) && typeof l.png === 'string' && l.png.length <= 96 * 1024 && /^data:image\//.test(l.png));
   const ok = (l) => l && typeof l === 'object' && skinOk(l.skin) && pngOk(l) && (!l.cape || Capes.info(l.cape)) && word(l.hat) && word(l.pet) && word(l.pre);
   const om = NetClient.prototype.onMessage;
   function kickLook(n) {

@@ -13115,7 +13115,14 @@ const seed32 = (s) => typeof s === 'number' ? s | 0 : Number(BigInt.asIntN(32, B
 // ---- worker pool ---------------------------------------------------------------------------------
 // vanilla block-state strings of the structure templates -> [id, meta] in this game (id -1: not placed)
 const STATE_ALIAS = { cave_air: 'air', void_air: 'air', wall_torch: 'torch', suspicious_gravel: 'gravel', suspicious_sand: 'sand', lit_furnace: 'furnace',
-  bubble_column: 'water', end_gateway: 'end_portal' };
+  bubble_column: 'water', end_gateway: 'end_portal',
+  // 1.13–1.17 旧图解名称与当前版本的改名
+  grass: 'short_grass', grass_path: 'dirt_path', snow_layer: 'snow', mob_spawner: 'spawner', magma: 'magma_block',
+  red_nether_brick: 'red_nether_bricks', end_bricks: 'end_stone_bricks', nether_brick: 'nether_bricks', deadbush: 'dead_bush',
+  sign: 'oak_sign', wall_sign: 'oak_wall_sign', melon_block: 'melon', quartz_ore: 'nether_quartz_ore' };
+for (const w of ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'pale_oak', 'crimson', 'warped']) {
+  STATE_ALIAS[w + '_bark'] = w + '_wood'; STATE_ALIAS['stripped_' + w + '_bark'] = 'stripped_' + w + '_wood';
+}
 const FACE_META = { west: 0, east: 1, north: 4, south: 5 };
 function mapVanillaState(str) {
   const k = str.indexOf('['); let name = k < 0 ? str : str.slice(0, k); const props = {};

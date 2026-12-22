@@ -303,14 +303,18 @@ Object.assign(TOUCH_ICONS, {
   P.endPlay = function (s, cancel) {
     const g = this.g, th = g.touchHeld;
     if (s.kind === 'stick') {
-      // A second finger on a top button (玩家 / 暂停 ...) can end the stick touch on some phones. Keep walking
-      // while the finger is still on the button; the last touch to leave clears the walk in onEnd below.
-      if (this.t.size) return;
+      // 松开摇杆/前进触点立刻停下：以前只要屏幕上还有别的手指（拖视角、跳跃）就直接 return，会一直往前走
+      const other = [...this.t.values()].find((o) => o.kind === 'stick');
+      if (other) { this.stick(other); return; }
       th.joy = null; th.joySprint = false; if (th.forward) { th.forward = false; releaseAction(g, 'forward'); }
       this.stickT = 0;
       return;
     }
-    if (s.kind === 'dpad') { if (this.t.size) return; }
+    if (s.kind === 'dpad') {
+      const other = [...this.t.values()].find((o) => o.kind === 'dpad');
+      this.setDir(other ? other.cell : null);
+      if (other) return;
+    }
     if (s.kind === 'abtn') { g.mouseBtn[s.holdBtn] = false; return; }
     if (s.kind === 'button' && s.btn === 'f3') { if (!cancel && this.hitL(this.L.f3, s.x, s.y)) { g.ui.debug = !g.ui.debug; if (typeof PerfMon !== 'undefined') PerfMon.gpuOn = g.ui.debug; } return; }
     if (s.kind === 'button' && s.btn === 'emote') { if (!cancel && this.hitL(this.L.emote, s.x, s.y)) g.ui.open(new QuickChatScreen(g)); return; }
