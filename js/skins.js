@@ -92,8 +92,33 @@ const Skins = (() => {
   // ---- 联机时对方发来的皮肤：只放在内存里，不写进本地皮肤列表 ----
   // (自定义皮肤原先只有一个本机编号 u:..., 对方没有同一份文件，只能画成史蒂夫；发送时改成 r:... 并带上 PNG)
   const remote = new Map();   // 'r:...' -> { png, slim }
+  const REMOTE_KEY = 'mcjs-remote-skins';
+  let remoteSaveTO = 0;
   const MAX_PNG = 700000;
   const isPng = (v) => typeof v === 'string' && v.length <= MAX_PNG && /^data:image\/png;base64,/.test(v);
+  // 联机收到的自定义皮肤做一个很小的本机缓存（最多 8 张、300KB），重连/刷新后不用再等对方重发和解码
+  function loadRemoteCache() {
+    try {
+      const a = JSON.parse(localStorage.getItem(REMOTE_KEY) || '[]');
+      if (!Array.isArray(a)) return;
+      for (const it of a) if (it && typeof it.id === 'string' && /^r:[a-z0-9]{4,16}$/.test(it.id) && isPng(it.png)) remote.set(it.id, { png: it.png, slim: !!it.slim });
+    } catch (e) { }
+  }
+  function saveRemoteCache() {
+    if (remoteSaveTO) return;
+    remoteSaveTO = setTimeout(() => {
+      remoteSaveTO = 0;
+      try {
+        const list = [], all = [...remote.entries()];
+        let total = 0;
+        for (let i = all.length - 1; i >= 0 && list.length < 8; i--) {
+          const [id, v] = all[i]; if (!v || !isPng(v.png) || total + v.png.length > 300000) continue;
+          list.push({ id, png: v.png, slim: !!v.slim }); total += v.png.length;
+        }
+        if (list.length) localStorage.setItem(REMOTE_KEY, JSON.stringify(list));
+      } catch (e) { }
+    }, 150);
+  }
   // The PNG of a custom skin: the local list first; if this browser has no list (another device /
   // cleared site data), the copy saved with the account still lets the player look right.
   function customSkin(id) {
@@ -324,10 +349,8 @@ const Skins = (() => {
     // take a peer's look: remember its PNG (once) and give back the compact look kept on the entity
     accept(l) {
       if (!l || typeof l !== 'object' || typeof l.skin !== 'string' || !l.skin.startsWith('r:') || !isPng(l.png)) return false;
-      if (!remote.has(l.skin)) {
-        remote.set(l.skin, { png: l.png, slim: !!l.slim });
-        loadImg(l.png).then((im) => { const cv = normalize(im); cv.slim = !!l.slim; canv.set(l.skin, cv); }).catch(() => { });
-      }
+      if (!remote.has(l.skin)) { remote.set(l.skin, { png: l.png, slim: !!l.slim }); saveRemoteCache(); }
+      if (!canv.has(l.skin) && !loading.has(l.skin)) load(l.skin).catch(() => { });
       return true;
     },
     // a cheap fingerprint of the look (no PNG): state messages only carry the look when this changes
@@ -337,6 +360,7 @@ const Skins = (() => {
     },
   };
   try { absorbAccount(); } catch (e) { }
+  try { loadRemoteCache(); } catch (e) { }
   return api;
 })();
 
@@ -348,6 +372,11 @@ const Skins = (() => {
   const pngOk = (l) => !l.png || (!!l.skin && l.skin.startsWith('r:') && typeof l.png === 'string' && l.png.length <= 700000 && /^data:image\/png;base64,/.test(l.png));
   const ok = (l) => l && typeof l === 'object' && skinOk(l.skin) && pngOk(l) && (!l.cape || Capes.info(l.cape)) && word(l.hat) && word(l.pet) && word(l.pre);
   const om = NetClient.prototype.onMessage;
+  function kickLook(n) {
+    if (!n || !n.room) return;
+    if (n._lookKick) clearTimeout(n._lookKick);
+    n._lookKick = setTimeout(() => { n._lookKick = 0; if (n.room && n.ws && n.ws.readyState === 1) n.sendLook(); }, 350);
+  }
   NetClient.prototype.onMessage = function (m) {
     if (m && m.t === 'look') {
       if (!ok(m.look)) return;
@@ -357,10 +386,29 @@ const Skins = (() => {
       return;
     }
     const r = om.call(this, m);
-    if (m && m.t === 'room') this.sendLook();
+    // 新玩家进房/名单变化时补发自己的外观：房间服务不会替新来的玩家缓存别人之前的 look，
+    // 以前晚进的人常常只能看到史蒂夫。这里在所有客户端都补发一次（单发很小，自定义皮肤才带 PNG）。
+    if (m && (m.t === 'room' || m.t === 'players' || (m.t === 'spawn' && m.type === 'player'))) kickLook(this);
+    if (m && m.t === 'room') { try { this._lookKey = Skins.key(this.g); } catch (e) { } this.sendLook(); }
     return r;
   };
-  NetClient.prototype.sendLook = function () { try { this.send({ t: 'look', look: Skins.share(this.g) }); } catch (e) { } };
+  NetClient.prototype.sendLook = function () { try { if (this.room) this.send({ t: 'look', look: Skins.share(this.g) }); } catch (e) { } };
+  // 每 10 秒补一次 look，并在换皮肤/披风/前缀后立刻发；单发重复的很小，可靠优先。
+  const nt = NetClient.prototype.tick;
+  NetClient.prototype.tick = function () {
+    const r = nt.call(this);
+    try {
+      if (this.room && this.ws && this.ws.readyState === 1 && this.g && this.g.player) {
+        const tc = this.g.tickCount | 0;
+        if (tc % 10 === 0) {
+          const k = Skins.key(this.g);
+          if (k !== this._lookKey) { this._lookKey = k; this.sendLook(); }
+          else if (tc % 200 === 0) this.sendLook();
+        }
+      }
+    } catch (e) { }
+    return r;
+  };
   // a player who appears gets the look already known for its name
   const dm = Game.prototype.drawMob;
   Game.prototype.drawMob = function (e, ip, a, env, l) {

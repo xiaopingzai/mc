@@ -487,8 +487,12 @@ class NetClient {
     }
     if (m.type === 'player') {
       e = new NetPlayer(g, m.x, y, m.z, m.name || this.players.get(m.uuid));
+      // 房间服务里玩家皮肤由 look 消息同步；若 look 先于 spawn 到达，直接沿用已收到的外观，不能被 Java 皮肤覆盖。
       // 原版服务端不下发皮肤，客户端只能按名字去 Mojang 查一次（离线服/改名号查不到就还是史蒂夫）
-      try { if (typeof Skins !== 'undefined' && Skins.javaId && e.name && e.name !== '?') e.look = { skin: Skins.javaId(e.name), slim: false }; } catch (err) { }
+      try {
+        if (this.looks && this.looks.has(e.name)) e.look = this.looks.get(e.name);
+        else if (typeof Skins !== 'undefined' && Skins.javaId && e.name && e.name !== '?') e.look = { skin: Skins.javaId(e.name), slim: false };
+      } catch (err) { }
       if (m.cn) e.tagName = m.cn;   // 服务器给的名字（昵称插件的彩色名）
     }
     else if (NET_MOBS.has(m.type)) e = createMob(g, m.type, m.x, y, m.z);
@@ -798,7 +802,9 @@ class NetClient {
     for (const e of g.entities) {
       if (!(e instanceof NetPlayer) || e.dead || e.invisible) continue;
       const h = e.netSwim || e.gliding ? 0.6 : e.sneaking ? 1.5 : e.h;
-      g.drawNameTag(e, e.ipos(a), e.tagName || e.name, { color: (this.colors && this.colors.get(e.name)) || '#FFFFFF', max: 64, h, through: !e.sneaking, faded: e.sneaking });
+      const ad = (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(e.name)) || !!(e.look && e.look.ad);
+      const nm = e.tagName || ((ad ? '★ ' : '') + e.name);
+      g.drawNameTag(e, e.ipos(a), nm, { color: (this.colors && this.colors.get(e.name)) || (ad ? '#FFD24A' : '#FFFFFF'), max: 64, h, through: !e.sneaking, faded: e.sneaking });
       const row = this.hud && this.hud.tab && this.hud.tab.find((t) => t.n === e.name);
       if (row && row.bn !== null && row.bn !== undefined) g.drawNameTag(e, e.ipos(a), String(row.bn), { color: '#FF5555', max: 64, h, dy: -0.32, through: true });
     }
@@ -1857,10 +1863,12 @@ class RoomScreen extends MenuScreen {
         else if (I2 && (I2.members || []).includes(lo)) tags.push('成员');
         if (I2 && (I2.mutes || []).includes(lo)) tags.push('禁言');
         if (p === this.me) tags.push('你');
+        const ad = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p);
+        if (ad) tags.unshift('管理员');
         c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, w - 8, 34);
         const pn = typeof Cosmetics !== 'undefined' ? Cosmetics.preName(this.game, p) : p;
-        Font.draw(c, fitText(pn, w - 90), 6, y + 3, '#FFFFFF');
-        if (tags.length) Font.draw(c, tags.join(' '), w - 8 - Font.width(tags.join(' ')), y + 3, '#A0A0A0');
+        Font.draw(c, fitText(pn, w - 90), 6, y + 3, ad ? '#FFD24A' : '#FFFFFF');
+        if (tags.length) Font.draw(c, tags.join(' '), w - 8 - Font.width(tags.join(' ')), y + 3, ad ? '#FFD24A' : '#A0A0A0');
       });
       if (this.note) Font.center(c, fitText(this.note, w - 8), cx, ui.h - 62, this.noteColor);
       return;
@@ -1876,10 +1884,12 @@ class RoomScreen extends MenuScreen {
       else if (I && (I.members || []).includes(lo)) tags.push('成员');
       if (I && (I.mutes || []).includes(lo)) tags.push('禁言');
       if (p === this.me) tags.push('你');
+      const ad = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p);
+      if (ad) tags.unshift('管理员');
       c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 160, y, 320, 18);
       const pn = typeof Cosmetics !== 'undefined' ? Cosmetics.preName(this.game, p) : p; // (a name prefix's icon, cosmetics.js)
-      Font.draw(c, pn, cx - 157, y + 5, '#FFFFFF');
-      if (tags.length) Font.draw(c, tags.join(' '), cx - 157 + Font.width(pn) + 6, y + 5, '#A0A0A0');
+      Font.draw(c, pn, cx - 157, y + 5, ad ? '#FFD24A' : '#FFFFFF');
+      if (tags.length) Font.draw(c, tags.join(' '), cx - 157 + Font.width(pn) + 6, y + 5, ad ? '#FFD24A' : '#A0A0A0');
     });
     if (this.note) Font.center(c, this.note, cx, ui.h - 62, this.noteColor);
   }
@@ -2504,11 +2514,12 @@ function netRecipe(o) {
       else if (m.t === 'spawn' && m.name) m.name = A.get(m.name) || m.name;
     }
     const r = _om.call(this, m);
-    // a chat line "<name> ..." from a player whose name has a colour: the name in it
+    // a chat line "<name> ..." from a player whose name has a colour / is the administrator: mark the name in it
     const C = this.colors, last = this.g.ui.chat[this.g.ui.chat.length - 1];
-    if (m.t === 'chat' && C && C.size && last && !last.parts) {
-      const mm = /^<([^>]+)> /.exec(last.text), col = mm && C.get(mm[1]);
-      if (col) last.parts = [['<', last.color], [mm[1], col], [last.text.slice(mm[1].length + 1), last.color]];
+    if (m.t === 'chat' && last && !last.parts) {
+      const mm = /^<([^>]+)> /.exec(last.text), col = mm && C && C.get(mm[1]);
+      const adm = mm && typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(mm[1]);
+      if (mm && (col || adm)) last.parts = [['<', last.color]].concat(adm ? [['[管理员] ', '#FFD24A']] : [], [[mm[1], col || '#FFD24A'], [last.text.slice(mm[1].length + 1), last.color]]);
     }
     return r;
   };

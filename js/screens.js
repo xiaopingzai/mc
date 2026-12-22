@@ -197,7 +197,7 @@ class TitleScreen extends MenuScreen {
       { x: fx, y: l, w: full, h: 20, label: '单人游戏', onClick: () => singleGate(g, () => g.ui.open(new WorldListScreen(g)), this) },
       { x: fx, y: l + a, w: full, h: 20, label: '多人游戏', onClick: () => onlineGate(g, () => g.ui.open(new MultiplayerScreen(g, this)), this), tip: ['加入公开房间、用邀请码加入朋友的房间，或者自己开一个（4–10 人）'] },
       { x: rowB[0].x, y: l + b, w: rowB[0].w, h: 20, label: '皮肤', tip: ['换皮肤（也可以用正版玩家的皮肤）、穿上原创披风、帽子和宠物'], onClick: () => g.ui.open(new WardrobeScreen(g, this)) },
-      { x: rowB[1].x, y: l + b, w: rowB[1].w, h: 20, label: '模组', gold: true, tip: ['仅单机生效的高级模组：连锁挖掘、矿透视、苹果皮'], onClick: () => g.ui.open(new ModsScreen(g, this)) },
+      { x: rowB[1].x, y: l + b, w: rowB[1].w, h: 20, label: '模组', gold: true, tip: ['模组管理：连锁挖掘、矿透视、苹果皮、小地图设置等'], onClick: () => g.ui.open(new ModsScreen(g, this)) },
       { x: rowB[2].x, y: l + b, w: rowB[2].w, h: 20, label: '反馈', tip: ['遇到 bug、卡顿，或者有建议，发给我们'], onClick: () => g.ui.open(new FeedbackScreen(g, this, null)) },
       rowB[3] ? { x: rowB[3].x, y: l + b, w: rowB[3].w, h: 20, label: '材质包', gold: true, tip: ['搜索、导入材质包（资源包），像启动器的下载页', '启用后重新打开游戏生效'], onClick: () => g.ui.open(new PacksScreen(g, this)) } : null,
       { x: rowC[0].x, y: l + c, w: rowC[0].w, h: 20, label: '说明', tip: ['游戏操作与玩法说明'], onClick: () => g.ui.open(new HelpScreen(g, this)) },
@@ -208,7 +208,10 @@ class TitleScreen extends MenuScreen {
       fsSupported() ? { x: rowC[narrow ? 3 : 4].x, y: l + c, w: rowC[narrow ? 3 : 4].w, h: 20, icon: 'icon_accessibility', tip: ['全屏'], onClick: () => toggleFullscreen() } : null,
     ].filter(Boolean);
     // the account (top left) and, until everything is unlocked, the way to unlock it (top right)
-    if (Account.loggedIn) this.widgets.push({ x: 4, y: 4, w: Math.min(120, Font.width(Account.name) + 30), h: 18, label: fitText(Account.name, 110), tip: ['账号：游戏名、识别码、退出登录'], onClick: () => g.ui.open(new AccountScreen(g, this)) });
+    if (Account.loggedIn) {
+      const adm = Account.isAdmin, lbl = (adm ? '★管理员 ' : '') + Account.name;
+      this.widgets.push({ x: 4, y: 4, w: Math.min(adm ? 150 : 120, Font.width(lbl) + 30), h: 18, label: fitText(lbl, adm ? 140 : 110), gold: adm, tip: ['账号：游戏名、识别码、退出登录'].concat(adm ? ['当前账号是管理员（xpz）'] : []), onClick: () => g.ui.open(new AccountScreen(g, this)) });
+    }
     else this.widgets.push({ x: 4, y: 4, w: 60, h: 18, gold: true, label: '登录', tip: ['登录后可以联机、云存档、换皮肤和披风'], onClick: () => g.ui.open(new LoginScreen(g, () => g.ui.open(new TitleScreen(g)))) });
     if (Account.loggedIn && !Account.allUnlocked() && !short && !narrow) this.widgets.push({ x: u.w - 112, y: 4, w: 108, h: 18, gold: true, label: '解锁披风和联机', onClick: () => g.ui.open(new UnlockScreen(g, this)) });
     // 隐藏彩蛋的点击区：标题 Logo（连点 9 下，或键盘连按 9 三下）
@@ -1462,7 +1465,7 @@ class OptionsScreen extends MenuScreen {
       sub(3, '控制…', () => new OptionsListScreen(g, this, '按键控制', 'controls')),
       sub(4, '语言…', () => new LanguageScreen(g, this)),
       sub(5, '聊天设置…', () => new OptionsListScreen(g, this, '聊天设置', 'chat')),
-      sub(6, '模组（高级）…', () => new ModsScreen(g, this)),
+      sub(6, '模组管理…', () => new ModsScreen(g, this)),
       sub(11, '材质包（资源包）…', () => new PacksScreen(g, this)),
       sub(7, '辅助功能设置…', () => new OptionsListScreen(g, this, '辅助功能设置', 'access')),
       sub(8, '遥测数据…', () => new TelemetryScreen(g, this)),

@@ -243,9 +243,10 @@ Extras.drawPlayerList = function (ui) {
   hl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 3 + i * 9, '#FFFFFF'); });
   Font.center(c, title, ui.w / 2, y + 3 + hh, '#FFFF55');
   rows.slice(0, 12).forEach((p, i) => {
-    const yy = y + 15 + hh + i * rh, tag = (p.host ? '（房主）' : '') + (p.self ? '（你）' : '');
-    if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 48), x + 4, yy, '#FFFFFF');
-    else Font.draw(c, fitText(p.name + tag, w - 48), x + 4, yy, '#FFFFFF');
+    const adn = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name);
+    const yy = y + 15 + hh + i * rh, tag = (adn ? '（管理员）' : '') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tcol = adn ? '#FFD24A' : '#FFFFFF';
+    if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 48), x + 4, yy, tcol);
+    else Font.draw(c, fitText((adn ? '★ ' : '') + p.name + tag, w - 48), x + 4, yy, tcol);
     const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
     Font.draw(c, txt, x + w - 4 - Font.width(txt), yy, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
   });

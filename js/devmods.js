@@ -798,7 +798,7 @@ function devClearHostile(g, radius) {
   // 独立「模组」界面：不依赖管理员账号，只要不在联机房间里就能用。
   // 它和开发者调试分开，专门放三个内置模组的开关和范围，适合在静态站上自己测试。
   class ModsScreen extends OptionsListScreen {
-    constructor(game, parent) { super(game, parent, '模组 · 高级', 'mods'); this.titleY = 12; this.pauses = game.state === 'play'; }
+    constructor(game, parent) { super(game, parent, '模组管理', 'mods'); this.titleY = 12; this.pauses = game.state === 'play'; }
     solo() { const g = this.game; return !(g.net || g.p2pHost || g.p2pGuest); }
     options() {
       const g = this.game, s = g.settings, solo = this.solo(), onoff = (v) => v ? '开' : '关';
@@ -810,6 +810,8 @@ function devClearHostile(g, radius) {
           tip: tip(['矿石与原木：只连锁矿物和原木', '同族：深板岩矿、去皮木头、各色羊毛陶瓦算同一族', '同标签：原版方块标签 + 数据包 tags/block', '全部相连：碰到什么挖什么，清场地用']) },
         { label: () => '矿透视：' + onoff(g.modUse('ore')), onClick: () => g.modSet('ore', !g.modUse('ore')), wide: true, enabled: solo,
           tip: tip(['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿']) },
+        { label: '小地图设置…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true, gold: true,
+          tip: ['小地图位置（四角/任意 XY）、大小、缩放、透明度、路标、方位、箭头、边框', '还能打开种子地图 / 3D 地图查看器'] },
         { label: () => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), onClick: () => { s.modAppleSkin = s.modAppleSkin === false; g.saveSettings(); }, wide: true,
           tip: ['饥饿条上叠加金色饱和度；食物提示里显示饥饿值、饱和度和效果概率', '纯客户端显示，不改存档'] },
         { slider: true, wide: true, enabled: solo, value: (clamp(Number(s.modChainR) || 4, 1, 8) - 1) / 7,
@@ -826,8 +828,6 @@ function devClearHostile(g, radius) {
           label: () => '矿透范围：' + clamp(Math.round(Number(s.modOreR) || 4), 2, 8) + ' 个区块',
           onChange: (v) => { s.modOreR = Math.round(2 + v * 6); g.saveSettings(); g._oreCache = null; },
           tip: ['范围越大扫描越慢；手机上建议 3~4 个区块'] },
-        { label: '小地图设置…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true,
-          tip: ['自定义小地图位置（左上/右上/左下/右下/任意 XY）、大小、缩放、透明度、路标、方位、箭头、边框', '还能打开种子地图 / 3D 地图查看器'] },
         { label: '恢复默认', onClick: () => {
           s.modChain = false; s.modOre = false; s.modChainR = 4; s.modOreR = 4; s.modAppleSkin = true;
           s.modChainMode = 0; s.modChainMax = 0; s.modChainSneak = true;
@@ -839,7 +839,7 @@ function devClearHostile(g, radius) {
     drawExtra(ui) {
       ui.listBackground(this.top, this.bottom);
       const c = ui.ctx, w = ui.w, solo = this.solo();
-      Font.center(c, solo ? '仅单机生效 · 设置只保存在本机' : '联机中已锁定 · 模组由房主控制', w / 2, 23, solo ? '#80FF80' : '#FFAA00');
+      Font.center(c, solo ? '含小地图设置 · 设置只保存在本机' : '含小地图设置 · 连锁/矿透由房主控制', w / 2, 23, solo ? '#80FF80' : '#FFAA00');
       const badge = '高级', bw = Font.width(badge) + 10;
       c.fillStyle = 'rgba(246,205,80,0.16)'; c.fillRect(w - bw - 8, 7, bw, 14);
       Font.center(c, badge, w - bw / 2 - 8, 9, '#FFE27A');

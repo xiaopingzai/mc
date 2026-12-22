@@ -51,7 +51,8 @@ const Account = {
   get loggedIn() { return !!this.data; },
   get isLocal() { return this.token === 'local'; },
   // 管理员白名单：仅游戏名 xpz（大小写不敏感）显示管理员入口
-  get isAdmin() { return this.loggedIn && !this.isLocal && String(this.data.name || '').toLowerCase() === 'xpz'; },
+  isAdminName(n) { return String(n || '').trim().toLowerCase() === 'xpz'; },
+  get isAdmin() { return this.loggedIn && !this.isLocal && Account.isAdminName(this.data.name); },
   get name() { return this.data ? this.data.name : '玩家'; },
   device() { const u = navigator.userAgent; return (/Android/.test(u) ? 'Android' : /iPhone|iPad/.test(u) ? 'iOS' : /Windows/.test(u) ? 'Windows' : /Mac/.test(u) ? 'Mac' : '其他') + ' · ' + (/BiliApp/i.test(u) ? 'B站App' : /Edg\//.test(u) ? 'Edge' : /Chrome/.test(u) ? 'Chrome' : /Safari/.test(u) ? 'Safari' : /Firefox/.test(u) ? 'Firefox' : '浏览器'); },
   // 账号可以存两处：云端（另一个站点上的 Netlify 后端）或本站（同目录 api/ 里的 PHP）。
@@ -482,7 +483,7 @@ class CodeLoginScreen extends FormScreen {
 
 // ---- 账号 (选项): the game name, unlocks, the identity code, logging out, deleting ----
 class AccountScreen extends FormScreen {
-  constructor(game, parent) { super(game, '账号', parent); this.newName = Account.name; this.confirm = null; Account.refresh().then(() => { this.newName = Account.name; if (this.game.ui.screen === this) this.layout(); }).catch(() => { }); Account.loadGate(); }
+  constructor(game, parent) { super(game, Account.isAdmin ? '账号 · 管理员' : '账号', parent); this.newName = Account.name; this.confirm = null; Account.refresh().then(() => { this.newName = Account.name; if (this.game.ui.screen === this) this.layout(); }).catch(() => { }); Account.loadGate(); }
   layoutNarrow() {
     const u = this.game.ui, W = u.w - 8, hw = Math.floor((W - 4) / 2), g = this.game;
     this.fields = {}; this.widgets = [];
@@ -615,7 +616,7 @@ class AccountScreen extends FormScreen {
     if (ui.w < 320) {
       if (!Account.loggedIn) { Font.center(c, Account.offline ? '现在是离线游玩：只能玩单人游戏' : '还没有登录', cx, 40, '#A0A0A0'); return; }
       const W = ui.w - 8, cy = this.textCY ?? 24, stepY = this.textStep ?? 10;
-      Font.draw(c, fitText('游戏名：' + Account.name, W), 4, cy, '#FFFFFF');
+      Font.draw(c, fitText('游戏名：' + Account.name + (Account.isAdmin ? '（管理员）' : ''), W), 4, cy, Account.isAdmin ? '#FFD24A' : '#FFFFFF');
       if (Account.isLocal) {
         Font.draw(c, fitText('本地账号 · 外观与存档存在本浏览器', W), 4, cy + stepY, '#808080');
         Font.draw(c, fitText('✓ 全部皮肤、披风、帽子、宠物、前缀已解锁', W), 4, cy + stepY * 2, '#A0A0A0');
@@ -633,7 +634,7 @@ class AccountScreen extends FormScreen {
     this.drawFields(ui);
     const d = Account.data, u = Account.unlocks, cy = this.textCY ?? (this.compact ? 28 : 52), stepY = this.textStep ?? (this.compact ? 10 : 12);
     if (Account.isLocal) {
-      Font.draw(c, '游戏名：' + Account.name, cx - 150, cy, '#FFFFFF');
+      Font.draw(c, '游戏名：' + Account.name + (Account.isAdmin ? '（管理员）' : ''), cx - 150, cy, Account.isAdmin ? '#FFD24A' : '#FFFFFF');
       Font.draw(c, '本地账号 · 外观与存档保存在本浏览器', cx - 150, cy + stepY, '#808080');
       Font.draw(c, '✓ 全部皮肤、披风、帽子、宠物、前缀已解锁', cx - 150, cy + stepY * 2, '#A0A0A0');
       if (!this.compact) Font.draw(c, '点下方「登录 / 注册本站账号」可云端同步存档、联机、签到', cx - 150, cy + stepY * 3, '#808080');
@@ -641,14 +642,14 @@ class AccountScreen extends FormScreen {
       return;
     }
     if (this.compact) {
-      Font.draw(c, '游戏名：' + Account.name, cx - 150, cy, '#FFFFFF');
+      Font.draw(c, '游戏名：' + Account.name + (Account.isAdmin ? '（管理员）' : ''), cx - 150, cy, Account.isAdmin ? '#FFD24A' : '#FFFFFF');
       Font.draw(c, `B站：${d.nick || '（识别码登录）'}　注册于 ${new Date(d.created).toLocaleDateString()}`, cx - 150, cy + stepY, '#A0A0A0');
       const st = (ok, t) => (ok ? '✓ ' : '✗ ') + t;
       Font.draw(c, [st(Account.tripleOk(), '三连'), st(u.follow, '关注'), st(Account.has('online'), '联机')].join('　'), cx - 150, cy + stepY * 2, '#E0E0E0');
       if (Account.codeText) Font.draw(c, '识别码：' + Account.codeText, cx - 150, cy + stepY * 3, '#FFD24A');
       return;
     }
-    Font.draw(c, '游戏名：' + Account.name, cx - 150, 52, '#FFFFFF');
+    Font.draw(c, '游戏名：' + Account.name + (Account.isAdmin ? '（管理员）' : ''), cx - 150, 52, Account.isAdmin ? '#FFD24A' : '#FFFFFF');
     Font.draw(c, '就是 B站名，B站改名后会跟着变', cx - 150, 64, '#808080');
     Font.draw(c, `B站：${d.nick || '（识别码登录）'}　　注册于 ${new Date(d.created).toLocaleDateString()}`, cx - 150, 80, '#A0A0A0');
     const st = (ok, t) => (ok ? '✓ ' : '✗ ') + t;

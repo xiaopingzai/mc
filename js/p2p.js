@@ -106,8 +106,9 @@ const p2pLook = (l) => {
   const skin = p2pSkin(l.skin);
   // (a custom skin travels with its PNG once; Skins.accept keeps it in memory for this page)
   if (skin && skin.startsWith('r:') && l.png) { try { Skins.accept(l); } catch (e) { } }
-  return { skin, slim: !!l.slim, cape: p2pWord(l.cape) && typeof Capes !== 'undefined' && Capes.info(l.cape) ? l.cape : null, hat: p2pWord(l.hat), pet: p2pWord(l.pet), pre: p2pWord(l.pre) };
+  return { skin, slim: !!l.slim, cape: p2pWord(l.cape) && typeof Capes !== 'undefined' && Capes.info(l.cape) ? l.cape : null, hat: p2pWord(l.hat), pet: p2pWord(l.pet), pre: p2pWord(l.pre), ad: l.ad ? 1 : 0 };
 };
+const p2pAd = () => (typeof Account !== 'undefined' && Account.isAdmin ? 1 : 0);
 // a list (block changes) in as many messages as the connection takes, each one standing alone: a /fill of some 13,000
 // blocks is more than 256 KB, and the whole change was lost for the guests (measured with a 4 KB limit: 3,584 blocks,
 // 60,946 bytes, 'message too large')
@@ -766,8 +767,9 @@ class LocalHost {
     for (let i = 0; i < parts.length; i++) if (!p.link.sendBulk(parts[i])) { metaQ.push(...parts.slice(i)); break; }
     // (flat and structures: what the guest's world generates from the seed - without them a superflat host's guests
     // walked on normal terrain, feedback 11-01 20:36 / 20:38)
-    const hostLook = Skins.share(g), looks = [{ name: this.hostName(), look: hostLook }];
-    for (const q of this.peers.values()) if (q.joined) looks.push({ name: q.name, look: q.skinWire || null });
+    const hostLook = Object.assign({}, Skins.share(g), { ad: p2pAd() });
+    const looks = [{ name: this.hostName(), look: hostLook }];
+    for (const q of this.peers.values()) if (q.joined) looks.push({ name: q.name, look: q.skinWire || (q.look ? { ...q.look, ad: q.ad ? 1 : 0 } : null) });
     this.hostLook = hostLook; this.hostLookKey = Skins.key(g);
     const wm = {
       t: 'welcome', name: m.name, seed: m.seed, gen: m.gen, flat: !!m.flat, flatLayers: m.flatLayers, flatBiome: m.flatBiome, flatOpts: m.flatOpts, biome: m.biome, worldType: m.worldType, experiments: m.experiments, gameRules: g.gameRules || m.gameRules || {},
@@ -778,13 +780,29 @@ class LocalHost {
       hostLook, looks,
     };
     // welcome 是进房的必需包：自定义皮肤 PNG 等可选字段太大时逐级去掉，绝不让它被背压/大小挡掉。
-    let sent = p.link.send(wm);
-    if (!sent) { delete wm.looks; delete wm.hostLook; sent = p.link.send(wm); }
+    let sent = p.link.send(wm), looksDropped = false;
+    if (!sent) { delete wm.looks; delete wm.hostLook; looksDropped = true; sent = p.link.send(wm); }
     if (!sent) { delete wm.saved; sent = p.link.send(wm); }
     if (!sent) { delete wm.roster; sent = p.link.send(wm); }
     if (!sent) setTimeout(() => { if (this.peers.get(p.id) === p) p.link.send(wm); }, 500);
     p.welcomeMsg = wm;
     p.joined = true; p.dimWait = false; p.dimSeq = 0;
+    // welcome 太大时皮肤列表会先被去掉（保进房优先）：进房后再逐条补发 look，晚来的玩家就不会一直显示史蒂夫。
+    if (looksDropped) setTimeout(() => {
+      const sendOne = (i) => {
+        if (this.peers.get(p.id) !== p || !p.joined) return;
+        const it = looks[i]; if (!it) return;
+        if (it.look) {
+          const msg = { t: 'look', name: it.name, look: it.look };
+          if (!p.link.send(msg)) {
+            const slimMsg = Object.assign({}, msg, { look: Object.assign({}, it.look) }); delete slimMsg.look.png;
+            if (!p.link.send(slimMsg)) p.link.send({ t: 'look', name: it.name, look: { skin: null, slim: false, ad: it.look.ad ? 1 : 0 } });
+          }
+        }
+        setTimeout(() => sendOne(i + 1), 70);
+      };
+      sendOne(0);
+    }, 350);
     p.avatar = new GuestAvatar(g, p, sp[0], sp[1], sp[2]);
     g.entities.push(p.avatar);
     g.ui.message(`${p.name} 加入了游戏`, '#FFFF55');
@@ -871,7 +889,7 @@ class LocalHost {
           if (d > 2.5) return; // a state sent before the guest received its tp: don't pull the avatar back
           p.tpGuard = null;
         }
-        p.state = m;
+        p.state = m; p.ad = m.ad ? 1 : 0;
         const a = this.avatarOf(p);
         a.netPos = m.pos.slice(0, 3); a.lerpN = 2; a.netYaw = m.yaw; a.netHead = m.yaw; a.netPitch = m.pitch; a.sneaking = !!m.sneak;
         if (m.swing) a.swingT = 6; a.heldId = p2pItem(m.held); a.armorItems = (Array.isArray(m.armor) ? m.armor : []).map((id) => (p2pItem(id) == null ? null : { id, count: 1 }));
@@ -879,15 +897,16 @@ class LocalHost {
         if (m.look) {
           const look = p2pLook(m.look);
           if (look) {
+            look.ad = p.ad;
             a.look = look;
             const key = [look.skin || '', look.slim ? 1 : 0, look.cape || '', look.hat || '', look.pet || '', look.pre || ''].join('|');
-            if (p.skinKey !== key) {
-              p.skinKey = key;
-              p.skinWire = m.look.png && look.skin && look.skin.startsWith('r:') ? { ...m.look, skin: look.skin, slim: !!look.slim } : { ...look };
+            if (p.skinKey !== key || p.adKey !== p.ad) {
+              p.skinKey = key; p.adKey = p.ad;
+              p.skinWire = Object.assign({}, m.look.png && look.skin && look.skin.startsWith('r:') ? { ...m.look, skin: look.skin, slim: !!look.slim } : { ...look }, { ad: p.ad });
               this.toAll({ t: 'look', name: p.name, look: p.skinWire }, p);
             }
           }
-        }
+        } else if (a.look && a.look.ad !== p.ad) { a.look = { ...a.look, ad: p.ad }; }
         break;
       }
       // 房客打方块 / 受伤 / 吃东西的声音：房主播放，并转给其他房客（不再回传给说话的人）
@@ -938,7 +957,7 @@ class LocalHost {
         if (e && e.hurt && typeof m.dmg === 'number' && m.dmg > 0 && m.dmg < 100) e.hurt(m.dmg, { type: 'player', attacker: p.avatar, player: true, kb: m.kb });
         break;
       }
-      case 'chat': { const t = String(m.text || '').slice(0, 256); if (!t) break; g.ui.message(`<${p.name}> ${t}`); this.toAll({ t: 'chat', name: p.name, text: t }, p); break; }
+      case 'chat': { const t = String(m.text || '').slice(0, 256); if (!t) break; const ad = p.ad || (m.ad ? 1 : 0); const nm = (ad ? '[管理员] ' : '') + p.name; g.ui.message(`<${nm}> ${t}`); this.toAll({ t: 'chat', name: p.name, text: t, ad }, p); break; }
       // 房客在开发者菜单改名字：只改显示名，不动它的存档（存档按原名字保存）
       case 'rename': {
         const n = String(m.name || '').trim().slice(0, 16); if (!n || !p.joined) break;
@@ -1067,7 +1086,7 @@ class LocalHost {
     // (the host changed its skin while friends are in: tell them once, with the PNG if it is a custom skin)
     if (g.tickCount % 40 === 0) {
       const key = Skins.key(g);
-      if (this.hostLookKey !== key) { this.hostLookKey = key; this.hostLook = Skins.share(g); this.toAll({ t: 'look', name: this.hostName(), look: this.hostLook }); }
+      if (this.hostLookKey !== key) { this.hostLookKey = key; this.hostLook = Object.assign({}, Skins.share(g), { ad: p2pAd() }); this.toAll({ t: 'look', name: this.hostName(), look: this.hostLook }); }
     }
   }
   // a snapshot in as many messages as the connection's message size needs (all but the last say more: 1; the guest
@@ -1114,7 +1133,7 @@ class LocalHost {
     }
     // the host itself, as a player
     const hp = g.player;
-    rows.push({ e: null, host: true, x: hp.pos[0], z: hp.pos[2], r: [-1, 'player', +hp.pos[0].toFixed(2), +hp.pos[1].toFixed(2), +hp.pos[2].toFixed(2), +hp.yaw.toFixed(2), { pid: 'host', name: this.hostName(), look: this.portableLook(), held: hp.inv.held ? hp.inv.held.id : null, armor: hp.inv.slots.slice(36, 40).map((s) => s && s.id), sneak: !!hp.sneaking, swing: hp.swingT > 0, pitch: hp.pitch, swim: !!hp.swimming }] });
+    rows.push({ e: null, host: true, x: hp.pos[0], z: hp.pos[2], r: [-1, 'player', +hp.pos[0].toFixed(2), +hp.pos[1].toFixed(2), +hp.pos[2].toFixed(2), +hp.yaw.toFixed(2), { pid: 'host', name: this.hostName(), look: Object.assign({}, this.portableLook(), { ad: p2pAd() }), held: hp.inv.held ? hp.inv.held.id : null, armor: hp.inv.slots.slice(36, 40).map((s) => s && s.id), sneak: !!hp.sneaking, swing: hp.swingT > 0, pitch: hp.pitch, swim: !!hp.swimming }] });
     this.snapTick = g.tickCount; this.snapRows = rows;
     return rows;
   }
@@ -1159,8 +1178,8 @@ class LocalHost {
     for (const p of this.peers.values()) if (p.joined && String(p.name).toLowerCase() === n && p.link && p.link.send) p.link.send({ t: 'modperm', perms: cur });
   }
   roster() {
-    const out = [{ name: this.hostName(), ping: 0, host: true }];
-    for (const p of this.peers.values()) if (p.joined) out.push({ name: p.name, ping: typeof p.latency === 'number' ? p.latency : null });
+    const out = [{ name: this.hostName(), ping: 0, host: true, ad: p2pAd() }];
+    for (const p of this.peers.values()) if (p.joined) out.push({ name: p.name, ping: typeof p.latency === 'number' ? p.latency : null, ad: p.ad ? 1 : 0 });
     return out;
   }
   sendRoster() { this.toAll({ t: 'roster', players: this.roster() }); }
@@ -1364,7 +1383,7 @@ class LocalGuest {
     this.wkeys = null; this.wbes = null; this.wkeysD = null; this.wbesD = null;
     for (const [k, be] of wbes0) if (beKey(k) && be && typeof be === 'object') this.beSnap.set(k, beJson(be));
     this.roster = Array.isArray(m.roster) ? m.roster.slice() : [{ name: m.host || '房主', ping: 0, host: true }];
-    if (!this.roster.some((p) => p.name === this.name)) this.roster.push({ name: this.name, ping: null });
+    if (!this.roster.some((p) => p.name === this.name)) this.roster.push({ name: this.name, ping: null, ad: p2pAd() });
     // skins already known when entering: the host and the other guests, each with its PNG when custom
     if (Array.isArray(m.looks)) for (const x of m.looks) { const l = p2pLook(x && x.look); if (l && x.name) this.looks.set(String(x.name), l); }
     if (m.hostLook) { const l = p2pLook(m.hostLook); if (l) this.looks.set(m.host || '房主', l); }
@@ -1505,7 +1524,7 @@ class LocalGuest {
         break;
       }
       case 'xp': g.addXp(m.n | 0); Sound.ev && Sound.ev('entity.experience_orb.pickup', null, 0.1, 1); break;
-      case 'chat': g.ui.message(m.sys ? m.text : `<${m.name}> ${m.text}`, m.sys ? '#FFFF55' : '#FFFFFF'); break;
+      case 'chat': { const adn = !m.sys && (m.ad || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(m.name))); g.ui.message(m.sys ? m.text : `<${adn ? '[管理员] ' : ''}${m.name}> ${m.text}`, m.sys ? '#FFFF55' : '#FFFFFF'); break; }
       case 'mark': Marks.add(String(m.name).slice(0, 16), (m.pos || []).map((v) => v | 0)); g.ui.message(`${m.name} 标记了一个位置`, '#FFD24A'); break;
       case 'tp': {
         const p = g.player; if (!p || !Array.isArray(m.pos) || m.pos.length < 3) break;
@@ -1565,13 +1584,13 @@ class LocalGuest {
   sendState(final) {
     const g = this.g, p = g.player; if (!p) return;
     const m = { t: 'state', pos: p.pos.map((v) => +v.toFixed(2)), yaw: +p.yaw.toFixed(3), pitch: +p.pitch.toFixed(3), sneak: !!p.sneaking, swing: p.swingT > 0, held: p.inv.held ? p.inv.held.id : null,
-      armor: p.inv.slots.slice(36, 40).map((s) => s && s.id), mode: g.mode, dead: p.deathTime > 0, flying: !!p.flying, swim: !!p.swimming, dim: g.dim };
+      armor: p.inv.slots.slice(36, 40).map((s) => s && s.id), mode: g.mode, dead: p.deathTime > 0, flying: !!p.flying, swim: !!p.swimming, dim: g.dim, ad: p2pAd() };
     // (the look is big with a custom skin's PNG: only the first state and after a change carry it)
     const key = Skins.key(g), lookChanged = final || key !== this.lookKey;
     // 站着不动、状态没变时不重复 10 次/秒发同样的 state；每秒补一次心跳，final 或换皮肤/切维度必发
     const sKey = m.pos[0] + ',' + m.pos[1] + ',' + m.pos[2] + ',' + m.yaw + ',' + m.pitch + ',' + (m.sneak ? 1 : 0) + (m.swing ? 1 : 0) + ',' + m.held + ',' + m.armor.join('-') + ',' + m.mode + (m.dead ? 1 : 0) + (m.flying ? 1 : 0) + (m.swim ? 1 : 0) + ',' + m.dim;
     if (!final && !lookChanged && sKey === this.stateKey && g.tickCount % 20 !== 0) return;
-    if (lookChanged) m.look = Skins.share(g);
+    if (lookChanged) m.look = Object.assign({}, Skins.share(g), { ad: m.ad });
     if (this.send(m)) { this.stateKey = sKey; if (lookChanged) this.lookKey = key; }
     if (final || g.tickCount % 200 === 0) this.send({ t: 'pstate', data: { pos: [...p.pos], yaw: p.yaw, pitch: p.pitch, health: p.health, food: p.food, sat: p.saturation, xp: p.xp, inv: p.inv.slots, sel: p.inv.sel, flying: p.flying, dim: g.dim, effects: [] } });
   }
@@ -1913,8 +1932,10 @@ function p2pTpExec(g, ctx, a) {
   runCommand = function (g, text) {
     // 本地房间的客人也允许执行命令：命令在客人本地执行，setblock/fill 等改动仍经 World.setBlock
     // 回到房主；这样 /gamemode、/tp、/give、计分板等不会因为“在房间里”而完全失效。
-    if (g.p2pGuest) { if (text.startsWith('/')) return rc(g, text); g.ui.message(`<${g.p2pGuest.name}> ${text}`); g.p2pGuest.send({ t: 'chat', text }); return; }
-    if (g.p2pHost && !text.startsWith('/')) { const n = g.playerName || (Account.loggedIn && Account.name) || '房主'; g.ui.message(`<${n}> ${text}`); g.p2pHost.toAll({ t: 'chat', name: n, text }); return; }
+    const pAdm = typeof Account !== 'undefined' && (Account.isAdmin || (Account.isAdminName && Account.isAdminName(g.playerName || '')));
+    const pTag = (n) => (pAdm || (Account.isAdminName && Account.isAdminName(n)) ? '[管理员] ' : '') + n;
+    if (g.p2pGuest) { if (text.startsWith('/')) return rc(g, text); g.ui.message(`<${pTag(g.p2pGuest.name)}> ${text}`); g.p2pGuest.send({ t: 'chat', text, ad: p2pAd() }); return; }
+    if (g.p2pHost && !text.startsWith('/')) { const n = g.playerName || (Account.loggedIn && Account.name) || '房主'; g.ui.message(`<${pTag(n)}> ${text}`); g.p2pHost.toAll({ t: 'chat', name: n, text, ad: p2pAd() }); return; }
     return rc(g, text);
   };
   // markers in a local room go through the host
@@ -2118,7 +2139,8 @@ class LocalRoomStatusScreen extends MenuScreen {
       rw.forEach((p, i) => {
         const y = 96 + i * 18;
         c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, w - 8, 16);
-        Font.draw(c, fitText(p.name, w - 78), 6, y + 4, '#FFFFFF');
+        const adn = i === 0 ? (typeof Account !== 'undefined' && Account.isAdmin) : (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name));
+        Font.draw(c, fitText((adn ? '★ ' : '') + p.name + (adn && i !== 0 ? '（管理员）' : ''), w - 78), 6, y + 4, adn ? '#FFD24A' : '#FFFFFF');
         const txt = i === 0 ? '房主' : typeof p.latency === 'number' ? p.latency + 'ms' : '…';
         Font.draw(c, txt, w - 58 - Font.width(txt) - 2, y + 4, typeof p.latency === 'number' && p.latency > 300 ? '#FF8080' : '#80FF80');
       });
@@ -2134,7 +2156,8 @@ class LocalRoomStatusScreen extends MenuScreen {
     rows.forEach((p, i) => {
       const y = (compact ? 76 : 80) + i * (compact ? 16 : 18), h = compact ? 14 : 16;
       c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 152, y, 290, h);
-      Font.draw(c, fitText(i === 0 ? p.name : p.name, 180), cx - 148, y + (compact ? 3 : 4), '#FFFFFF');
+      const adn = i === 0 ? (typeof Account !== 'undefined' && Account.isAdmin) : (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name));
+      Font.draw(c, fitText((adn ? '★ ' : '') + p.name + (adn && i !== 0 ? '（管理员）' : ''), 180), cx - 148, y + (compact ? 3 : 4), adn ? '#FFD24A' : '#FFFFFF');
       const txt = i === 0 ? '房主' : typeof p.latency === 'number' ? p.latency + 'ms' : '…';
       Font.draw(c, txt, cx + 50, y + (compact ? 3 : 4), typeof p.latency === 'number' && p.latency > 300 ? '#FF8080' : '#80FF80');
     });
@@ -2652,13 +2675,14 @@ class LocalGuestRoomScreen extends MenuScreen {
     if (!G) { Font.center(c, '不在联机房间', cx, 50, '#A0A0A0'); return; }
     const nar = ui.w < 320, tx = nar ? 4 : cx - 102, tw = nar ? ui.w - 8 : 100, px = nar ? ui.w - 8 : cx + 4;
     Font.draw(c, fitText('房间邀请码 ' + G.code, nar ? ui.w - 8 : 240), tx, 54, '#FFFF55');
-    Font.draw(c, fitText('房主：' + (G.hostName || '房主'), nar ? ui.w - 8 : 240), tx, 76, '#FFFFFF');
+    { const ha = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(G.hostName); Font.draw(c, fitText((ha ? '★ 管理员 · 房主：' : '房主：') + (G.hostName || '房主'), nar ? ui.w - 8 : 240), tx, 76, ha ? '#FFD24A' : '#FFFFFF'); }
     const roster = (G.roster && G.roster.length) ? G.roster : [{ name: G.hostName || '房主', host: true, ping: 0 }, { name: G.name, self: true, ping: G.latency }];
     const top = 92, maxRows = Math.max(1, Math.floor((ui.h - top - 58) / 14));
     Font.draw(c, '房间成员', tx, top, '#A0A0A0');
     roster.slice(0, maxRows).forEach((p, i) => {
       const y = top + 11 + i * 14;
-      Font.draw(c, fitText((p.name || '玩家') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tw), tx, y, '#FFFFFF');
+      const adn = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name);
+      Font.draw(c, fitText((adn ? '★ ' : '') + (p.name || '玩家') + (adn ? '（管理员）' : '') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tw), tx, y, adn ? '#FFD24A' : '#FFFFFF');
       const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
       Font.draw(c, txt, px - (nar ? Font.width(txt) : 0), y, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
     });

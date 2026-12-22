@@ -1883,7 +1883,7 @@ class TitleScreen extends MenuScreen {
       { x: fx, y: l, w: full, h: 20, label: '单人游戏', onClick: () => singleGate(g, () => g.ui.open(new WorldListScreen(g)), this) },
       { x: fx, y: l + a, w: full, h: 20, label: '多人游戏', onClick: () => onlineGate(g, () => g.ui.open(new MultiplayerScreen(g, this)), this), tip: ['加入公开房间、用邀请码加入朋友的房间，或者自己开一个（4–10 人）'] },
       { x: rowB[0].x, y: l + b, w: rowB[0].w, h: 20, label: '皮肤', tip: ['换皮肤（也可以用正版玩家的皮肤）、穿上原创披风、帽子和宠物'], onClick: () => g.ui.open(new WardrobeScreen(g, this)) },
-      { x: rowB[1].x, y: l + b, w: rowB[1].w, h: 20, label: '模组', gold: true, tip: ['仅单机生效的高级模组：连锁挖掘、矿透视、苹果皮'], onClick: () => g.ui.open(new ModsScreen(g, this)) },
+      { x: rowB[1].x, y: l + b, w: rowB[1].w, h: 20, label: '模组', gold: true, tip: ['模组管理：连锁挖掘、矿透视、苹果皮、小地图设置等'], onClick: () => g.ui.open(new ModsScreen(g, this)) },
       { x: rowB[2].x, y: l + b, w: rowB[2].w, h: 20, label: '反馈', tip: ['遇到 bug、卡顿，或者有建议，发给我们'], onClick: () => g.ui.open(new FeedbackScreen(g, this, null)) },
       rowB[3] ? { x: rowB[3].x, y: l + b, w: rowB[3].w, h: 20, label: '材质包', gold: true, tip: ['搜索、导入材质包（资源包），像启动器的下载页', '启用后重新打开游戏生效'], onClick: () => g.ui.open(new PacksScreen(g, this)) } : null,
       { x: rowC[0].x, y: l + c, w: rowC[0].w, h: 20, label: '说明', tip: ['游戏操作与玩法说明'], onClick: () => g.ui.open(new HelpScreen(g, this)) },
@@ -1894,7 +1894,10 @@ class TitleScreen extends MenuScreen {
       fsSupported() ? { x: rowC[narrow ? 3 : 4].x, y: l + c, w: rowC[narrow ? 3 : 4].w, h: 20, icon: 'icon_accessibility', tip: ['全屏'], onClick: () => toggleFullscreen() } : null,
     ].filter(Boolean);
     // the account (top left) and, until everything is unlocked, the way to unlock it (top right)
-    if (Account.loggedIn) this.widgets.push({ x: 4, y: 4, w: Math.min(120, Font.width(Account.name) + 30), h: 18, label: fitText(Account.name, 110), tip: ['账号：游戏名、识别码、退出登录'], onClick: () => g.ui.open(new AccountScreen(g, this)) });
+    if (Account.loggedIn) {
+      const adm = Account.isAdmin, lbl = (adm ? '★管理员 ' : '') + Account.name;
+      this.widgets.push({ x: 4, y: 4, w: Math.min(adm ? 150 : 120, Font.width(lbl) + 30), h: 18, label: fitText(lbl, adm ? 140 : 110), gold: adm, tip: ['账号：游戏名、识别码、退出登录'].concat(adm ? ['当前账号是管理员（xpz）'] : []), onClick: () => g.ui.open(new AccountScreen(g, this)) });
+    }
     else this.widgets.push({ x: 4, y: 4, w: 60, h: 18, gold: true, label: '登录', tip: ['登录后可以联机、云存档、换皮肤和披风'], onClick: () => g.ui.open(new LoginScreen(g, () => g.ui.open(new TitleScreen(g)))) });
     if (Account.loggedIn && !Account.allUnlocked() && !short && !narrow) this.widgets.push({ x: u.w - 112, y: 4, w: 108, h: 18, gold: true, label: '解锁披风和联机', onClick: () => g.ui.open(new UnlockScreen(g, this)) });
     // 隐藏彩蛋的点击区：标题 Logo（连点 9 下，或键盘连按 9 三下）
@@ -3148,7 +3151,7 @@ class OptionsScreen extends MenuScreen {
       sub(3, '控制…', () => new OptionsListScreen(g, this, '按键控制', 'controls')),
       sub(4, '语言…', () => new LanguageScreen(g, this)),
       sub(5, '聊天设置…', () => new OptionsListScreen(g, this, '聊天设置', 'chat')),
-      sub(6, '模组（高级）…', () => new ModsScreen(g, this)),
+      sub(6, '模组管理…', () => new ModsScreen(g, this)),
       sub(11, '材质包（资源包）…', () => new PacksScreen(g, this)),
       sub(7, '辅助功能设置…', () => new OptionsListScreen(g, this, '辅助功能设置', 'access')),
       sub(8, '遥测数据…', () => new TelemetryScreen(g, this)),
@@ -29456,8 +29459,12 @@ class NetClient {
     }
     if (m.type === 'player') {
       e = new NetPlayer(g, m.x, y, m.z, m.name || this.players.get(m.uuid));
+      // 房间服务里玩家皮肤由 look 消息同步；若 look 先于 spawn 到达，直接沿用已收到的外观，不能被 Java 皮肤覆盖。
       // 原版服务端不下发皮肤，客户端只能按名字去 Mojang 查一次（离线服/改名号查不到就还是史蒂夫）
-      try { if (typeof Skins !== 'undefined' && Skins.javaId && e.name && e.name !== '?') e.look = { skin: Skins.javaId(e.name), slim: false }; } catch (err) { }
+      try {
+        if (this.looks && this.looks.has(e.name)) e.look = this.looks.get(e.name);
+        else if (typeof Skins !== 'undefined' && Skins.javaId && e.name && e.name !== '?') e.look = { skin: Skins.javaId(e.name), slim: false };
+      } catch (err) { }
       if (m.cn) e.tagName = m.cn;   // 服务器给的名字（昵称插件的彩色名）
     }
     else if (NET_MOBS.has(m.type)) e = createMob(g, m.type, m.x, y, m.z);
@@ -29767,7 +29774,9 @@ class NetClient {
     for (const e of g.entities) {
       if (!(e instanceof NetPlayer) || e.dead || e.invisible) continue;
       const h = e.netSwim || e.gliding ? 0.6 : e.sneaking ? 1.5 : e.h;
-      g.drawNameTag(e, e.ipos(a), e.tagName || e.name, { color: (this.colors && this.colors.get(e.name)) || '#FFFFFF', max: 64, h, through: !e.sneaking, faded: e.sneaking });
+      const ad = (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(e.name)) || !!(e.look && e.look.ad);
+      const nm = e.tagName || ((ad ? '★ ' : '') + e.name);
+      g.drawNameTag(e, e.ipos(a), nm, { color: (this.colors && this.colors.get(e.name)) || (ad ? '#FFD24A' : '#FFFFFF'), max: 64, h, through: !e.sneaking, faded: e.sneaking });
       const row = this.hud && this.hud.tab && this.hud.tab.find((t) => t.n === e.name);
       if (row && row.bn !== null && row.bn !== undefined) g.drawNameTag(e, e.ipos(a), String(row.bn), { color: '#FF5555', max: 64, h, dy: -0.32, through: true });
     }
@@ -30826,10 +30835,12 @@ class RoomScreen extends MenuScreen {
         else if (I2 && (I2.members || []).includes(lo)) tags.push('成员');
         if (I2 && (I2.mutes || []).includes(lo)) tags.push('禁言');
         if (p === this.me) tags.push('你');
+        const ad = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p);
+        if (ad) tags.unshift('管理员');
         c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, w - 8, 34);
         const pn = typeof Cosmetics !== 'undefined' ? Cosmetics.preName(this.game, p) : p;
-        Font.draw(c, fitText(pn, w - 90), 6, y + 3, '#FFFFFF');
-        if (tags.length) Font.draw(c, tags.join(' '), w - 8 - Font.width(tags.join(' ')), y + 3, '#A0A0A0');
+        Font.draw(c, fitText(pn, w - 90), 6, y + 3, ad ? '#FFD24A' : '#FFFFFF');
+        if (tags.length) Font.draw(c, tags.join(' '), w - 8 - Font.width(tags.join(' ')), y + 3, ad ? '#FFD24A' : '#A0A0A0');
       });
       if (this.note) Font.center(c, fitText(this.note, w - 8), cx, ui.h - 62, this.noteColor);
       return;
@@ -30845,10 +30856,12 @@ class RoomScreen extends MenuScreen {
       else if (I && (I.members || []).includes(lo)) tags.push('成员');
       if (I && (I.mutes || []).includes(lo)) tags.push('禁言');
       if (p === this.me) tags.push('你');
+      const ad = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p);
+      if (ad) tags.unshift('管理员');
       c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 160, y, 320, 18);
       const pn = typeof Cosmetics !== 'undefined' ? Cosmetics.preName(this.game, p) : p; // (a name prefix's icon, cosmetics.js)
-      Font.draw(c, pn, cx - 157, y + 5, '#FFFFFF');
-      if (tags.length) Font.draw(c, tags.join(' '), cx - 157 + Font.width(pn) + 6, y + 5, '#A0A0A0');
+      Font.draw(c, pn, cx - 157, y + 5, ad ? '#FFD24A' : '#FFFFFF');
+      if (tags.length) Font.draw(c, tags.join(' '), cx - 157 + Font.width(pn) + 6, y + 5, ad ? '#FFD24A' : '#A0A0A0');
     });
     if (this.note) Font.center(c, this.note, cx, ui.h - 62, this.noteColor);
   }
@@ -31473,11 +31486,12 @@ function netRecipe(o) {
       else if (m.t === 'spawn' && m.name) m.name = A.get(m.name) || m.name;
     }
     const r = _om.call(this, m);
-    // a chat line "<name> ..." from a player whose name has a colour: the name in it
+    // a chat line "<name> ..." from a player whose name has a colour / is the administrator: mark the name in it
     const C = this.colors, last = this.g.ui.chat[this.g.ui.chat.length - 1];
-    if (m.t === 'chat' && C && C.size && last && !last.parts) {
-      const mm = /^<([^>]+)> /.exec(last.text), col = mm && C.get(mm[1]);
-      if (col) last.parts = [['<', last.color], [mm[1], col], [last.text.slice(mm[1].length + 1), last.color]];
+    if (m.t === 'chat' && last && !last.parts) {
+      const mm = /^<([^>]+)> /.exec(last.text), col = mm && C && C.get(mm[1]);
+      const adm = mm && typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(mm[1]);
+      if (mm && (col || adm)) last.parts = [['<', last.color]].concat(adm ? [['[管理员] ', '#FFD24A']] : [], [[mm[1], col || '#FFD24A'], [last.text.slice(mm[1].length + 1), last.color]]);
     }
     return r;
   };
@@ -32583,10 +32597,7 @@ class FeedbackScreen extends FormScreen {
     const shotY = y + 64, half = Math.floor((fw - 6) / 2);
     const by = compact ? u.h - 28 : y + 126;
     const admin = typeof Account !== 'undefined' && Account.isAdmin;
-    const aw = Math.min(108, u.w - 16);
-    const abtn = admin ? { x: u.w - 8 - aw, y: 2, w: aw, h: 16, label: '反馈管理', gold: true,
-      tip: ['只有管理员（xpz）能看到：全部反馈、上下文和截图，标记状态、回复'],
-      onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new AdminFeedbackScreen(this.game, this)); } } : null;
+    const bw3 = Math.floor((fw - 12) / 3);
     this.widgets = this.done ? [
       { x: cx - 100, y: u.h - 52, w: 200, h: 20, label: '查看我的反馈', onClick: () => this.game.ui.open(new MyFeedbackScreen(this.game, this.parent)) },
       { x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '完成', onClick: () => this.back() },
@@ -32595,10 +32606,12 @@ class FeedbackScreen extends FormScreen {
       { x: fx, y, w: fw, h: 20, label: () => '类型：' + FEEDBACK_KINDS[this.kind][1], onClick: () => { this.kind = (this.kind + 1) % FEEDBACK_KINDS.length; } },
       { x: fx, y: shotY, w: half, h: 20, label: () => '附带截图：' + (this.withShot ? '是' : '否'), enabled: !!this.shot, tip: this.shot ? [this.shotName || '打开这个界面之前的游戏画面'] : ['没有自动截图；可以点右边选择一张图片'], onClick: () => { this.withShot = !this.withShot; } },
       { x: fx + half + 6, y: shotY, w: half, h: 20, label: () => this.shot ? '换一张截图…' : '选择截图…', tip: ['从手机相册或电脑里选图片；会自动压缩后随反馈上传'], onClick: () => this.pickShot() },
-      { x: fx, y: by, w: half, h: 20, label: () => this.sending ? '发送中…' : '发送', enabled: !this.sending, onClick: () => this.submit() },
-      { x: fx + half + 6, y: by, w: half, h: 20, label: '取消', onClick: () => this.back() },
-    ];
-    if (abtn) this.widgets.push(abtn);
+      { x: fx, y: by, w: admin ? bw3 : half, h: 20, label: () => this.sending ? '发送中…' : '发送', enabled: !this.sending, onClick: () => this.submit() },
+      { x: fx + (admin ? bw3 + 6 : half + 6), y: by, w: admin ? bw3 : half, h: 20, label: '取消', onClick: () => this.back() },
+      admin ? { x: fx + 2 * (bw3 + 6), y: by, w: bw3, h: 20, label: '反馈管理', gold: true,
+        tip: ['只有管理员（xpz）能看到：全部反馈、上下文和截图，标记状态、回复'],
+        onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new AdminFeedbackScreen(this.game, this)); } } : null,
+    ].filter(Boolean);
     // 手机上不要自动弹键盘：键盘会盖住发送按钮；点输入框再弹出
     if (!this.done && !(typeof TouchDevice !== 'undefined' && TouchDevice.kind === 'phone')) this.focus('text');
   }
@@ -32712,6 +32725,7 @@ class MyFeedbackScreen extends MenuScreen {
     const u = this.game.ui, cx = u.w / 2, by = u.h - 44;
     this.per = Math.max(2, Math.floor((u.h - 120) / 56));
     const btns = [{ x: cx - 55, y: by, w: 110, h: 20, label: '返回', onClick: () => this.game.ui.open(this.parent) }];
+    if (u.w >= 350 && typeof Account !== 'undefined' && Account.isAdmin) btns.push({ x: cx - 175, y: by, w: 110, h: 20, gold: true, label: '反馈管理', tip: ['全部反馈、上下文和截图，标记状态、回复'], onClick: () => this.game.ui.open(new AdminFeedbackScreen(this.game, this)) });
     if (this.items && this.items.length > this.per) {
       const pages = Math.ceil(this.items.length / this.per);
       if (this.page > 0) btns.push({ x: cx - 225, y: by, w: 100, h: 20, label: '上一页', onClick: () => { this.page--; this.layout(); } });
@@ -33641,7 +33655,8 @@ const Account = {
   get loggedIn() { return !!this.data; },
   get isLocal() { return this.token === 'local'; },
   // 管理员白名单：仅游戏名 xpz（大小写不敏感）显示管理员入口
-  get isAdmin() { return this.loggedIn && !this.isLocal && String(this.data.name || '').toLowerCase() === 'xpz'; },
+  isAdminName(n) { return String(n || '').trim().toLowerCase() === 'xpz'; },
+  get isAdmin() { return this.loggedIn && !this.isLocal && Account.isAdminName(this.data.name); },
   get name() { return this.data ? this.data.name : '玩家'; },
   device() { const u = navigator.userAgent; return (/Android/.test(u) ? 'Android' : /iPhone|iPad/.test(u) ? 'iOS' : /Windows/.test(u) ? 'Windows' : /Mac/.test(u) ? 'Mac' : '其他') + ' · ' + (/BiliApp/i.test(u) ? 'B站App' : /Edg\//.test(u) ? 'Edge' : /Chrome/.test(u) ? 'Chrome' : /Safari/.test(u) ? 'Safari' : /Firefox/.test(u) ? 'Firefox' : '浏览器'); },
   // 账号可以存两处：云端（另一个站点上的 Netlify 后端）或本站（同目录 api/ 里的 PHP）。
@@ -34072,7 +34087,7 @@ class CodeLoginScreen extends FormScreen {
 
 // ---- 账号 (选项): the game name, unlocks, the identity code, logging out, deleting ----
 class AccountScreen extends FormScreen {
-  constructor(game, parent) { super(game, '账号', parent); this.newName = Account.name; this.confirm = null; Account.refresh().then(() => { this.newName = Account.name; if (this.game.ui.screen === this) this.layout(); }).catch(() => { }); Account.loadGate(); }
+  constructor(game, parent) { super(game, Account.isAdmin ? '账号 · 管理员' : '账号', parent); this.newName = Account.name; this.confirm = null; Account.refresh().then(() => { this.newName = Account.name; if (this.game.ui.screen === this) this.layout(); }).catch(() => { }); Account.loadGate(); }
   layoutNarrow() {
     const u = this.game.ui, W = u.w - 8, hw = Math.floor((W - 4) / 2), g = this.game;
     this.fields = {}; this.widgets = [];
@@ -34205,7 +34220,7 @@ class AccountScreen extends FormScreen {
     if (ui.w < 320) {
       if (!Account.loggedIn) { Font.center(c, Account.offline ? '现在是离线游玩：只能玩单人游戏' : '还没有登录', cx, 40, '#A0A0A0'); return; }
       const W = ui.w - 8, cy = this.textCY ?? 24, stepY = this.textStep ?? 10;
-      Font.draw(c, fitText('游戏名：' + Account.name, W), 4, cy, '#FFFFFF');
+      Font.draw(c, fitText('游戏名：' + Account.name + (Account.isAdmin ? '（管理员）' : ''), W), 4, cy, Account.isAdmin ? '#FFD24A' : '#FFFFFF');
       if (Account.isLocal) {
         Font.draw(c, fitText('本地账号 · 外观与存档存在本浏览器', W), 4, cy + stepY, '#808080');
         Font.draw(c, fitText('✓ 全部皮肤、披风、帽子、宠物、前缀已解锁', W), 4, cy + stepY * 2, '#A0A0A0');
@@ -34223,7 +34238,7 @@ class AccountScreen extends FormScreen {
     this.drawFields(ui);
     const d = Account.data, u = Account.unlocks, cy = this.textCY ?? (this.compact ? 28 : 52), stepY = this.textStep ?? (this.compact ? 10 : 12);
     if (Account.isLocal) {
-      Font.draw(c, '游戏名：' + Account.name, cx - 150, cy, '#FFFFFF');
+      Font.draw(c, '游戏名：' + Account.name + (Account.isAdmin ? '（管理员）' : ''), cx - 150, cy, Account.isAdmin ? '#FFD24A' : '#FFFFFF');
       Font.draw(c, '本地账号 · 外观与存档保存在本浏览器', cx - 150, cy + stepY, '#808080');
       Font.draw(c, '✓ 全部皮肤、披风、帽子、宠物、前缀已解锁', cx - 150, cy + stepY * 2, '#A0A0A0');
       if (!this.compact) Font.draw(c, '点下方「登录 / 注册本站账号」可云端同步存档、联机、签到', cx - 150, cy + stepY * 3, '#808080');
@@ -34231,14 +34246,14 @@ class AccountScreen extends FormScreen {
       return;
     }
     if (this.compact) {
-      Font.draw(c, '游戏名：' + Account.name, cx - 150, cy, '#FFFFFF');
+      Font.draw(c, '游戏名：' + Account.name + (Account.isAdmin ? '（管理员）' : ''), cx - 150, cy, Account.isAdmin ? '#FFD24A' : '#FFFFFF');
       Font.draw(c, `B站：${d.nick || '（识别码登录）'}　注册于 ${new Date(d.created).toLocaleDateString()}`, cx - 150, cy + stepY, '#A0A0A0');
       const st = (ok, t) => (ok ? '✓ ' : '✗ ') + t;
       Font.draw(c, [st(Account.tripleOk(), '三连'), st(u.follow, '关注'), st(Account.has('online'), '联机')].join('　'), cx - 150, cy + stepY * 2, '#E0E0E0');
       if (Account.codeText) Font.draw(c, '识别码：' + Account.codeText, cx - 150, cy + stepY * 3, '#FFD24A');
       return;
     }
-    Font.draw(c, '游戏名：' + Account.name, cx - 150, 52, '#FFFFFF');
+    Font.draw(c, '游戏名：' + Account.name + (Account.isAdmin ? '（管理员）' : ''), cx - 150, 52, Account.isAdmin ? '#FFD24A' : '#FFFFFF');
     Font.draw(c, '就是 B站名，B站改名后会跟着变', cx - 150, 64, '#808080');
     Font.draw(c, `B站：${d.nick || '（识别码登录）'}　　注册于 ${new Date(d.created).toLocaleDateString()}`, cx - 150, 80, '#A0A0A0');
     const st = (ok, t) => (ok ? '✓ ' : '✗ ') + t;
@@ -35356,8 +35371,33 @@ const Skins = (() => {
   // ---- 联机时对方发来的皮肤：只放在内存里，不写进本地皮肤列表 ----
   // (自定义皮肤原先只有一个本机编号 u:..., 对方没有同一份文件，只能画成史蒂夫；发送时改成 r:... 并带上 PNG)
   const remote = new Map();   // 'r:...' -> { png, slim }
+  const REMOTE_KEY = 'mcjs-remote-skins';
+  let remoteSaveTO = 0;
   const MAX_PNG = 700000;
   const isPng = (v) => typeof v === 'string' && v.length <= MAX_PNG && /^data:image\/png;base64,/.test(v);
+  // 联机收到的自定义皮肤做一个很小的本机缓存（最多 8 张、300KB），重连/刷新后不用再等对方重发和解码
+  function loadRemoteCache() {
+    try {
+      const a = JSON.parse(localStorage.getItem(REMOTE_KEY) || '[]');
+      if (!Array.isArray(a)) return;
+      for (const it of a) if (it && typeof it.id === 'string' && /^r:[a-z0-9]{4,16}$/.test(it.id) && isPng(it.png)) remote.set(it.id, { png: it.png, slim: !!it.slim });
+    } catch (e) { }
+  }
+  function saveRemoteCache() {
+    if (remoteSaveTO) return;
+    remoteSaveTO = setTimeout(() => {
+      remoteSaveTO = 0;
+      try {
+        const list = [], all = [...remote.entries()];
+        let total = 0;
+        for (let i = all.length - 1; i >= 0 && list.length < 8; i--) {
+          const [id, v] = all[i]; if (!v || !isPng(v.png) || total + v.png.length > 300000) continue;
+          list.push({ id, png: v.png, slim: !!v.slim }); total += v.png.length;
+        }
+        if (list.length) localStorage.setItem(REMOTE_KEY, JSON.stringify(list));
+      } catch (e) { }
+    }, 150);
+  }
   // The PNG of a custom skin: the local list first; if this browser has no list (another device /
   // cleared site data), the copy saved with the account still lets the player look right.
   function customSkin(id) {
@@ -35588,10 +35628,8 @@ const Skins = (() => {
     // take a peer's look: remember its PNG (once) and give back the compact look kept on the entity
     accept(l) {
       if (!l || typeof l !== 'object' || typeof l.skin !== 'string' || !l.skin.startsWith('r:') || !isPng(l.png)) return false;
-      if (!remote.has(l.skin)) {
-        remote.set(l.skin, { png: l.png, slim: !!l.slim });
-        loadImg(l.png).then((im) => { const cv = normalize(im); cv.slim = !!l.slim; canv.set(l.skin, cv); }).catch(() => { });
-      }
+      if (!remote.has(l.skin)) { remote.set(l.skin, { png: l.png, slim: !!l.slim }); saveRemoteCache(); }
+      if (!canv.has(l.skin) && !loading.has(l.skin)) load(l.skin).catch(() => { });
       return true;
     },
     // a cheap fingerprint of the look (no PNG): state messages only carry the look when this changes
@@ -35601,6 +35639,7 @@ const Skins = (() => {
     },
   };
   try { absorbAccount(); } catch (e) { }
+  try { loadRemoteCache(); } catch (e) { }
   return api;
 })();
 
@@ -35612,6 +35651,11 @@ const Skins = (() => {
   const pngOk = (l) => !l.png || (!!l.skin && l.skin.startsWith('r:') && typeof l.png === 'string' && l.png.length <= 700000 && /^data:image\/png;base64,/.test(l.png));
   const ok = (l) => l && typeof l === 'object' && skinOk(l.skin) && pngOk(l) && (!l.cape || Capes.info(l.cape)) && word(l.hat) && word(l.pet) && word(l.pre);
   const om = NetClient.prototype.onMessage;
+  function kickLook(n) {
+    if (!n || !n.room) return;
+    if (n._lookKick) clearTimeout(n._lookKick);
+    n._lookKick = setTimeout(() => { n._lookKick = 0; if (n.room && n.ws && n.ws.readyState === 1) n.sendLook(); }, 350);
+  }
   NetClient.prototype.onMessage = function (m) {
     if (m && m.t === 'look') {
       if (!ok(m.look)) return;
@@ -35621,10 +35665,29 @@ const Skins = (() => {
       return;
     }
     const r = om.call(this, m);
-    if (m && m.t === 'room') this.sendLook();
+    // 新玩家进房/名单变化时补发自己的外观：房间服务不会替新来的玩家缓存别人之前的 look，
+    // 以前晚进的人常常只能看到史蒂夫。这里在所有客户端都补发一次（单发很小，自定义皮肤才带 PNG）。
+    if (m && (m.t === 'room' || m.t === 'players' || (m.t === 'spawn' && m.type === 'player'))) kickLook(this);
+    if (m && m.t === 'room') { try { this._lookKey = Skins.key(this.g); } catch (e) { } this.sendLook(); }
     return r;
   };
-  NetClient.prototype.sendLook = function () { try { this.send({ t: 'look', look: Skins.share(this.g) }); } catch (e) { } };
+  NetClient.prototype.sendLook = function () { try { if (this.room) this.send({ t: 'look', look: Skins.share(this.g) }); } catch (e) { } };
+  // 每 10 秒补一次 look，并在换皮肤/披风/前缀后立刻发；单发重复的很小，可靠优先。
+  const nt = NetClient.prototype.tick;
+  NetClient.prototype.tick = function () {
+    const r = nt.call(this);
+    try {
+      if (this.room && this.ws && this.ws.readyState === 1 && this.g && this.g.player) {
+        const tc = this.g.tickCount | 0;
+        if (tc % 10 === 0) {
+          const k = Skins.key(this.g);
+          if (k !== this._lookKey) { this._lookKey = k; this.sendLook(); }
+          else if (tc % 200 === 0) this.sendLook();
+        }
+      }
+    } catch (e) { }
+    return r;
+  };
   // a player who appears gets the look already known for its name
   const dm = Game.prototype.drawMob;
   Game.prototype.drawMob = function (e, ip, a, env, l) {
@@ -38587,9 +38650,10 @@ Extras.drawPlayerList = function (ui) {
   hl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 3 + i * 9, '#FFFFFF'); });
   Font.center(c, title, ui.w / 2, y + 3 + hh, '#FFFF55');
   rows.slice(0, 12).forEach((p, i) => {
-    const yy = y + 15 + hh + i * rh, tag = (p.host ? '（房主）' : '') + (p.self ? '（你）' : '');
-    if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 48), x + 4, yy, '#FFFFFF');
-    else Font.draw(c, fitText(p.name + tag, w - 48), x + 4, yy, '#FFFFFF');
+    const adn = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name);
+    const yy = y + 15 + hh + i * rh, tag = (adn ? '（管理员）' : '') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tcol = adn ? '#FFD24A' : '#FFFFFF';
+    if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 48), x + 4, yy, tcol);
+    else Font.draw(c, fitText((adn ? '★ ' : '') + p.name + tag, w - 48), x + 4, yy, tcol);
     const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
     Font.draw(c, txt, x + w - 4 - Font.width(txt), yy, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
   });
@@ -41069,8 +41133,9 @@ const p2pLook = (l) => {
   const skin = p2pSkin(l.skin);
   // (a custom skin travels with its PNG once; Skins.accept keeps it in memory for this page)
   if (skin && skin.startsWith('r:') && l.png) { try { Skins.accept(l); } catch (e) { } }
-  return { skin, slim: !!l.slim, cape: p2pWord(l.cape) && typeof Capes !== 'undefined' && Capes.info(l.cape) ? l.cape : null, hat: p2pWord(l.hat), pet: p2pWord(l.pet), pre: p2pWord(l.pre) };
+  return { skin, slim: !!l.slim, cape: p2pWord(l.cape) && typeof Capes !== 'undefined' && Capes.info(l.cape) ? l.cape : null, hat: p2pWord(l.hat), pet: p2pWord(l.pet), pre: p2pWord(l.pre), ad: l.ad ? 1 : 0 };
 };
+const p2pAd = () => (typeof Account !== 'undefined' && Account.isAdmin ? 1 : 0);
 // a list (block changes) in as many messages as the connection takes, each one standing alone: a /fill of some 13,000
 // blocks is more than 256 KB, and the whole change was lost for the guests (measured with a 4 KB limit: 3,584 blocks,
 // 60,946 bytes, 'message too large')
@@ -41729,8 +41794,9 @@ class LocalHost {
     for (let i = 0; i < parts.length; i++) if (!p.link.sendBulk(parts[i])) { metaQ.push(...parts.slice(i)); break; }
     // (flat and structures: what the guest's world generates from the seed - without them a superflat host's guests
     // walked on normal terrain, feedback 11-01 20:36 / 20:38)
-    const hostLook = Skins.share(g), looks = [{ name: this.hostName(), look: hostLook }];
-    for (const q of this.peers.values()) if (q.joined) looks.push({ name: q.name, look: q.skinWire || null });
+    const hostLook = Object.assign({}, Skins.share(g), { ad: p2pAd() });
+    const looks = [{ name: this.hostName(), look: hostLook }];
+    for (const q of this.peers.values()) if (q.joined) looks.push({ name: q.name, look: q.skinWire || (q.look ? { ...q.look, ad: q.ad ? 1 : 0 } : null) });
     this.hostLook = hostLook; this.hostLookKey = Skins.key(g);
     const wm = {
       t: 'welcome', name: m.name, seed: m.seed, gen: m.gen, flat: !!m.flat, flatLayers: m.flatLayers, flatBiome: m.flatBiome, flatOpts: m.flatOpts, biome: m.biome, worldType: m.worldType, experiments: m.experiments, gameRules: g.gameRules || m.gameRules || {},
@@ -41741,13 +41807,29 @@ class LocalHost {
       hostLook, looks,
     };
     // welcome 是进房的必需包：自定义皮肤 PNG 等可选字段太大时逐级去掉，绝不让它被背压/大小挡掉。
-    let sent = p.link.send(wm);
-    if (!sent) { delete wm.looks; delete wm.hostLook; sent = p.link.send(wm); }
+    let sent = p.link.send(wm), looksDropped = false;
+    if (!sent) { delete wm.looks; delete wm.hostLook; looksDropped = true; sent = p.link.send(wm); }
     if (!sent) { delete wm.saved; sent = p.link.send(wm); }
     if (!sent) { delete wm.roster; sent = p.link.send(wm); }
     if (!sent) setTimeout(() => { if (this.peers.get(p.id) === p) p.link.send(wm); }, 500);
     p.welcomeMsg = wm;
     p.joined = true; p.dimWait = false; p.dimSeq = 0;
+    // welcome 太大时皮肤列表会先被去掉（保进房优先）：进房后再逐条补发 look，晚来的玩家就不会一直显示史蒂夫。
+    if (looksDropped) setTimeout(() => {
+      const sendOne = (i) => {
+        if (this.peers.get(p.id) !== p || !p.joined) return;
+        const it = looks[i]; if (!it) return;
+        if (it.look) {
+          const msg = { t: 'look', name: it.name, look: it.look };
+          if (!p.link.send(msg)) {
+            const slimMsg = Object.assign({}, msg, { look: Object.assign({}, it.look) }); delete slimMsg.look.png;
+            if (!p.link.send(slimMsg)) p.link.send({ t: 'look', name: it.name, look: { skin: null, slim: false, ad: it.look.ad ? 1 : 0 } });
+          }
+        }
+        setTimeout(() => sendOne(i + 1), 70);
+      };
+      sendOne(0);
+    }, 350);
     p.avatar = new GuestAvatar(g, p, sp[0], sp[1], sp[2]);
     g.entities.push(p.avatar);
     g.ui.message(`${p.name} 加入了游戏`, '#FFFF55');
@@ -41834,7 +41916,7 @@ class LocalHost {
           if (d > 2.5) return; // a state sent before the guest received its tp: don't pull the avatar back
           p.tpGuard = null;
         }
-        p.state = m;
+        p.state = m; p.ad = m.ad ? 1 : 0;
         const a = this.avatarOf(p);
         a.netPos = m.pos.slice(0, 3); a.lerpN = 2; a.netYaw = m.yaw; a.netHead = m.yaw; a.netPitch = m.pitch; a.sneaking = !!m.sneak;
         if (m.swing) a.swingT = 6; a.heldId = p2pItem(m.held); a.armorItems = (Array.isArray(m.armor) ? m.armor : []).map((id) => (p2pItem(id) == null ? null : { id, count: 1 }));
@@ -41842,15 +41924,16 @@ class LocalHost {
         if (m.look) {
           const look = p2pLook(m.look);
           if (look) {
+            look.ad = p.ad;
             a.look = look;
             const key = [look.skin || '', look.slim ? 1 : 0, look.cape || '', look.hat || '', look.pet || '', look.pre || ''].join('|');
-            if (p.skinKey !== key) {
-              p.skinKey = key;
-              p.skinWire = m.look.png && look.skin && look.skin.startsWith('r:') ? { ...m.look, skin: look.skin, slim: !!look.slim } : { ...look };
+            if (p.skinKey !== key || p.adKey !== p.ad) {
+              p.skinKey = key; p.adKey = p.ad;
+              p.skinWire = Object.assign({}, m.look.png && look.skin && look.skin.startsWith('r:') ? { ...m.look, skin: look.skin, slim: !!look.slim } : { ...look }, { ad: p.ad });
               this.toAll({ t: 'look', name: p.name, look: p.skinWire }, p);
             }
           }
-        }
+        } else if (a.look && a.look.ad !== p.ad) { a.look = { ...a.look, ad: p.ad }; }
         break;
       }
       // 房客打方块 / 受伤 / 吃东西的声音：房主播放，并转给其他房客（不再回传给说话的人）
@@ -41901,7 +41984,7 @@ class LocalHost {
         if (e && e.hurt && typeof m.dmg === 'number' && m.dmg > 0 && m.dmg < 100) e.hurt(m.dmg, { type: 'player', attacker: p.avatar, player: true, kb: m.kb });
         break;
       }
-      case 'chat': { const t = String(m.text || '').slice(0, 256); if (!t) break; g.ui.message(`<${p.name}> ${t}`); this.toAll({ t: 'chat', name: p.name, text: t }, p); break; }
+      case 'chat': { const t = String(m.text || '').slice(0, 256); if (!t) break; const ad = p.ad || (m.ad ? 1 : 0); const nm = (ad ? '[管理员] ' : '') + p.name; g.ui.message(`<${nm}> ${t}`); this.toAll({ t: 'chat', name: p.name, text: t, ad }, p); break; }
       // 房客在开发者菜单改名字：只改显示名，不动它的存档（存档按原名字保存）
       case 'rename': {
         const n = String(m.name || '').trim().slice(0, 16); if (!n || !p.joined) break;
@@ -42030,7 +42113,7 @@ class LocalHost {
     // (the host changed its skin while friends are in: tell them once, with the PNG if it is a custom skin)
     if (g.tickCount % 40 === 0) {
       const key = Skins.key(g);
-      if (this.hostLookKey !== key) { this.hostLookKey = key; this.hostLook = Skins.share(g); this.toAll({ t: 'look', name: this.hostName(), look: this.hostLook }); }
+      if (this.hostLookKey !== key) { this.hostLookKey = key; this.hostLook = Object.assign({}, Skins.share(g), { ad: p2pAd() }); this.toAll({ t: 'look', name: this.hostName(), look: this.hostLook }); }
     }
   }
   // a snapshot in as many messages as the connection's message size needs (all but the last say more: 1; the guest
@@ -42077,7 +42160,7 @@ class LocalHost {
     }
     // the host itself, as a player
     const hp = g.player;
-    rows.push({ e: null, host: true, x: hp.pos[0], z: hp.pos[2], r: [-1, 'player', +hp.pos[0].toFixed(2), +hp.pos[1].toFixed(2), +hp.pos[2].toFixed(2), +hp.yaw.toFixed(2), { pid: 'host', name: this.hostName(), look: this.portableLook(), held: hp.inv.held ? hp.inv.held.id : null, armor: hp.inv.slots.slice(36, 40).map((s) => s && s.id), sneak: !!hp.sneaking, swing: hp.swingT > 0, pitch: hp.pitch, swim: !!hp.swimming }] });
+    rows.push({ e: null, host: true, x: hp.pos[0], z: hp.pos[2], r: [-1, 'player', +hp.pos[0].toFixed(2), +hp.pos[1].toFixed(2), +hp.pos[2].toFixed(2), +hp.yaw.toFixed(2), { pid: 'host', name: this.hostName(), look: Object.assign({}, this.portableLook(), { ad: p2pAd() }), held: hp.inv.held ? hp.inv.held.id : null, armor: hp.inv.slots.slice(36, 40).map((s) => s && s.id), sneak: !!hp.sneaking, swing: hp.swingT > 0, pitch: hp.pitch, swim: !!hp.swimming }] });
     this.snapTick = g.tickCount; this.snapRows = rows;
     return rows;
   }
@@ -42122,8 +42205,8 @@ class LocalHost {
     for (const p of this.peers.values()) if (p.joined && String(p.name).toLowerCase() === n && p.link && p.link.send) p.link.send({ t: 'modperm', perms: cur });
   }
   roster() {
-    const out = [{ name: this.hostName(), ping: 0, host: true }];
-    for (const p of this.peers.values()) if (p.joined) out.push({ name: p.name, ping: typeof p.latency === 'number' ? p.latency : null });
+    const out = [{ name: this.hostName(), ping: 0, host: true, ad: p2pAd() }];
+    for (const p of this.peers.values()) if (p.joined) out.push({ name: p.name, ping: typeof p.latency === 'number' ? p.latency : null, ad: p.ad ? 1 : 0 });
     return out;
   }
   sendRoster() { this.toAll({ t: 'roster', players: this.roster() }); }
@@ -42327,7 +42410,7 @@ class LocalGuest {
     this.wkeys = null; this.wbes = null; this.wkeysD = null; this.wbesD = null;
     for (const [k, be] of wbes0) if (beKey(k) && be && typeof be === 'object') this.beSnap.set(k, beJson(be));
     this.roster = Array.isArray(m.roster) ? m.roster.slice() : [{ name: m.host || '房主', ping: 0, host: true }];
-    if (!this.roster.some((p) => p.name === this.name)) this.roster.push({ name: this.name, ping: null });
+    if (!this.roster.some((p) => p.name === this.name)) this.roster.push({ name: this.name, ping: null, ad: p2pAd() });
     // skins already known when entering: the host and the other guests, each with its PNG when custom
     if (Array.isArray(m.looks)) for (const x of m.looks) { const l = p2pLook(x && x.look); if (l && x.name) this.looks.set(String(x.name), l); }
     if (m.hostLook) { const l = p2pLook(m.hostLook); if (l) this.looks.set(m.host || '房主', l); }
@@ -42468,7 +42551,7 @@ class LocalGuest {
         break;
       }
       case 'xp': g.addXp(m.n | 0); Sound.ev && Sound.ev('entity.experience_orb.pickup', null, 0.1, 1); break;
-      case 'chat': g.ui.message(m.sys ? m.text : `<${m.name}> ${m.text}`, m.sys ? '#FFFF55' : '#FFFFFF'); break;
+      case 'chat': { const adn = !m.sys && (m.ad || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(m.name))); g.ui.message(m.sys ? m.text : `<${adn ? '[管理员] ' : ''}${m.name}> ${m.text}`, m.sys ? '#FFFF55' : '#FFFFFF'); break; }
       case 'mark': Marks.add(String(m.name).slice(0, 16), (m.pos || []).map((v) => v | 0)); g.ui.message(`${m.name} 标记了一个位置`, '#FFD24A'); break;
       case 'tp': {
         const p = g.player; if (!p || !Array.isArray(m.pos) || m.pos.length < 3) break;
@@ -42528,13 +42611,13 @@ class LocalGuest {
   sendState(final) {
     const g = this.g, p = g.player; if (!p) return;
     const m = { t: 'state', pos: p.pos.map((v) => +v.toFixed(2)), yaw: +p.yaw.toFixed(3), pitch: +p.pitch.toFixed(3), sneak: !!p.sneaking, swing: p.swingT > 0, held: p.inv.held ? p.inv.held.id : null,
-      armor: p.inv.slots.slice(36, 40).map((s) => s && s.id), mode: g.mode, dead: p.deathTime > 0, flying: !!p.flying, swim: !!p.swimming, dim: g.dim };
+      armor: p.inv.slots.slice(36, 40).map((s) => s && s.id), mode: g.mode, dead: p.deathTime > 0, flying: !!p.flying, swim: !!p.swimming, dim: g.dim, ad: p2pAd() };
     // (the look is big with a custom skin's PNG: only the first state and after a change carry it)
     const key = Skins.key(g), lookChanged = final || key !== this.lookKey;
     // 站着不动、状态没变时不重复 10 次/秒发同样的 state；每秒补一次心跳，final 或换皮肤/切维度必发
     const sKey = m.pos[0] + ',' + m.pos[1] + ',' + m.pos[2] + ',' + m.yaw + ',' + m.pitch + ',' + (m.sneak ? 1 : 0) + (m.swing ? 1 : 0) + ',' + m.held + ',' + m.armor.join('-') + ',' + m.mode + (m.dead ? 1 : 0) + (m.flying ? 1 : 0) + (m.swim ? 1 : 0) + ',' + m.dim;
     if (!final && !lookChanged && sKey === this.stateKey && g.tickCount % 20 !== 0) return;
-    if (lookChanged) m.look = Skins.share(g);
+    if (lookChanged) m.look = Object.assign({}, Skins.share(g), { ad: m.ad });
     if (this.send(m)) { this.stateKey = sKey; if (lookChanged) this.lookKey = key; }
     if (final || g.tickCount % 200 === 0) this.send({ t: 'pstate', data: { pos: [...p.pos], yaw: p.yaw, pitch: p.pitch, health: p.health, food: p.food, sat: p.saturation, xp: p.xp, inv: p.inv.slots, sel: p.inv.sel, flying: p.flying, dim: g.dim, effects: [] } });
   }
@@ -42876,8 +42959,10 @@ function p2pTpExec(g, ctx, a) {
   runCommand = function (g, text) {
     // 本地房间的客人也允许执行命令：命令在客人本地执行，setblock/fill 等改动仍经 World.setBlock
     // 回到房主；这样 /gamemode、/tp、/give、计分板等不会因为“在房间里”而完全失效。
-    if (g.p2pGuest) { if (text.startsWith('/')) return rc(g, text); g.ui.message(`<${g.p2pGuest.name}> ${text}`); g.p2pGuest.send({ t: 'chat', text }); return; }
-    if (g.p2pHost && !text.startsWith('/')) { const n = g.playerName || (Account.loggedIn && Account.name) || '房主'; g.ui.message(`<${n}> ${text}`); g.p2pHost.toAll({ t: 'chat', name: n, text }); return; }
+    const pAdm = typeof Account !== 'undefined' && (Account.isAdmin || (Account.isAdminName && Account.isAdminName(g.playerName || '')));
+    const pTag = (n) => (pAdm || (Account.isAdminName && Account.isAdminName(n)) ? '[管理员] ' : '') + n;
+    if (g.p2pGuest) { if (text.startsWith('/')) return rc(g, text); g.ui.message(`<${pTag(g.p2pGuest.name)}> ${text}`); g.p2pGuest.send({ t: 'chat', text, ad: p2pAd() }); return; }
+    if (g.p2pHost && !text.startsWith('/')) { const n = g.playerName || (Account.loggedIn && Account.name) || '房主'; g.ui.message(`<${pTag(n)}> ${text}`); g.p2pHost.toAll({ t: 'chat', name: n, text, ad: p2pAd() }); return; }
     return rc(g, text);
   };
   // markers in a local room go through the host
@@ -43081,7 +43166,8 @@ class LocalRoomStatusScreen extends MenuScreen {
       rw.forEach((p, i) => {
         const y = 96 + i * 18;
         c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, w - 8, 16);
-        Font.draw(c, fitText(p.name, w - 78), 6, y + 4, '#FFFFFF');
+        const adn = i === 0 ? (typeof Account !== 'undefined' && Account.isAdmin) : (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name));
+        Font.draw(c, fitText((adn ? '★ ' : '') + p.name + (adn && i !== 0 ? '（管理员）' : ''), w - 78), 6, y + 4, adn ? '#FFD24A' : '#FFFFFF');
         const txt = i === 0 ? '房主' : typeof p.latency === 'number' ? p.latency + 'ms' : '…';
         Font.draw(c, txt, w - 58 - Font.width(txt) - 2, y + 4, typeof p.latency === 'number' && p.latency > 300 ? '#FF8080' : '#80FF80');
       });
@@ -43097,7 +43183,8 @@ class LocalRoomStatusScreen extends MenuScreen {
     rows.forEach((p, i) => {
       const y = (compact ? 76 : 80) + i * (compact ? 16 : 18), h = compact ? 14 : 16;
       c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 152, y, 290, h);
-      Font.draw(c, fitText(i === 0 ? p.name : p.name, 180), cx - 148, y + (compact ? 3 : 4), '#FFFFFF');
+      const adn = i === 0 ? (typeof Account !== 'undefined' && Account.isAdmin) : (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name));
+      Font.draw(c, fitText((adn ? '★ ' : '') + p.name + (adn && i !== 0 ? '（管理员）' : ''), 180), cx - 148, y + (compact ? 3 : 4), adn ? '#FFD24A' : '#FFFFFF');
       const txt = i === 0 ? '房主' : typeof p.latency === 'number' ? p.latency + 'ms' : '…';
       Font.draw(c, txt, cx + 50, y + (compact ? 3 : 4), typeof p.latency === 'number' && p.latency > 300 ? '#FF8080' : '#80FF80');
     });
@@ -43615,13 +43702,14 @@ class LocalGuestRoomScreen extends MenuScreen {
     if (!G) { Font.center(c, '不在联机房间', cx, 50, '#A0A0A0'); return; }
     const nar = ui.w < 320, tx = nar ? 4 : cx - 102, tw = nar ? ui.w - 8 : 100, px = nar ? ui.w - 8 : cx + 4;
     Font.draw(c, fitText('房间邀请码 ' + G.code, nar ? ui.w - 8 : 240), tx, 54, '#FFFF55');
-    Font.draw(c, fitText('房主：' + (G.hostName || '房主'), nar ? ui.w - 8 : 240), tx, 76, '#FFFFFF');
+    { const ha = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(G.hostName); Font.draw(c, fitText((ha ? '★ 管理员 · 房主：' : '房主：') + (G.hostName || '房主'), nar ? ui.w - 8 : 240), tx, 76, ha ? '#FFD24A' : '#FFFFFF'); }
     const roster = (G.roster && G.roster.length) ? G.roster : [{ name: G.hostName || '房主', host: true, ping: 0 }, { name: G.name, self: true, ping: G.latency }];
     const top = 92, maxRows = Math.max(1, Math.floor((ui.h - top - 58) / 14));
     Font.draw(c, '房间成员', tx, top, '#A0A0A0');
     roster.slice(0, maxRows).forEach((p, i) => {
       const y = top + 11 + i * 14;
-      Font.draw(c, fitText((p.name || '玩家') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tw), tx, y, '#FFFFFF');
+      const adn = typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name);
+      Font.draw(c, fitText((adn ? '★ ' : '') + (p.name || '玩家') + (adn ? '（管理员）' : '') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tw), tx, y, adn ? '#FFD24A' : '#FFFFFF');
       const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
       Font.draw(c, txt, px - (nar ? Font.width(txt) : 0), y, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
     });
@@ -48705,7 +48793,7 @@ function devClearHostile(g, radius) {
   // 独立「模组」界面：不依赖管理员账号，只要不在联机房间里就能用。
   // 它和开发者调试分开，专门放三个内置模组的开关和范围，适合在静态站上自己测试。
   class ModsScreen extends OptionsListScreen {
-    constructor(game, parent) { super(game, parent, '模组 · 高级', 'mods'); this.titleY = 12; this.pauses = game.state === 'play'; }
+    constructor(game, parent) { super(game, parent, '模组管理', 'mods'); this.titleY = 12; this.pauses = game.state === 'play'; }
     solo() { const g = this.game; return !(g.net || g.p2pHost || g.p2pGuest); }
     options() {
       const g = this.game, s = g.settings, solo = this.solo(), onoff = (v) => v ? '开' : '关';
@@ -48717,6 +48805,8 @@ function devClearHostile(g, radius) {
           tip: tip(['矿石与原木：只连锁矿物和原木', '同族：深板岩矿、去皮木头、各色羊毛陶瓦算同一族', '同标签：原版方块标签 + 数据包 tags/block', '全部相连：碰到什么挖什么，清场地用']) },
         { label: () => '矿透视：' + onoff(g.modUse('ore')), onClick: () => g.modSet('ore', !g.modUse('ore')), wide: true, enabled: solo,
           tip: tip(['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿']) },
+        { label: '小地图设置…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true, gold: true,
+          tip: ['小地图位置（四角/任意 XY）、大小、缩放、透明度、路标、方位、箭头、边框', '还能打开种子地图 / 3D 地图查看器'] },
         { label: () => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), onClick: () => { s.modAppleSkin = s.modAppleSkin === false; g.saveSettings(); }, wide: true,
           tip: ['饥饿条上叠加金色饱和度；食物提示里显示饥饿值、饱和度和效果概率', '纯客户端显示，不改存档'] },
         { slider: true, wide: true, enabled: solo, value: (clamp(Number(s.modChainR) || 4, 1, 8) - 1) / 7,
@@ -48733,8 +48823,6 @@ function devClearHostile(g, radius) {
           label: () => '矿透范围：' + clamp(Math.round(Number(s.modOreR) || 4), 2, 8) + ' 个区块',
           onChange: (v) => { s.modOreR = Math.round(2 + v * 6); g.saveSettings(); g._oreCache = null; },
           tip: ['范围越大扫描越慢；手机上建议 3~4 个区块'] },
-        { label: '小地图设置…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true,
-          tip: ['自定义小地图位置（左上/右上/左下/右下/任意 XY）、大小、缩放、透明度、路标、方位、箭头、边框', '还能打开种子地图 / 3D 地图查看器'] },
         { label: '恢复默认', onClick: () => {
           s.modChain = false; s.modOre = false; s.modChainR = 4; s.modOreR = 4; s.modAppleSkin = true;
           s.modChainMode = 0; s.modChainMax = 0; s.modChainSneak = true;
@@ -48746,7 +48834,7 @@ function devClearHostile(g, radius) {
     drawExtra(ui) {
       ui.listBackground(this.top, this.bottom);
       const c = ui.ctx, w = ui.w, solo = this.solo();
-      Font.center(c, solo ? '仅单机生效 · 设置只保存在本机' : '联机中已锁定 · 模组由房主控制', w / 2, 23, solo ? '#80FF80' : '#FFAA00');
+      Font.center(c, solo ? '含小地图设置 · 设置只保存在本机' : '含小地图设置 · 连锁/矿透由房主控制', w / 2, 23, solo ? '#80FF80' : '#FFAA00');
       const badge = '高级', bw = Font.width(badge) + 10;
       c.fillStyle = 'rgba(246,205,80,0.16)'; c.fillRect(w - bw - 8, 7, bw, 14);
       Font.center(c, badge, w - bw / 2 - 8, 9, '#FFE27A');

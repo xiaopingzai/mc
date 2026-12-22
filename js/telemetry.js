@@ -376,10 +376,7 @@ class FeedbackScreen extends FormScreen {
     const shotY = y + 64, half = Math.floor((fw - 6) / 2);
     const by = compact ? u.h - 28 : y + 126;
     const admin = typeof Account !== 'undefined' && Account.isAdmin;
-    const aw = Math.min(108, u.w - 16);
-    const abtn = admin ? { x: u.w - 8 - aw, y: 2, w: aw, h: 16, label: '反馈管理', gold: true,
-      tip: ['只有管理员（xpz）能看到：全部反馈、上下文和截图，标记状态、回复'],
-      onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new AdminFeedbackScreen(this.game, this)); } } : null;
+    const bw3 = Math.floor((fw - 12) / 3);
     this.widgets = this.done ? [
       { x: cx - 100, y: u.h - 52, w: 200, h: 20, label: '查看我的反馈', onClick: () => this.game.ui.open(new MyFeedbackScreen(this.game, this.parent)) },
       { x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '完成', onClick: () => this.back() },
@@ -388,10 +385,12 @@ class FeedbackScreen extends FormScreen {
       { x: fx, y, w: fw, h: 20, label: () => '类型：' + FEEDBACK_KINDS[this.kind][1], onClick: () => { this.kind = (this.kind + 1) % FEEDBACK_KINDS.length; } },
       { x: fx, y: shotY, w: half, h: 20, label: () => '附带截图：' + (this.withShot ? '是' : '否'), enabled: !!this.shot, tip: this.shot ? [this.shotName || '打开这个界面之前的游戏画面'] : ['没有自动截图；可以点右边选择一张图片'], onClick: () => { this.withShot = !this.withShot; } },
       { x: fx + half + 6, y: shotY, w: half, h: 20, label: () => this.shot ? '换一张截图…' : '选择截图…', tip: ['从手机相册或电脑里选图片；会自动压缩后随反馈上传'], onClick: () => this.pickShot() },
-      { x: fx, y: by, w: half, h: 20, label: () => this.sending ? '发送中…' : '发送', enabled: !this.sending, onClick: () => this.submit() },
-      { x: fx + half + 6, y: by, w: half, h: 20, label: '取消', onClick: () => this.back() },
-    ];
-    if (abtn) this.widgets.push(abtn);
+      { x: fx, y: by, w: admin ? bw3 : half, h: 20, label: () => this.sending ? '发送中…' : '发送', enabled: !this.sending, onClick: () => this.submit() },
+      { x: fx + (admin ? bw3 + 6 : half + 6), y: by, w: admin ? bw3 : half, h: 20, label: '取消', onClick: () => this.back() },
+      admin ? { x: fx + 2 * (bw3 + 6), y: by, w: bw3, h: 20, label: '反馈管理', gold: true,
+        tip: ['只有管理员（xpz）能看到：全部反馈、上下文和截图，标记状态、回复'],
+        onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new AdminFeedbackScreen(this.game, this)); } } : null,
+    ].filter(Boolean);
     // 手机上不要自动弹键盘：键盘会盖住发送按钮；点输入框再弹出
     if (!this.done && !(typeof TouchDevice !== 'undefined' && TouchDevice.kind === 'phone')) this.focus('text');
   }
@@ -505,6 +504,7 @@ class MyFeedbackScreen extends MenuScreen {
     const u = this.game.ui, cx = u.w / 2, by = u.h - 44;
     this.per = Math.max(2, Math.floor((u.h - 120) / 56));
     const btns = [{ x: cx - 55, y: by, w: 110, h: 20, label: '返回', onClick: () => this.game.ui.open(this.parent) }];
+    if (u.w >= 350 && typeof Account !== 'undefined' && Account.isAdmin) btns.push({ x: cx - 175, y: by, w: 110, h: 20, gold: true, label: '反馈管理', tip: ['全部反馈、上下文和截图，标记状态、回复'], onClick: () => this.game.ui.open(new AdminFeedbackScreen(this.game, this)) });
     if (this.items && this.items.length > this.per) {
       const pages = Math.ceil(this.items.length / this.per);
       if (this.page > 0) btns.push({ x: cx - 225, y: by, w: 100, h: 20, label: '上一页', onClick: () => { this.page--; this.layout(); } });
