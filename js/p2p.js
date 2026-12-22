@@ -422,6 +422,61 @@ const p2pTinyHttpBase = () => {
   const b = p2pTinyBase(); if (!b) return '';
   return b.replace(/^ws/i, 'http').replace(/\/p2p$/i, '');
 };
+// 联机方式：auto = TinyMC 优先、不在 TinyMC 时回退经典信令；tinymc = 仅 TinyMC；classic = 仅公共 MQTT/HTTP。
+// 选择记在本机 localStorage，页面参数 ?p2pMode=auto|tinymc|classic 可临时覆盖。
+const P2P_MODE_KEY = 'opusmc-p2p-mode';
+const p2pMode = () => {
+  try {
+    const q = new URLSearchParams(location.search);
+    const qv = q.get('p2pMode') || q.get('p2pmode');
+    if (qv === 'tinymc' || qv === 'classic' || qv === 'auto') return qv;
+    const v = localStorage.getItem(P2P_MODE_KEY);
+    if (v === 'tinymc' || v === 'classic' || v === 'auto') return v;
+  } catch (e) { }
+  try { const c = window.NET_CONFIG && NET_CONFIG.p2pMode; if (c === 'tinymc' || c === 'classic' || c === 'auto') return c; } catch (e) { }
+  return 'auto';
+};
+const p2pSetMode = (m) => {
+  m = (m === 'tinymc' || m === 'classic') ? m : 'auto';
+  try { localStorage.setItem(P2P_MODE_KEY, m); } catch (e) { }
+  return m;
+};
+const p2pCycleMode = () => {
+  const seq = ['auto', 'tinymc', 'classic'];
+  return p2pSetMode(seq[(seq.indexOf(p2pMode()) + 1) % seq.length]);
+};
+const p2pModeLabel = (m) => { m = m || p2pMode(); return m === 'classic' ? '经典' : m === 'tinymc' ? 'TinyMC' : '自动'; };
+const p2pModeShort = (m) => { m = m || p2pMode(); return m === 'classic' ? '经典' : m === 'tinymc' ? 'Tiny' : '自动'; };
+const p2pModeTip = (m) => {
+  m = m || p2pMode();
+  return m === 'auto'
+    ? ['自动：房间在 TinyMC 就用 TinyMC（WebSocket 信令 + 打洞失败自动中转）', '不在 TinyMC 时回退公共 MQTT / HTTP 信令', '点一下切换：仅 TinyMC / 仅经典']
+    : m === 'tinymc'
+      ? ['仅 TinyMC：使用 TinyMC 的 WebSocket /p2p 信令', '打洞失败自动走同一条连接中转，不连公共 MQTT / HTTP', '点一下切换：仅经典']
+      : ['仅经典：只用公共 MQTT + 旧版 HTTP 信令', '不连接 TinyMC 服务器，也不显示 TinyMC 房间', '点一下切换：自动（TinyMC 优先）'];
+};
+const p2pTinyEnabled = () => p2pMode() !== 'classic' && !!p2pTinyWsUrl();
+const p2pTinyIce = (ice) => {
+  if (!ice) return p2pIceNow();
+  const out = [], seen = new Set();
+  const add = (s) => {
+    if (!s) return;
+    const raw = Array.isArray(s.urls) ? s.urls : [s.urls];
+    const urls = raw.filter((u) => typeof u === 'string' && u);
+    if (!urls.length) return;
+    const key = urls.slice().sort().join('|');
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(Object.assign({}, s, { urls: Array.isArray(s.urls) ? urls : urls[0] }));
+  };
+  for (const s of (ice.iceServers || [])) add(s);
+  // TinyMC 默认只给 Google STUN；国内网络补上 QQ / 小米 / B站 STUN，更容易打洞直连（不塞旧 TURN）。
+  if (!ice.relayOnly) for (const s of p2pIceDefault.iceServers) {
+    const u = Array.isArray(s.urls) ? s.urls.join(' ') : String(s.urls || '');
+    if (/^stun:/i.test(u)) add(s);
+  }
+  return { iceServers: out, relayOnly: !!ice.relayOnly };
+};
 function p2pTinyB64Enc(u8) {
   let s = ''; const CH = 0x8000;
   for (let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
@@ -434,13 +489,16 @@ function p2pTinyB64Dec(str) {
 }
 class P2PTinyRelayLink {
   constructor(ws, to, onMsg) { this.ws = ws; this.to = to || null; this.onMsg = onMsg; this.isRelay = true; this.closed = false; }
-  maxSize() { return 128 * 1024; } // base64 后约 175KB，远低于服务端 900000 字符上限
+  maxSize() { return 48 * 1024; } // 与 TinyMC 客户端一致；base64 后约 64KB，避免大帧卡主线程
   bulkOpen() { return false; }
-  backlog() { return this.ws && this.ws.bufferedAmount ? Math.ceil(this.ws.bufferedAmount / 4) : 0; }
+  // 返回 WebSocket 线上实际排队字节数（base64 已膨胀 4/3，不能除以 4）
+  backlog() { return this.ws && this.ws.bufferedAmount ? this.ws.bufferedAmount : 0; }
   checkAlive() { }
   send(o) {
     const ws = this.ws;
     if (this.closed || !ws || ws.readyState !== 1) return false;
+    // 硬上限防止长时间断网时把内存撑爆；正常方块/控制消息优先于大块快照放行
+    if ((ws.bufferedAmount || 0) > (4 << 20)) return false;
     const data = o instanceof Uint8Array || typeof o === 'string' ? o : JSON.stringify(o);
     if (p2pBytes(data) > this.maxSize()) { console.warn('p2p relay: message too large', o && o.t, p2pBytes(data)); return false; }
     let k = 'b', bytes;
@@ -450,7 +508,13 @@ class P2PTinyRelayLink {
     if (this.to) m.to = this.to;
     try { ws.send(JSON.stringify(m)); return true; } catch (e) { return false; }
   }
-  sendBulk(o) { return this.send(o); }
+  sendBulk(o) {
+    const ws = this.ws;
+    if (this.closed || !ws || ws.readyState !== 1) return false;
+    // 中转就一条 WebSocket：给大块数据单独限流，避免区块/快照把控制消息和操作卡在后面
+    if ((ws.bufferedAmount || 0) > (1 << 20)) return false;
+    return this.send(o);
+  }
   deliver(m) {
     if (this.closed || !m || typeof m.d !== 'string') return;
     let bytes; try { bytes = p2pTinyB64Dec(m.d); } catch (e) { return; }
@@ -730,7 +794,7 @@ class GuestAvatar extends NetPlayer {
 
 // ================================== the host ==================================
 class LocalHost {
-  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.allow3d = this.opts.allow3d !== false; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.blockIdx = new Map(); this.snapTick = -1; this.snapRows = null; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.tinySig = null; this.sigMode = ''; this.dimSeq = 0; }
+  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.allow3d = this.opts.allow3d !== false; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.blockIdx = new Map(); this.snapTick = -1; this.snapRows = null; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.tinySig = null; this.sigMode = ''; this.dimSeq = 0; this._tinyClosing = false; this._tinyReconnectTO = null; this._tinyReconnectStart = 0; }
   async open() {
     this.state = 'connecting';
     return this.openSignal();
@@ -763,32 +827,81 @@ class LocalHost {
     // (a peer that never opens its data channel: let go after 30s)
     setTimeout(() => { if (this.peers.get(id) === p && !p.joined) this.dropPeer(id, '没连上（中继不通）'); }, 30000);
   }
-  // 房间信令：配置了 TinyMC 联机地址时先走其 WebSocket /p2p（同时兼作打洞失败后的中转）；
-  // 连不上再回退公共 MQTT，最后旧版 HTTP 轮询 / p2p.php。
+  bindTinyHostSig(sig) {
+    sig.onPeer = (id, name, admin) => this.addPeer(id, name, admin);
+    sig.onSignal = (from, data) => {
+      const p = this.peers.get(from);
+      if (p && p.link && p.link.signal) p.link.signal(data, (d) => this.sig(from, d)).catch((err) => console.warn('p2p signal', err));
+    };
+    sig.onRelayReq = (from) => { if (this.sigMode === 'ws' && this.tinySig === sig) this.switchRelay(from); };
+    sig.onRelayData = (from, m) => { const p = this.peers.get(from); if (p && p.link && p.link.deliver) p.link.deliver(m); };
+    sig.onGone = (id) => {
+      const p = this.peers.get(id); if (!p) return;
+      // TinyMC 的 gone 只说明房客的信令 WebSocket 断了；WebRTC 直连还在就保留，别把正常玩的人踢掉
+      if (p.link && !p.link.isRelay && p.link.dc && p.link.dc.readyState === 'open') {
+        p2pEv('房客信令连接断开，但 WebRTC 直连仍在线，保留房客');
+        return;
+      }
+      this.dropPeer(id, '离开了', true);
+    };
+    sig.onClosed = (why) => {
+      if (this.state === 'closed' || this._tinyClosing || this.sigMode !== 'ws' || this.tinySig !== sig) return;
+      sig.closed = true;
+      if (this._tinyReconnectTO) return;
+      if (!this._tinyReconnectStart) this._tinyReconnectStart = performance.now();
+      p2pEv('TinyMC 信令连接断开，正在重连…');
+      try { this.g.ui.message('联机信令断开，正在重连…已在房间里的直连朋友暂时不受影响', '#FFAA00'); } catch (e) { }
+      this._tinyReconnectTO = setTimeout(() => { this._tinyReconnectTO = null; this.reconnectTiny(); }, 500);
+    };
+  }
+  scheduleTinyReconnect(delay) {
+    if (this.state === 'closed' || this._tinyClosing || this.sigMode !== 'ws') return;
+    if (this._tinyReconnectTO) return;
+    this._tinyReconnectTO = setTimeout(() => { this._tinyReconnectTO = null; this.reconnectTiny(); }, delay || 900);
+  }
+  async reconnectTiny() {
+    if (this.state === 'closed' || this._tinyClosing || this.sigMode !== 'ws' || !p2pTinyEnabled()) return;
+    if (!this._tinyReconnectStart) this._tinyReconnectStart = performance.now();
+    if (performance.now() - this._tinyReconnectStart > 22000) {
+      this._tinyReconnectStart = 0;
+      p2pEv('TinyMC 信令重连超时');
+      try { this.g.ui.message('联机信令断开，新玩家暂时无法加入；已在房间里的直连朋友不受影响', '#FFAA00'); } catch (e) { }
+      return;
+    }
+    const sig = new P2PTinyHostSig(); this.bindTinyHostSig(sig);
+    try {
+      const m = await sig.open(this.code, this.hostName());
+      if (this.state === 'closed' || this._tinyClosing) { try { sig.close(); } catch (e) { } return; }
+      this.tinySig = sig; this.ice = p2pTinyIce(m.ice || this.ice);
+      let rel = 0;
+      // 服务器在宽限期内保留原房间和房客；把中转链路换到新 WebSocket 上即可恢复
+      for (const p of this.peers.values()) if (p.link && p.link.isRelay && p.link.ws !== undefined) { p.link.ws = sig.ws; rel++; }
+      this._tinyReconnectStart = 0;
+      p2pEv('TinyMC 信令已重连' + (rel ? '（已恢复 ' + rel + ' 条中转）' : ''));
+      try { this.g.ui.message('联机信令已重新连接', '#55FF55'); } catch (e) { }
+    } catch (e) {
+      if (this.state === 'closed' || this._tinyClosing) return;
+      this.scheduleTinyReconnect(1000 + Math.floor(Math.random() * 600));
+    }
+  }
+  // 房间信令：方式可选 auto（TinyMC 优先、不行回退 MQTT/HTTP）、tinymc（仅 TinyMC）、classic（仅经典）。
   async openSignal() {
-    if (p2pTinyWsUrl()) {
+    const pmode = p2pMode(), tinyWs = p2pTinyWsUrl();
+    if (tinyWs && pmode !== 'classic') {
       try {
         const code = (String(this.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || p2pMakeCode()).slice(0, 12);
-        const sig = new P2PTinyHostSig();
-        sig.onPeer = (id, name, admin) => this.addPeer(id, name, admin);
-        sig.onSignal = (from, data) => {
-          const p = this.peers.get(from);
-          if (p && p.link && p.link.signal) p.link.signal(data, (d) => this.sig(from, d)).catch((err) => console.warn('p2p signal', err));
-        };
-        sig.onRelayReq = (from) => this.switchRelay(from);
-        sig.onRelayData = (from, m) => { const p = this.peers.get(from); if (p && p.link && p.link.deliver) p.link.deliver(m); };
-        sig.onGone = (id) => this.dropPeer(id, '离开了', true);
-        sig.onClosed = (why) => {
-          if (this.state === 'closed') return;
-          try { this.g.ui.message('联机信令断开（' + (why || '连接中断') + '）：已在房间里的朋友不受影响，新的人暂时进不来', '#FFAA00'); } catch (e) { }
-        };
+        const sig = new P2PTinyHostSig(); this.bindTinyHostSig(sig);
         const m = await sig.open(code, this.hostName());
         this.tinySig = sig; this.sigMode = 'ws'; this.code = sig.code || code;
-        this.ice = m.ice || p2pIceNow(); this.state = 'open'; this.g.cheats = true;
+        this.ice = p2pTinyIce(m.ice); this.state = 'open'; this.g.cheats = true;
         p2pEv('开房成功：' + this.code + '（TinyMC WebSocket 信令）');
         return;
-      } catch (e) { console.warn('p2p tinymc ws signaling:', e && e.message || e); this.tinySig = null; if (this.sigMode === 'ws') this.sigMode = ''; }
+      } catch (e) {
+        console.warn('p2p tinymc ws signaling:', e && e.message || e); this.tinySig = null; if (this.sigMode === 'ws') this.sigMode = '';
+        if (pmode === 'tinymc') { this.state = 'closed'; throw new Error('TinyMC 联机服务器连接失败：' + (e && e.message || e)); }
+      }
     }
+    if (pmode === 'tinymc') { this.state = 'closed'; throw new Error(tinyWs ? 'TinyMC 联机服务器连接失败' : '没有配置 TinyMC 联机地址'); }
     try {
       const code = (String(this.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || p2pMakeCode()).slice(0, 12);
       const sig = new MqttHostSig();
@@ -883,7 +996,7 @@ class LocalHost {
   }
   // 客人的 WebRTC 打洞失败，改走 TinyMC 信令 WebSocket 中转
   switchRelay(id) {
-    const p = this.peers.get(id); if (!p || !this.tinySig || this.sigMode !== 'ws' || (p.link && p.link.isRelay)) return;
+    const p = this.peers.get(id); if (!p || !this.tinySig || this.sigMode !== 'ws' || !this.tinySig.ws || this.tinySig.ws.readyState !== 1 || (p.link && p.link.isRelay)) return;
     const old = p.link;
     const relay = p.link = new P2PTinyRelayLink(this.tinySig.ws, id, (m) => this.onMsg(p, m));
     clearTimeout(p.discTimer); clearTimeout(p.failTimer); p.discTimer = p.failTimer = null;
@@ -1105,6 +1218,7 @@ class LocalHost {
       case 'snd': if (p.joined && window.p2pPlaySound) { window.p2pPlaySound(m); this.toAll(m, p); } break;
       // RTT：房主每 5 秒发一次，客人回 pong；房主自己不需要显示（它就是世界的时间线）
       case 'ping': p.link.send({ t: 'pong', i: m.i }); break;
+      case 'bye': setTimeout(() => { if (this.peers.get(p.id) === p) this.dropPeer(p.id, '离开了', true); }, 100); break;
       case 'pong': if (typeof m.i === 'string' && m.i[0] === 'h' && p.pingAt) {
         p.latency = Math.max(0, Math.round(performance.now() - p.pingAt)); p.pingAt = 0;
       } break;
@@ -1384,6 +1498,7 @@ class LocalHost {
   kick(id) { const p = this.peers.get(id); if (!p) return; if (this.relay && this.relay.ws && this.relay.ws.readyState === 1) this.relay.ws.send(JSON.stringify({ t: 'kick', id })); else p.link.send({ t: 'kicked', reason: '房主请你离开了房间' }); setTimeout(() => this.dropPeer(id, '被房主请出了房间'), 300); }
   close() {
     this.state = 'closed';
+    this._tinyClosing = true; clearTimeout(this._tinyReconnectTO); this._tinyReconnectTO = null; this._tinyReconnectStart = 0;
     clearInterval(this.pollTimer); clearTimeout(this.pollTO); clearTimeout(this.dimRetryTO);
     if (this.msig && this.msig.close) { try { this.msig.close(); } catch (e) { } }
     for (const p of this.peers.values()) {
@@ -1429,19 +1544,33 @@ class LocalGuest {
   // 信令：先走 TinyMC WebSocket /p2p（可中转），连不上再回退公共 MQTT，最后旧版 HTTP 信令
   async joinSignal() {
     this.state = 'connecting';
-    if (p2pTinyWsUrl()) {
+    const pmode = p2pMode(), tinyWs = p2pTinyWsUrl();
+    if (tinyWs && pmode !== 'classic') {
       try {
         const sig = new P2PTinyGuestSig();
+        let tinyJoined = false;
         sig.onSignal = (data) => { if (this.link && this.link.signal) this.link.signal(data, (d) => this.sig(d)).catch((err) => console.warn('p2p', err)); };
         sig.onRelayData = (m) => { if (this.link && this.link.deliver) this.link.deliver(m); };
-        sig.onClosed = (why, netDrop) => { if (this.state !== 'left') this.lost(why || '房主关闭了房间', !!netDrop); };
+        sig.onClosed = (why, netDrop) => {
+          if (!tinyJoined || this.tinySig !== sig || this.state === 'left') return;
+          // 直连已经通了就不因为信令服务器断线踢人：WebRTC 数据仍在点对点走
+          if (this.link && !this.link.isRelay && this.connOK) {
+            p2pEv('TinyMC 信令连接断开，现有 WebRTC 直连不受影响');
+            return;
+          }
+          this.lost(why || '房主关闭了房间', !!netDrop);
+        };
         const j = await sig.join(this.code, this.name);
         this.pid = 'ws-' + p2pGenPid(); this.hostName = j.host || 'Host';
-        this.tinySig = sig; this.sigMode = 'ws'; this.ice = j.ice || p2pIceNow();
+        this.tinySig = sig; this.sigMode = 'ws'; this.ice = p2pTinyIce(j.ice); tinyJoined = true;
         p2pEv('已通过 TinyMC WebSocket 信令找到房间，等待房主握手');
         return await new Promise((res, rej) => { this.res = res; this.rej = rej; this.setupLink(this.ice, 'ws'); res(); });
-      } catch (e) { console.warn('p2p tinymc ws guest:', e && e.message || e); this.tinySig = null; if (this.sigMode === 'ws') this.sigMode = ''; }
+      } catch (e) {
+        console.warn('p2p tinymc ws guest:', e && e.message || e); this.tinySig = null; if (this.sigMode === 'ws') this.sigMode = '';
+        if (pmode === 'tinymc') { this.state = 'left'; throw new Error('TinyMC 联机失败：' + (e && e.message || e)); }
+      }
     }
+    if (pmode === 'tinymc') { this.state = 'left'; throw new Error(tinyWs ? 'TinyMC 联机服务器连接失败' : '没有配置 TinyMC 联机地址'); }
     try {
       const pid = p2pGenPid(), sig = new MqttGuestSig();
       sig.onMsg = (m) => this.onSignal(m);
@@ -1502,7 +1631,11 @@ class LocalGuest {
     if (this.state === 'left' || (this.link && this.link.isRelay) || !this.tinySig || this.sigMode !== 'ws') return;
     clearTimeout(this.relayTimer); this.relayTimer = null;
     clearTimeout(this.discTimer); this.discTimer = null;
-    const old = this.link, ws = this.tinySig.ws;
+    const old = this.link, ws = this.tinySig && this.tinySig.ws;
+    if (!ws || ws.readyState !== 1) {
+      this.lost('联机信令连接已断开，无法切换到服务器中转', true);
+      return;
+    }
     const relay = this.link = new P2PTinyRelayLink(ws, null, (x) => this.onMsg(x));
     this.connOK = false;
     try { old && old.close(); } catch (e) { }
@@ -1604,6 +1737,7 @@ class LocalGuest {
     if (this.state === 'left') return;
     this.userLeft = true; clearTimeout(this.rcTimer);
     this.sendState(true);
+    try { this.link && this.link.send({ t: 'bye' }); } catch (e) { }
     this.state = 'left';
     clearInterval(this.pollTimer); clearTimeout(this.pollTO); clearTimeout(this.noHostTimer); clearTimeout(this.conTimer);
     clearTimeout(this.relayTimer); clearTimeout(this.discTimer); clearTimeout(this.relayFailTimer); this.relayTimer = this.discTimer = this.relayFailTimer = null;
@@ -2283,6 +2417,7 @@ class LocalRoomScreen extends FormScreen {
       { x: bx + hw + 4, y: u.h - 54, w: hw, h: 20, label: '随机邀请码', onClick: () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 8; i++) s += A[(Math.random() * A.length) | 0]; this.code = s; this.layout(); } },
       { x: bx, y: u.h - 28, w: bw, h: 20, label: '返回', onClick: () => this.back() },
     ];
+    if (u.h >= 230) this.widgets.push({ x: bx, y: this.weak ? 132 : 118, w: bw, h: 18, label: () => '联机方式：' + p2pModeLabel(), tip: p2pModeTip(), onClick: () => { p2pCycleMode(); this.layout(); } });
     // 手机上打开开房页不再自动聚焦邀请码：旧版会立刻弹输入法，底部按钮被键盘顶住，看起来像退不出去。
     if (!(typeof TouchDevice !== 'undefined' && (TouchDevice.kind === 'phone' || TouchDevice.kind === 'tablet'))) this.focus('code');
   }
@@ -2395,7 +2530,7 @@ class LocalRoomStatusScreen extends MenuScreen {
     if (!H) { Font.center(c, '没有开联机房间', cx, 50, '#A0A0A0'); return; }
     if (ui.w < 320) {
       const w = ui.w, ps0 = [...H.peers.values()].filter((p) => p.joined);
-      Font.draw(c, fitText(`邀请码 ${H.code}　${ps0.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}`, w - 8), 4, 68, '#FFFF55');
+      Font.draw(c, fitText(`邀请码 ${H.code}　${ps0.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}　${H.sigMode === 'ws' ? 'TinyMC' : '经典'}`, w - 8), 4, 68, '#FFFF55');
       Font.draw(c, fitText(this.lan && this.lan.length ? '同一 Wi-Fi：' + this.lan[0].url : '同一 Wi-Fi：正在读取本机地址…', w - 8), 4, 81, '#80FF80');
       const rw = [{ name: ((Account.loggedIn && Account.name) || '你'), host: true }, ...ps0];
       rw.forEach((p, i) => {
@@ -2413,7 +2548,7 @@ class LocalRoomStatusScreen extends MenuScreen {
     }
     const compact = ui.h < 220;
     const ps = [...H.peers.values()].filter((p) => p.joined);
-    Font.draw(c, `邀请码 ${H.code}　${ps.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}`, cx - 152, compact ? 46 : 54, '#FFFF55');
+    Font.draw(c, `邀请码 ${H.code}　${ps.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}　${H.sigMode === 'ws' ? 'TinyMC' : '经典'}`, cx - 152, compact ? 46 : 54, '#FFFF55');
     Font.draw(c, this.lan && this.lan.length ? '同一 Wi-Fi：' + this.lan[0].url : '同一 Wi-Fi：正在读取本机地址…', cx - 152, compact ? 60 : 66, '#80FF80');
     const rows = [{ name: ((Account.loggedIn && Account.name) || '你'), host: true }, ...ps];
     rows.forEach((p, i) => {
@@ -2482,20 +2617,7 @@ class RoomSettingsScreen extends FormScreen {
   const p2pWithTO = (p, ms, fb) => Promise.race([Promise.resolve(p).catch((e) => ({ err: e })), new Promise((r) => setTimeout(() => r(fb), ms))]);
   const PublicRooms = {
     async list() {
-      // TinyMC 信令服务器的本地房间（/api/public）也并进公开列表
-      const tinyP = (async () => {
-        const b = p2pTinyHttpBase(); if (!b) return [];
-        try {
-          const r = await fetch(b + '/api/public', { cache: 'no-store' });
-          if (!r.ok) return [];
-          const j = await r.json();
-          return Array.isArray(j.rooms) ? j.rooms : [];
-        } catch (e) { return []; }
-      })();
-      // MQTT 大厅（retained 公告）优先：不用碰后端配额、1.5 秒内出结果；大厅没有房间时再问旧版 HTTP 接口
-      let mq = [], mqOk = false;
-      if (typeof p2pMqttPublicRooms === 'function') { try { mq = (await p2pMqttPublicRooms(1500)) || []; mqOk = true; } catch (e) { mqOk = false; } }
-      const tiny = await p2pWithTO(tinyP, 1800, []);
+      const pmode = p2pMode();
       const dedupe = (lists) => {
         const out = [], seen = new Set();
         for (const list of lists) for (const r of list || []) {
@@ -2504,15 +2626,38 @@ class RoomSettingsScreen extends FormScreen {
         }
         return out;
       };
-      if (mq.length) return { rooms: dedupe([mq, tiny]), capacity: null };
+      // TinyMC 信令服务器的本地房间（/api/public）；经典模式下完全不请求。
+      const tinyP = (async () => {
+        if (pmode === 'classic') return { rooms: [] };
+        const b = p2pTinyHttpBase(); if (!b) return { rooms: [] };
+        try {
+          const r = await fetch(b + '/api/public', { cache: 'no-store' });
+          if (!r.ok) return { err: true };
+          const j = await r.json();
+          const rooms = Array.isArray(j.rooms) ? j.rooms.map((x) => Object.assign({}, x, { src: 'tinymc' })) : [];
+          return { rooms };
+        } catch (e) { return { err: true }; }
+      })();
+      if (pmode === 'tinymc') {
+        if (!p2pTinyHttpBase()) throw new Error('没有配置 TinyMC 联机地址');
+        const tr = await p2pWithTO(tinyP, 2500, { err: true });
+        if (!tr || tr.err) throw new Error('TinyMC 房间列表暂时连不上');
+        return { rooms: dedupe([tr.rooms || []]), capacity: null };
+      }
+      // MQTT 大厅（retained 公告）优先：不用碰后端配额、1.5 秒内出结果；大厅没有房间时再问旧版 HTTP 接口
+      let mq = [], mqOk = false;
+      if (typeof p2pMqttPublicRooms === 'function') { try { mq = ((await p2pMqttPublicRooms(1500)) || []).map((r) => Object.assign({}, r, { src: 'classic' })); mqOk = true; } catch (e) { mqOk = false; } }
+      const tr = await p2pWithTO(tinyP, 1800, { err: true });
+      const tiny = (tr && tr.rooms) || [];
+      if (mq.length) return { rooms: dedupe([tiny, mq]), capacity: null };
       const httpP = (async () => {
         try {
           if (location.protocol === 'http:' || location.protocol === 'https:') {
             const r = await fetch('/api/public', { cache: 'no-store' });
-            if (r.ok) { const j = await r.json(); return { rooms: j.rooms || [], capacity: j.capacity || null }; }
+            if (r.ok) { const j = await r.json(); return { rooms: (j.rooms || []).map((x) => Object.assign({}, x, { src: 'classic' })), capacity: j.capacity || null }; }
           }
         } catch (e) { }
-        try { const j = await p2pApi('public', {}); return { rooms: j.rooms || [], capacity: j.capacity || null }; }
+        try { const j = await p2pApi('public', {}); return { rooms: (j.rooms || []).map((x) => Object.assign({}, x, { src: 'classic' })), capacity: j.capacity || null }; }
         catch (e) { return { err: e }; }
       })();
       const hr = await p2pWithTO(httpP, 3500, { to: true });
@@ -2561,11 +2706,12 @@ class RoomSettingsScreen extends FormScreen {
     else this.name = Account.name;
     const cy = logged ? 58 : 76;
     this.addField('code', 4, cy, w - 8 - 48, '邀请码', 12, codeOnly);
-    this.listTop = cy + 44;
+    this.listTop = cy + 62;
     const n = this.rows(), pages = Math.max(1, Math.ceil(list.length / n));
     this.page = Math.min(Math.max(0, this.page || 0), pages - 1);
     const W = w - 8, hw = Math.floor((W - 4) / 2);
     this.widgets = [
+      { x: 4, y: this.listTop - 22, w: 58, h: 16, label: () => '方式：' + p2pModeShort(), tip: p2pModeTip(), onClick: () => this.cycleP2PMode() },
       { x: w - 46, y: cy, w: 42, h: 20, label: '加入', onClick: () => this.submit() },
       { x: w - 50, y: this.listTop - 19, w: 22, h: 14, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
       { x: w - 26, y: this.listTop - 19, w: 22, h: 14, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
@@ -2573,7 +2719,7 @@ class RoomSettingsScreen extends FormScreen {
     list.slice(this.page * n, this.page * n + n).forEach((r, i) => {
       const full = r.players >= r.max;
       this.widgets.push({ x: w - 42, y: this.listTop + i * 24, w: 38, h: 20, label: full ? '已满' : '进入', enabled: !full,
-        tip: [r.name, `房主 ${r.owner}，${r.players}/${r.max} 人，${this.modeCn(r.gamemode)}`], onClick: () => joinLocalRoom(this.game, r.code, this) });
+        tip: [r.name, `房主 ${r.owner}，${r.players}/${r.max} 人，${this.modeCn(r.gamemode)}`, r.src === 'tinymc' ? '联机方式：TinyMC' : '联机方式：经典（MQTT / HTTP）'], onClick: () => joinLocalRoom(this.game, r.code, this) });
     });
     this.widgets.push(
       { x: 4, y: h - 96, w: hw, h: 18, gold: true, label: '创建房间', onClick: () => { const m = this.okName(); if (m) this.game.ui.open(new PublicRoomCreateScreen(this.game, this)); } },
@@ -2607,11 +2753,12 @@ class RoomSettingsScreen extends FormScreen {
       { x: cx + 106, y: 42, w: 46, h: 20, label: '加入', onClick: () => this.submit() },
       { x: cx + 106, y: 66, w: 22, h: 14, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
       { x: cx + 132, y: 66, w: 22, h: 14, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
+      { x: cx + 36, y: 63, w: 66, h: 15, label: () => '方式：' + p2pModeShort(), tip: p2pModeTip(), onClick: () => this.cycleP2PMode() },
     ];
     list.slice(this.page * n, this.page * n + n).forEach((r, i) => {
       const full = r.players >= r.max;
       this.widgets.push({ x: cx + 106, y: 84 + i * 24, w: 46, h: 20, label: full ? '已满' : '进入', enabled: !full,
-        tip: [r.name, `房主 ${r.owner}，${r.players}/${r.max} 人，${this.modeCn(r.gamemode)}`], onClick: () => joinLocalRoom(this.game, r.code, this) });
+        tip: [r.name, `房主 ${r.owner}，${r.players}/${r.max} 人，${this.modeCn(r.gamemode)}`, r.src === 'tinymc' ? '联机方式：TinyMC' : '联机方式：经典（MQTT / HTTP）'], onClick: () => joinLocalRoom(this.game, r.code, this) });
     });
     // 手机上四个按钮不能还按桌面的 98 宽排：按屏宽算，最小 68 宽，仍然一行放得下。
     const bw = Math.max(68, Math.min(98, Math.floor((u.w - 24 - 12) / 4)));
@@ -2637,6 +2784,13 @@ class RoomSettingsScreen extends FormScreen {
     if (this.field) this.focus(this.field);
   };
   MultiplayerScreen.prototype.modeCn = (m) => ({ survival: '生存', creative: '创造', adventure: '冒险', spectator: '旁观' }[m] || '生存');
+  MultiplayerScreen.prototype.cycleP2PMode = function () {
+    const m = p2pCycleMode();
+    this.noteColor = '#A0A0A0';
+    this.note = '联机方式：' + p2pModeLabel(m) + (m === 'auto' ? '（TinyMC 优先，不行回退经典）' : m === 'tinymc' ? '（仅 TinyMC WebSocket 信令）' : '（仅公共 MQTT / HTTP 信令）');
+    this.list = null; this.loadErr = null; this.page = 0;
+    this.layout(); this.load();
+  };
   MultiplayerScreen.prototype.submit = async function () {
     const code = String(this.code || '').replace(/[^A-Za-z0-9]/g, '');
     if (code.length < 4) { this.say('输入邀请码，或从下面的公开房间里选一个', true); return; }
@@ -2649,7 +2803,7 @@ class RoomSettingsScreen extends FormScreen {
       const w = ui.w, logged = typeof Account !== 'undefined' && Account.loggedIn, top = this.listTop || 100;
       this.drawFields(ui);
       if (logged) Font.draw(c, fitText('你的名字：' + Account.name, w - 8), 4, 47, '#FFFFFF');
-      Font.draw(c, '公开房间' + (list.length ? `（${list.length}）` : ''), 4, top - 16, '#FFFFFF');
+      Font.draw(c, fitText('公开房间' + (list.length ? `（${list.length}）` : ''), Math.max(24, w - 50 - 64 - 2)), 64, top - 16, '#FFFFFF');
       if (this.loading) Font.center(c, '正在读取公开房间…', cx, top + 16, '#A0A0A0');
       else if (this.loadErr) Font.center(c, fitText(this.loadErr, w - 8), cx, top + 16, '#FF8080');
       else if (this.noList) Font.center(c, fitText('这个站点没有公开房间列表：用邀请码加入，或在下面自己开一间', w - 8), cx, top + 16, '#A0A0A0');
@@ -2659,7 +2813,8 @@ class RoomSettingsScreen extends FormScreen {
         const y = top + i * 24, full = r.players >= r.max;
         c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, bw2, 20);
         Font.draw(c, fitText(r.name, bw2 - 6), 6, y + 2, '#FFFFFF');
-        Font.draw(c, fitText(`房主 ${r.owner} · ${r.players}/${r.max} 人 · ${this.modeCn(r.gamemode)}`, bw2 - 6), 6, y + 11, full ? '#FF9090' : '#90C890');
+        const srcTag = r.src === 'tinymc' ? 'TinyMC · ' : '';
+        Font.draw(c, fitText(`${srcTag}房主 ${r.owner} · ${r.players}/${r.max} 人 · ${this.modeCn(r.gamemode)}`, bw2 - 6), 6, y + 11, full ? '#FF9090' : '#90C890');
       });
       if (this.note) Font.center(c, fitText(this.note, w - 8), cx, ui.h - 104, this.noteColor);
       return;
@@ -2675,7 +2830,7 @@ class RoomSettingsScreen extends FormScreen {
       const y = 84 + i * 24, full = r.players >= r.max;
       c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 152, y, 254, 20);
       Font.draw(c, fitText(r.name, 248), cx - 149, y + 2, '#FFFFFF');
-      Font.draw(c, fitText(`房主 ${r.owner} · ${r.players}/${r.max} 人 · ${this.modeCn(r.gamemode)}${r.flat ? ' · 超平坦' : ''}`, 248), cx - 149, y + 11, full ? '#FF9090' : '#90C890');
+      Font.draw(c, fitText(`${r.src === 'tinymc' ? 'TinyMC · ' : ''}房主 ${r.owner} · ${r.players}/${r.max} 人 · ${this.modeCn(r.gamemode)}${r.flat ? ' · 超平坦' : ''}`, 248), cx - 149, y + 11, full ? '#FF9090' : '#90C890');
     });
     if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, ui.h - 60, this.noteColor);
   };

@@ -1213,7 +1213,7 @@ class MultiplayerScreen extends FormScreen {
     this.name = (typeof Account !== 'undefined' && Account.loggedIn && Account.name) || s.netName || ('Steve' + Math.floor(Math.random() * 900 + 100));
     this.code = RoomService.fromUrl() || '';
     this.list = null; this.page = 0; this.cap = null;
-    if (!RoomService.base() && !(typeof p2pTinyBase === 'function' && p2pTinyBase())) this.say(location.protocol === 'http:' ? '没有配置房间服务（js/netconfig.js）：可以用下面的“直接连接”' : '还没有配置联机服务器地址（js/netconfig.js）', true);
+    if (!RoomService.base() && !(typeof p2pTinyEnabled === 'function' ? p2pTinyEnabled() : (typeof p2pTinyBase === 'function' && p2pTinyBase()))) this.say(location.protocol === 'http:' ? '没有配置房间服务（js/netconfig.js）：可以用下面的“直接连接”' : '还没有配置联机服务器地址（js/netconfig.js）', true);
     this.field = this.code ? 'name' : null;
     this.load();
   }
