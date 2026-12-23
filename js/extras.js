@@ -131,19 +131,26 @@ const Marks = {
     // 按住 F3 时只走调试组合键，绝不能再触发 B/N/G/J/Tab 等固定快捷键（否则 F3+G 会同时落路标、F3+B 会同时加路标）
     if (g.keys && g.keys.F3) return;
     // 已被「选项 → 控制 → 按键绑定」占用的键优先交给主输入处理：避免把小地图/种子地图等改到 N 等键时又触发这里的固定快捷键
+    // 玩家列表（默认 Tab）和 TinyMC 新版一样走按键绑定，可以在「选项 → 控制 → 按键绑定」里改键
+    const hitList = typeof keyOf === 'function' && keyOf(g, 'playerlist') === e.code;
     if (typeof bindingsFor === 'function') {
       const acts = bindingsFor(g, e.code);
-      const own = (e.code === 'F2' && acts.includes('screenshot')) || (e.code === 'KeyJ' && acts.includes('jei'));
+      const own = (e.code === 'F2' && acts.includes('screenshot')) || (e.code === 'KeyJ' && acts.includes('jei')) || (hitList && acts.includes('playerlist'));
       if (acts.length && !own) return;
     }
-    if (e.code === 'KeyB') Waypoints.add(g);
+    if (hitList) { Extras.tabHeld = true; Extras.tabCode = e.code; e.preventDefault(); }
+    else if (e.code === 'KeyB') Waypoints.add(g);
     else if (e.code === 'KeyN') g.ui.open(new WaypointScreen(g));
     else if (e.code === 'KeyG') Marks.place(g);
     else if (e.code === 'KeyJ') g.ui.open(new ItemDexScreen(g, null));
-    else if (e.code === 'Tab') { Extras.tabHeld = true; e.preventDefault(); }
     else if (e.code === 'F2') { e.preventDefault(); Photo.take(g); }
   });
-  addEventListener('keyup', (e) => { if (e.code === 'Tab') Extras.tabHeld = false; });
+  addEventListener('keyup', (e) => {
+    if (!Extras.tabHeld) return;
+    const k = Extras.tabCode || (typeof keyOf === 'function' && typeof game !== 'undefined' && keyOf(game, 'playerlist'));
+    if (e.code === k) { Extras.tabHeld = false; Extras.tabCode = null; }
+  });
+  addEventListener('blur', () => { Extras.tabHeld = false; Extras.tabCode = null; });
   // a phone: long press the minimap for the waypoints
   const sp = TouchControls.prototype.startPlay;
   TouchControls.prototype.startPlay = function (s) {

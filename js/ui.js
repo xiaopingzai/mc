@@ -1506,7 +1506,9 @@ class ContainerScreen {
         let room = 0; const ms = maxStack(out.id);
         for (let i = 0; i < 36; i++) { const t = inv.slots[i]; room += !t ? ms : sameKind(t, out) && !ITEMS[t.id].durability ? Math.max(0, ms - t.count) : 0; }
         if (room < out.count) break;
-        inv.add({ ...out });
+        // (vanilla quickMoveStack of a result: the hotbar from its right end, then the inventory from its last slot -
+        // not the selected slot or the offhand first, as a pickup)
+        inv.add({ ...out }, [8, 7, 6, 5, 4, 3, 2, 1, 0, ...Array.from({ length: 27 }, (_, i) => 35 - i)]);
         s.onTake(out);
         this.changed();
       }

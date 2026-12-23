@@ -110,13 +110,27 @@ UI.prototype.resize = function () {
   if (this.canvas.height !== ch) this.canvas.height = ch;
   const auto = Math.max(1, Math.min(Math.floor(this.canvas.width / 320), Math.floor(this.canvas.height / 240)));
   const pref = this.game.settings.guiScale;
-  this.scale = pref ? Math.min(pref * dpr, auto) : Math.min(auto, Math.round(3 * dpr));
-  // 手机触屏的自动界面尺寸按原版手机版（基岩版）的大小来：逻辑宽度约 200（390 宽的屏幕 2 倍、412 宽也 2 倍），
-  // 否则 844×390 的横屏按 Java 的 auto 拍出来是 1 倍，字和按钮都太小。玩家手动选了界面尺寸就听玩家的。
-  if (!pref && typeof TouchDevice !== 'undefined' && TouchDevice.touch && Math.min(Stage.w(), Stage.h()) <= 500) {
-    const s2 = Math.round(Math.min(cw, ch) / 200);
+  const touchPhone = typeof TouchDevice !== 'undefined' && TouchDevice.touch && Math.min(Stage.w(), Stage.h()) <= 500;
+  if (!touchPhone) {
+    this.scale = pref ? Math.min(pref * dpr, auto) : Math.min(auto, Math.round(3 * dpr));
+    this.scale = Math.max(1, this.scale);
+  } else {
+    // 手机触屏的自动界面尺寸按原版手机版（基岩版）的大小来：逻辑宽度约 200（390 宽的屏幕 2 倍、412 宽也 2 倍）。
+    // 以前手动选「界面尺寸 1~4」时用 pref*dpr 再被 auto 截断，2/3/4 档全部撞到同一个上限，档位还会倒挂
+    // （自动反而比 4 档更大）。现在手机上的 1~4 档改为在默认自动大小附近逐级缩放：1 更小、4 更大，每档都有效。
+    const minSide = Math.min(cw, ch);
+    let base = Math.min(auto, Math.round(3 * dpr));
+    const s2 = Math.round(minSide / 200);
     // 太小的屏（最小边不足 360 像素）放大后逻辑高度会低于 180，反而装不下任何界面：这时维持原尺寸
-    if (s2 * 180 <= Math.min(cw, ch)) this.scale = Math.max(this.scale, s2);
+    if (s2 * 180 <= minSide) base = Math.max(base, s2);
+    if (!pref) this.scale = base;
+    else {
+      const factors = [0.72, 0.86, 1.0, 1.18];
+      this.scale = base * factors[Math.max(0, Math.min(3, (pref | 0) - 1))];
+      // 逻辑短边不小于 150，避免选「大」后按钮/界面放不下；同时不能小到看不见
+      this.scale = Math.min(this.scale, Math.max(1, minSide / 150));
+      this.scale = Math.max(0.75, this.scale);
+    }
   }
   // Keep the interface's logical size stable when the backing buffer is capped (a 1080×2340 phone, devicePixelRatio
   // 2, used to ask for a 4680-px-wide canvas): do not floor a fractional scale, or the title/loading layout suddenly
@@ -588,6 +602,9 @@ const FpsChoice = {
       ...list,
       Object.assign(bt(() => '操作方式：' + (s.touchClassic ? '经典（点屏幕放置，长按挖）' : '准星 + 按钮'), () => { s.touchClassic = !s.touchClassic; }), { tip: ['准星 + 按钮：用攻击、使用按钮对着屏幕中间的准星操作', '经典：直接点屏幕放置、长按屏幕挖掘，按钮也还在'] }),
       bt(() => '震动：' + (s.vibrate === false ? '关' : '开'), () => { s.vibrate = s.vibrate === false; }),
+      { label: () => '界面大小：' + (['自动', '1（小）', '2（较小）', '3（标准）', '4（大）'][s.guiScale | 0] || '自动'),
+        tip: ['手机界面整体缩放（聊天、背包、菜单、摇杆布局都会跟着变）', '1 最小，4 最大；自动按手机屏幕适配'],
+        onClick: () => { s.guiScale = ((s.guiScale | 0) + 1) % 5; g.ui.resize(); g.saveSettings(); } },
       bt('编辑按钮布局…', () => g.ui.open(new TouchLayoutScreen(g, this))),
       Object.assign(bt(() => '帧率上限：' + FpsChoice.label(g, s.maxFps), () => FpsChoice.next(g)),
         { tip: ['越高越流畅，但更耗电、手机更热', '自动：90 / 120 Hz 的屏幕上是 60 帧', '手机热到跟不上时会自动降回 60 帧'] }),

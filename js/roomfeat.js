@@ -565,65 +565,66 @@
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   }
 
+  // 20261223e：世界大厅按官方 TinyMC 新版完善：头像、滚动/拖动、资料卡、房间邀请卡/玩家名片、在线人数
   class LobbyScreen extends FormScreen {
     constructor(game, parent) {
       super(game, '世界大厅', parent);
-      this.titleY = 10;
-      const s = game.settings;
+      this.titleY = 8;
+      this.blurBg = false; this.bgDim = 0.72;
       this.name = localName(game);
       this.openId = 'tinymc:' + this.name;
       this.msgs = []; this._map = new Map();
-      this.scroll = 0; this._maxScroll = 0; this._listH = 80; this._listTop = 34; this._listW = 150;
-      this._sig = ''; this.note = ''; this.noteColor = '#A0A0A0'; this.loading = false;
-      this.text = '';
+      this.scroll = 0; this._totalH = 0; this._viewH = 80; this._maxScroll = 0;
+      this._rows = []; this._press = null; this._drag = null;
+      this.note = ''; this.noteColor = '#A0A0A0'; this.loading = true; this._polling = false;
+      this.text = ''; this.online = undefined; this._pollErr = '';
+      this._beat = null;
     }
     layout() {
-      const u = this.game.ui, W = u.w, H = u.h;
-      const narrow = W < 320;
-      this._listTop = 34;
-      this._listW = Math.max(80, W - (narrow ? 22 : 34));
-      this._listH = Math.max(30, H - 34 - 74);
+      const u = this.game.ui, W = Math.min(u.w - 12, 360), x = Math.floor((u.w - W) / 2), H = u.h, self = this;
+      this.x = x; this.W = W; this._listTop = 34; this._listH = Math.max(24, H - 34 - 44);
       this.fields = {};
-      const fx = 4, fw = Math.max(60, W - 52);
-      this.addField('text', fx, H - 58, fw, '发到世界大厅（回车发送）', 160);
-      this.widgets = [
-        { x: fw + 6, y: H - 58, w: Math.max(38, W - fw - 10), h: 20, label: '发送', onClick: () => this.sendMsg(),
-          tip: ['发到 TinyMC 世界大厅公共聊天', '所有使用 TinyMC 的玩家都能看到'] },
-      ];
-      // 滚动按钮（右侧）
-      const ax = W - 18, aTop = this._listTop + 2;
-      this.widgets.push({ x: ax, y: aTop, w: 14, h: 16, label: '▲', onClick: () => this.scrollBy(-54) });
-      this.widgets.push({ x: ax, y: aTop + 18, w: 14, h: 16, label: '▼', onClick: () => this.scrollBy(54) });
-      // 底部返回
-      const bw = Math.min(180, W - 12);
-      this.widgets.push({ x: (W - bw) / 2, y: H - 28, w: bw, h: 20, label: '返回房间', onClick: () => this.back() });
+      this.addField('text', x, H - 38, Math.max(60, W - 62), '', 200);
+      this.inputRect = { x, y: H - 38, w: Math.max(60, W - 62), h: 20 };
+      this.sendBtn = { x: x + W - 58, y: H - 38, w: 58, h: 20, label: '发送', glowBlue: true, onClick: () => this.sendMsg() };
+      this.backBtn = { x: x + W - 44, y: 6, w: 44, h: 16, label: '返回', onClick: () => this.back() };
+      const narrowTop = W < 280;
+      this.widgets = [this.sendBtn, this.backBtn];
+      if (!narrowTop) {
+        this.widgets.push(
+          { x: x + W - 72, y: 6, w: 24, h: 16, label: '↓', tip: ['回到最新消息'], onClick: () => { this.scroll = Math.max(0, this.scroll - 80); } },
+          { x: x + W - 100, y: 6, w: 24, h: 16, label: '↑', tip: ['看更早的消息'], onClick: () => { this.scroll = Math.min(this._maxScroll, this.scroll + 80); } });
+        if (W >= 292) {
+          this.widgets.push(
+            { x: x, y: 6, w: 48, h: 16, glowBlue: true, label: '邀请卡', tip: ['发一张房间邀请卡到世界大厅', '别人点一下就能进你的房间'], onClick: () => this.openInviteCard() },
+            { x: x + 52, y: 6, w: 48, h: 16, label: '玩家卡', tip: ['选一个玩家发名片'], onClick: () => this.openUserPicker() });
+        }
+      }
       if (!this._beat) {
         this._beat = setInterval(() => { try { this.pollNow(); } catch (e) {} }, 1800);
       }
-      if (this.game.ui.screen === this && this.field === null) {
-        this.field = 'text';
-        this.focus('text');
-      }
       this.pollNow();
     }
-    close() { if (this._beat) { clearInterval(this._beat); this._beat = null; } this.game.ui.hideInput(); }
-    back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
+    close() { if (this._beat) { clearInterval(this._beat); this._beat = null; } try { this.game.ui.hideInput(); } catch (e) {} }
+    back() { this.close(); this.game.ui.open(this.parent || new TitleScreen(this.game)); }
     onEsc() { this.back(); }
+    myCode() { try { return (this.game.p2pHost && this.game.p2pHost.code) || ''; } catch (e) { return ''; } }
     async pollNow() {
-      if (this.loading) return;
-      this.loading = true;
+      if (this._polling) return;
+      this._polling = true;
       try {
         const r = await fetch('https://api.catmeowgo.top/tinymc/api/lobby/list?after=&limit=80', { cache: 'no-store' });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const j = await r.json();
         const arr = (j && j.messages) || [];
-        let changed = false;
+        let changed = 0;
         for (const m of arr) {
           if (!m) continue;
-          const id = m.id != null ? String(m.id) : (String(m.at || '') + '|' + String(m.from || m.name || '') + '|' + String(m.text || ''));
+          const id = m.id != null ? String(m.id) : (String(m.at || '') + '|' + String(m.from || m.name || '') + '|' + String(m.text || '') + '|' + JSON.stringify(m.card || ''));
           if (!this._map.has(id)) {
-            this._map.set(id, { id, from: m.from || '', name: m.name || m.from || '玩家', text: String(m.text || ''), at: Number(m.at) || 0 });
-            changed = true;
+            this._map.set(id, { id, from: m.from || m.fromCode || '', name: m.name || m.from || '玩家', text: String(m.text || ''), at: Number(m.at) || 0,
+              head: m.head || '', card: m.card && typeof m.card === 'object' ? m.card : null });
+            changed++;
           }
         }
         if (changed) {
@@ -632,98 +633,238 @@
             this.msgs = this.msgs.slice(-80);
             this._map = new Map(this.msgs.map((m) => [m.id, m]));
           }
-          this.scroll = 1e9;
-          this._sig = '';
+          // 用户没有往下翻时自动跟到最新；正在看历史时保持位置
+          if (this.scroll > 0) this.scroll += changed * 20;
         }
-        this.online = j && j.online;
+        this.online = j && (j.online != null ? j.online : undefined);
+        this._pollErr = '';
+        this.loading = false;
       } catch (e) {
-        // 网络失败时保留已有消息，不刷屏
         this._pollErr = String(e && e.message || e);
+        this.loading = false;
       }
-      this.loading = false;
+      this._polling = false;
     }
-    scrollBy(d) {
-      this.scroll = clamp(this.scroll + d, 0, this._maxScroll);
+    scrollBy(d) { this.scroll = clamp(this.scroll + d, 0, this._maxScroll || 0); }
+    wheel(ui, dy) { this.scrollBy(-Math.sign(dy) * 42); }
+    say(text, bad) { this.note = String(text || ''); this.noteColor = bad ? '#FF8080' : '#FFD24A'; }
+    async fetchHead() {
+      try { if (window.TinySocial && TinySocial.myHead) return await TinySocial.myHead(); } catch (e) {}
+      return '';
     }
-    wheel(ui, dy) { this.scrollBy(dy * 20); }
+    pushLocal(m, fallbackText) {
+      const id = m && m.id != null ? String(m.id) : ('local:' + Date.now());
+      if (!this._map.has(id)) {
+        this._map.set(id, { id, from: (m && (m.from || m.fromCode)) || 'tinymc:' + this.name, name: (m && m.name) || this.name,
+          text: String((m && m.text) || fallbackText || ''), at: Number(m && m.at) || Date.now(),
+          head: (m && m.head) || this._lastHead || '', card: (m && m.card) || null });
+        this.msgs = [...this._map.values()].sort((a, b) => (a.at || 0) - (b.at || 0));
+        this.scroll = Math.max(0, this.scroll - 24);
+      }
+    }
+    async postSend(body, fallbackText) {
+      const r = await fetch('https://api.catmeowgo.top/tinymc/api/lobby/send', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || (j && j.ok === false)) throw new Error((j && (j.error || j.message)) || ('HTTP ' + r.status));
+      this.pushLocal(j && j.message, fallbackText);
+      this.pollNow();
+    }
     async sendMsg() {
       const text = String(this.text || '').trim();
       if (!text) { this.say('先输入要发送的文字', true); return; }
       try {
         this.say('发送中…', false);
-        const r = await fetch('https://api.catmeowgo.top/tinymc/api/lobby/send', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ openId: this.openId, name: this.name, text }),
-        });
-        const j = await r.json().catch(() => null);
-        if (!r.ok || (j && j.ok === false)) throw new Error((j && (j.error || j.message)) || ('HTTP ' + r.status));
-        if (j && j.message) {
-          const m = j.message;
-          const id = m.id != null ? String(m.id) : ('local:' + Date.now());
-          this._map.set(id, { id, from: m.from || this.openId, name: m.name || this.name, text: String(m.text || text), at: Number(m.at) || Date.now() });
-          this.msgs = [...this._map.values()].sort((a, b) => (a.at || 0) - (b.at || 0));
-          this.scroll = 1e9; this._sig = '';
-        }
+        const head = await this.fetchHead(); this._lastHead = head;
+        const body = { openId: this.openId, name: this.name, text };
+        if (head) body.head = head;
+        await this.postSend(body, text);
         this.text = '';
         this.say('已发送', false);
-        this.pollNow();
         if (this.game.ui.screen === this) { this.field = 'text'; this.focus('text'); }
-      } catch (e) {
-        this.say('发送失败：' + (e && e.message ? e.message : e), true);
-      }
+      } catch (e) { this.say('发送失败：' + (e && e.message ? e.message : e), true); }
     }
-    submit() { this.sendMsg(); this.focus('text'); }
-    drawExtra(ui) {
-      const c = ui.ctx, W = ui.w, H = ui.h;
-      const top = this._listTop, lh = this._listH, lw = this._listW;
-      c.fillStyle = 'rgba(8,12,20,0.58)'; c.fillRect(4, top, lw, lh);
-      c.strokeStyle = 'rgba(255,255,255,0.12)'; c.strokeRect(4.5, top + 0.5, lw - 1, lh - 1);
-      // 计算每条消息行高（带换行）
-      const maxW = lw - 12;
-      const rows = [];
-      for (const m of this.msgs) {
-        const lines = wrapText(m.text, maxW);
-        rows.push({ m, lines, h: 10 + lines.length * 10 + 4 });
+    async sendCard(card, text) {
+      try {
+        this.say('正在发送卡片…', false);
+        const head = await this.fetchHead(); this._lastHead = head;
+        const body = { openId: this.openId, name: this.name, text: text || '', card };
+        if (head) body.head = head;
+        await this.postSend(body, text || '');
+        this.say('卡片已发送', false);
+      } catch (e) { this.say('发送失败：' + (e && e.message ? e.message : e), true); }
+    }
+    openInviteCard() {
+      if (!window.TinySocial || !TinySocial.RoomCardComposeScreen) { this.say('当前版本不支持邀请卡', true); return; }
+      try { this.game.ui.hideInput(); } catch (e) {}
+      this.game.ui.open(new TinySocial.RoomCardComposeScreen(this.game, this, {
+        roomCode: this.myCode(), onSend: (code, text) => this.sendCard({ type: 'room', code }, text || '来我的房间一起玩吧！'),
+      }));
+    }
+    openUserPicker() {
+      if (!window.TinySocial || !TinySocial.UserPickerScreen) { this.say('当前版本不支持玩家名片', true); return; }
+      try { this.game.ui.hideInput(); } catch (e) {}
+      this.game.ui.open(new TinySocial.UserPickerScreen(this.game, this, {
+        onPick: (u) => this.sendCard({ type: 'user', code: u.code, name: u.name || '玩家', head: u.head || '' },
+          '给你推荐一位玩家：' + (u.name || '玩家') + '（好友码 ' + (u.code || '') + '）'),
+      }));
+    }
+    submit() { this.sendMsg(); }
+    msgRow(m) {
+      const W = this.W, maxW = W - 24;
+      if (m.card) return { kind: 'card', m, card: m.card, lines: [], h: 56 };
+      let lines = wrapText(String(m.text || ''), maxW);
+      if (lines.length > 5) {
+        lines = lines.slice(0, 5);
+        lines[4] = fitText(lines[4] + '…', maxW);
       }
-      let total = 0; for (const r of rows) total += r.h;
-      this._maxScroll = Math.max(0, total - lh + 4);
-      if (this.scroll > this._maxScroll) this.scroll = this._maxScroll;
-      if (this.scroll < 0) this.scroll = 0;
-      c.save();
-      c.beginPath(); c.rect(4, top, lw, lh); c.clip();
-      let y = top + 2 - this.scroll;
-      let drew = false;
-      for (const r of rows) {
-        if (y + r.h >= top && y <= top + lh) {
-          drew = true;
-          const m = r.m;
-          // 头像圆点
-          const hue = (hashStr(String(m.name)) % 360);
-          c.fillStyle = `hsl(${hue},55%,45%)`;
-          c.beginPath(); c.arc(13, y + 6, 4, 0, Math.PI * 2); c.fill();
-          Font.draw(c, fitText(m.name, maxW - 36) + ' ' + hhmm(m.at), 21, y + 2, '#FFE27A', false);
-          for (let i = 0; i < r.lines.length; i++) Font.draw(c, r.lines[i], 8, y + 12 + i * 10, '#E8E8E8', false);
+      return { kind: 'msg', m, lines, h: 12 + lines.length * 10 + 3 };
+    }
+    mouseDown(ui, mx, my, b) {
+      if (b !== 0) { super.mouseDown(ui, mx, my, b); return; }
+      // 顶部/底部按钮和输入框先交给基类
+      for (const w of this.widgets) {
+        if (ui.hit(w, mx, my)) { super.mouseDown(ui, mx, my, b); return; }
+      }
+      const ir = this.inputRect;
+      if (ir && mx >= ir.x && mx < ir.x + ir.w && my >= ir.y && my < ir.y + ir.h) { super.mouseDown(ui, mx, my, b); return; }
+      const top = this._listTop, bot = top + this._listH;
+      if (mx >= this.x - 4 && mx <= this.x + this.W + 4 && my >= top && my < bot) {
+        let hit = null;
+        for (const r of this._rows) if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { hit = r; break; }
+        this._press = { x: mx, y: my, hit };
+        this._drag = null;
+        return;
+      }
+      super.mouseDown(ui, mx, my, b);
+    }
+    mouseMove(ui, mx, my) {
+      if (!this._press) return;
+      if (!this._drag) {
+        if (Math.abs(my - this._press.y) < 4) return;
+        this._drag = { y: my };
+        try { ui.hideInput(); } catch (e) {}
+      }
+      this.scrollBy(this._drag.y - my); // 手指/鼠标往上拖 → 看更新的消息
+      this._drag.y = my;
+    }
+    mouseUp(ui, mx, my, b) {
+      if (!this._press) return;
+      const press = this._press, drag = this._drag;
+      this._press = null; this._drag = null;
+      if (drag || !press.hit) return;
+      this.clickRow(press.hit);
+    }
+    clickRow(r) {
+      if (!r) return;
+      if (r.card) {
+        if (r.card.type === 'room' && r.card.code) {
+          const g = this.game;
+          if (g.p2pHost) { this.say('你正在开房间，先退出房间再加入别人的房间', true); return; }
+          if (g.p2pGuest) { this.say('你已经在房间里了，先退出当前房间', true); return; }
+          this.close();
+          if (typeof joinLocalRoom === 'function') joinLocalRoom(g, String(r.card.code).toUpperCase(), this.parent || this);
+          else this.say('当前版本不支持加入房间', true);
+        } else if (r.card.type === 'user') {
+          this.openPerson({ code: r.card.code, name: r.card.name, head: r.card.head });
+        } else if (r.card.type === 'gift') {
+          this.say('这是一份礼物卡：猫猫币 ×' + (r.card.amount || 0), false);
         }
-        y += r.h;
+        return;
       }
+      if (r.sender) this.openPerson(r.sender);
+    }
+    openPerson(p) {
+      if (!window.TinySocial || !TinySocial.PersonCardScreen) return;
+      try { this.game.ui.hideInput(); } catch (e) {}
+      this.game.ui.open(new TinySocial.PersonCardScreen(this.game, this, p));
+    }
+    drawExtra(ui) {
+      const c = ui.ctx, W = this.W, H = ui.h, x = this.x, top = this._listTop, lh = this._listH, cx = ui.w / 2;
+      // 半透明面板
+      c.fillStyle = 'rgba(8,12,20,0.62)'; c.fillRect(x - 4, 28, W + 8, H - 36);
+      c.strokeStyle = 'rgba(255,255,255,0.14)'; c.lineWidth = 1; c.strokeRect(x - 3.5, 28.5, W + 7, H - 37);
+      c.fillStyle = 'rgba(0,0,0,0.32)'; c.fillRect(x, top, W, lh);
+      // 状态行
+      if (this.note) Font.center(c, fitText(this.note, W), cx, 25, this.noteColor || '#FFD24A');
+      else if (this._pollErr) Font.center(c, fitText('大厅连接失败（离线）', W), cx, 25, '#FF8080');
+      else if (this.online !== undefined) Font.center(c, '大厅在线：' + this.online + ' 人 · 上下滑动看历史', cx, 25, '#80E080');
+      // 构建消息行
+      const rows = [];
+      let total = 0;
+      for (const m of this.msgs) { const r = this.msgRow(m); total += r.h; rows.push(r); }
+      this._totalH = total; this._maxScroll = Math.max(0, total - lh + 2);
+      this.scroll = clamp(this.scroll, 0, this._maxScroll);
+      const bottomY = top + lh;
+      c.save(); c.beginPath(); c.rect(x, top, W, lh); c.clip();
+      this._rows = [];
       if (!rows.length) {
-        Font.center(c, '暂无消息，来打个招呼吧', 4 + lw / 2, top + lh / 2 - 4, '#909090');
+        Font.center(c, this.loading ? '正在连接世界大厅…' : '暂无消息，来打个招呼吧', x + W / 2, top + lh / 2 - 4, '#909090');
+      }
+      let yy = bottomY - total + this.scroll;
+      for (const r of rows) {
+        if (yy + r.h >= top - 2 && yy <= bottomY + 2) {
+          const m = r.m;
+          const isSelf = String(m.name || '') === this.name || String(m.from || '') === this.openId || String(m.from || '') === 'tinymc:' + this.name;
+          const sender = { code: m.from, name: m.name, head: m.head };
+          if (r.kind === 'card') {
+            const card = r.card;
+            if (window.TinySocial && TinySocial.drawAvatar) TinySocial.drawAvatar(c, m.head || '', m.name || '玩家', x + 2, yy + 1, 16);
+            else { c.fillStyle = '#57606a'; c.fillRect(x + 2, yy + 1, 16, 16); }
+            Font.draw(c, fitText(m.name || '玩家', W - 70), x + 21, yy + 2, isSelf ? '#FFD24A' : '#7FD8FF', false);
+            Font.draw(c, hhmm(m.at), x + W - 26, yy + 2, '#8A8A8A', false);
+            const bx = x + 20, by = yy + 15, bw = W - 22, bh = 35;
+            if (card.type === 'room') {
+              drawCard(c, bx, by, bw, bh, true);
+              Font.draw(c, '房间邀请', bx + 5, by + 4, '#FFFF55', false);
+              Font.draw(c, fitText(String(card.code || ''), bw - 70), bx + 5, by + 17, '#FFFFFF', false);
+              Font.draw(c, fitText('来自 ' + (m.name || '玩家') + ' · 点击加入', bw - 10), bx + 5, by + 28, '#A0A0A0', false);
+            } else if (card.type === 'user') {
+              drawCard(c, bx, by, bw, bh, false);
+              if (window.TinySocial && TinySocial.drawAvatar) TinySocial.drawAvatar(c, card.head || '', card.name || '玩家', bx + 5, by + 7, 15);
+              Font.draw(c, '玩家名片 · ' + fitText(String(card.name || '玩家'), bw - 86), bx + 24, by + 5, '#9FDCFF', false);
+              Font.draw(c, fitText('好友码 ' + (card.code || '') + ' · 点击查看资料', bw - 28), bx + 24, by + 19, '#A0A0A0', false);
+            } else if (card.type === 'gift') {
+              drawCard(c, bx, by, bw, bh, true);
+              Font.draw(c, '礼物 · 猫猫币 ×' + (card.amount || 0), bx + 5, by + 7, '#FFD24A', false);
+              Font.draw(c, fitText('来自 ' + (m.name || '玩家'), bw - 10), bx + 5, by + 22, '#A0A0A0', false);
+            } else {
+              drawCard(c, bx, by, bw, bh, false);
+              Font.draw(c, fitText((card.type || '卡片') + ' ' + (card.code || card.name || ''), bw - 10), bx + 5, by + 12, '#FFFFFF', false);
+            }
+            this._rows.push({ x: bx, y: by, w: bw, h: bh, card });
+          } else {
+            if (window.TinySocial && TinySocial.drawAvatar) TinySocial.drawAvatar(c, m.head || '', m.name || '玩家', x + 2, yy + 1, 14);
+            else { c.fillStyle = '#57606a'; c.fillRect(x + 2, yy + 1, 14, 14); }
+            Font.draw(c, fitText(m.name || '玩家', W - 76), x + 19, yy + 2, isSelf ? '#FFD24A' : '#7FD8FF', false);
+            Font.draw(c, hhmm(m.at), x + W - 26, yy + 2, '#8A8A8A', false);
+            for (let i = 0; i < r.lines.length; i++) Font.draw(c, r.lines[i], x + 19, yy + 12 + i * 10, isSelf ? '#FFE9A8' : '#E8E8E8', false);
+            this._rows.push({ x: x + 2, y: yy, w: Math.min(W - 4, 160), h: 12, sender });
+          }
+        }
+        yy += r.h;
       }
       c.restore();
       // 滚动条
       if (this._maxScroll > 0) {
         const th = Math.max(10, lh * lh / (lh + this._maxScroll));
-        const ty = top + (lh - th) * (this.scroll / this._maxScroll);
-        c.fillStyle = 'rgba(255,255,255,0.35)'; c.fillRect(4 + lw - 2, ty, 2, th);
+        const ty = top + (lh - th) * (1 - this.scroll / this._maxScroll);
+        c.fillStyle = 'rgba(255,255,255,0.35)'; c.fillRect(x + W - 2, ty, 2, th);
       }
-      // 在线人数 + 输入区
-      c.fillStyle = '#80FF80'; c.font = '7px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-      if (this.online !== undefined) c.fillText('大厅在线：' + this.online, W - 92, 26);
-      this.drawFields(ui);
-      if (this._pollErr) Font.draw(c, fitText('大厅连接失败（离线）', W - 92), W - 92, 26, '#FF5555', false);
+      // 输入框（带占位提示）
+      const ir = this.inputRect;
+      const active = this.field === 'text' && ui.input && ui.input.style.display !== 'none';
+      ui.nine(active ? 'text_field_hl' : 'text_field', ir.x, ir.y, ir.w, ir.h, 1);
+      if (!active) {
+        if (this.text) Font.draw(c, fitText(this.text, ir.w - 8), ir.x + 4, ir.y + 6, '#FFFFFF', false);
+        else Font.draw(c, fitText('发到世界大厅（点这里输入）', ir.w - 8), ir.x + 4, ir.y + 6, '#808080', false);
+      }
     }
   }
   window.TinyLobbyScreen = LobbyScreen;
+  window.LobbyScreen = LobbyScreen;
 
   function hashStr(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
 

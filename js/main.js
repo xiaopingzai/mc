@@ -12,7 +12,7 @@ function bindInput(g) {
     Sound.init();
     const code = e.code;
     if (code === 'Escape' && !e.repeat) g.escHeld = performance.now();
-    if (bindingsFor(g, code).length || code === 'F3' || (e.ctrlKey && ['KeyS', 'KeyD', 'KeyW', 'KeyA'].includes(code))) e.preventDefault();
+    if (bindingsFor(g, code).length || code === 'F3' || code === 'Tab' || (e.ctrlKey && ['KeyS', 'KeyD', 'KeyW', 'KeyA'].includes(code))) e.preventDefault();
     // F3 组合键在打开界面时也可用（例如 F3+F6 调试选项、F3+F4 游戏模式）
     if (code === 'F3') { g.keys.F3 = true; if (!e.repeat) g.f3Used = false; return; }
     if (g.keys.F3 && code !== 'F3' && !(code === 'Escape' && ui.screen) && typeof f3DebugKey === 'function') {

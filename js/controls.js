@@ -11,7 +11,7 @@ const KEYBIND_CATS = [
   ['游戏内容', [['attack', '攻击/摧毁', 'Mouse0'], ['use', '使用物品/放置方块', 'Mouse2'], ['pickItem', '选取方块', 'Mouse1']]],
   ['物品栏', [['drop', '丢弃所选物品', 'KeyQ'], ['inventory', '开启/关闭物品栏', 'KeyE'], ['swapOffhand', '与副手交换物品', 'KeyF'],
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['hotbar.' + n, '快捷栏' + n, 'Digit' + n])]],
-  ['多人游戏', [['chat', '打开聊天栏', 'KeyT'], ['command', '输入命令', 'Slash']]],
+  ['多人游戏', [['chat', '打开聊天栏', 'KeyT'], ['command', '输入命令', 'Slash'], ['playerlist', '玩家列表', 'Tab']]],
   ['杂项', [['advancements', '进度', 'KeyL'], ['screenshot', '截图', 'F2'], ['togglePerspective', '切换视角', 'F5'],
     ['toggleGui', '切换界面', 'F1'], ['fullscreen', '切换全屏显示', 'F11'], ['help', '游戏说明', 'KeyH'], ['companion', 'AI 伙伴', 'KeyV'], ['jei', 'JEI 物品配方', 'KeyJ'], ['zoom', '缩放', 'KeyC']]],
 ];

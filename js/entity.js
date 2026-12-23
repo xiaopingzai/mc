@@ -420,7 +420,8 @@ class Living extends Entity {
 class Inventory {
   constructor() { this.slots = new Array(41).fill(null); this.sel = 0; } // 0-35, armour 36-39, offhand 40
   get held() { return this.slots[this.sel]; }
-  add(stack) {
+  // (slots: a shift-click's own order - inventory slots only, never the offhand - for both passes)
+  add(stack, slots) {
     if (!stack) return 0;
     // (an item this game doesn't have is not taken - whoever offered it drops it, and dropItem lets it go: one in the
     // inventory broke the hand, the hotbar and every use each tick, "interaction / render: reading 'tool' / 'block'",
@@ -428,9 +429,11 @@ class Inventory {
     if (!ITEMS[stack.id] || !(stack.count > 0)) { const f = knownStack(stack, null, 'inventory'); if (!f) return stack.count > 0 ? stack.count : 0; stack = f; }
     let n = stack.count;
     const ms = maxStack(stack.id);
-    const order = [];
-    for (let i = 0; i < 36; i++) order.push(i);
-    for (const i of order) {
+    const order = slots || [];
+    if (!slots) for (let i = 0; i < 36; i++) order.push(i);
+    // onto a stack of it: the selected slot's, the offhand's, then the rest (vanilla getSlotWithRemainingSpace - picked
+    // up torches went into the inventory past the offhand's)
+    for (const i of slots ? order : [this.sel, 40, ...order]) {
       const s = this.slots[i];
       if (s && sameKind(s, stack) && s.count < ms && !ITEMS[s.id].durability) { const k = Math.min(n, ms - s.count); s.count += k; n -= k; if (!n) return 0; }
     }
