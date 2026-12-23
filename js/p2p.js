@@ -2662,7 +2662,7 @@ class RoomSettingsScreen extends FormScreen {
       { x: bx, y: 86, w: hw, h: 18, label: () => '公开房间：' + (this.public ? '开' : '关'), onClick: () => { this.public = !this.public; } },
       { x: bx + hw + 4, y: 86, w: hw, h: 18, label: () => '人数：' + this.max, tip: ['包括房主；人数越多，房主浏览器负担越大'], onClick: () => { this.max = sizes[(sizes.indexOf(this.max) + 1) % sizes.length]; } },
       { x: bx, y: y3, w: bw, h: 18, label: () => '房客可打开 3D 地图：' + (this.allow3d ? '开' : '关'), tip: ['关：房客不能打开种子 / 3D 地图查看器，正在看的会被关闭并提示', '开：房客可以打开 2D / 3D 种子地图（房主自己始终可以打开）'], onClick: () => { this.allow3d = !this.allow3d; } },
-      { x: bx, y: y3 + gap, w: bw, h: 18, label: () => '定位栏：' + (this.locatorBar ? '开' : '关'), tip: ['原版定位栏：屏幕顶部显示房间里其他玩家的方向与距离', '关：所有房客的定位栏隐藏；开启后房客重新显示'], onClick: () => { this.locatorBar = !this.locatorBar; } },
+      { x: bx, y: y3 + gap, w: bw, h: 18, label: () => '定位栏：' + (this.locatorBar ? '开' : '关'), tip: ['原版定位栏：快捷栏正上方（和经验条同一个位置）显示房间里其他玩家的方向与距离', '关：所有房客的定位栏隐藏；开启后房客重新显示'], onClick: () => { this.locatorBar = !this.locatorBar; } },
       { x: bx, y: u.h - 52, w: bw, h: 18, gold: true, label: '应用设置', onClick: () => this.apply() },
       { x: bx, y: u.h - 30, w: bw, h: 18, label: '返回', onClick: () => this.game.ui.open(this.parent) },
     ];

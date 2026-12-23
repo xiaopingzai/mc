@@ -1137,6 +1137,7 @@ class Game {
   xpLevel() { let l = 0, t = 0, x = this.player.xp; while (t + this.xpNeeded(l) <= x) { t += this.xpNeeded(l); l++; } return l; }
   addXp(n) {
     if (n <= 0) return;   // (creative players collect experience too, like vanilla)
+    this._xpShownTick = this.tickCount | 0; // 原版 experienceDisplayStartTick：获得经验后 100 tick 内优先显示经验条
     const before = this.xpLevel();
     this.player.xp += n;
     const after = this.xpLevel();

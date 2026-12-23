@@ -823,7 +823,8 @@ class UI {
         this.sprite('jump_bar_bg', hx, xb);
         if (jm.dashCd > 0) this.sprite('jump_bar_cooldown', hx, xb);
         else { const jw = Math.floor(182 * clamp(jm.jumpCharge || 0, 0, 1)); if (jw > 0) c.drawImage(this.img.jump_bar_progress, 0, 0, jw, 5, hx, xb, jw, 5); }
-      } else {
+      } else if (!(window.OpusLocator && OpusLocator.isActive && OpusLocator.isActive(g))) {
+        // 原版：有路标时定位栏占据经验条这个位置（经验等级数字仍显示）
         this.sprite('xp_bg', hx, xb);
         const pw = Math.floor(182 * clamp(prog, 0, 1));
         if (pw > 0) c.drawImage(this.img.xp_fg, 0, 0, pw, 5, hx, xb, pw, 5);

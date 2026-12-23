@@ -7519,7 +7519,8 @@ class UI {
         this.sprite('jump_bar_bg', hx, xb);
         if (jm.dashCd > 0) this.sprite('jump_bar_cooldown', hx, xb);
         else { const jw = Math.floor(182 * clamp(jm.jumpCharge || 0, 0, 1)); if (jw > 0) c.drawImage(this.img.jump_bar_progress, 0, 0, jw, 5, hx, xb, jw, 5); }
-      } else {
+      } else if (!(window.OpusLocator && OpusLocator.isActive && OpusLocator.isActive(g))) {
+        // 原版：有路标时定位栏占据经验条这个位置（经验等级数字仍显示）
         this.sprite('xp_bg', hx, xb);
         const pw = Math.floor(182 * clamp(prog, 0, 1));
         if (pw > 0) c.drawImage(this.img.xp_fg, 0, 0, pw, 5, hx, xb, pw, 5);
@@ -10582,6 +10583,7 @@ class Game {
   xpLevel() { let l = 0, t = 0, x = this.player.xp; while (t + this.xpNeeded(l) <= x) { t += this.xpNeeded(l); l++; } return l; }
   addXp(n) {
     if (n <= 0) return;   // (creative players collect experience too, like vanilla)
+    this._xpShownTick = this.tickCount | 0; // 原版 experienceDisplayStartTick：获得经验后 100 tick 内优先显示经验条
     const before = this.xpLevel();
     this.player.xp += n;
     const after = this.xpLevel();

@@ -28,8 +28,76 @@
   }
 
   // =========================================================================
-  // 1. 定位栏（Locator Bar）
+  // 1. 定位栏（原版 26.3 LocatorBar：与经验条同一个位置，快捷栏正上方 182×5）
+  // 原版依据：mc26.3-client.jar
+  //   net/minecraft/client/gui/contextualbar/LocatorBar.class / ContextualBar.class
+  //   assets/minecraft/waypoint_style/default.json
+  //   assets/minecraft/textures/gui/sprites/hud/locator_bar*.png
   // =========================================================================
+  const LOC_BG_COLS = [
+    [null,'#0e1110','#0e1110','#0e1110','#0e1110','#0e1110','#0e1110','#0e1110','#0e1110','#0e1110','#0e1110',null],
+    ['#0e1110','#2d4820','#38502f','#2b4123','#263723','#283628','#283628','#263723','#2b4123','#38502f','#2d4820','#0e1110'],
+    ['#0e1110','#416032','#335028','#30482a','#192e17','#142318','#142318','#192e17','#30482a','#335028','#416032','#0e1110'],
+    ['#0e1110','#39552a','#32482a','#263921','#2a3d25','#263328','#263328','#2a3d25','#263921','#32482a','#39552a','#0e1110'],
+    [null,'#0e1110','#0e1110','#0e1110','#0e1110','#0e1110','#0e1110','#0e1110','#0e1110','#0e1110','#0e1110',null],
+  ];
+  // 原版 locator_bar_dot/default_0..3.png 的 9×9 像素（K 黑边，b/e/W 是灰度，按玩家颜色相乘）
+  const LOC_DOT_PAT = [
+    ['.........','..KKKKK..','.KbeebK.','.KeWWWeK.','.KeWWWeK.','.KeWWWeK.','.KbeebK.','..KKKKK..','.........'],
+    ['.........','...KKK...','..KbbbK..','.KbWWWbK.','.KbWWWbK.','.KbWWWbK.','..KbbbK..','...KKK...','.........'],
+    ['.........','.........','...KKK...','..KWWWK..','..KWWWK..','..KWWWK..','...KKK...','.........','.........'],
+    ['.........','.........','.........','...KbK...','...bWb...','...KbK...','.........','.........','.........'],
+  ];
+  const LOC_DOT_GRAY = { K: 0, b: 188, e: 224, W: 255 };
+  // 原版 locator_bar_arrow_up/down.png：7×5 两帧，箭头上下浮动 1 像素
+  const LOC_ARROW_PAT = {
+    up: [
+      ['.......','..KKK..','.KWWWK.','KWWWWWK','KKKKKKK'],
+      ['..KKK..','.KWWWK.','KWWWWWK','KKKKKKK','.......'],
+    ],
+    down: [
+      ['KKKKKKK','KWWWWWK','.KWWWK.','..KKK..','.......'],
+      ['.......','KKKKKKK','KWWWWWK','.KWWWK.','..KKK..'],
+    ],
+  };
+  function locatorStripHash(s) { // Java String.hashCode，用于给没有指定颜色的玩家生成原版式标识色
+    let h = 0; s = String(s == null ? '' : s);
+    for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
+    return h;
+  }
+  const _locColorCache = new Map();
+  function locatorPlayerColor(seed, given) {
+    if (Array.isArray(given) && given.length >= 3 && given.slice(0, 3).every(v => Number.isFinite(+v))) return [+given[0] & 255, +given[1] & 255, +given[2] & 255];
+    if (typeof given === 'string' && /^#?[0-9a-f]{6}$/i.test(given)) { const n = parseInt(given.replace('#', ''), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+    const key = String(seed == null ? '' : seed);
+    const hit = _locColorCache.get(key); if (hit) return hit;
+    const h = locatorStripHash(key) & 0xFFFFFF;
+    const r = (h >> 16) & 255, g = (h >> 8) & 255, b = h & 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let col;
+    if (d === 0) col = [230, 230, 230];
+    else {
+      // 原版 ARGB.setBrightness(颜色, 0.9)：改 HSV 的 V=0.9（最亮 230）
+      let hue;
+      if (mx === r) hue = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+      else if (mx === g) hue = (2 + (b - r) / d) / 6;
+      else hue = (4 + (r - g) / d) / 6;
+      const sat = d / mx, v = 0.9;
+      const i = Math.floor(hue * 6), f = hue * 6 - i, p = v * (1 - sat), q = v * (1 - f * sat), t = v * (1 - (1 - f) * sat);
+      let rr, gg, bb;
+      switch (i % 6) {
+        case 0: rr = v; gg = t; bb = p; break;
+        case 1: rr = q; gg = v; bb = p; break;
+        case 2: rr = p; gg = v; bb = t; break;
+        case 3: rr = p; gg = q; bb = v; break;
+        case 4: rr = t; gg = p; bb = v; break;
+        default: rr = v; gg = p; bb = q;
+      }
+      col = [Math.round(rr * 255), Math.round(gg * 255), Math.round(bb * 255)];
+    }
+    _locColorCache.set(key, col);
+    return col;
+  }
   const Locator = {
     enabled(g) {
       if (!g || g.state !== 'play' || !g.player) return false;
@@ -40,7 +108,7 @@
       if (G && G.locatorBar === false) return false;
       return true;
     },
-    // 返回 [{name,color,pos,dim,dist,ang,dy}]，ang 以屏幕正前方为 0，右侧为正
+    // 返回 [{name,color,pos,dim,dist,dist3,ang,dy}]，ang 以屏幕正前方为 0，右侧为正（弧度）
     list(g) {
       const p = g.player, out = [];
       const dim = (p && p.dim) || 0;
@@ -55,7 +123,9 @@
         const dist = Math.hypot(dx, dz), dy = pos[1] - py;
         if (dist < 0.2 && Math.abs(dy) < 0.2) return;
         const f = dx * fx + dz * fz, r = dx * rx + dz * rz;
-        out.push({ name, color, pos, dist, ang: Math.atan2(r, f), dy, isHost: !!(extra && extra.host) });
+        const nm = name || '玩家';
+        const seed = (extra && extra.seed) || nm;
+        out.push({ name: nm, color: locatorPlayerColor(seed, color), pos, dist, dist3: Math.hypot(dx, dy, dz), ang: Math.atan2(r, f), dy, isHost: !!(extra && extra.host) });
       };
       const H = g.p2pHost, G = g.p2pGuest, N = g.net;
       if (H) {
@@ -65,7 +135,7 @@
           const ws = g.worldMeta && g.worldMeta.guests && g.worldMeta.guests[String(pr.name || '').toLowerCase()];
           const pos = (av && av.pos) || (ws && ws.pos);
           const d = (av && av.dim) !== undefined ? av.dim : ws && ws.dim;
-          add(pr.name || '玩家', (pr.color instanceof Array ? pr.color : (pr.color ? [pr.color[0], pr.color[1], pr.color[2]] : [80, 180, 255])), pos, d, { host: false });
+          add(pr.name || '玩家', pr.color, pos, d, { host: false, seed: pr.name || pr.id });
         }
       }
       if (G) {
@@ -76,10 +146,10 @@
           if (!e || e.dead) continue;
           if (e.type === 'player') {
             if (e.isHost || e.p2pPeer === 'host' || e.name === hostName) { hostAv = e; continue; }
-            add(e.name || '玩家', e.color || [80, 180, 255], e.pos, e.dim !== undefined ? e.dim : dim, {});
+            add(e.name || '玩家', e.color, e.pos, e.dim !== undefined ? e.dim : dim, { seed: e.name || e.p2pPeer });
           }
         }
-        if (hostAv) add(hostName, hostAv.color || [255, 210, 80], hostAv.pos, hostAv.dim !== undefined ? hostAv.dim : dim, { host: true });
+        if (hostAv) add(hostName, hostAv.color, hostAv.pos, hostAv.dim !== undefined ? hostAv.dim : dim, { host: true, seed: hostName });
       }
       if (N && N.connected) {
         const map = N.ents || N.players || null;
@@ -92,57 +162,117 @@
           seen.add(nm);
           if (g.playerName && nm === g.playerName) return;
           const pos = e.pos || e.pps;
-          add(nm, e.color || [80, 180, 255], pos, e.dim !== undefined ? e.dim : dim, {});
+          add(nm, e.color, pos, e.dim !== undefined ? e.dim : dim, { seed: e.name || e.uuid || nm });
         };
         if (Array.isArray(map)) map.forEach(each);
         else if (map && typeof map.values === 'function') for (const e of map.values()) each(e);
       }
       return out;
     },
-    draw(g, ui) {
-      if (!Locator.enabled(g)) return;
-      const list = Locator.list(g);
-      if (!list.length) return;
-      const c = ui.ctx, W = ui.w;
-      const touch = (typeof touchOn === 'function' && touchOn(g)) || ui.touch;
-      let y = (touch && ui.touch && typeof ui.touch.topInset === 'function' ? ui.touch.topInset() : 0) + 15;
-      // 避开 Boss 条（Boss 条在 y=12+topInset 处绘制）
-      if (g.bossBars && (g.bossBars.length || (g.bossBar && g.bossBar.name))) y += 20;
-      const bw = Math.min(W - 16, 196), bx = (W - bw) / 2;
-      const h = 12;
-      c.save();
-      c.fillStyle = 'rgba(8,12,20,0.52)';
-      c.fillRect(bx, y, bw, h);
-      c.strokeStyle = 'rgba(255,255,255,0.18)'; c.lineWidth = 1;
-      c.beginPath(); c.moveTo(bx + bw / 2 + 0.5, y + 1); c.lineTo(bx + bw / 2 + 0.5, y + h - 1); c.stroke();
-      const maxDist = 240;
-      for (const e of list) {
-        let a = e.ang;
-        // 背后目标：钉在最近的一侧边缘，箭头表示在身后
-        let back = false;
-        if (Math.abs(a) > Math.PI * 0.68) { back = true; a = a > 0 ? Math.PI * 0.68 : -Math.PI * 0.68; }
-        const t = clamp(a / (Math.PI * 0.68), -1, 1);
-        const px = bx + bw / 2 + t * (bw / 2 - 9);
-        const py = y + h / 2;
-        const col = e.color || [80, 180, 255];
-        c.fillStyle = `rgb(${col[0] | 0},${col[1] | 0},${col[2] | 0})`;
-        c.beginPath();
-        if (back) {
-          c.moveTo(px, py - 3.5); c.lineTo(px + 3.2, py + 2.5); c.lineTo(px - 3.2, py + 2.5); c.closePath();
-        } else {
-          c.arc(px, py, 3, 0, Math.PI * 2);
+    // 原版 ContextualInfo 优先级：有路标时优先定位栏，但骑马跳跃条 / 刚获得经验 100 tick 内优先显示经验条/跳跃条
+    isActive(g, list) {
+      if (!Locator.enabled(g)) return false;
+      const p = g.player;
+      if (!p.creative && p.vehicle && (p.vehicle.jumpStr || p.vehicle.dashCd !== undefined)) return false;
+      if (!p.creative && Number.isFinite(g._xpShownTick)) {
+        const dt = (g.tickCount | 0) - g._xpShownTick;
+        if (dt >= 0 && dt < 100) return false;
+      }
+      const arr = list || Locator.list(g);
+      return arr.length > 0;
+    },
+    _bg: null,
+    _dotCache: new Map(),
+    _arrowCache: new Map(),
+    bgCanvas() {
+      if (this._bg) return this._bg;
+      const cv = document.createElement('canvas'); cv.width = 182; cv.height = 5;
+      const x = cv.getContext('2d');
+      for (let dx = 0; dx < 182; dx++) {
+        const sx = dx < 5 ? dx : dx >= 177 ? 7 + (dx - 177) : 5; // 九宫格：左右各 5 像素固定，中间 2 像素拉伸到 172
+        for (let y = 0; y < 5; y++) {
+          const col = LOC_BG_COLS[y][sx];
+          if (!col) continue;
+          x.fillStyle = col; x.fillRect(dx, y, 1, 1);
         }
-        c.fill();
-        c.strokeStyle = 'rgba(0,0,0,0.6)'; c.lineWidth = 1; c.stroke();
-        // 距离缩放：越近颜色越亮
-        const near = clamp(1 - e.dist / maxDist, 0.35, 1);
-        c.fillStyle = `rgba(255,255,255,${(0.5 + near * 0.5).toFixed(2)})`;
-        c.font = '7px monospace'; c.textAlign = 'center'; c.textBaseline = 'bottom';
-        c.fillText(Math.round(e.dist) + 'm', px, y - 1);
-        if (Math.abs(e.dy) > 6) {
-          c.fillStyle = 'rgba(255,255,255,0.75)';
-          c.font = '6px monospace'; c.textBaseline = 'top';
-          c.fillText(e.dy > 0 ? '▲' : '▼', px, y + h + 1);
+      }
+      return (this._bg = cv);
+    },
+    dotCanvas(frame, color) {
+      const r = color[0] | 0, g = color[1] | 0, b = color[2] | 0;
+      const key = frame + ':' + r + ',' + g + ',' + b;
+      const hit = this._dotCache.get(key); if (hit) return hit;
+      const cv = document.createElement('canvas'); cv.width = 9; cv.height = 9;
+      const x = cv.getContext('2d');
+      const pat = LOC_DOT_PAT[frame] || LOC_DOT_PAT[0];
+      for (let y = 0; y < 9; y++) for (let px = 0; px < 9; px++) {
+        const ch = pat[y][px]; if (ch === '.') continue;
+        const v = LOC_DOT_GRAY[ch];
+        x.fillStyle = 'rgb(' + Math.round(v * r / 255) + ',' + Math.round(v * g / 255) + ',' + Math.round(v * b / 255) + ')';
+        x.fillRect(px, y, 1, 1);
+      }
+      if (this._dotCache.size > 64) this._dotCache.clear();
+      this._dotCache.set(key, cv);
+      return cv;
+    },
+    arrowCanvas(up, frame) {
+      const key = (up ? 'u' : 'd') + frame;
+      const hit = this._arrowCache.get(key); if (hit) return hit;
+      const cv = document.createElement('canvas'); cv.width = 7; cv.height = 5;
+      const x = cv.getContext('2d');
+      const pat = LOC_ARROW_PAT[up ? 'up' : 'down'][frame];
+      for (let y = 0; y < 5; y++) for (let px = 0; px < 7; px++) {
+        const ch = pat[y][px]; if (ch === '.') continue;
+        x.fillStyle = ch === 'K' ? '#000000' : '#ffffff';
+        x.fillRect(px, y, 1, 1);
+      }
+      this._arrowCache.set(key, cv);
+      return cv;
+    },
+    draw(g, ui) {
+      const list = Locator.list(g);
+      if (!Locator.isActive(g, list)) return;
+      const c = ui.ctx, W = ui.w;
+      const sf = ui.safe && typeof ui.safe === 'function' ? ui.safe() : null;
+      const H = ui.h - (sf && sf.b ? sf.b : 0);
+      const top = H - 29, left = Math.floor(W / 2 - 91);
+      c.save();
+      c.imageSmoothingEnabled = false;
+      c.drawImage(Locator.bgCanvas(), left, top);
+      const screenMid = Math.ceil((W - 9) / 2);
+      const p = g.player;
+      const fovRad = ((g.curFov || 70) * Math.PI) / 180;
+      const tanHalf = Math.tan(fovRad / 2);
+      const yaw = p.yaw || 0, pitch = p.pitch || 0;
+      const fxH = -Math.sin(yaw), fzH = -Math.cos(yaw);
+      const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+      const eyeY = p.pos[1] + (typeof p.eye === 'function' ? p.eye() : 1.62);
+      const frame = ((g.tickCount || 0) % 14) < 10 ? 0 : 1;
+      for (const e of list) {
+        const deg = e.ang * 180 / Math.PI;
+        // 原版只显示正前方 -60°～+60° 的路标（背后不钉边）
+        if (deg <= -60 || deg > 60) continue;
+        const dotPos = Math.floor(deg * 173 / 2 / 60);
+        const dx = screenMid + dotPos;
+        // 原版 default 路标样式：128 格内最大圆点，128～332 格逐级变小，332 格外最小
+        let fr;
+        if (e.dist3 < 128) fr = 0;
+        else if (e.dist3 >= 332) fr = 3;
+        else fr = clamp(Math.floor(1 + ((e.dist3 - 128) / (332 - 128)) * 2), 1, 3);
+        c.drawImage(Locator.dotCanvas(fr, e.color), dx, top - 2);
+        // 垂直箭头：目标在屏幕上方/下方之外时，原版箭头画在圆点正下方 +1、条上方 6 像素或下方 6 像素
+        const pos = e.pos;
+        const vx = pos[0] - p.pos[0], vz = pos[2] - p.pos[2];
+        const vy = (pos[1] + 1.0) - eyeY;
+        const fH = vx * fxH + vz * fzH;
+        const f = fH * cosP + vy * sinP;
+        if (f > 0.001) {
+          const u = -fH * sinP + vy * cosP;
+          const ny = u / (f * tanHalf);
+          if (ny > 1 || ny < -1) {
+            const up = ny > 1;
+            c.drawImage(Locator.arrowCanvas(up, frame), dx + 1, top + (up ? -6 : 6));
+          }
         }
       }
       c.restore();
