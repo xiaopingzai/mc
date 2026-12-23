@@ -20,6 +20,7 @@ for g in (1, 2, 3, 4, 5, 6):
 p = os.path.join(ROOT, 'index.html')
 s = open(p, encoding='utf-8').read()
 s = re.sub(r"var VERSION = '[^']*';", "var VERSION = '%s';" % VER, s)
+s = re.sub(r"var V = '[^']*';", "var V = '%s';" % VER, s)
 lines = s.split('\n')
 for i, l in enumerate(lines):
     for g in (1, 2, 3, 4, 5, 6):

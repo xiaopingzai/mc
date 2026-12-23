@@ -234,7 +234,7 @@ else{W.addEventListener("load",arm,false);}
   // 给页面 URL 固定带上当前版本号；和 .htaccess 的 no-store 配合，避免旧 index.html 被长期复用
   (function () {
     if (location.protocol === 'file:') return;
-    var V = '20261218a';
+    var V = '20261223a';
     try {
       var u = new URL(location.href);
       if (u.searchParams.get('v') === V) return;
