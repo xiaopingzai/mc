@@ -86,7 +86,7 @@ function pressAction(g, act, e) {
       if (now - (g.lastTap.w || 0) < (s.sprintWindow ?? 7) * 50) g.sprintToggle = true;
       g.lastTap.w = now;
       return false;
-    case 'sneak': if (s.toggleSneak) g.sneakToggled = !g.sneakToggled; return false;
+    case 'sneak': g.sneakHeld = true; g.sneakPressAt = now; if (s.toggleSneak) g.sneakToggled = !g.sneakToggled; return false;
     case 'sprint': if (s.toggleSprint) g.sprintToggled = !g.sprintToggled; return false;
     case 'attack':
       if (s.toggleAttack) { g.mouseBtn[0] = !g.mouseBtn[0]; if (!g.mouseBtn[0]) return false; } else g.mouseBtn[0] = true;
@@ -103,6 +103,14 @@ function pressAction(g, act, e) {
 }
 function releaseAction(g, act) {
   const s = g.settings;
+  if (act === 'sneak') {
+    // 松开 Shift 必须停下潜行：按住松开一定停；切换模式下短按一下才保持，长按后松开也停
+    if (g.sneakHeld !== false) {
+      if (!s.toggleSneak || performance.now() - (g.sneakPressAt || 0) > 250) g.sneakToggled = false;
+      g.sneakHeld = false;
+      if (g.touchHeld) g.touchHeld.sneak = false;
+    }
+  }
   if (act === 'attack' && !s.toggleAttack) g.mouseBtn[0] = false;
   if (act === 'use' && !s.toggleUse) g.mouseBtn[2] = false;
   if (act === 'forward') g.sprintToggle = false;

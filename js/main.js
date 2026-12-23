@@ -6,7 +6,17 @@ function bindInput(g) {
   const canvas = g.canvas, ui = g.ui;
   const locked = () => document.pointerLockElement === canvas;
   const inCopySheet = (e) => !!(e && e.target && e.target.closest && e.target.closest('#opus-copy-sheet'));
+  // 浏览器 / 输入法偶尔会吞掉 Shift 的 keyup（例如中文输入法用 Shift 切中英文），
+  // 其他输入事件里带着真实的 shiftKey 状态，用它把残留的 Shift 潜行清掉，避免松开还一直潜行
+  const syncShift = (e) => {
+    if (e && e.shiftKey === false) {
+      g.keys.ShiftLeft = false; g.keys.ShiftRight = false;
+      if (g.sneakHeld) releaseAction(g, 'sneak');
+    }
+  };
+  window.addEventListener('keyup', (e) => { syncShift(e); if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') g.keys[e.code] = false; }, true);
   window.addEventListener('keydown', (e) => {
+    syncShift(e);
     if (document.activeElement === ui.input) return;
     if (inCopySheet(e)) return;
     Sound.init();
@@ -49,7 +59,11 @@ function bindInput(g) {
     if (e.code === 'Escape') { g.escHeld = 0; if (g.escCapture) { g.escCapture = false; if (g.state === 'play' && !ui.screen) { g.clickToResume = performance.now(); g.capturePointer(); } } }
     for (const act of bindingsFor(g, e.code)) releaseAction(g, act);
   });
-  const releaseAll = () => { g.keys = {}; g.rawMouse = [false, false, false]; g.mouseBtn = [false, false, false]; g.sprintToggle = false; };
+  const releaseAll = () => {
+    g.keys = {}; g.rawMouse = [false, false, false]; g.mouseBtn = [false, false, false]; g.sprintToggle = false;
+    g.sneakToggled = false; g.sneakHeld = false;
+    if (ui.touch && typeof ui.touch.reset === 'function') { try { ui.touch.reset(); } catch (e) { } }
+  };
   window.addEventListener('blur', () => {
     releaseAll();
     // F3 + P：失去焦点时暂停（原版 pauseOnLostFocus 默认开启）
@@ -72,6 +86,7 @@ function bindInput(g) {
   const freeMouse = () => g.lockFails > 0 && !locked() && !touchOn(g);
   window.addEventListener('mousemove', (e) => {
     if (inCopySheet(e)) return;
+    syncShift(e);
     if ((locked() || freeMouse()) && !ui.screen && g.state === 'play') {
       const p = g.player, st = g.settings, s = st.sens * 0.006 + 0.0006;
       if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return; // browser glitch spikes
@@ -86,6 +101,7 @@ function bindInput(g) {
   window.addEventListener('mousedown', (e) => { if (e.button === 2 && e.target !== ui.input && !inCopySheet(e)) e.preventDefault(); }, true);
   window.addEventListener('mousedown', (e) => {
     if (e.target === ui.input || inCopySheet(e)) return;
+    syncShift(e);
     Sound.init();
     if (ui.screen) { ui.mouseDown(e); return; }
     if (g.state !== 'play') return;
@@ -102,6 +118,7 @@ function bindInput(g) {
   });
   window.addEventListener('wheel', (e) => {
     if (inCopySheet(e)) return;
+    syncShift(e);
     if (ui.screen) { ui.wheelShift = e.shiftKey; ui.wheel(e.deltaY); return; }
     if (g.state !== 'play') return;
     // vanilla scroll: wheel sensitivity scales the steps, discrete scrolling counts one step per notch
@@ -116,7 +133,11 @@ function bindInput(g) {
   window.addEventListener('beforeunload', (e) => {
     if (g.state === 'play') { g.saveWorld(true); e.preventDefault(); e.returnValue = ''; }
   });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && g.state === 'play') g.saveWorld(true); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    releaseAll();
+    if (g.state === 'play') g.saveWorld(true);
+  });
 }
 
 // Player preview for the survival inventory
