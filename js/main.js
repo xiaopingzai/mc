@@ -112,6 +112,7 @@ function bindInput(g) {
   });
   window.addEventListener('mouseup', (e) => {
     if (inCopySheet(e)) return;
+    syncShift(e);
     if (ui.screen) { ui.mouseUp(e); }
     if (g.rawMouse) g.rawMouse[e.button] = false;
     for (const act of bindingsFor(g, 'Mouse' + e.button)) releaseAction(g, act);

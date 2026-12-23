@@ -33,13 +33,21 @@ function keyLabel(code) {
   return code;
 }
 const keyOf = (g, name) => { const k = g.settings.keys && g.settings.keys[name]; return k !== undefined ? k : KEY_DEFAULT[name]; };
-const bindingsFor = (g, code) => code ? Object.keys(KEY_DEFAULT).filter(n => keyOf(g, n) === code) : [];
+function bindingsFor(g, code) {
+  if (!code) return [];
+  const out = Object.keys(KEY_DEFAULT).filter(n => keyOf(g, n) === code);
+  // Shift 不分左右：绑定为左/右 Shift 的潜行，另一侧的 Shift 也一起生效
+  const sk = keyOf(g, 'sneak');
+  if ((code === 'ShiftLeft' || code === 'ShiftRight') && (sk === 'ShiftLeft' || sk === 'ShiftRight') && !out.includes('sneak')) out.push('sneak');
+  return out;
+}
 // is the key / mouse button bound to an action held down
 function bindDown(g, name) {
   if (g.touchHeld && g.touchHeld[name]) return true; // on-screen touch controls
   const k = keyOf(g, name);
   if (!k) return false;
   if (k.startsWith('Mouse')) return !!(g.rawMouse && g.rawMouse[+k.slice(5)]);
+  if (k === 'ShiftLeft' || k === 'ShiftRight') return !!(g.keys.ShiftLeft || g.keys.ShiftRight);
   return !!g.keys[k];
 }
 
@@ -106,6 +114,8 @@ function releaseAction(g, act) {
   if (act === 'sneak') {
     // 松开 Shift 一定停止潜行/飞行下降（原版手感；触屏的潜行按钮另有自己的开关）
     g.sneakToggled = false; g.sneakHeld = false;
+    const sk = keyOf(g, 'sneak');
+    if (sk && !sk.startsWith('Mouse')) { g.keys[sk] = false; if (sk === 'ShiftLeft' || sk === 'ShiftRight') { g.keys.ShiftLeft = false; g.keys.ShiftRight = false; } }
     if (g.touchHeld) g.touchHeld.sneak = false;
   }
   if (act === 'attack' && !s.toggleAttack) g.mouseBtn[0] = false;

@@ -442,7 +442,7 @@ const p2pTinyHttpBase = () => {
 };
 // 联机方式：auto = TinyMC 优先、不在 TinyMC 时回退经典信令；tinymc = 仅 TinyMC；classic = 仅公共 MQTT/HTTP。
 // 选择记在本机 localStorage，页面参数 ?p2pMode=auto|tinymc|classic 可临时覆盖。
-const P2P_MODE_KEY = 'opusmc-p2p-mode';
+const P2P_MODE_KEY = 'opusmc-p2p-mode-v2'; // 20261223h：旧默认自动不再沿用，改版后默认「经典」
 const p2pMode = () => {
   try {
     const q = new URLSearchParams(location.search);
@@ -452,7 +452,7 @@ const p2pMode = () => {
     if (v === 'tinymc' || v === 'classic' || v === 'auto') return v;
   } catch (e) { }
   try { const c = window.NET_CONFIG && NET_CONFIG.p2pMode; if (c === 'tinymc' || c === 'classic' || c === 'auto') return c; } catch (e) { }
-  return 'auto';
+  return 'classic';
 };
 const p2pSetMode = (m) => {
   m = (m === 'tinymc' || m === 'classic') ? m : 'auto';
@@ -460,7 +460,7 @@ const p2pSetMode = (m) => {
   return m;
 };
 const p2pCycleMode = () => {
-  const seq = ['auto', 'tinymc', 'classic'];
+  const seq = ['classic', 'auto', 'tinymc'];
   return p2pSetMode(seq[(seq.indexOf(p2pMode()) + 1) % seq.length]);
 };
 const p2pModeLabel = (m) => { m = m || p2pMode(); return m === 'classic' ? '经典' : m === 'tinymc' ? 'TinyMC' : '自动'; };

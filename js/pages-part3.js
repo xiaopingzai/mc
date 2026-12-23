@@ -7042,13 +7042,21 @@ function keyLabel(code) {
   return code;
 }
 const keyOf = (g, name) => { const k = g.settings.keys && g.settings.keys[name]; return k !== undefined ? k : KEY_DEFAULT[name]; };
-const bindingsFor = (g, code) => code ? Object.keys(KEY_DEFAULT).filter(n => keyOf(g, n) === code) : [];
+function bindingsFor(g, code) {
+  if (!code) return [];
+  const out = Object.keys(KEY_DEFAULT).filter(n => keyOf(g, n) === code);
+  // Shift 不分左右：绑定为左/右 Shift 的潜行，另一侧的 Shift 也一起生效
+  const sk = keyOf(g, 'sneak');
+  if ((code === 'ShiftLeft' || code === 'ShiftRight') && (sk === 'ShiftLeft' || sk === 'ShiftRight') && !out.includes('sneak')) out.push('sneak');
+  return out;
+}
 // is the key / mouse button bound to an action held down
 function bindDown(g, name) {
   if (g.touchHeld && g.touchHeld[name]) return true; // on-screen touch controls
   const k = keyOf(g, name);
   if (!k) return false;
   if (k.startsWith('Mouse')) return !!(g.rawMouse && g.rawMouse[+k.slice(5)]);
+  if (k === 'ShiftLeft' || k === 'ShiftRight') return !!(g.keys.ShiftLeft || g.keys.ShiftRight);
   return !!g.keys[k];
 }
 
@@ -7115,6 +7123,8 @@ function releaseAction(g, act) {
   if (act === 'sneak') {
     // 松开 Shift 一定停止潜行/飞行下降（原版手感；触屏的潜行按钮另有自己的开关）
     g.sneakToggled = false; g.sneakHeld = false;
+    const sk = keyOf(g, 'sneak');
+    if (sk && !sk.startsWith('Mouse')) { g.keys[sk] = false; if (sk === 'ShiftLeft' || sk === 'ShiftRight') { g.keys.ShiftLeft = false; g.keys.ShiftRight = false; } }
     if (g.touchHeld) g.touchHeld.sneak = false;
   }
   if (act === 'attack' && !s.toggleAttack) g.mouseBtn[0] = false;
@@ -27641,6 +27651,7 @@ function bindInput(g) {
   });
   window.addEventListener('mouseup', (e) => {
     if (inCopySheet(e)) return;
+    syncShift(e);
     if (ui.screen) { ui.mouseUp(e); }
     if (g.rawMouse) g.rawMouse[e.button] = false;
     for (const act of bindingsFor(g, 'Mouse' + e.button)) releaseAction(g, act);
@@ -41619,7 +41630,7 @@ const p2pTinyHttpBase = () => {
 };
 // 联机方式：auto = TinyMC 优先、不在 TinyMC 时回退经典信令；tinymc = 仅 TinyMC；classic = 仅公共 MQTT/HTTP。
 // 选择记在本机 localStorage，页面参数 ?p2pMode=auto|tinymc|classic 可临时覆盖。
-const P2P_MODE_KEY = 'opusmc-p2p-mode';
+const P2P_MODE_KEY = 'opusmc-p2p-mode-v2'; // 20261223h：旧默认自动不再沿用，改版后默认「经典」
 const p2pMode = () => {
   try {
     const q = new URLSearchParams(location.search);
@@ -41629,7 +41640,7 @@ const p2pMode = () => {
     if (v === 'tinymc' || v === 'classic' || v === 'auto') return v;
   } catch (e) { }
   try { const c = window.NET_CONFIG && NET_CONFIG.p2pMode; if (c === 'tinymc' || c === 'classic' || c === 'auto') return c; } catch (e) { }
-  return 'auto';
+  return 'classic';
 };
 const p2pSetMode = (m) => {
   m = (m === 'tinymc' || m === 'classic') ? m : 'auto';
@@ -41637,7 +41648,7 @@ const p2pSetMode = (m) => {
   return m;
 };
 const p2pCycleMode = () => {
-  const seq = ['auto', 'tinymc', 'classic'];
+  const seq = ['classic', 'auto', 'tinymc'];
   return p2pSetMode(seq[(seq.indexOf(p2pMode()) + 1) % seq.length]);
 };
 const p2pModeLabel = (m) => { m = m || p2pMode(); return m === 'classic' ? '经典' : m === 'tinymc' ? 'TinyMC' : '自动'; };
@@ -52923,15 +52934,29 @@ function devClearHostile(g, radius) {
       MultiplayerScreen.prototype.layout = function () {
         const r = ml.call(this);
         try {
-          const u = this.game.ui, w = u.w, h = u.h, cx = Math.floor(w / 2), self = this;
+          const u = this.game.ui, w = u.w, self = this;
           const has = this.widgets.some((x) => x && x.__opusFriendBtn);
           if (!has) {
+            const find = (lbl) => this.widgets.find((x) => x && x.label === lbl);
+            const back = find('返回'), svc = find('联机服务');
+            const openFriends = () => { self.game.ui.hideInput(); self.game.ui.open(new FriendsScreen(self.game, self)); };
             if (w < 320) {
-              if (w >= 260) this.widgets.push({ x: w - 66, y: h - 76, w: 62, h: 20, __opusFriendBtn: true, glowBlue: true, label: '好友', tip: ['好友码、好友申请、私聊'], onClick: () => { self.game.ui.hideInput(); self.game.ui.open(new FriendsScreen(self.game, self)); } });
-            } else {
-              const back = this.widgets.find((x) => x && x.label === '返回' && x.x === cx - 152);
-              if (back) back.w = 98;
-              this.widgets.push({ x: cx - 50, y: h - 28, w: 48, h: 20, __opusFriendBtn: true, glowBlue: true, label: '好友', tip: ['好友码、好友申请、私聊'], onClick: () => { self.game.ui.hideInput(); self.game.ui.open(new FriendsScreen(self.game, self)); } });
+              if (w >= 260 && back && svc) {
+                // 窄屏底部一行三个按钮：返回 / 好友 / 联机服务，不再压到一起
+                const bw = Math.floor((w - 16) / 3), y = back.y, bh = back.h || 18;
+                back.x = 4; back.w = bw;
+                this.widgets.push({ x: 8 + bw, y, w: bw, h: bh, __opusFriendBtn: true, glowBlue: true, label: '好友', tip: ['好友码、好友申请、私聊'], onClick: openFriends });
+                svc.x = 12 + bw * 2; svc.w = bw;
+              }
+            } else if (back && svc) {
+              // 桌面 / 平板：底部四个按钮等宽排开：返回 / 好友 / 联机服务 / Java 服务器
+              const java = find('Java 服务器');
+              const bw = Math.floor((w - 24 - 12) / 4), x0 = Math.floor((w - (bw * 4 + 12)) / 2);
+              const y = back.y, bh = back.h || 18;
+              back.x = x0; back.w = bw; back.y = y; back.h = bh;
+              this.widgets.push({ x: x0 + bw + 4, y, w: bw, h: bh, __opusFriendBtn: true, glowBlue: true, label: '好友', tip: ['好友码、好友申请、私聊'], onClick: openFriends });
+              svc.x = x0 + (bw + 4) * 2; svc.w = bw; svc.y = y; svc.h = bh;
+              if (java) { java.x = x0 + (bw + 4) * 3; java.w = bw; java.y = y; java.h = bh; }
             }
           }
         } catch (e) {}

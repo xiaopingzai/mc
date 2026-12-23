@@ -871,15 +871,29 @@
       MultiplayerScreen.prototype.layout = function () {
         const r = ml.call(this);
         try {
-          const u = this.game.ui, w = u.w, h = u.h, cx = Math.floor(w / 2), self = this;
+          const u = this.game.ui, w = u.w, self = this;
           const has = this.widgets.some((x) => x && x.__opusFriendBtn);
           if (!has) {
+            const find = (lbl) => this.widgets.find((x) => x && x.label === lbl);
+            const back = find('返回'), svc = find('联机服务');
+            const openFriends = () => { self.game.ui.hideInput(); self.game.ui.open(new FriendsScreen(self.game, self)); };
             if (w < 320) {
-              if (w >= 260) this.widgets.push({ x: w - 66, y: h - 76, w: 62, h: 20, __opusFriendBtn: true, glowBlue: true, label: '好友', tip: ['好友码、好友申请、私聊'], onClick: () => { self.game.ui.hideInput(); self.game.ui.open(new FriendsScreen(self.game, self)); } });
-            } else {
-              const back = this.widgets.find((x) => x && x.label === '返回' && x.x === cx - 152);
-              if (back) back.w = 98;
-              this.widgets.push({ x: cx - 50, y: h - 28, w: 48, h: 20, __opusFriendBtn: true, glowBlue: true, label: '好友', tip: ['好友码、好友申请、私聊'], onClick: () => { self.game.ui.hideInput(); self.game.ui.open(new FriendsScreen(self.game, self)); } });
+              if (w >= 260 && back && svc) {
+                // 窄屏底部一行三个按钮：返回 / 好友 / 联机服务，不再压到一起
+                const bw = Math.floor((w - 16) / 3), y = back.y, bh = back.h || 18;
+                back.x = 4; back.w = bw;
+                this.widgets.push({ x: 8 + bw, y, w: bw, h: bh, __opusFriendBtn: true, glowBlue: true, label: '好友', tip: ['好友码、好友申请、私聊'], onClick: openFriends });
+                svc.x = 12 + bw * 2; svc.w = bw;
+              }
+            } else if (back && svc) {
+              // 桌面 / 平板：底部四个按钮等宽排开：返回 / 好友 / 联机服务 / Java 服务器
+              const java = find('Java 服务器');
+              const bw = Math.floor((w - 24 - 12) / 4), x0 = Math.floor((w - (bw * 4 + 12)) / 2);
+              const y = back.y, bh = back.h || 18;
+              back.x = x0; back.w = bw; back.y = y; back.h = bh;
+              this.widgets.push({ x: x0 + bw + 4, y, w: bw, h: bh, __opusFriendBtn: true, glowBlue: true, label: '好友', tip: ['好友码、好友申请、私聊'], onClick: openFriends });
+              svc.x = x0 + (bw + 4) * 2; svc.w = bw; svc.y = y; svc.h = bh;
+              if (java) { java.x = x0 + (bw + 4) * 3; java.w = bw; java.y = y; java.h = bh; }
             }
           }
         } catch (e) {}
