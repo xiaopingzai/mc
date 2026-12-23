@@ -812,7 +812,7 @@ class GuestAvatar extends NetPlayer {
 
 // ================================== the host ==================================
 class LocalHost {
-  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.allow3d = this.opts.allow3d !== false; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.blockIdx = new Map(); this.snapTick = -1; this.snapRows = null; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.tinySig = null; this.sigMode = ''; this.dimSeq = 0; this._tinyClosing = false; this._tinyReconnectTO = null; this._tinyReconnectStart = 0; }
+  constructor(g, code, opts = {}) { this.g = g; this.code = code; this.opts = opts || {}; this.max = this.opts.max || 4; this.public = this.opts.public !== false; this.title = this.opts.title || ''; this.allow3d = this.opts.allow3d !== false; this.peers = new Map(); this.nextEnt = 1; this.blocks = []; this.blockIdx = new Map(); this.snapTick = -1; this.snapRows = null; this.beSent = new Map(); this.bePending = new Map(); this.state = 'connecting'; this.chunkLists = new Map(); this.relay = null; this.pingSeq = 0; this.fastUntil = 0; this.msig = null; this.tinySig = null; this.sigMode = ''; this.dimSeq = 0; this._tinyClosing = false; this.locatorBar = true; this.radio = { on: false, st: 0 }; this._tinyReconnectTO = null; this._tinyReconnectStart = 0; }
   async open() {
     this.state = 'connecting';
     return this.openSignal();
@@ -1102,7 +1102,7 @@ class LocalHost {
       structures: m.structures !== false, mode: g.mode === 'spectator' ? 'survival' : g.mode, difficulty: g.difficulty, hardcore: !!g.hardcore,
       dim: curDim, time: g.worldTime, weather: g.weather, rain: g.rainTarget, spawn: g.player.spawn || m.spawn, near: [sp[0], sp[1], sp[2]], host: this.hostName(),
       saved, sponsor: this.sponsor, players: [...this.peers.values()].filter((q) => q.joined).map((q) => q.name), roster: this.roster(),
-      modPerms: this.modPerm(p.name), allow3d: this.allow3d !== false, preKeys,
+      modPerms: this.modPerm(p.name), allow3d: this.allow3d !== false, locatorBar: this.locatorBar !== false, radio: this.radio ? { on: !!this.radio.on, st: this.radio.st | 0 } : { on: false, st: 0 }, preKeys,
       hostLook, looks,
     };
     // welcome 是进房的必需包：自定义皮肤 PNG 等可选字段太大时逐级去掉，绝不让它被背压/大小挡掉。
@@ -2549,7 +2549,8 @@ class LocalRoomStatusScreen extends MenuScreen {
         { x: 8 + hw, y: 44, w: hw, h: 18, label: '关闭', onClick: () => { H.close(); this.game.ui.message('联机房间已关闭', '#AAAAAA'); this.game.ui.open(this.parent); } },
       );
       [...H.peers.values()].filter((p) => p.joined).forEach((p, i) => this.widgets.push({ x: w - 58, y: 96 + i * 18, w: 54, h: 16, label: '请离开', onClick: () => { H.kick(p.id); setTimeout(() => this.layout(), 400); } }));
-      if (this.lan && this.lan.length) this.widgets.push({ x: 4, y: h - 44, w: W, h: 16, label: '复制局域网地址', onClick: async () => { this.note = (await copyText(this.lan[0].url)) ? '局域网地址已复制' : '复制失败：' + this.lan[0].url; } });
+      if (H.sigMode === 'ws') this.widgets.push({ x: 4, y: h - 44, w: W, h: 16, gold: true, label: '世界大厅 / 收音机 / 语音…', onClick: () => this.game.ui.open(new TinyRoomScreen(this.game, this)) });
+      else if (this.lan && this.lan.length) this.widgets.push({ x: 4, y: h - 44, w: W, h: 16, label: '复制局域网地址', onClick: async () => { this.note = (await copyText(this.lan[0].url)) ? '局域网地址已复制' : '复制失败：' + this.lan[0].url; } });
     }
     this.widgets.push({ x: 4, y: h - 22, w: W, h: 18, label: '完成', onClick: () => this.game.ui.open(this.parent) });
   }
@@ -2569,7 +2570,8 @@ class LocalRoomStatusScreen extends MenuScreen {
         { x: x0 + (bw + gap) * 3, y: compact ? 22 : 30, w: bw, h: 18, label: '关闭', onClick: () => { H.close(); this.game.ui.message('联机房间已关闭', '#AAAAAA'); this.game.ui.open(this.parent); } },
       );
       [...H.peers.values()].filter((p) => p.joined).forEach((p, i) => this.widgets.push({ x: cx + 82, y: (compact ? 76 : 80) + i * (compact ? 16 : 18), w: 56, h: compact ? 14 : 16, label: '请离开', onClick: () => { H.kick(p.id); setTimeout(() => this.layout(), 400); } }));
-      if (this.lan && this.lan.length) this.widgets.push({ x: cx - 100, y: u.h - (compact ? 44 : 52), w: 200, h: 16, label: '复制局域网地址', onClick: async () => { this.note = (await copyText(this.lan[0].url)) ? '局域网地址已复制' : '复制失败：' + this.lan[0].url; } });
+      if (H.sigMode === 'ws') this.widgets.push({ x: cx - 100, y: u.h - (compact ? 44 : 52), w: 200, h: 16, gold: true, label: '世界大厅 / 收音机 / 语音…', onClick: () => this.game.ui.open(new TinyRoomScreen(this.game, this)) });
+      else if (this.lan && this.lan.length) this.widgets.push({ x: cx - 100, y: u.h - (compact ? 44 : 52), w: 200, h: 16, label: '复制局域网地址', onClick: async () => { this.note = (await copyText(this.lan[0].url)) ? '局域网地址已复制' : '复制失败：' + this.lan[0].url; } });
     }
     this.widgets.push({ x: cx - 100, y: u.h - 22, w: 200, h: 18, label: '完成', onClick: () => this.game.ui.open(this.parent) });
   }
@@ -2579,7 +2581,8 @@ class LocalRoomStatusScreen extends MenuScreen {
     if (ui.w < 320) {
       const w = ui.w, ps0 = [...H.peers.values()].filter((p) => p.joined);
       Font.draw(c, fitText(`邀请码 ${H.code}　${ps0.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}　${H.sigMode === 'ws' ? 'TinyMC' : '经典'}`, w - 8), 4, 68, '#FFFF55');
-      Font.draw(c, fitText(this.lan && this.lan.length ? '同一 Wi-Fi：' + this.lan[0].url : '同一 Wi-Fi：正在读取本机地址…', w - 8), 4, 81, '#80FF80');
+      if (H.sigMode === 'ws') Font.draw(c, fitText('TinyMC 专属：世界大厅 / 房间收音机 / 房间语音 · 定位栏：' + (H.locatorBar !== false ? '开' : '关'), w - 8), 4, 81, '#80FF80');
+      else Font.draw(c, fitText(this.lan && this.lan.length ? '同一 Wi-Fi：' + this.lan[0].url : '同一 Wi-Fi：正在读取本机地址…', w - 8), 4, 81, '#80FF80');
       const rw = [{ name: ((Account.loggedIn && Account.name) || '你'), host: true }, ...ps0];
       rw.forEach((p, i) => {
         const y = 96 + i * 18;
@@ -2597,7 +2600,8 @@ class LocalRoomStatusScreen extends MenuScreen {
     const compact = ui.h < 220;
     const ps = [...H.peers.values()].filter((p) => p.joined);
     Font.draw(c, `邀请码 ${H.code}　${ps.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}　${H.sigMode === 'ws' ? 'TinyMC' : '经典'}`, cx - 152, compact ? 46 : 54, '#FFFF55');
-    Font.draw(c, this.lan && this.lan.length ? '同一 Wi-Fi：' + this.lan[0].url : '同一 Wi-Fi：正在读取本机地址…', cx - 152, compact ? 60 : 66, '#80FF80');
+    if (H.sigMode === 'ws') Font.draw(c, fitText('TinyMC 专属：世界大厅 / 房间收音机 / 房间语音 · 定位栏：' + (H.locatorBar !== false ? '开' : '关'), 290), cx - 152, compact ? 60 : 66, '#80FF80');
+    else Font.draw(c, this.lan && this.lan.length ? '同一 Wi-Fi：' + this.lan[0].url : '同一 Wi-Fi：正在读取本机地址…', cx - 152, compact ? 60 : 66, '#80FF80');
     const rows = [{ name: ((Account.loggedIn && Account.name) || '你'), host: true }, ...ps];
     rows.forEach((p, i) => {
       const y = (compact ? 76 : 80) + i * (compact ? 16 : 18), h = compact ? 14 : 16;
@@ -2616,27 +2620,31 @@ class LocalRoomStatusScreen extends MenuScreen {
 
 // 房间设置：公开 / 人数 / 房间名。房主可以随时改，公开房间列表会跟着更新。
 class RoomSettingsScreen extends FormScreen {
-  constructor(game, parent, host) { super(game, '房间设置', parent); this.host = host; this.title = host.title || '我的世界'; this.max = host.max || 4; this.public = host.public !== false; this.allow3d = host.allow3d !== false; }
+  constructor(game, parent, host) { super(game, '房间设置', parent); this.host = host; this.title = host.title || '我的世界'; this.max = host.max || 4; this.public = host.public !== false; this.allow3d = host.allow3d !== false; this.locatorBar = host.locatorBar !== false; }
   layout() {
     const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
     const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200, hw = nar ? Math.floor((bw - 4) / 2) : 98;
     this.fields = {};
     this.addField('title', bx, 54, bw, nar ? '房间名' : '房间名（公开列表里显示）', 32, (v) => v.slice(0, 32));
     const sizes = [2, 4, 6, 8, 10];
-    const y3 = u.h < 200 ? 108 : 112;
+    const compact = u.h < 220;
+    const y3 = compact ? 104 : 112;
+    const gap = compact ? 16 : 19;
     this.widgets = [
       { x: bx, y: 86, w: hw, h: 18, label: () => '公开房间：' + (this.public ? '开' : '关'), onClick: () => { this.public = !this.public; } },
       { x: bx + hw + 4, y: 86, w: hw, h: 18, label: () => '人数：' + this.max, tip: ['包括房主；人数越多，房主浏览器负担越大'], onClick: () => { this.max = sizes[(sizes.indexOf(this.max) + 1) % sizes.length]; } },
       { x: bx, y: y3, w: bw, h: 18, label: () => '房客可打开 3D 地图：' + (this.allow3d ? '开' : '关'), tip: ['关：房客不能打开种子 / 3D 地图查看器，正在看的会被关闭并提示', '开：房客可以打开 2D / 3D 种子地图（房主自己始终可以打开）'], onClick: () => { this.allow3d = !this.allow3d; } },
+      { x: bx, y: y3 + gap, w: bw, h: 18, label: () => '定位栏：' + (this.locatorBar ? '开' : '关'), tip: ['原版定位栏：屏幕顶部显示房间里其他玩家的方向与距离', '关：所有房客的定位栏隐藏；开启后房客重新显示'], onClick: () => { this.locatorBar = !this.locatorBar; } },
       { x: bx, y: u.h - 52, w: bw, h: 18, gold: true, label: '应用设置', onClick: () => this.apply() },
       { x: bx, y: u.h - 30, w: bw, h: 18, label: '返回', onClick: () => this.game.ui.open(this.parent) },
     ];
     if (this.fields.title) this.game.ui.showInput(bx + 4, 60, bw - 8, 10, this.title, () => this.apply(), { onInput: (v) => { this.title = v; }, onEsc: () => this.game.ui.open(this.parent), max: 32 });
   }
-  drawExtra(ui) { this.drawFields(ui); if (this.note) Font.center(ui.ctx, fitText(this.note, ui.w - 8), ui.w / 2, ui.h - 66, this.noteColor); }
+  drawExtra(ui) { this.drawFields(ui); if (this.note) Font.center(ui.ctx, fitText(this.note, ui.w - 8), ui.w / 2, 77, this.noteColor); }
   apply() {
     const H = this.host, t = (this.title || '我的世界').slice(0, 32);
     H.title = t; H.public = this.public; H.max = this.max; H.allow3d = this.allow3d;
+    if (typeof H.setLocatorBar === 'function') H.setLocatorBar(this.locatorBar); else H.locatorBar = this.locatorBar !== false;
     if (H.relay && H.relay.update) H.relay.update({ public: this.public, title: t, max: this.max });
     if (H.msig && H.msig.updateLobby) H.msig.updateLobby({ public: this.public, title: t, max: this.max });
     if (typeof H.setAllow3d === 'function') H.setAllow3d(this.allow3d);
@@ -3150,13 +3158,15 @@ class LocalGuestRoomScreen extends MenuScreen {
       { x: nar ? bx : cx + 4, y: 30, w: hw, h: 20, label: '复制邀请码', onClick: async () => { this.note = (await copyText(G.code)) ? '邀请码已复制' : '复制失败'; } },
       { x: nar ? bx : cx - 102, y: u.h - 52, w: hw, h: 20, label: '离开房间', onClick: () => this.leave() },
     ];
+    if (G.sigMode === 'ws') this.widgets.push({ x: nar ? bx + hw + 4 : cx - 102, y: 30, w: hw, h: 20, gold: true, label: '世界大厅/收音机…', tip: ['TinyMC 非经典房间专属：世界大厅、房间收音机、房间语音'], onClick: () => this.game.ui.open(new TinyRoomScreen(this.game, this)) });
   }
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, G = this.G;
     if (!G) { Font.center(c, '不在联机房间', cx, 50, '#A0A0A0'); return; }
     const nar = ui.w < 320, tx = nar ? 4 : cx - 102, tw = nar ? ui.w - 8 : 100, px = nar ? ui.w - 8 : cx + 4;
-    Font.draw(c, fitText('房间邀请码 ' + G.code, nar ? ui.w - 8 : 240), tx, 54, '#FFFF55');
-    { const hr = (G.roster || []).find((p) => p.host), ha = !!(hr && hr.ad) || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(G.hostName)); Font.draw(c, fitText((ha ? '★ 管理员 · 房主：' : '普通玩家 · 房主：') + (G.hostName || '房主'), nar ? ui.w - 8 : 240), tx, 76, ha ? '#FFD24A' : '#FFFFFF'); }
+    Font.draw(c, fitText('房间邀请码 ' + G.code + (G.sigMode === 'ws' ? '（TinyMC）' : ''), nar ? ui.w - 8 : 240), tx, 52, '#FFFF55');
+    { const hr = (G.roster || []).find((p) => p.host), ha = !!(hr && hr.ad) || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(G.hostName)); Font.draw(c, fitText((ha ? '★ 管理员 · 房主：' : '普通玩家 · 房主：') + (G.hostName || '房主'), nar ? ui.w - 8 : 240), tx, 65, ha ? '#FFD24A' : '#FFFFFF'); }
+    Font.draw(c, fitText('定位栏：' + (G.locatorBar === false ? '关' : '开') + '（房主控制）', nar ? ui.w - 8 : 240), tx, 78, G.locatorBar === false ? '#A0A0A0' : '#80FF80');
     const roster = (G.roster && G.roster.length) ? G.roster : [{ name: G.hostName || '房主', host: true, ping: 0 }, { name: G.name, self: true, ping: G.latency }];
     const top = 92, maxRows = Math.max(1, Math.floor((ui.h - top - 58) / 14));
     Font.draw(c, '房间成员', tx, top, '#A0A0A0');
