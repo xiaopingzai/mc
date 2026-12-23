@@ -563,7 +563,6 @@ function devClearHostile(g, radius) {
         bt(() => '精简 HUD：' + onoff(!!s.clientHud), () => { s.clientHud = !s.clientHud; }, { tip: ['左上角显示 FPS、TPS、坐标、朝向和群系，独立于 F3'] }),
         bt(() => '按键显示：' + onoff(!!s.clientKeysHud), () => { s.clientKeysHud = !s.clientKeysHud; }, { tip: ['左下显示 W A S D 和空格的按下状态'] }),
         bt(() => '疾跑：' + (s.toggleSprint ? '切换' : '按住'), () => { s.toggleSprint = !s.toggleSprint; g.sprintToggled = false; }, { tip: ['切换：点一下疾跑键保持疾跑；按住：一直按着才疾跑'] }),
-        bt(() => '潜行：' + (s.toggleSneak ? '切换' : '按住'), () => { s.toggleSneak = !s.toggleSneak; g.sneakToggled = false; }, { tip: ['切换：点一下潜行键保持潜行；按住：一直按着才潜行'] }),
         bt(() => 'F3 调试信息：' + (g.ui.debug ? '开' : '关'), () => { g.ui.debug = !g.ui.debug; }, { wide: true, tip: ['完整帧率、区块、光照、种子和性能曲线'] }),
         bt('给一套调试物品', giveSet, { wide: true, tip: ['工具、火把、方块、水和食物各一组，方便搭测试场地'] }),
         bt('清除附近怪物', clearMobs, { wide: true, tip: ['只删 64 格内普通敌对生物，动物和掉落物不动', '末影龙、凋灵、远古守卫者等Boss不会被清除'] }),

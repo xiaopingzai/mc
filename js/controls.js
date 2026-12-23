@@ -86,7 +86,7 @@ function pressAction(g, act, e) {
       if (now - (g.lastTap.w || 0) < (s.sprintWindow ?? 7) * 50) g.sprintToggle = true;
       g.lastTap.w = now;
       return false;
-    case 'sneak': g.sneakHeld = true; g.sneakPressAt = now; if (s.toggleSneak) g.sneakToggled = !g.sneakToggled; return false;
+    case 'sneak': g.sneakHeld = true; g.sneakPressAt = now; return false;
     case 'sprint': if (s.toggleSprint) g.sprintToggled = !g.sprintToggled; return false;
     case 'attack':
       if (s.toggleAttack) { g.mouseBtn[0] = !g.mouseBtn[0]; if (!g.mouseBtn[0]) return false; } else g.mouseBtn[0] = true;
@@ -104,12 +104,9 @@ function pressAction(g, act, e) {
 function releaseAction(g, act) {
   const s = g.settings;
   if (act === 'sneak') {
-    // 松开 Shift 必须停下潜行：按住松开一定停；切换模式下短按一下才保持，长按后松开也停
-    if (g.sneakHeld !== false) {
-      if (!s.toggleSneak || performance.now() - (g.sneakPressAt || 0) > 250) g.sneakToggled = false;
-      g.sneakHeld = false;
-      if (g.touchHeld) g.touchHeld.sneak = false;
-    }
+    // 松开 Shift 一定停止潜行/飞行下降（原版手感；触屏的潜行按钮另有自己的开关）
+    g.sneakToggled = false; g.sneakHeld = false;
+    if (g.touchHeld) g.touchHeld.sneak = false;
   }
   if (act === 'attack' && !s.toggleAttack) g.mouseBtn[0] = false;
   if (act === 'use' && !s.toggleUse) g.mouseBtn[2] = false;
@@ -149,7 +146,7 @@ Object.assign(OptionsListScreen.prototype, {
         { tip: ['在屏幕上显示虚拟按键，用手指操作游戏。', '检测到的设备：' + TouchDevice.name + '（默认' + (TouchDevice.defaultOn ? '开启' : '关闭') + '）'] }),
       // (bright blue with the gold buttons' glint: players didn't notice it among the other buttons, the user 2026-11-03)
       Object.assign(bt('触控设置…', () => g.ui.open(new OptionsListScreen(g, this, '触控设置', 'touch'))), { glowBlue: true }),
-      hold('潜行', 'toggleSneak'), hold('疾跑', 'toggleSprint'),
+      hold('疾跑', 'toggleSprint'),
       hold('攻击/摧毁', 'toggleAttack'), hold('使用物品/放置方块', 'toggleUse'),
       bt(() => '自动跳跃：' + onoff(s.autoJump), () => s.autoJump = !s.autoJump),
       Object.assign(sl(() => '疾跑间隔：' + (s.sprintWindow ?? 7) + '刻', ((s.sprintWindow ?? 7) - 1) / 9, v => s.sprintWindow = Math.round(1 + v * 9)),

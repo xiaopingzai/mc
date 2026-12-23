@@ -10443,7 +10443,7 @@ class Game {
     const d = (n) => bindDown(this, n), s = this.settings, th = this.touchHeld || {};
     return {
       fwd: (d('forward') ? 1 : 0) - (d('back') ? 1 : 0), strafe: (d('right') ? 1 : 0) - (d('left') ? 1 : 0),
-      jump: d('jump'), sneak: (s.toggleSneak ? !!this.sneakToggled : d('sneak')) || !!th.sneak || !!th.down,
+      jump: d('jump'), sneak: d('sneak') || !!th.sneak || !!th.down,
       sprint: (s.toggleSprint ? !!this.sprintToggled : d('sprint')) || !!this.sprintToggle || !!th.sprint,
     };
   }
