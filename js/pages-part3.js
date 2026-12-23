@@ -83,6 +83,9 @@
     return async function handle(m, post) {
       try {
         if (m.type === 'init') {
+          // another world reuses these workers (GenPool.reseed): drop the previous world's generators
+          for (const k in gens) delete gens[k];
+          gen = null; initErr = null;
           seed = m.seed; palette = m.palette;
           if (m.smap && self.SG) { SG.setStateMap(m.smap, m.swl); SG.setPalette(m.palette); }
           gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette, 'overworld', m.fixedBiome ? { fixedBiome: m.fixedBiome } : null);
@@ -28815,7 +28818,10 @@ function genWorkerCount() {
   if (TouchDevice.kind === 'phone') return 1;
   if (TouchDevice.kind === 'tablet') return cores >= 8 && mem >= 6 ? 2 : 1;
   if (cores <= 4 || mem < 4) return 1;
-  return cores >= 8 && mem >= 8 ? (cores >= 12 ? 4 : 3) : 2;
+  // 参考 TinyMC 26.4.56：桌面按核心数多给线程（16 核以上 5 个、12 核以上 4 个、8 核以上 3 个）
+  if (cores >= 16 && mem >= 8) return 5;
+  if (cores >= 12 && mem >= 8) return 4;
+  return cores >= 8 && mem >= 8 ? 3 : 2;
 }
 
 // 图形品质 changed: mesh again (the chunk worker meshes too)

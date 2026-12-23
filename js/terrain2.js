@@ -192,7 +192,7 @@ class InlineGenWorker {
 }
 InlineGenWorker.frame = 0;
 const newGenWorker = () => {
-  if (!GenPool.inline) { try { return new Worker('js/gen_worker.js'); } catch (e) { GenPool.inline = true; console.info('worldgen: workers unavailable (' + e.name + '), generating in the page'); } }
+  if (!GenPool.inline) { try { return new Worker('js/gen_worker.js?v=' + encodeURIComponent(typeof VERSION !== 'undefined' ? VERSION : (typeof V !== 'undefined' ? V : '0'))); } catch (e) { GenPool.inline = true; console.info('worldgen: workers unavailable (' + e.name + '), generating in the page'); } }
   return new InlineGenWorker();
 };
 
@@ -333,11 +333,34 @@ class GenPool {
   }
   inflight() { return this.wait.size; }
   terminate() { this.dead = true; for (const w of this.workers) w.terminate(); this.workers = []; }
+  // the same workers for another world's seed: their scripts, structures and generator code stay loaded;
+  // a new init tells them to rebuild their Generator (answers to jobs dropped: the page asks again)
+  reseed(seed) {
+    this.seed = String(seed);
+    this.init = Object.assign({}, this.init, { seed: this.seed });
+    this.ready = new Promise((res) => { this.readyRes = res; });
+    this.queue = []; this.wait.clear(); this.keys.clear(); this.errRun = 0; this.okN = 0;
+    for (const w of this.workers) {
+      w.jobs.clear(); w.busy = 0; w.jobT = 0; w.suspect = 0; w.broken = false;
+      if (w.inline) w.q = [];
+      w.postMessage(this.init);
+    }
+    this.pump();
+  }
 }
 
 Game.prototype.genSetup = function (seed, fixedBiome) {
   fixedBiome = fixedBiome || '';
   if (this.genPool && this.genPool.seed === String(seed) && (this.genPool.fixedBiome || '') === fixedBiome) return this.genPool.ready;
+  // reuse live workers across worlds instead of reloading all generation scripts (and unpacking structures)
+  if (this.genPool && !this.genPool.dead && (this.genPool.fixedBiome || '') === fixedBiome &&
+      this.genPool.workers.length && !this.genPool.workers.every((x) => x.broken)) {
+    this.genPool.reseed(seed);
+    if (!this.chunkWorker) this.chunkWorker = new ChunkWorker(this);
+    initVanillaBiomes(this.renderer.grassMap, this.renderer.foliageMap);
+    this.genPending = new Set();
+    return this.genPool.ready;
+  }
   if (this.genPool) this.genPool.terminate();
   if (!this.chunkWorker) this.chunkWorker = new ChunkWorker(this);
   initVanillaBiomes(this.renderer.grassMap, this.renderer.foliageMap);
@@ -358,15 +381,15 @@ class ChunkWorker {
     // chunks a stuck worker hung on (key -> stage) in the generated world poisonId names (seed, dimension, structures:
     // the same chunk hangs again there, and only there - another world's chunk at that place is fine), restarts so far
     this.poison = new Map(); this.poisonId = ''; this.restarts = 0;
-    // chunk_worker.js currently provides meshing only (see its header). It must not be sent
-    // proto chunks: they would never come back final, and the world would stop loading.
-    this.meshOnly = true; this.meshReady = false;
+    // Full worker (decorate + finalise + light + mesh). The 'ready' message's meshOnly flag
+    // flips this back if an old mesh-only worker is ever loaded from cache.
+    this.meshOnly = false; this.meshReady = false;
     if (location.protocol === 'file:' || typeof Worker === 'undefined') { this.failed = true; return; }
     if (!this.start()) this.failed = true;
   }
   start() {
     let w;
-    try { w = this.w = new Worker('js/chunk_worker.js?v=' + (typeof GAME_BUILD === 'undefined' ? '' : GAME_BUILD)); } catch (e) { return false; }
+    try { w = this.w = new Worker('js/chunk_worker.js?v=' + encodeURIComponent(typeof VERSION !== 'undefined' ? VERSION : (typeof V !== 'undefined' ? V : '0'))); } catch (e) { return false; }
     this.startT = performance.now(); this.ready = false; this.pingT = 0; this.suspect = 0; this.last = null;
     // (last: its last message when that said which chunk it started on - see stuck())
     w.onmessage = (e) => { if (w !== this.w) return; const m = e.data; this.lastMsg = performance.now(); this.last = m && m.type === 'work' ? m : null; this.onMessage(m); };
@@ -481,7 +504,7 @@ class ChunkWorker {
   onMessage(m) {
     const g = this.game, w = this.world;
     switch (m.type) {
-      case 'ready': this.ready = true; if (m.meshOnly) { this.meshOnly = true; this.meshReady = true; } this.opts(); break;
+      case 'ready': this.ready = true; this.meshOnly = !!m.meshOnly; if (this.meshOnly) this.meshReady = true; this.opts(); break;
       case 'mesh': { this.lastMesh = performance.now(); const cb = this.meshCb.get(m.id); this.meshCb.delete(m.id); if (cb) cb(m.error ? null : m); break; }
       case 'final': {
         if (m.epoch !== this.epoch || !w || !w.protoKeys) break;
@@ -544,6 +567,10 @@ Game.prototype.finishFromWorkerIn = function (m, w, k) {
   ch.biome.set(m.biome);
   ch.final = true; ch.sx = m.sx; ch.nb = m.nb;
   if (m.sx && m.sx.wl) ch.wl = new Set(m.sx.wl);
+  if (m.sx && m.sx.refs) {
+    const refs = w.structRefs || (w.structRefs = new Map());
+    for (const [name, box, f] of m.sx.refs) refs.set(name + ':' + box[0] + ',' + box[2], { name, box, f });
+  }
   const saved = w.savedChunks && w.savedChunks.get(k);
   if (saved) decodeChunk(saved, ch);
   if (ch.sx) this.structureExtras(ch, !!saved);
@@ -591,8 +618,8 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
   // decoration / finishing happen in the chunk worker, also when it is still loading its scripts as the world starts
   // streaming (what is sent to it waits in its queue): it used to have to be up already, and a world that started
   // before it - the title's, and on a phone often the first one opened - did all of it on the main thread for good
-  if (w.useCW === undefined) w.useCW = !!(cw && !cw.failed && !cw.meshOnly && !proto.size);
-  if (w.useCW && cw && cw.meshOnly) w.useCW = false; // a mesh-only worker can't finalise protos
+  if (w.useCW === undefined) w.useCW = !!(cw && !cw.failed && !proto.size);
+  if (w.useCW && cw && cw.ready && cw.meshOnly) w.useCW = false; // an old mesh-only worker can't finalise protos
   if (w.useCW && (!cw || cw.failed)) w.useCW = false;
   const useCW = w.useCW;
   if (useCW && cw.world !== w) cw.reset(w);
@@ -610,9 +637,13 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
 // proto 铺到 9×9（半径 4）。所以加载阶段排 9×9；进世界后再按视距半径预生成。
   const GR = this.state === 'loading' || this.state === 'switching' ? Math.min(R + 4, 4)
     : R + (this.p2pGuest && this.p2pGuest.state === 'joined' ? 2 : 4);
+  // TinyMC 26.4.56 地形加载更快：视野里还没铺满时，这一帧多给区块工作一些时间，同时允许更多生成任务在途
+  const want0 = (2 * R + 1) * (2 * R + 1);
+  const hungry = w.chunks.size < want0 * 0.5 ? 1.4 : 1;
+  const INFLIGHT = hungry > 1 ? 6 : 4;
   const now = performance.now(), fails = w.genFails;
   const savedNow = [];
-  if (pool.inflight() < pool.workers.length * 6) {
+  if (pool.inflight() < pool.workers.length * INFLIGHT) {
     const want = [];
     for (let dx = -GR; dx <= GR; dx++) for (let dz = -GR; dz <= GR; dz++) {
       const d2 = dx * dx + dz * dz;
@@ -631,7 +662,7 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
     }
     want.sort((a, b) => a[2] - b[2]);
     const epoch = this.genEpoch;
-    for (const [cx, cz] of want.slice(0, pool.workers.length * 6 - pool.inflight())) {
+    for (const [cx, cz] of want.slice(0, pool.workers.length * INFLIGHT - pool.inflight())) {
       const k = ckey(cx, cz);
       pending.add(k);
       pool.request({ type: 'gen', cx, cz, dim: w.dim, height: HEIGHT, structures: w.structures !== false }, (m) => { pending.delete(k); if (this.genEpoch === epoch && this.world === w) this.genAnswer(w, cx, cz, m); });
@@ -656,7 +687,7 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
     if (q && q.length) {
       q.sort((a, b) => ((b.cx - pcx) ** 2 + (b.cz - pcz) ** 2) - ((a.cx - pcx) ** 2 + (a.cz - pcz) ** 2));
       const later = [];
-      while (q.length && this.workFits(t0, budget * 0.8, 'finalise')) {
+      while (q.length && this.workFits(t0, budget * 0.8 * hungry, 'finalise')) {
         const m = q.pop(), k = ckey(m.cx, m.cz);
         if (!this.savedReady(w, k)) { later.push(m); continue; } // its saved data is still being read
         cw.inQ.delete(k);
@@ -683,7 +714,7 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
   // 于是“区块生成很慢”——加载页一直停在 10%，其实 proto 已经攒了几百个。
   let fin = 0;
   for (const [ch, d2] of cand) {
-    if (fin && !this.workFits(t0, budget * 0.92, 'finalise')) break;
+    if (fin && !this.workFits(t0, budget * 0.92 * hungry, 'finalise')) break;
     if (ch.stage !== 2 || d2 > (R + 1.5) * (R + 1.5) || !around(ch, (n) => n.stage === 2) || !this.savedReady(w, ckey(ch.cx, ch.cz))) continue;
     this.timedWork('finalise', () => {
       const k = ckey(ch.cx, ch.cz);
@@ -699,7 +730,7 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
     fin++;
   }
   for (const [ch, d2] of cand) {
-    if (!this.workFits(t0, budget, 'decorate')) break;
+    if (!this.workFits(t0, budget * hungry, 'decorate')) break;
     // (a chunk whose decoration fails goes on without it; one that can't be finished becomes empty - either
     // way the nearest chunk isn't stuck failing every frame with everything behind it waiting)
     if (ch.stage === 1 && around(ch, () => true)) {

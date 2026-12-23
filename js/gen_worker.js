@@ -82,6 +82,9 @@
     return async function handle(m, post) {
       try {
         if (m.type === 'init') {
+          // another world reuses these workers (GenPool.reseed): drop the previous world's generators
+          for (const k in gens) delete gens[k];
+          gen = null; initErr = null;
           seed = m.seed; palette = m.palette;
           if (m.smap && self.SG) { SG.setStateMap(m.smap, m.swl); SG.setPalette(m.palette); }
           gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette, 'overworld', m.fixedBiome ? { fixedBiome: m.fixedBiome } : null);

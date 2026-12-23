@@ -446,7 +446,7 @@ class Game {
   // measured rest of the frame
   chunkBudget() { return this.pacer ? this.pacer.budget() : 6; }
   updateChunksIn(budgetMs) {
-    const w = this.world, R = this.state === 'title' ? 6 : this.settings.renderDist;
+    const w = this.world, R = this.state === 'title' ? 6 : this.state === 'loading' ? Math.min(3, this.settings.renderDist) : this.settings.renderDist;
     const center = this.state === 'title' ? this.titleCam : this.player.pos;
     const pcx = Math.floor(center[0]) >> 4, pcz = Math.floor(center[2]) >> 4;
     // 种子地图 3D 实景打开并拖动到别处时，按地图视野中心临时流式加载区块（玩家周围照常保留）
@@ -469,13 +469,16 @@ class Game {
     this.genQueueLen = this.genQueue.length;
     let gen = 0;
     if (w.gen2 && !w.remote) { this.genQueue.length = 0; this.genStep(scx, scz, SR, t0, budgetMs); }
-    while (this.genQueue.length && (performance.now() - t0 < budgetMs * 0.5 || gen === 0)) {
+    while (this.genQueue.length && (performance.now() - t0 < budgetMs * 0.7 || gen === 0)) {
       const [cx, cz] = this.genQueue.pop();
       if (w.chunks.has(ckey(cx, cz)) || !this.savedReady(w, ckey(cx, cz))) continue; // saved data still being read: next round
       this.loadChunk(cx, cz);
       gen++;
     }
-    if (this.meshResQ && this.meshResQ.length) this.applyMeshResults(t0, budgetMs);
+    // while the view is still filling in, uploads may take more of the frame (the pacer still caps the whole frame),
+    // so the new terrain reaches the screen sooner (TinyMC 26.4.56)
+    const filling = w.chunks.size < (2 * R + 1) * (2 * R + 1) * 0.5;
+    if (this.meshResQ && this.meshResQ.length) this.applyMeshResults(t0, filling ? budgetMs * 1.6 : budgetMs);
     // meshing: dirty chunks whose neighbours exist
     const cand = [];
     for (const ch of w.chunks.values()) {
@@ -489,10 +492,10 @@ class Game {
     cand.sort((a, b) => a[1] - b[1]);
     // streamed chunks are meshed in the chunk worker (only gathering their blocks happens here); while
     // loading, and for the player's own edits (flushMesh), meshing stays immediate
-    const cw = this.chunkWorker, async = cw && cw.ready && !cw.failed && this.state !== 'loading' && (cw.meshOnly || w.useCW) && !(window.RPack && RPack.modelActive && RPack.modelActive());
+    const cw = this.chunkWorker, async = cw && cw.ready && !cw.failed && (cw.meshOnly || w.useCW) && !(window.RPack && RPack.modelActive && RPack.modelActive());
     for (const [ch] of cand) {
       if (async && !ch.syncMesh) {
-        if (cw.inflightMeshes() > 64 || !this.workFits(t0, budgetMs, 'gather')) break;
+        if (cw.inflightMeshes() > 96 || !this.workFits(t0, budgetMs, 'gather')) break;
         this.timedWork('gather', () => this.meshChunkAsync(ch));
       } else {
         if (!this.workFits(t0, budgetMs, 'mesh')) break;
