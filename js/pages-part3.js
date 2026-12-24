@@ -18604,6 +18604,10 @@ function checkWitherBuild(g, x, y, z) {
       };
     }
   } catch (e) { console.warn('26.4 icicle ticks', e); }
+  // these blocks are registered after js/world.js ran: rebuild the world's block tables so 26.4 slabs/stairs/walls,
+  // ice crystals, icicles and brittle ice get their real opacity / light / solid-cube flags (without this every new
+  // block kept the default opacity 15: ice crystals and icicles rendered pitch black and slabs blocked light like stone)
+  refreshBlockTables();
 })();
 
 

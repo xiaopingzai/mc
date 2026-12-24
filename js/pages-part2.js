@@ -10681,6 +10681,12 @@ class Game {
       if (this.pairBreak === x + ',' + y + ',' + z) return;   // (breakBlock taking the other half itself)
       if (!this.supported(x, y, z, id, w.getMeta(x, y, z))) this.breakBlock(x, y, z, true);
     } else if (!this.net && this.attachLost(x, y, z, id, w.getMeta(x, y, z))) this.breakBlock(x, y, z, true);
+    // 26.4.1 SpeleothemBlock.updateShape: when an icicle above/below changes, recalculate this block's thickness/attached
+    if (b.key === 'icicle' && w.getBlock(x, y, z) === id && typeof Features !== 'undefined') {
+      const old = w.getMeta(x, y, z), up = Features.propOf(id, old, 'vertical_direction') === 'up';
+      const nm = this.icicleMetaFor(x, y, z, up, Features.propOf(id, old, 'thickness') === 'tip_merge');
+      if (nm !== old) { w.setMeta(x, y, z, nm); this.flushMesh(); }
+    }
   }
   // the block a wall torch, sign, banner, ladder, lantern, button, lever, rail, dripstone, bamboo ... hangs on or stands
   // on is gone (air, a plant, a fluid): it pops off like in vanilla (players' feedback 2026-10-31: they were left floating)
@@ -10700,6 +10706,40 @@ class Game {
     if (/(amethyst_cluster|amethyst_bud)$/.test(k) || k === 'ladder') return back(P('facing'));
     if (/(^|_)(sign|banner|pressure_plate|carpet|rail)$/.test(k) || k === 'bamboo' || k === 'redstone_wire' || k === 'repeater' || k === 'comparator') return gone(0, -1, 0);
     return false;
+  }
+  // 26.4.1 SpeleothemBlock/IcicleBlock: thickness + attached from the neighbouring icicles (vertical column)
+  icicleMetaFor(x, y, z, dirUp, mergeTips) {
+    const w = this.world, id = BID.icicle, F = Features;
+    const D = (n) => F.propOf(id, w.getMeta(x, y, z), n);
+    const by = dirUp ? y - 1 : y + 1;
+    const bid = w.getBlock(x, by, z), bm = w.getMeta(x, by, z);
+    const sameBehind = bid === id && (F.propOf(id, bm, 'vertical_direction') === 'up') === dirUp;
+    const fy = dirUp ? y + 1 : y - 1;
+    const fid = w.getBlock(x, fy, z), fm = w.getMeta(x, fy, z);
+    const fUp = F.propOf(id, fm, 'vertical_direction') === 'up';
+    const frontSame = fid === id && fUp === dirUp, frontOpp = fid === id && fUp !== dirUp;
+    let thick = 'tip';
+    if (frontOpp) thick = (mergeTips || F.propOf(id, fm, 'thickness') === 'tip_merge') ? 'tip_merge' : 'tip';
+    else if (frontSame) {
+      const ft = F.propOf(id, fm, 'thickness');
+      thick = (ft === 'tip' || ft === 'tip_merge') ? 'frustum' : (sameBehind ? 'middle' : 'base');
+    }
+    let m = F.withProp(id, 0, 'vertical_direction', dirUp ? 'up' : 'down');
+    m = F.withProp(id, m, 'thickness', thick);
+    m = F.withProp(id, m, 'attached', sameBehind ? 'false' : 'true');
+    return m;
+  }
+  placeIcicleMeta(x, y, z, t) {
+    const w = this.world, id = BID.icicle, F = Features, look = this.lookDir();
+    const dirs = t.face === 3 ? ['up'] : t.face === 2 ? ['down'] : (look[1] < 0 ? ['up', 'down'] : ['down', 'up']);
+    for (const d of dirs) {
+      const up = d === 'up', by = up ? y - 1 : y + 1;
+      const bid = w.getBlock(x, by, z), b = BLOCKS[bid];
+      const sturdy = !!SOLIDCUBE[bid] || (!!b && b.shape === SH_CUBE && !!b.solid);
+      const sameBehind = bid === id && (F.propOf(id, w.getMeta(x, by, z), 'vertical_direction') === 'up') === up;
+      if (sturdy || sameBehind) return this.icicleMetaFor(x, y, z, up, !this.player.sneaking);
+    }
+    return -1;
   }
   // state for a block with a vanilla state list, from how it is placed (facing, axis, hanging, ...)
   placeState(b, t, hdir) {
@@ -12037,6 +12077,13 @@ class Game {
       meta = this.placeState(pb, t, hdir);
       // 原版 BLOCK_STATE 组件：管理员用品里的光源（15→0 级）和测试方块（启动/日志/失败/接受）保留物品上的状态
       if (held && held.meta !== undefined && (pb.key === 'light' || pb.key === 'test_block')) meta = held.meta;
+    }
+    // 26.4.1 placement: IceCrystalBlock FACING = clicked face; IcicleBlock picks the supported vertical direction
+    // and calculates THICKNESS/ATTACHED from the icicles already in the column (vanilla getStateForPlacement)
+    if (pb.key === 'ice_crystal' && typeof Features !== 'undefined') meta = Features.withProp(placeId, 0, 'facing', ['west', 'east', 'down', 'up', 'north', 'south'][t.face]);
+    else if (pb.key === 'icicle' && typeof Features !== 'undefined') {
+      meta = this.placeIcicleMeta(px, py, pz, t);
+      if (meta < 0) return;
     }
     if (pb.bed) {
       const rot = { 4: 0, 1: 1, 5: 2, 0: 3 }[hdir];

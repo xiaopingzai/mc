@@ -947,7 +947,7 @@ function creativeTabItems(tab) {
 }
 
 // blocks with vanilla's waterlogged property (from the 26.1 block states), less a double slab
-const WATERLOGGABLE_RE = /(_stairs|_slab|_wall|_fence|_pane|_bars|_chain|_trapdoor|_sign|_shelf|_leaves|rail|_candle|_lantern|_coral|_coral_fan|_coral_wall_fan|lightning_rod|_grate|_chest|copper_golem_statue)$|^(candle|lantern|chest|ladder|glow_lichen|resin_clump|barrier|light|dried_ghast|sea_pickle|conduit|scaffolding|campfire|soul_campfire|amethyst_cluster|(large|medium|small)_amethyst_bud|sculk_sensor|calibrated_sculk_sensor|sculk_vein|sculk_shrieker|pointed_dripstone|sulfur_spike|big_dripleaf|big_dripleaf_stem|small_dripleaf|hanging_roots|decorated_pot|heavy_core|mangrove_propagule|mangrove_roots)$/;
+const WATERLOGGABLE_RE = /(_stairs|_slab|_wall|_fence|_pane|_bars|_chain|_trapdoor|_sign|_shelf|_leaves|rail|_candle|_lantern|_coral|_coral_fan|_coral_wall_fan|lightning_rod|_grate|_chest|copper_golem_statue)$|^(candle|lantern|chest|ladder|glow_lichen|resin_clump|barrier|light|dried_ghast|sea_pickle|conduit|scaffolding|campfire|soul_campfire|amethyst_cluster|(large|medium|small)_amethyst_bud|sculk_sensor|calibrated_sculk_sensor|sculk_vein|sculk_shrieker|pointed_dripstone|sulfur_spike|ice_crystal|icicle|big_dripleaf|big_dripleaf_stem|small_dripleaf|hanging_roots|decorated_pot|heavy_core|mangrove_propagule|mangrove_roots)$/;
 let WATERLOGGABLE = null;
 function canWaterlog(id, meta) {
   if (!WATERLOGGABLE) {

@@ -3006,7 +3006,7 @@ function creativeTabItems(tab) {
 }
 
 // blocks with vanilla's waterlogged property (from the 26.1 block states), less a double slab
-const WATERLOGGABLE_RE = /(_stairs|_slab|_wall|_fence|_pane|_bars|_chain|_trapdoor|_sign|_shelf|_leaves|rail|_candle|_lantern|_coral|_coral_fan|_coral_wall_fan|lightning_rod|_grate|_chest|copper_golem_statue)$|^(candle|lantern|chest|ladder|glow_lichen|resin_clump|barrier|light|dried_ghast|sea_pickle|conduit|scaffolding|campfire|soul_campfire|amethyst_cluster|(large|medium|small)_amethyst_bud|sculk_sensor|calibrated_sculk_sensor|sculk_vein|sculk_shrieker|pointed_dripstone|sulfur_spike|big_dripleaf|big_dripleaf_stem|small_dripleaf|hanging_roots|decorated_pot|heavy_core|mangrove_propagule|mangrove_roots)$/;
+const WATERLOGGABLE_RE = /(_stairs|_slab|_wall|_fence|_pane|_bars|_chain|_trapdoor|_sign|_shelf|_leaves|rail|_candle|_lantern|_coral|_coral_fan|_coral_wall_fan|lightning_rod|_grate|_chest|copper_golem_statue)$|^(candle|lantern|chest|ladder|glow_lichen|resin_clump|barrier|light|dried_ghast|sea_pickle|conduit|scaffolding|campfire|soul_campfire|amethyst_cluster|(large|medium|small)_amethyst_bud|sculk_sensor|calibrated_sculk_sensor|sculk_vein|sculk_shrieker|pointed_dripstone|sulfur_spike|ice_crystal|icicle|big_dripleaf|big_dripleaf_stem|small_dripleaf|hanging_roots|decorated_pot|heavy_core|mangrove_propagule|mangrove_roots)$/;
 let WATERLOGGABLE = null;
 function canWaterlog(id, meta) {
   if (!WATERLOGGABLE) {
@@ -7522,12 +7522,23 @@ const Mesher = {
       jx = (h - 0.5) * 0.4; jz = (hash3(oz + z, ox + x, oy + y, 7) - 0.5) * 0.4;
     }
     const X = ox + x + jx, Y = oy + y, Z = oz + z + jz, d = 0.15, e = 0.85;
-    const quads = [
-      [[X + d, Y, Z + d, 0, 1], [X + e, Y, Z + e, 1, 1], [X + e, Y + 1, Z + e, 1, 0], [X + d, Y + 1, Z + d, 0, 0]],
-      [[X + e, Y, Z + e, 0, 1], [X + d, Y, Z + d, 1, 1], [X + d, Y + 1, Z + d, 1, 0], [X + e, Y + 1, Z + e, 0, 0]],
-      [[X + d, Y, Z + e, 0, 1], [X + e, Y, Z + d, 1, 1], [X + e, Y + 1, Z + d, 1, 0], [X + d, Y + 1, Z + e, 0, 0]],
-      [[X + e, Y, Z + d, 0, 1], [X + d, Y, Z + e, 1, 1], [X + d, Y + 1, Z + e, 1, 0], [X + e, Y + 1, Z + d, 0, 0]],
+    let quads = [
+      [[d, 0, d, 0, 1], [e, 0, e, 1, 1], [e, 1, e, 1, 0], [d, 1, d, 0, 0]],
+      [[e, 0, e, 0, 1], [d, 0, d, 1, 1], [d, 1, d, 1, 0], [e, 1, e, 0, 0]],
+      [[d, 0, e, 0, 1], [e, 0, d, 1, 1], [e, 1, d, 1, 0], [d, 1, e, 0, 0]],
+      [[e, 0, d, 0, 1], [d, 0, e, 1, 1], [d, 1, e, 1, 0], [e, 1, d, 0, 0]],
     ];
+    // vanilla blockstates/ice_crystal.json: block/cross rotated to each of the six facings (x=90 wall rotations)
+    if (b.key === 'ice_crystal') {
+      const f = (b.states && b.states[meta] && b.states[meta].facing) || 'up';
+      const T = f === 'down' ? (q) => [q[0], 1 - q[1], q[2]]
+        : (f === 'east' || f === 'west') ? (q) => [q[1], 1 - q[0], q[2]]
+        : (f === 'north' || f === 'south') ? (q) => [q[0], 1 - q[2], q[1]] : (q) => q;
+      quads = quads.map((q) => q.map((p) => { const n = T(p); return [X + n[0], Y + n[1], Z + n[2], p[3], p[4]]; }));
+    } else if (b.key === 'icicle' && (meta & 8)) {
+      // vertical_direction=up: blockstates/icicle.json "z": 180 — floor spikes point up, wide base at the bottom
+      quads = quads.map((q) => q.map((p) => [X + p[0], Y + 1 - p[1], Z + p[2], p[3], p[4]]));
+    } else quads = quads.map((q) => q.map((p) => [X + p[0], Y + p[1], Z + p[2], p[3], p[4]]));
     for (const q of quads) this.quadFlat(buf, q, layer, 0, t[0], t[1], t[2], 0.9, light);
   },
 
