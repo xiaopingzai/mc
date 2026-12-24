@@ -135,9 +135,9 @@ function lootEntry(en, ctx, out) {
   else return;
   if (ITEM_KEY[key] === undefined) return;
   let n = 1; const st = { id: ITEM_KEY[key], count: 1, dmg: 0 };
-  for (const f of en.functions || []) {
+  for (const f of (en.functions || en.modifier || [])) {
     if (!condsOk(f, ctx)) continue;
-    const fn = f.function.replace('minecraft:', '');
+    const fn = String(f.function || f.type || '').replace('minecraft:', '');
     if (fn === 'set_count') n = f.add ? n + lootInt(f.count) : lootInt(f.count);
     else if (fn === 'enchanted_count_increase' || fn === 'looting_enchant') { n += Math.round(lootNum(f.count) * (ctx.looting || 0)); if (f.limit > 0) n = Math.min(n, f.limit); }
     else if (fn === 'furnace_smelt') { const r = COOKING.smelting && COOKING.smelting[st.id]; if (r) st.id = r.result; }
@@ -168,9 +168,9 @@ function rollLoot(name, ctx = {}, out = []) {
 }
 const ENTITY_TAGS = {
   skeletons: ['skeleton', 'stray', 'wither_skeleton', 'skeleton_horse', 'bogged', 'parched'],
-  zombies: ['zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin', 'zombie_horse', 'zombie_nautilus', 'camel_husk'],
+  zombies: ['zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin', 'zombie_horse', 'zombie_nautilus', 'camel_husk', 'zoglin', 'frostbite'],
   raiders: ['evoker', 'pillager', 'ravager', 'vindicator', 'illusioner', 'witch'],
-  undead: ['skeleton', 'stray', 'wither_skeleton', 'skeleton_horse', 'bogged', 'parched', 'zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin', 'zombie_horse', 'phantom', 'wither', 'zoglin', 'zombie_nautilus', 'camel_husk'],
+  undead: ['skeleton', 'stray', 'wither_skeleton', 'skeleton_horse', 'bogged', 'parched', 'zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin', 'zombie_horse', 'phantom', 'wither', 'zoglin', 'zombie_nautilus', 'camel_husk', 'frostbite'],
   arthropod: ['spider', 'cave_spider', 'bee', 'silverfish', 'endermite'],
 };
 

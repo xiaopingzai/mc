@@ -65,9 +65,23 @@ for (const d of (self.ITEM_DATA || [])) { const it = ITEMS[ITEM_KEY[d.key]]; if 
 if (ITEM_KEY.golden_apple !== undefined) delete ITEMS[ITEM_KEY.golden_apple].heal; // its regeneration does that
 
 // ---- effects on living things ----
+// vanilla 26.4.1 entity_type immunity tags (immune_to_freezing / _poison / _regeneration / _weakness / _wither);
+// the undead tag covers skeletons, zombies (including frostbite), wither, phantom and the undead horses.
+function effectImmune(type, key) {
+  if (!type) return false;
+  const tags = (typeof ENTITY_TAGS !== 'undefined' && ENTITY_TAGS) || {};
+  const und = tags.undead || [];
+  if (key === 'freezing') return type === 'polar_bear' || type === 'snow_golem' || und.includes(type);
+  if (key === 'poison') return und.includes(type) || type === 'nautilus' || type === 'zombie_nautilus' || type === 'spider' || type === 'cave_spider';
+  if (key === 'regeneration') return und.includes(type);
+  if (key === 'weakness') return type === 'parched';
+  if (key === 'wither') return type === 'wither' || type === 'wither_skeleton';
+  return false;
+}
 Object.assign(Living.prototype, {
   addEffect(key, amp, dur, ambient = false) {
     const E = EFFECTS[key]; if (!E) return;
+    if (effectImmune(this.type, key)) return;
     const fx = this.effects || (this.effects = new Map()), cur = fx.get(key);
     // instant ones act once
     if (key === 'instant_health' || key === 'instant_damage') { this.instantEffect(key, amp); return; }
@@ -94,7 +108,7 @@ Object.assign(Living.prototype, {
   },
   instantEffect(key, amp) {
     if (this.game.net && this === this.game.player) return;
-    const undead = this.T && this.T.undead;
+    const undead = (this.T && this.T.undead) || (typeof ENTITY_TAGS !== 'undefined' && ENTITY_TAGS.undead.includes(this.type));
     if ((key === 'instant_health') !== !!undead) this.health = Math.min(this.maxHealth, this.health + (4 << amp));
     else this.hurt(6 << amp, { type: 'magic' });
   },

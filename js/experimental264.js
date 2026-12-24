@@ -32,7 +32,7 @@
     defBlock(3200, 'soulshale', '灵魂页岩', { tex: 'deepslate', tintRGB: [126, 116, 132], hardness: 1.5, tool: 'pickaxe', needsTool: true, sound: 'deepslate', drops: (m, s) => [[BID.soulshale, 1]] });
   }
   if (!has('chiseled_soulshale')) {
-    defBlock(3201, 'chiseled_soulshale', '雕纹灵魂页岩', { tex: 'chiseled_soulshale', hardness: 2.0, tool: 'pickaxe', needsTool: true, sound: 'deepslate', drops: (m, s) => [[BID.chiseled_soulshale, 1]] });
+    defBlock(3201, 'chiseled_soulshale', '雕纹灵魂页岩', { tex: 'chiseled_soulshale', hardness: 2.0, tool: 'pickaxe', sound: 'deepslate', drops: (m, s) => [[BID.chiseled_soulshale, 1]] });
   }
 
   // ice crystals: a cluster of pale blue shards on the floor / walls of the ice caves (vanilla ice_crystal.png)
@@ -111,10 +111,8 @@
     defBlock(3250, 'polished_calcite_brick_stairs', '磨制方解石砖楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true }, PB));
     defBlock(3251, 'polished_calcite_brick_wall', '磨制方解石砖墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true }, PB));
   }
-  // 霜冰 (Frosted Ice)：寒冰硫方怪经过水面时生成，也会被冰霜行者踩出来；不自然掉落
-  if (!has('frosted_ice')) {
-    defBlock(3252, 'frosted_ice', '霜冰', { tex: 'ice', tintRGB: [196, 232, 255], render: 'translucent', opaque: false, opacity: 2, hardness: 0.5, tool: 'pickaxe', sound: 'glass', drops: nothing, cullSame: true, slip: 0.98 });
-  }
+  // 霜冰 (Frosted Ice) already exists as the auto-generated block frosted_ice (id 1659) with the four official
+  // frosted_ice_0..3 models; experimental264 only adds the freezing sources and the melting tick in enchant.js.
 
   // ---- items + creative tabs ------------------------------------------------------------------------------------------
   const PUSH = (key, tab, cn, extra) => { if (!ITEM_DATA.some((e) => e.key === key)) ITEM_DATA.push(Object.assign({ key, tab, cn }, extra || {})); };
@@ -161,6 +159,8 @@
       add('calcite', 'polished_calcite_slab', 2); add('calcite', 'polished_calcite_stairs', 1); add('calcite', 'polished_calcite_wall', 1);
       add('polished_calcite', 'polished_calcite_slab', 2); add('polished_calcite', 'polished_calcite_stairs', 1); add('polished_calcite', 'polished_calcite_wall', 1); add('polished_calcite', 'polished_calcite_bricks', 1);
       add('calcite', 'polished_calcite_bricks', 1);
+      add('polished_calcite', 'polished_calcite_brick_slab', 2); add('polished_calcite', 'polished_calcite_brick_stairs', 1); add('polished_calcite', 'polished_calcite_brick_wall', 1);
+      add('calcite', 'polished_calcite_brick_slab', 2); add('calcite', 'polished_calcite_brick_stairs', 1); add('calcite', 'polished_calcite_brick_wall', 1);
       add('polished_calcite_bricks', 'polished_calcite_brick_slab', 2); add('polished_calcite_bricks', 'polished_calcite_brick_stairs', 1); add('polished_calcite_bricks', 'polished_calcite_brick_wall', 1);
     }
   } catch (e) { console.warn('26.4 stonecutter', e); }
@@ -177,8 +177,26 @@
   // ---- 26.4 data: Flurry disc song, igloo / ancient city loot, Potion of Freezing, wandering trader trades -------
   try {
     const JD = self.ENTITY_DATA && self.ENTITY_DATA.extra && self.ENTITY_DATA.extra.jukebox_song;
-    if (JD && !JD.flurry) JD.flurry = { comparator_output: 7, length_in_seconds: 154, description: { translate: 'jukebox_song.minecraft.flurry' } };
+    if (JD && !JD.flurry) JD.flurry = { comparator_output: 7, length_in_seconds: 154, description: { translate: 'jukebox_song.minecraft.flurry' }, sound_event: 'minecraft:music_disc.flurry' };
   } catch (e) {}
+  // 26.4.1 frostbite entity loot (exact vanilla data): rotten flesh 0..2, ice ball 0..3, both +0..1 per looting level.
+  try {
+    const E = self.ENTITY_DATA;
+    if (E && E.loot && !E.loot.frostbite) E.loot.frostbite = {
+      type: 'minecraft:entity',
+      pools: [
+        { rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:rotten_flesh', modifier: [
+          { type: 'minecraft:set_count', count: { type: 'minecraft:uniform', min: 0, max: 2 } },
+          { type: 'minecraft:enchanted_count_increase', count: { type: 'minecraft:uniform', min: 0, max: 1 }, enchantment: 'minecraft:looting' },
+        ] }] },
+        { rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:ice_ball', modifier: [
+          { type: 'minecraft:set_count', count: { type: 'minecraft:uniform', min: 0, max: 3 } },
+          { type: 'minecraft:enchanted_count_increase', count: { type: 'minecraft:uniform', min: 0, max: 1 }, enchantment: 'minecraft:looting' },
+        ] }] },
+      ],
+      random_sequence: 'minecraft:entities/frostbite',
+    };
+  } catch (e) { console.warn('26.4 frostbite loot', e); }
 
   // Vanilla 26.4.1 loot tables:
   //  - igloo chest: a guaranteed extra pool of one music disc (Flurry)
@@ -503,4 +521,35 @@
     const entry = { type: 'minecraft:stray', weight: 80, minCount: 1, maxCount: 2 };
     ['frozen_ocean', 'deep_frozen_ocean', 'frozen_peaks', 'frozen_river', 'jagged_peaks', 'snowy_slopes'].forEach((n) => add(n, Object.assign({}, entry)));
   } catch (e) { console.warn('26.4 stray spawns', e); }
+
+  // ---- Icicle growth / melt (vanilla IcicleBlock + SpeleothemBlock) ------------------------------------------------
+  // Hanging icicles under packed ice grow a tip downwards (max 4 blocks long, 0.011377778 per random tick, like
+  // vanilla); block light above 4 or magma within two blocks below melts them (dropping an icicle). Upward spikes
+  // (corals of the floor) do not grow. This is deliberately lightweight: the world's random tick table calls it.
+  try {
+    if (typeof BLOCK_RANDOM_TICK !== 'undefined') {
+      BLOCK_RANDOM_TICK.icicle = (g, x, y, z, id, meta) => {
+        const w = g && g.world; if (!w || BID.icicle === undefined) return;
+        const bright = typeof w.blockLightAt === 'function' ? w.blockLightAt(x, y, z) : 0;
+        const below1 = w.getBlock(x, y - 1, z), below2 = w.getBlock(x, y - 2, z);
+        if (bright > 4 || (typeof g.dryAt === 'function' && g.dryAt(x, z)) || below1 === BID.magma_block || below2 === BID.magma_block) {
+          if (g.breakBlock) g.breakBlock(x, y, z, true, true); else w.setBlock(x, y, z, 0, 0);
+          return;
+        }
+        if (meta & 8) return;                       // floor spikes do not grow
+        if (Math.random() >= 0.011377778) return;  // SpeleothemBlock.randomTick
+        let ry = y, guard = 0;
+        while (guard++ < 8 && w.getBlock(x, ry + 1, z) === id && !(w.getMeta(x, ry + 1, z) & 8)) ry++;
+        if (w.getBlock(x, ry + 1, z) !== BID.packed_ice) return;  // IcicleBlock.canGrow: packed ice above the start
+        let ty = ry, len = 1, tm = w.getMeta(x, ry, z);
+        while (len < 4 && w.getBlock(x, ty - 1, z) === id && !(w.getMeta(x, ty - 1, z) & 8)) { ty--; len++; tm = w.getMeta(x, ty, z); }
+        if (len >= 4) return;                        // short tips only, total length 4 like getMaxGrowthLength
+        if ((tm & 3) !== 0 || (tm & 4)) return;      // must end in an unmerged tip
+        if (w.getBlock(x, ty - 1, z) !== 0) return;  // cannot grow into water or blocks
+        w.setBlock(x, ty, z, id, (tm & ~3) | 1, 1);  // old tip becomes a frustum
+        w.setBlock(x, ty - 1, z, id, 0, 1);          // new hanging tip
+        if (g.flushMesh) g.flushMesh();
+      };
+    }
+  } catch (e) { console.warn('26.4 icicle ticks', e); }
 })();

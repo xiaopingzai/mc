@@ -244,7 +244,10 @@ const SULFUR_ARCHETYPES = (() => {
   }
   // 26.4：蓝冰从 fast_sliding 挪到新原型 cold（同速滑属性但会漂浮、移动时冻结下方水面）
   out.fast_sliding.delete('blue_ice'); out.cold.add('blue_ice');
-  for (const k of ['packed_ice_bricks', 'chiseled_packed_ice', 'packed_ice_brick_slab', 'packed_ice_brick_stairs', 'packed_ice_brick_wall', 'snow_bricks', 'chiseled_snow_bricks', 'snow_brick_slab', 'snow_brick_stairs', 'snow_brick_wall']) out.fast_sliding.add(k);
+  // 26.4.1 item tag minecraft:sulfur_cube_archetype/fast_sliding = packed_ice, packed_ice_bricks, chiseled_packed_ice,
+  // snow_block, snow_bricks (slabs/stairs/walls are not whole blocks and stay out, as in vanilla)
+  for (const k of ['packed_ice_bricks', 'chiseled_packed_ice', 'snow_bricks']) out.fast_sliding.add(k);
+  for (const k of ['packed_ice_brick_slab', 'packed_ice_brick_stairs', 'packed_ice_brick_wall', 'chiseled_snow_bricks', 'snow_brick_slab', 'snow_brick_stairs', 'snow_brick_wall']) out.fast_sliding.delete(k);
   for (const k of ['calcite', 'calcite_pillar', 'polished_calcite', 'polished_calcite_bricks']) out.slow_bouncy.add(k);
   return out;
 })();
@@ -290,7 +293,7 @@ class SulfurCube extends Slime {
   extraSave() { return { sz: this.size, blk: this.block, arc: this.archetype, fu: this.fuse }; }
   extraLoad(o) { if (o.sz) this.setSize(o.sz); this.block = o.blk || null; this.archetype = o.arc || (this.block ? sulfurArchetypeOf(ITEMS[this.block.id].key) : 'regular'); this.fuse = o.fu || 0; this.applyProfile(); }
   wantsPlayer() { return false; }
-  archetypeSound(ev, vol) { try { Sound.ev('entity.sulfur_cube.' + this.archetype + '.' + ev, this.pos, vol || 1, 1); } catch (e) { } }
+  archetypeSound(ev, vol) { try { const a = this.archetype === 'cold' ? 'fast_sliding' : this.archetype; Sound.ev('entity.sulfur_cube.' + a + '.' + ev, this.pos, vol || 1, 1); } catch (e) { } }
   onDeath() {
     if (this.profile().explosive && this.fuse > 0) { this.fuse = 0; return; } // the fuse finishes the explosion
     if (this.block) this.game.dropItem(this.pos[0], this.pos[1] + 0.3, this.pos[2], this.block);
@@ -345,14 +348,17 @@ class SulfurCube extends Slime {
   }
   freezeWaterDisc() {
     const g = this.game, w = g && g.world; if (!w || BID.frosted_ice === undefined) return;
+    if ((g.rule ? g.rule('mob_griefing') : (g.gameRules && g.gameRules.mob_griefing)) === false) return; // ReplaceDisk checks mob_griefing for mobs
     const cx = Math.floor(this.pos[0]), cy = Math.floor(this.pos[1] - 0.05), cz = Math.floor(this.pos[2]);
     let changed = false;
-    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
-      if (dx * dx + dz * dz > 5) continue;
+    // vanilla 26.4.1 cold archetype replace_disk: radius 3.0, water source only, air above, unobstructed
+    for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+      if (dx * dx + dz * dz >= 9) continue; // ReplaceDisk: distSqr < radius^2 (radius 3)
       const x = cx + dx, z = cz + dz;
-      if (w.getBlock(x, cy, z) !== BID.water) continue;
+      if (w.getBlock(x, cy, z) !== BID.water || w.getMeta(x, cy, z) !== 0) continue;
       if (w.getBlock(x, cy + 1, z) !== 0) continue; // 水上方必须是空气
       w.setBlock(x, cy, z, BID.frosted_ice, 0); changed = true;
+      (g.frostedIce || (g.frostedIce = new Map())).set(x + ',' + cy + ',' + z, (g.tickCount || 0) + 60 + ((Math.random() * 61) | 0));
     }
     if (changed && g.flushMesh) g.flushMesh();
   }

@@ -9043,9 +9043,23 @@ for (const d of (self.ITEM_DATA || [])) { const it = ITEMS[ITEM_KEY[d.key]]; if 
 if (ITEM_KEY.golden_apple !== undefined) delete ITEMS[ITEM_KEY.golden_apple].heal; // its regeneration does that
 
 // ---- effects on living things ----
+// vanilla 26.4.1 entity_type immunity tags (immune_to_freezing / _poison / _regeneration / _weakness / _wither);
+// the undead tag covers skeletons, zombies (including frostbite), wither, phantom and the undead horses.
+function effectImmune(type, key) {
+  if (!type) return false;
+  const tags = (typeof ENTITY_TAGS !== 'undefined' && ENTITY_TAGS) || {};
+  const und = tags.undead || [];
+  if (key === 'freezing') return type === 'polar_bear' || type === 'snow_golem' || und.includes(type);
+  if (key === 'poison') return und.includes(type) || type === 'nautilus' || type === 'zombie_nautilus' || type === 'spider' || type === 'cave_spider';
+  if (key === 'regeneration') return und.includes(type);
+  if (key === 'weakness') return type === 'parched';
+  if (key === 'wither') return type === 'wither' || type === 'wither_skeleton';
+  return false;
+}
 Object.assign(Living.prototype, {
   addEffect(key, amp, dur, ambient = false) {
     const E = EFFECTS[key]; if (!E) return;
+    if (effectImmune(this.type, key)) return;
     const fx = this.effects || (this.effects = new Map()), cur = fx.get(key);
     // instant ones act once
     if (key === 'instant_health' || key === 'instant_damage') { this.instantEffect(key, amp); return; }
@@ -9072,7 +9086,7 @@ Object.assign(Living.prototype, {
   },
   instantEffect(key, amp) {
     if (this.game.net && this === this.game.player) return;
-    const undead = this.T && this.T.undead;
+    const undead = (this.T && this.T.undead) || (typeof ENTITY_TAGS !== 'undefined' && ENTITY_TAGS.undead.includes(this.type));
     if ((key === 'instant_health') !== !!undead) this.health = Math.min(this.maxHealth, this.health + (4 << amp));
     else this.hurt(6 << amp, { type: 'magic' });
   },
@@ -14142,9 +14156,9 @@ function lootEntry(en, ctx, out) {
   else return;
   if (ITEM_KEY[key] === undefined) return;
   let n = 1; const st = { id: ITEM_KEY[key], count: 1, dmg: 0 };
-  for (const f of en.functions || []) {
+  for (const f of (en.functions || en.modifier || [])) {
     if (!condsOk(f, ctx)) continue;
-    const fn = f.function.replace('minecraft:', '');
+    const fn = String(f.function || f.type || '').replace('minecraft:', '');
     if (fn === 'set_count') n = f.add ? n + lootInt(f.count) : lootInt(f.count);
     else if (fn === 'enchanted_count_increase' || fn === 'looting_enchant') { n += Math.round(lootNum(f.count) * (ctx.looting || 0)); if (f.limit > 0) n = Math.min(n, f.limit); }
     else if (fn === 'furnace_smelt') { const r = COOKING.smelting && COOKING.smelting[st.id]; if (r) st.id = r.result; }
@@ -14175,9 +14189,9 @@ function rollLoot(name, ctx = {}, out = []) {
 }
 const ENTITY_TAGS = {
   skeletons: ['skeleton', 'stray', 'wither_skeleton', 'skeleton_horse', 'bogged', 'parched'],
-  zombies: ['zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin', 'zombie_horse', 'zombie_nautilus', 'camel_husk'],
+  zombies: ['zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin', 'zombie_horse', 'zombie_nautilus', 'camel_husk', 'zoglin', 'frostbite'],
   raiders: ['evoker', 'pillager', 'ravager', 'vindicator', 'illusioner', 'witch'],
-  undead: ['skeleton', 'stray', 'wither_skeleton', 'skeleton_horse', 'bogged', 'parched', 'zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin', 'zombie_horse', 'phantom', 'wither', 'zoglin', 'zombie_nautilus', 'camel_husk'],
+  undead: ['skeleton', 'stray', 'wither_skeleton', 'skeleton_horse', 'bogged', 'parched', 'zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin', 'zombie_horse', 'phantom', 'wither', 'zoglin', 'zombie_nautilus', 'camel_husk', 'frostbite'],
   arthropod: ['spider', 'cave_spider', 'bee', 'silverfish', 'endermite'],
 };
 
@@ -16882,7 +16896,10 @@ const SULFUR_ARCHETYPES = (() => {
   }
   // 26.4：蓝冰从 fast_sliding 挪到新原型 cold（同速滑属性但会漂浮、移动时冻结下方水面）
   out.fast_sliding.delete('blue_ice'); out.cold.add('blue_ice');
-  for (const k of ['packed_ice_bricks', 'chiseled_packed_ice', 'packed_ice_brick_slab', 'packed_ice_brick_stairs', 'packed_ice_brick_wall', 'snow_bricks', 'chiseled_snow_bricks', 'snow_brick_slab', 'snow_brick_stairs', 'snow_brick_wall']) out.fast_sliding.add(k);
+  // 26.4.1 item tag minecraft:sulfur_cube_archetype/fast_sliding = packed_ice, packed_ice_bricks, chiseled_packed_ice,
+  // snow_block, snow_bricks (slabs/stairs/walls are not whole blocks and stay out, as in vanilla)
+  for (const k of ['packed_ice_bricks', 'chiseled_packed_ice', 'snow_bricks']) out.fast_sliding.add(k);
+  for (const k of ['packed_ice_brick_slab', 'packed_ice_brick_stairs', 'packed_ice_brick_wall', 'chiseled_snow_bricks', 'snow_brick_slab', 'snow_brick_stairs', 'snow_brick_wall']) out.fast_sliding.delete(k);
   for (const k of ['calcite', 'calcite_pillar', 'polished_calcite', 'polished_calcite_bricks']) out.slow_bouncy.add(k);
   return out;
 })();
@@ -16928,7 +16945,7 @@ class SulfurCube extends Slime {
   extraSave() { return { sz: this.size, blk: this.block, arc: this.archetype, fu: this.fuse }; }
   extraLoad(o) { if (o.sz) this.setSize(o.sz); this.block = o.blk || null; this.archetype = o.arc || (this.block ? sulfurArchetypeOf(ITEMS[this.block.id].key) : 'regular'); this.fuse = o.fu || 0; this.applyProfile(); }
   wantsPlayer() { return false; }
-  archetypeSound(ev, vol) { try { Sound.ev('entity.sulfur_cube.' + this.archetype + '.' + ev, this.pos, vol || 1, 1); } catch (e) { } }
+  archetypeSound(ev, vol) { try { const a = this.archetype === 'cold' ? 'fast_sliding' : this.archetype; Sound.ev('entity.sulfur_cube.' + a + '.' + ev, this.pos, vol || 1, 1); } catch (e) { } }
   onDeath() {
     if (this.profile().explosive && this.fuse > 0) { this.fuse = 0; return; } // the fuse finishes the explosion
     if (this.block) this.game.dropItem(this.pos[0], this.pos[1] + 0.3, this.pos[2], this.block);
@@ -16983,14 +17000,17 @@ class SulfurCube extends Slime {
   }
   freezeWaterDisc() {
     const g = this.game, w = g && g.world; if (!w || BID.frosted_ice === undefined) return;
+    if ((g.rule ? g.rule('mob_griefing') : (g.gameRules && g.gameRules.mob_griefing)) === false) return; // ReplaceDisk checks mob_griefing for mobs
     const cx = Math.floor(this.pos[0]), cy = Math.floor(this.pos[1] - 0.05), cz = Math.floor(this.pos[2]);
     let changed = false;
-    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
-      if (dx * dx + dz * dz > 5) continue;
+    // vanilla 26.4.1 cold archetype replace_disk: radius 3.0, water source only, air above, unobstructed
+    for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+      if (dx * dx + dz * dz >= 9) continue; // ReplaceDisk: distSqr < radius^2 (radius 3)
       const x = cx + dx, z = cz + dz;
-      if (w.getBlock(x, cy, z) !== BID.water) continue;
+      if (w.getBlock(x, cy, z) !== BID.water || w.getMeta(x, cy, z) !== 0) continue;
       if (w.getBlock(x, cy + 1, z) !== 0) continue; // 水上方必须是空气
       w.setBlock(x, cy, z, BID.frosted_ice, 0); changed = true;
+      (g.frostedIce || (g.frostedIce = new Map())).set(x + ',' + cy + ',' + z, (g.tickCount || 0) + 60 + ((Math.random() * 61) | 0));
     }
     if (changed && g.flushMesh) g.flushMesh();
   }
@@ -18064,7 +18084,7 @@ function checkWitherBuild(g, x, y, z) {
     defBlock(3200, 'soulshale', '灵魂页岩', { tex: 'deepslate', tintRGB: [126, 116, 132], hardness: 1.5, tool: 'pickaxe', needsTool: true, sound: 'deepslate', drops: (m, s) => [[BID.soulshale, 1]] });
   }
   if (!has('chiseled_soulshale')) {
-    defBlock(3201, 'chiseled_soulshale', '雕纹灵魂页岩', { tex: 'chiseled_soulshale', hardness: 2.0, tool: 'pickaxe', needsTool: true, sound: 'deepslate', drops: (m, s) => [[BID.chiseled_soulshale, 1]] });
+    defBlock(3201, 'chiseled_soulshale', '雕纹灵魂页岩', { tex: 'chiseled_soulshale', hardness: 2.0, tool: 'pickaxe', sound: 'deepslate', drops: (m, s) => [[BID.chiseled_soulshale, 1]] });
   }
 
   // ice crystals: a cluster of pale blue shards on the floor / walls of the ice caves (vanilla ice_crystal.png)
@@ -18143,10 +18163,8 @@ function checkWitherBuild(g, x, y, z) {
     defBlock(3250, 'polished_calcite_brick_stairs', '磨制方解石砖楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true }, PB));
     defBlock(3251, 'polished_calcite_brick_wall', '磨制方解石砖墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true }, PB));
   }
-  // 霜冰 (Frosted Ice)：寒冰硫方怪经过水面时生成，也会被冰霜行者踩出来；不自然掉落
-  if (!has('frosted_ice')) {
-    defBlock(3252, 'frosted_ice', '霜冰', { tex: 'ice', tintRGB: [196, 232, 255], render: 'translucent', opaque: false, opacity: 2, hardness: 0.5, tool: 'pickaxe', sound: 'glass', drops: nothing, cullSame: true, slip: 0.98 });
-  }
+  // 霜冰 (Frosted Ice) already exists as the auto-generated block frosted_ice (id 1659) with the four official
+  // frosted_ice_0..3 models; experimental264 only adds the freezing sources and the melting tick in enchant.js.
 
   // ---- items + creative tabs ------------------------------------------------------------------------------------------
   const PUSH = (key, tab, cn, extra) => { if (!ITEM_DATA.some((e) => e.key === key)) ITEM_DATA.push(Object.assign({ key, tab, cn }, extra || {})); };
@@ -18193,6 +18211,8 @@ function checkWitherBuild(g, x, y, z) {
       add('calcite', 'polished_calcite_slab', 2); add('calcite', 'polished_calcite_stairs', 1); add('calcite', 'polished_calcite_wall', 1);
       add('polished_calcite', 'polished_calcite_slab', 2); add('polished_calcite', 'polished_calcite_stairs', 1); add('polished_calcite', 'polished_calcite_wall', 1); add('polished_calcite', 'polished_calcite_bricks', 1);
       add('calcite', 'polished_calcite_bricks', 1);
+      add('polished_calcite', 'polished_calcite_brick_slab', 2); add('polished_calcite', 'polished_calcite_brick_stairs', 1); add('polished_calcite', 'polished_calcite_brick_wall', 1);
+      add('calcite', 'polished_calcite_brick_slab', 2); add('calcite', 'polished_calcite_brick_stairs', 1); add('calcite', 'polished_calcite_brick_wall', 1);
       add('polished_calcite_bricks', 'polished_calcite_brick_slab', 2); add('polished_calcite_bricks', 'polished_calcite_brick_stairs', 1); add('polished_calcite_bricks', 'polished_calcite_brick_wall', 1);
     }
   } catch (e) { console.warn('26.4 stonecutter', e); }
@@ -18209,8 +18229,26 @@ function checkWitherBuild(g, x, y, z) {
   // ---- 26.4 data: Flurry disc song, igloo / ancient city loot, Potion of Freezing, wandering trader trades -------
   try {
     const JD = self.ENTITY_DATA && self.ENTITY_DATA.extra && self.ENTITY_DATA.extra.jukebox_song;
-    if (JD && !JD.flurry) JD.flurry = { comparator_output: 7, length_in_seconds: 154, description: { translate: 'jukebox_song.minecraft.flurry' } };
+    if (JD && !JD.flurry) JD.flurry = { comparator_output: 7, length_in_seconds: 154, description: { translate: 'jukebox_song.minecraft.flurry' }, sound_event: 'minecraft:music_disc.flurry' };
   } catch (e) {}
+  // 26.4.1 frostbite entity loot (exact vanilla data): rotten flesh 0..2, ice ball 0..3, both +0..1 per looting level.
+  try {
+    const E = self.ENTITY_DATA;
+    if (E && E.loot && !E.loot.frostbite) E.loot.frostbite = {
+      type: 'minecraft:entity',
+      pools: [
+        { rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:rotten_flesh', modifier: [
+          { type: 'minecraft:set_count', count: { type: 'minecraft:uniform', min: 0, max: 2 } },
+          { type: 'minecraft:enchanted_count_increase', count: { type: 'minecraft:uniform', min: 0, max: 1 }, enchantment: 'minecraft:looting' },
+        ] }] },
+        { rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:ice_ball', modifier: [
+          { type: 'minecraft:set_count', count: { type: 'minecraft:uniform', min: 0, max: 3 } },
+          { type: 'minecraft:enchanted_count_increase', count: { type: 'minecraft:uniform', min: 0, max: 1 }, enchantment: 'minecraft:looting' },
+        ] }] },
+      ],
+      random_sequence: 'minecraft:entities/frostbite',
+    };
+  } catch (e) { console.warn('26.4 frostbite loot', e); }
 
   // Vanilla 26.4.1 loot tables:
   //  - igloo chest: a guaranteed extra pool of one music disc (Flurry)
@@ -18535,6 +18573,37 @@ function checkWitherBuild(g, x, y, z) {
     const entry = { type: 'minecraft:stray', weight: 80, minCount: 1, maxCount: 2 };
     ['frozen_ocean', 'deep_frozen_ocean', 'frozen_peaks', 'frozen_river', 'jagged_peaks', 'snowy_slopes'].forEach((n) => add(n, Object.assign({}, entry)));
   } catch (e) { console.warn('26.4 stray spawns', e); }
+
+  // ---- Icicle growth / melt (vanilla IcicleBlock + SpeleothemBlock) ------------------------------------------------
+  // Hanging icicles under packed ice grow a tip downwards (max 4 blocks long, 0.011377778 per random tick, like
+  // vanilla); block light above 4 or magma within two blocks below melts them (dropping an icicle). Upward spikes
+  // (corals of the floor) do not grow. This is deliberately lightweight: the world's random tick table calls it.
+  try {
+    if (typeof BLOCK_RANDOM_TICK !== 'undefined') {
+      BLOCK_RANDOM_TICK.icicle = (g, x, y, z, id, meta) => {
+        const w = g && g.world; if (!w || BID.icicle === undefined) return;
+        const bright = typeof w.blockLightAt === 'function' ? w.blockLightAt(x, y, z) : 0;
+        const below1 = w.getBlock(x, y - 1, z), below2 = w.getBlock(x, y - 2, z);
+        if (bright > 4 || (typeof g.dryAt === 'function' && g.dryAt(x, z)) || below1 === BID.magma_block || below2 === BID.magma_block) {
+          if (g.breakBlock) g.breakBlock(x, y, z, true, true); else w.setBlock(x, y, z, 0, 0);
+          return;
+        }
+        if (meta & 8) return;                       // floor spikes do not grow
+        if (Math.random() >= 0.011377778) return;  // SpeleothemBlock.randomTick
+        let ry = y, guard = 0;
+        while (guard++ < 8 && w.getBlock(x, ry + 1, z) === id && !(w.getMeta(x, ry + 1, z) & 8)) ry++;
+        if (w.getBlock(x, ry + 1, z) !== BID.packed_ice) return;  // IcicleBlock.canGrow: packed ice above the start
+        let ty = ry, len = 1, tm = w.getMeta(x, ry, z);
+        while (len < 4 && w.getBlock(x, ty - 1, z) === id && !(w.getMeta(x, ty - 1, z) & 8)) { ty--; len++; tm = w.getMeta(x, ty, z); }
+        if (len >= 4) return;                        // short tips only, total length 4 like getMaxGrowthLength
+        if ((tm & 3) !== 0 || (tm & 4)) return;      // must end in an unmerged tip
+        if (w.getBlock(x, ty - 1, z) !== 0) return;  // cannot grow into water or blocks
+        w.setBlock(x, ty, z, id, (tm & ~3) | 1, 1);  // old tip becomes a frustum
+        w.setBlock(x, ty - 1, z, id, 0, 1);          // new hanging tip
+        if (g.flushMesh) g.flushMesh();
+      };
+    }
+  } catch (e) { console.warn('26.4 icicle ticks', e); }
 })();
 
 
