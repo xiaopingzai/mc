@@ -1543,7 +1543,7 @@ class LocalHost {
   // 逐个房客的模组权限：默认都关；房主在 房间 → 模组 里打开后立即发过去
   modPerm(name) {
     if (!this.modPerms) this.modPerms = new Map();
-    return Object.assign({ chain: false, ore: false }, this.modPerms.get(String(name).toLowerCase()) || {});
+    return Object.assign({ chain: false, ore: false, vslab: false }, this.modPerms.get(String(name).toLowerCase()) || {});
   }
   setModPerm(name, key, on) {
     if (!this.modPerms) this.modPerms = new Map();
@@ -1943,7 +1943,7 @@ class LocalGuest {
       case 'modperm': {
         this.modPerms = (typeof modPermNormalize === 'function' ? modPermNormalize(m.perms) : { chain: !!(m.perms && m.perms.chain), ore: !!(m.perms && m.perms.ore) }); g.guestModPerms = this.modPerms; g._oreCache = null;
         const on = Object.keys(this.modPerms).filter((k) => this.modPerms[k]);
-        g.ui.message(on.length ? '房主允许你使用：' + (this.modPerms.chain ? '连锁挖掘 ' : '') + (this.modPerms.ore ? '矿透视' : '') : '房主关闭了你的模组权限', on.length ? '#55FF55' : '#FFAA00');
+        g.ui.message(on.length ? '房主允许你使用：' + (this.modPerms.chain ? '连锁挖掘 ' : '') + (this.modPerms.ore ? '矿透视 ' : '') + (this.modPerms.vslab ? '竖直半砖' : '') : '房主关闭了你的模组权限', on.length ? '#55FF55' : '#FFAA00');
         break;
       }
       case 'look': {

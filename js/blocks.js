@@ -111,26 +111,29 @@ function logTex(face, meta) {
 
 // Box shapes (units of 1/16)
 const SLAB_BOXES = [[[0, 0, 0, 16, 8, 16]], [[0, 8, 0, 16, 16, 16]], [[0, 0, 0, 16, 16, 16]]];
+// 原版 StairBlock 的碰撞/选中形状：整格底板 + 上(下)层按原版 inner/outer 模型占 1~3 个 1/4 角。
+// 角位：1=西北(x<8,z<8) 2=东北(x>=8,z<8) 4=西南(x<8,z>=8) 8=东南(x>=8,z>=8)
+// 已按原版 oak_stairs.json 的 y 旋转方向（y=90 为俯视顺时针）逐项核对。
+const STAIR_UPPER_MASK = {
+  east:  { straight: 10, inner_left: 11, inner_right: 14, outer_left: 2, outer_right: 8 },
+  west:  { straight: 5,  inner_left: 13, inner_right: 7,  outer_left: 4, outer_right: 1 },
+  south: { straight: 12, inner_left: 14, inner_right: 13, outer_left: 8, outer_right: 4 },
+  north: { straight: 3,  inner_left: 7,  inner_right: 11, outer_left: 1, outer_right: 2 },
+};
+const STAIR_FACE_KEYS = ['east', 'west', 'south', 'north'];
 function stairBoxes(meta) {
-  const f = meta & 3, top = meta & 4, shape = stairShapeOf(meta);
+  const f = meta & 3, top = !! (meta & 4), shape = stairShapeOf(meta);
+  const fy0 = top ? 0 : 8, fy1 = top ? 8 : 16;
   const base = top ? [0, 8, 0, 16, 16, 16] : [0, 0, 0, 16, 8, 16];
-  const y0 = top ? 0 : 8, y1 = top ? 8 : 16;
-  // f: 0 = high side east(+x), 1 = west(-x), 2 = south(+z), 3 = north(-z)
-  const step = [[8, y0, 0, 16, y1, 16], [0, y0, 0, 8, y1, 16], [0, y0, 8, 16, y1, 16], [0, y0, 0, 16, y1, 8]][f];
-  if (shape === 'straight') return [base, step];
-  // 与高侧相邻的左侧/右侧半条：内角把它接到高侧（3/4 转角），外角只保留这一小块，
-  // 和原版 outer 模型的两个半砖面一致；显示形状由 VM 的原版模型负责，这里只做碰撞/选中盒。
-  const left = [
-    [0, y0, 0, 8, y1, 8], [8, y0, 8, 16, y1, 16], [8, y0, 0, 16, y1, 8], [0, y0, 8, 8, y1, 16]
-  ][f];
-  const right = [
-    [0, y0, 8, 8, y1, 16], [8, y0, 0, 16, y1, 8], [0, y0, 0, 8, y1, 8], [8, y0, 8, 16, y1, 16]
-  ][f];
-  if (shape.startsWith('inner')) return [base, step, shape.endsWith('left') ? left : right];
-  // outer：高侧只剩靠左/靠右的半截，形成原版 outer 的那个小转角
-  const outerL = [[8, y0, 0, 16, y1, 8], [0, y0, 8, 8, y1, 16], [8, y0, 8, 16, y1, 16], [0, y0, 0, 8, y1, 8]][f];
-  const outerR = [[8, y0, 8, 16, y1, 16], [0, y0, 0, 8, y1, 8], [0, y0, 8, 8, y1, 16], [8, y0, 0, 16, y1, 8]][f];
-  return [base, shape.endsWith('left') ? outerL : outerR];
+  const masks = STAIR_UPPER_MASK[STAIR_FACE_KEYS[f]] || STAIR_UPPER_MASK.east;
+  const mask = masks[shape] !== undefined ? masks[shape] : masks.straight;
+  const quads = [
+    [0, fy0, 0, 8, fy1, 8], [8, fy0, 0, 16, fy1, 8],
+    [0, fy0, 8, 8, fy1, 16], [8, fy0, 8, 16, fy1, 16],
+  ];
+  const out = [base];
+  for (let i = 0; i < 4; i++) if (mask & (1 << i)) out.push(quads[i]);
+  return out;
 }
 // collision / selection box = bounds of the vanilla model for this state (doors, trapdoors)
 const _modelBoxCache = new Map();

@@ -32,7 +32,7 @@ class Game {
       // 开发者可视化辅助：区块边界 / 碰撞箱 / 光照不足标记
       devChunkBorders: false, devHitboxes: false, devLightMark: false,
       // 内置模组：连锁挖掘 / 矿透视。单机和房主用这两个开关，房客用房间权限
-      modChain: false, modOre: false, modChainR: 4, modOreR: 4, modChainMode: 0, modChainMax: 0, modChainSneak: true,
+      modChain: false, modOre: false, modVSlab: false, modChainR: 4, modOreR: 4, modChainMode: 0, modChainMax: 0, modChainSneak: true,
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示
       modAppleSkin: true,
       // 小地图（参考 Xaero's Minimap 的网页实现）：只读本地世界数据
@@ -1203,8 +1203,48 @@ class Game {
       if (this.ui.screen && (this.ui.screen.be === be || (this.ui.screen.owns && this.ui.screen.owns(be)))) this.ui.close();
     }
   }
+  // 原版 StairBlock.getStairsShape：根据同层前后两侧的楼梯推断 straight / inner / outer 转角。
+  // 方向索引与本引擎一致：0 东(+x) 1 西(-x) 2 南(+z) 3 北(-z)；CCW 为原版 facing.getCounterClockWise()。
+  stairShapeAt(x, y, z, meta) {
+    const w = this.world, f = meta & 3, top = meta & 4;
+    const DIR = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const OPP = [1, 0, 3, 2], CCW = [3, 2, 0, 1];
+    const at = (dx, dz) => {
+      const nx = x + dx, nz = z + dz, nid = w.getBlock(nx, y, nz), nb = BLOCKS[nid];
+      if (!nb || !nb.stairs) return null;
+      const nm = w.getMeta(nx, y, nz);
+      return { f: nm & 3, top: nm & 4 };
+    };
+    const canTake = (dir) => {
+      const v = DIR[dir], nx = x + v[0], nz = z + v[1], nid = w.getBlock(nx, y, nz), nb = BLOCKS[nid];
+      if (!nb || !nb.stairs) return true;
+      const nm = w.getMeta(nx, y, nz);
+      return (nm & 3) !== f || (nm & 4) !== top;
+    };
+    const axisDiff = (a, b) => ((DIR[a][0] === 0) !== (DIR[b][0] === 0));
+    const fv = DIR[f];
+    const behind = at(fv[0], fv[1]);
+    if (behind && behind.top === top && axisDiff(behind.f, f) && canTake(OPP[behind.f])) {
+      return behind.f === CCW[f] ? 'outer_left' : 'outer_right';
+    }
+    const front = at(-fv[0], -fv[1]);
+    if (front && front.top === top && axisDiff(front.f, f) && canTake(front.f)) {
+      return front.f === CCW[f] ? 'inner_left' : 'inner_right';
+    }
+    return 'straight';
+  }
+  updateStairShape(x, y, z) {
+    const w = this.world, id = w.getBlock(x, y, z), b = BLOCKS[id];
+    if (!b || !b.stairs || y < 0 || y >= HEIGHT || !w.isLoaded(x, z)) return;
+    const m = w.getMeta(x, y, z), ns = this.stairShapeAt(x, y, z, m), old = stairShapeOf(m);
+    if (ns !== old) {
+      w.setMeta(x, y, z, (m & ~0xE0) | (STAIR_SHAPE_INDEX[ns] << 5));
+      this.flushMesh();
+    }
+  }
   onNeighborUpdate(x, y, z, id) {
     const w = this.world, b = BLOCKS[id];
+    if (b && b.stairs && w.getBlock(x, y, z) === id) { this.updateStairShape(x, y, z); return; }
     if (b && b.chestLike) {
       const m = w.getMeta(x, y, z), s = chestSeam(m);
       if (s) { const nm = w.getMeta(x + s[0], y, z + s[1]); if (w.getBlock(x + s[0], y, z + s[1]) !== id || (nm & 7) !== (m & 7) || chestType(nm) === chestType(m) || !chestType(nm)) w.setMeta(x, y, z, m & ~48); }
@@ -2588,6 +2628,27 @@ class Game {
       const m = w.getMeta(x, y, z) & 3;
       if ((m === 0 && t.face === 3) || (m === 1 && t.face === 2)) { this.placeAt(x, y, z, placeId, 2, held, true); return; }
     }
+    // 模组：竖直半砖。拿任意台阶点击方块的四个侧面 → 在相邻格贴着那一面竖着放半格。
+    // 点击已有竖半砖露出的内侧竖直面 → 两块合并回完整方块。
+    if (pb.slab && typeof this.modUse === 'function' && this.modUse('vslab') && typeof VSLAB_OF !== 'undefined' && (t.face === 0 || t.face === 1 || t.face === 4 || t.face === 5)) {
+      const tvid = VSLAB_OF[placeId];
+      if (tvid) {
+        // 点击的是同一材质的竖半砖内侧竖直面：直接拼成完整方块
+        if (VSLAB_BASE[t.id] === placeId && w.getBlock(x, y, z) === t.id) {
+          const em = w.getMeta(x, y, z) & 3;
+          if (t.face === VSLAB_MERGE_FACE[em]) { this.placeAt(x, y, z, placeId, 2, held, true); return; }
+        }
+        let vx = x, vy = y, vz = z;
+        const tb2 = BLOCKS[t.id];
+        if (!(tb2.replaceable && !IS_FLUID[t.id] && t.id !== placeId)) { vx += D[0]; vy += D[1]; vz += D[2]; }
+        if (vy < 0 || vy >= HEIGHT) return;
+        const cur2 = w.getBlock(vx, vy, vz);
+        if (cur2 && !REPLACEABLE[cur2]) return;
+        const half = VSLAB_FACE_HALF[t.face];
+        this.placeAt(vx, vy, vz, tvid, half, held, false);
+        return;
+      }
+    }
     let px = x, py = y, pz = z;
     const tb = BLOCKS[t.id];
     if (!(tb.replaceable && !IS_FLUID[t.id] && t.id !== placeId)) { px += D[0]; py += D[1]; pz += D[2]; }
@@ -2612,6 +2673,11 @@ class Game {
       meta = { 1: 0, 0: 1, 5: 2, 4: 3 }[hdir];
       const fy = t.point[1] - Math.floor(t.point[1]);
       if (t.face === 2 || (t.face !== 3 && fy > 0.5)) meta |= 4;
+    }
+    if (pb.stairs) {
+      // 原版 StairBlock.getStateForPlacement 会在放置时就按周围楼梯决定 inner/outer 形状。
+      const sh = this.stairShapeAt(px, py, pz, meta);
+      meta = (meta & 0x1F) | (STAIR_SHAPE_INDEX[sh] << 5);
     }
     if (pb.trapdoor) {
       const fy = t.point[1] - Math.floor(t.point[1]); if (t.face === 2 || (t.face !== 3 && fy > 0.5)) meta |= 8;
@@ -2724,6 +2790,7 @@ class Game {
     const b = BLOCKS[id];
     const map = { 2: 2, 117: 20, 64: 'wheat_seeds', 69: 'oak_door', 38: 'sugar_cane', 63: 3 };
     if (map[id] !== undefined) id = typeof map[id] === 'string' ? item(map[id]) : map[id];
+    if (typeof VSLAB_BASE !== 'undefined' && VSLAB_BASE[id]) id = VSLAB_BASE[id];
     if (!ITEMS[id]) return;
     const inv = this.player.inv;
     for (let i = 0; i < 9; i++) if (inv.slots[i] && inv.slots[i].id === id) { inv.sel = i; return; }

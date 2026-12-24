@@ -21259,6 +21259,76 @@ if (BID.end_portal !== undefined) BLOCKS[BID.end_portal].onUse = (g) => { g.ente
 
 ;
 
+/* ===== js/vertical_slabs.js ===== */
+'use strict';
+// ---------------------------------------------------------------------------
+// 模组：竖直半砖（vslab）
+// 原版没有竖直半砖；开启「模组管理 → 竖直半砖」后，拿着任意台阶点击方块侧面，
+// 会贴着那一面放成竖着的半格方块。所有材质都自动从现有 106 种台阶生成，
+// 掉落物仍是原来的台阶。点击竖半砖内侧的竖直面可以两块拼回完整方块。
+// ---------------------------------------------------------------------------
+const VSLAB_OF = new Int16Array(MAX_BLOCKS);   // 普通台阶 id -> 竖直台阶 id
+const VSLAB_BASE = new Int16Array(MAX_BLOCKS); // 竖直台阶 id -> 普通台阶 id
+// 点击面的法线方向 -> 新方块应占的半边：0 西(-x) 1 东(+x) 2 北(-z) 3 南(+z)
+// face: 0=-x 1=+x 2=-y 3=+y 4=-z 5=+z
+const VSLAB_FACE_HALF = [1, 0, 0, 0, 3, 2];
+const VSLAB_OPPOSITE = [1, 0, 3, 2];
+const VSLAB_MERGE_FACE = [1, 0, 5, 4]; // 竖半砖露出的内侧竖直面，点击它能拼回完整方块
+function verticalSlabBoxes(meta) {
+  switch (meta & 3) {
+    case 1: return [[8, 0, 0, 16, 16, 16]]; // 东半边
+    case 2: return [[0, 0, 0, 16, 16, 8]];  // 北半边
+    case 3: return [[0, 0, 8, 16, 16, 16]]; // 南半边
+    default: return [[0, 0, 0, 8, 16, 16]]; // 西半边
+  }
+}
+(() => {
+  // 方块和物品共用同一个数字 id 命名空间：必须避开 BLOCKS、ITEMS 以及后面 part4 才注册的 3600-3607 探险地图。
+  // 3700-4080 是固定保留给动态方块的空段（4081-4095 是红石线能量档位）。
+  let next = 3700;
+  for (let id = 0; id < MAX_BLOCKS; id++) {
+    const base = BLOCKS[id];
+    if (!base || !base.slab) continue;
+    let vid = next;
+    while (vid < 4081 && (BLOCKS[vid] || ITEMS[vid] || vid >= 3600 && vid <= 3607)) vid++;
+    if (vid >= 4081) break;
+    next = vid + 1;
+    let key = base.key + '_vertical';
+    while (BID[key] !== undefined) key += '_v';
+    const vb = defBlock(vid, key, base.cn + '（竖）', {
+      shape: SH_BOXES, solid: true, render: base.render, opaque: false, opacity: 0,
+      hardness: base.hardness, tool: base.tool, level: base.level, needsTool: base.needsTool,
+      sound: base.sound, light: base.light, drops: base.drops, boxes: verticalSlabBoxes,
+      noItem: true, flammable: base.flammable, fuel: 0, slip: base.slip,
+    });
+    vb.tex = base.tex.slice();
+    vb.overlay = (base.overlay || [0, 0, 0, 0, 0, 0]).slice();
+    vb.particle = base.particle;
+    vb.texFn = base.texFn || null;
+    vb.tint = base.tint || null;
+    vb.tintRGB = base.tintRGB || null;
+    vb.render = base.render;
+    vb.opacity = 0;
+    vb.opaque = false;
+    vb.shape = SH_BOXES;
+    vb.solid = true;
+    vb.slab = false;
+    vb.stairs = false;
+    vb.soundGroup = base.soundGroup;
+    vb.slow = base.slow || 0;
+    vb.damage = base.damage || 0;
+    vb.noItem = true;
+    VSLAB_OF[id] = vid;
+    VSLAB_BASE[vid] = id;
+    if (typeof FLUID_WALL !== 'undefined') FLUID_WALL[vid] = 1;
+    if (typeof TRANS_LATE !== 'undefined' && vb.render === 'translucent') TRANS_LATE[vid] = 1;
+  }
+  if (typeof refreshBlockTables === 'function') refreshBlockTables();
+})();
+
+
+;
+
 /* ===== js/specials.js ===== */
 'use strict';
 // ---------------------------------------------------------------------------
@@ -42997,7 +43067,7 @@ class LocalHost {
   // 逐个房客的模组权限：默认都关；房主在 房间 → 模组 里打开后立即发过去
   modPerm(name) {
     if (!this.modPerms) this.modPerms = new Map();
-    return Object.assign({ chain: false, ore: false }, this.modPerms.get(String(name).toLowerCase()) || {});
+    return Object.assign({ chain: false, ore: false, vslab: false }, this.modPerms.get(String(name).toLowerCase()) || {});
   }
   setModPerm(name, key, on) {
     if (!this.modPerms) this.modPerms = new Map();
@@ -43397,7 +43467,7 @@ class LocalGuest {
       case 'modperm': {
         this.modPerms = (typeof modPermNormalize === 'function' ? modPermNormalize(m.perms) : { chain: !!(m.perms && m.perms.chain), ore: !!(m.perms && m.perms.ore) }); g.guestModPerms = this.modPerms; g._oreCache = null;
         const on = Object.keys(this.modPerms).filter((k) => this.modPerms[k]);
-        g.ui.message(on.length ? '房主允许你使用：' + (this.modPerms.chain ? '连锁挖掘 ' : '') + (this.modPerms.ore ? '矿透视' : '') : '房主关闭了你的模组权限', on.length ? '#55FF55' : '#FFAA00');
+        g.ui.message(on.length ? '房主允许你使用：' + (this.modPerms.chain ? '连锁挖掘 ' : '') + (this.modPerms.ore ? '矿透视 ' : '') + (this.modPerms.vslab ? '竖直半砖' : '') : '房主关闭了你的模组权限', on.length ? '#55FF55' : '#FFAA00');
         break;
       }
       case 'look': {
@@ -48946,10 +49016,10 @@ if (typeof window !== 'undefined') window.NetDebugScreen = NetDebugScreen;
 // 这些开关只影响本机手感和显示：不写进世界存档，也不会改变服务端的玩法。
 // ---------------------------------------------------------------------------
 const MODPERM_CHAT = '[MODP]';
-const MODPERM_KEYS = ['chain', 'ore'];
+const MODPERM_KEYS = ['chain', 'ore', 'vslab'];
 
 function modPermNormalize(p) {
-  return { chain: !!(p && p.chain), ore: !!(p && p.ore) };
+  return { chain: !!(p && p.chain), ore: !!(p && p.ore), vslab: !!(p && p.vslab) };
 }
 // 服务器房间没有自定义消息协议：房主用一条看不见的聊天消息把权限广播给同一房间的人。
 // 只有房间房主发的消息会被采纳，普通玩家的聊天不会改变权限。
@@ -49006,15 +49076,17 @@ function devClearHostile(g, radius) {
       const p = this.netModPerms && this.netModPerms[String(this.net.name || '').toLowerCase()];
       return !!(p && p[key]);
     }
+    if (key === 'vslab') return !!this.settings.modVSlab;
     return !!(key === 'chain' ? this.settings.modChain : this.settings.modOre);
   };
   Game.prototype.modSet = function (key, on) {
     if (this.p2pGuest) { this.ui.message('联机房间里模组由房主控制：请房主在 房间 → 模组权限 里打开', '#FFAA00'); return; }
     if (this.net && this.net.room && !this.net.room.isOwner) { this.ui.message('服务器房间里模组由房主控制', '#FFAA00'); return; }
     if (key === 'chain') this.settings.modChain = !!on;
+    else if (key === 'vslab') this.settings.modVSlab = !!on;
     else this.settings.modOre = !!on;
     this.saveSettings();
-    if (on) this.ui.message(key === 'chain' ? '连锁挖掘已开启：挖矿或砍树会带掉附近同类方块' : '矿透视已开启：附近的矿石会隔墙显示轮廓', '#55FF55');
+    if (on) this.ui.message(key === 'chain' ? '连锁挖掘已开启：挖矿或砍树会带掉附近同类方块' : key === 'vslab' ? '竖直半砖已开启：拿台阶点击方块侧面会竖着放半砖' : '矿透视已开启：附近的矿石会隔墙显示轮廓', '#55FF55');
   };
   Game.prototype.applyDevState = function () {
     const p = this.player; if (!p) return;
@@ -49377,7 +49449,7 @@ function devClearHostile(g, radius) {
           const p = g.p2pGuest ? g.guestModPerms : (g.netModPerms && g.netModPerms[String(g.net.name || '').toLowerCase()]);
           return name + '：' + ((p && p[key]) ? '已允许（房主）' : '房主未允许');
         }
-        return name + '：' + onoff(key === 'chain' ? s.modChain : s.modOre);
+        return name + '：' + onoff(key === 'chain' ? s.modChain : key === 'vslab' ? s.modVSlab : s.modOre);
       };
       return [
         bt(() => '联机调试（连接诊断）[' + kk('netdebug') + ']…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['实时查看连接：信令模式、ICE 路径类型与 RTT、通道状态、延迟曲线、收发包速率', '可一键重启 ICE、强制重连、复制诊断信息；游戏中按 ' + kk('netdebug') + ' 直接打开'] }),
@@ -49449,6 +49521,7 @@ function devClearHostile(g, radius) {
         bt(() => modLabel('chain', '连锁挖掘'), () => g.modSet('chain', !g.modUse('chain')), { enabled: canMod, tip: canMod ? ['挖矿石或原木时，把附近相连的同类方块一起挖掉', '模式、范围、上限和潜行开关在下面几行'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
         bt(() => '连锁模式：' + g.modChainModeName(), () => { s.modChainMode = (clamp(Math.round(Number(s.modChainMode) || 0), 0, 3) + 1) % 4; g.saveSettings(); }, { enabled: canMod, tip: ['矿石与原木：只连锁矿物和原木（旧版默认）', '同族：深板岩矿、去皮木头、各色羊毛陶瓦也算同一族', '同标签：按原版方块标签和 data/<命名空间>/tags/block 里的自定义标签连锁', '全部相连：碰到什么挖什么，适合清场地，小心使用'] }),
         bt(() => modLabel('ore', '矿透视'), () => g.modSet('ore', !g.modUse('ore')), { enabled: canMod, tip: canMod ? ['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
+        bt(() => modLabel('vslab', '竖直半砖'), () => g.modSet('vslab', !g.modUse('vslab')), { enabled: canMod, tip: canMod ? ['拿任意台阶点击方块侧面，会贴着那一面竖着放半砖', '点击竖半砖内侧的竖直面可以拼回完整方块；掉落仍是原台阶'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
         { slider: true, wide: true, value: (clamp(Number(s.modChainR) || 4, 1, 8) - 1) / 7, label: () => '连锁范围：' + clamp(Math.round(Number(s.modChainR) || 4), 1, 8) + ' 格', enabled: canMod, onChange: (v) => { s.modChainR = Math.round(1 + v * 7); g.saveSettings(); }, tip: ['以挖掉的方块为中心，最多向外找这么多格'] },
         { slider: true, wide: true, value: (clamp(chainCap(s), 8, 512) - 8) / 504, label: () => '连锁上限：' + chainCap(s) + ' 个', enabled: canMod, onChange: (v) => { s.modChainMax = Math.round((8 + v * 504) / 8) * 8; g.saveSettings(); }, tip: ['一次最多带掉多少个方块', '手机上建议 32～64，电脑 64～128；512 会比较卡'] },
         bt(() => '潜行时不连锁：' + onoff(s.modChainSneak !== false), () => { s.modChainSneak = s.modChainSneak === false; g.saveSettings(); }, { enabled: canMod, wide: true, tip: ['按住潜行挖一格时只掉这一格，方便在原木墙里只开一个口'] }),
@@ -49751,6 +49824,8 @@ function devClearHostile(g, radius) {
           tip: tip(['矿石与原木：只连锁矿物和原木', '同族：深板岩矿、去皮木头、各色羊毛陶瓦算同一族', '同标签：原版方块标签 + 数据包 tags/block', '全部相连：碰到什么挖什么，清场地用']) },
         { label: () => '矿透视：' + onoff(g.modUse('ore')), onClick: () => g.modSet('ore', !g.modUse('ore')), wide: true, enabled: solo,
           tip: tip(['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿']) },
+        { label: () => '竖直半砖：' + onoff(g.modUse('vslab')), onClick: () => g.modSet('vslab', !g.modUse('vslab')), wide: true, enabled: solo,
+          tip: tip(['拿任意台阶点击方块侧面，会贴着那一面竖着放半砖', '点击竖半砖内侧的竖直面可以拼回完整方块；掉落仍是原来的台阶']) },
         { label: '小地图设置…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true, gold: true,
           tip: ['小地图位置（四角/任意 XY）、大小、缩放、透明度、路标、方位、箭头、边框', '还能打开种子地图 / 3D 地图查看器'] },
         { label: () => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), onClick: () => { s.modAppleSkin = s.modAppleSkin === false; g.saveSettings(); }, wide: true,
@@ -49770,17 +49845,17 @@ function devClearHostile(g, radius) {
           onChange: (v) => { s.modOreR = Math.round(2 + v * 6); g.saveSettings(); g._oreCache = null; },
           tip: ['范围越大扫描越慢；手机上建议 3~4 个区块'] },
         { label: '恢复默认', onClick: () => {
-          s.modChain = false; s.modOre = false; s.modChainR = 4; s.modOreR = 4; s.modAppleSkin = true;
+          s.modChain = false; s.modOre = false; s.modVSlab = false; s.modChainR = 4; s.modOreR = 4; s.modAppleSkin = true;
           s.modChainMode = 0; s.modChainMax = 0; s.modChainSneak = true;
           g.saveSettings(); g._oreCache = null; this.layout();
-          g.ui.message('模组已恢复默认：连锁挖掘/矿透视关闭，苹果皮开启', '#FFFF55');
+          g.ui.message('模组已恢复默认：连锁挖掘/矿透视/竖直半砖关闭，苹果皮开启', '#FFFF55');
         }, wide: true, enabled: solo, tip: ['只恢复模组设置，不影响开发者调试里的其他选项'] },
       ];
     }
     drawExtra(ui) {
       ui.listBackground(this.top, this.bottom);
       const c = ui.ctx, w = ui.w, solo = this.solo();
-      Font.center(c, solo ? '含小地图设置 · 设置只保存在本机' : '含小地图设置 · 连锁/矿透由房主控制', w / 2, 23, solo ? '#80FF80' : '#FFAA00');
+      Font.center(c, solo ? '含小地图设置 · 设置只保存在本机' : '含小地图设置 · 连锁/矿透/竖半砖由房主控制', w / 2, 23, solo ? '#80FF80' : '#FFAA00');
       const badge = '高级', bw = Font.width(badge) + 10;
       c.fillStyle = 'rgba(246,205,80,0.16)'; c.fillRect(w - bw - 8, 7, bw, 14);
       Font.center(c, badge, w - bw / 2 - 8, 9, '#FFE27A');
@@ -49816,10 +49891,11 @@ function devClearHostile(g, radius) {
       this.page = clamp(this.page, 0, pages - 1);
       this.widgets = [];
       ps.slice(this.page * n, this.page * n + n).forEach((name, i) => {
-        const y = 38 + i * 24, p = this.perm(name), w = u.w < 360 ? 62 : 70;
+        const y = 38 + i * 24, p = this.perm(name), w = 50, gap = 3;
         this.widgets.push(
           { x: cx + 6, y, w, h: 18, label: () => '连锁：' + (p.chain ? '开' : '关'), onClick: () => this.set(name, 'chain') },
-          { x: cx + 6 + w + 4, y, w, h: 18, label: () => '矿透：' + (p.ore ? '开' : '关'), onClick: () => this.set(name, 'ore') },
+          { x: cx + 6 + (w + gap), y, w, h: 18, label: () => '矿透：' + (p.ore ? '开' : '关'), onClick: () => this.set(name, 'ore') },
+          { x: cx + 6 + (w + gap) * 2, y, w, h: 18, label: () => '竖砖：' + (p.vslab ? '开' : '关'), onClick: () => this.set(name, 'vslab') },
         );
       });
       if (pages > 1) this.widgets.push(
@@ -49827,8 +49903,8 @@ function devClearHostile(g, radius) {
         { x: cx + 38, y: 22, w: 26, h: 14, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
       );
       this.widgets.push(
-        { x: cx - 155, y: u.h - 52, w: 150, h: 20, label: '全部允许', enabled: ps.length > 0, onClick: () => { for (const name of ps) { const p = this.perm(name); if (!p.chain) this.set(name, 'chain'); if (!p.ore) this.set(name, 'ore'); } this.note = '已允许所有人的连锁和矿透'; this.layout(); } },
-        { x: cx + 5, y: u.h - 52, w: 150, h: 20, label: '全部禁止', enabled: ps.length > 0, onClick: () => { for (const name of ps) { const p = this.perm(name); if (p.chain) this.set(name, 'chain'); if (p.ore) this.set(name, 'ore'); } this.note = '已禁止所有人的连锁和矿透'; this.layout(); } },
+        { x: cx - 155, y: u.h - 52, w: 150, h: 20, label: '全部允许', enabled: ps.length > 0, onClick: () => { for (const name of ps) { const p = this.perm(name); if (!p.chain) this.set(name, 'chain'); if (!p.ore) this.set(name, 'ore'); if (!p.vslab) this.set(name, 'vslab'); } this.note = '已允许所有人的连锁、矿透和竖半砖'; this.layout(); } },
+        { x: cx + 5, y: u.h - 52, w: 150, h: 20, label: '全部禁止', enabled: ps.length > 0, onClick: () => { for (const name of ps) { const p = this.perm(name); if (p.chain) this.set(name, 'chain'); if (p.ore) this.set(name, 'ore'); if (p.vslab) this.set(name, 'vslab'); } this.note = '已禁止所有人的连锁、矿透和竖半砖'; this.layout(); } },
         { x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) },
       );
     }
