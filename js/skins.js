@@ -481,19 +481,29 @@ class WardrobeScreen extends FormScreen {
     const i = R.indexOf(id);
     return [i >= 0 ? '签到第 ' + (i + 1) + ' 天' : '签到活动奖励', ...(typeof Checkin !== 'undefined' && Checkin.shown() ? ['点一下去签到'] : [])];
   }
-  pv() { const u = this.game.ui; return u.w < 320 || u.h < 210 ? { x: 6, y: 26, w: 60, h: 96 } : { x: Math.max(8, Math.floor(u.w / 2 - 190)), y: 26, w: 110, h: 170 }; }
+  pv() {
+    const u = this.game.ui;
+    if (u.w < 320) return { x: 6, y: 26, w: 60, h: 96 };
+    if (u.w < 620 && u.h < 240) return u.h < 190 ? { x: 6, y: 28, w: 60, h: 82 } : { x: 6, y: 30, w: 64, h: 100 }; // 手机横屏：小预览，右侧放详细皮肤设置
+    return { x: Math.max(8, Math.floor(u.w / 2 - 190)), y: 26, w: 110, h: 170 };
+  }
   layout() {
-    const u = this.game.ui, g = this.game, P = this.pv(), narrow = u.w < 320;
-    const x0 = narrow ? 6 : P.x + P.w + 10, W = narrow ? u.w - 12 : Math.min(270, u.w - x0 - 8);
-    const short = u.h < 210;
-    this.fields = {}; this.widgets = [];
+    const u = this.game.ui, g = this.game, P = this.pv(), narrow = u.w < 320, short = u.h < 210;
+    const mobile = u.w >= 320 && u.w < 620 && u.h < 240; // 手机横屏：完整显示预设皮肤、手臂、本地 PNG、链接、正版名
+    const tiny = mobile && u.h < 190; // 界面大小调到最大 / 小屏手机：进一步压缩高度，设置一个不少
+    this.mobile = mobile;
+    const x0 = mobile ? (tiny ? 72 : 76) : narrow ? 6 : P.x + P.w + 10;
+    const W = mobile ? Math.min(338, u.w - x0 - 8) : narrow ? u.w - 12 : Math.min(270, u.w - x0 - 8);
+    this.fields = {}; this.widgets = []; this.noteY = mobile ? (tiny ? 126 : 157) : null; this.noteX = mobile ? Math.round(x0 + W / 2) : null;
     const TABS = [['skin', '皮肤'], ['cape', '披风'], ['hat', '帽子'], ['pet', '宠物'], ['pre', '前缀']], tw = W / TABS.length;
-    const tabY = narrow ? 126 : 24;
-    TABS.forEach(([k, cn], i) => this.widgets.push({ x: Math.round(x0 + i * tw), y: tabY, w: Math.round(x0 + (i + 1) * tw) - Math.round(x0 + i * tw) - 2, h: 18, label: cn,
+    const tabY = mobile ? (tiny ? 20 : 22) : narrow ? 126 : 24, tabH = tiny ? 16 : 18;
+    TABS.forEach(([k, cn], i) => this.widgets.push({ x: Math.round(x0 + i * tw), y: tabY, w: Math.round(x0 + (i + 1) * tw) - Math.round(x0 + i * tw) - 2, h: tabH, label: cn,
       color: this.tab === k ? '#FFFF55' : undefined, onClick: () => { this.tab = k; this.page = 0; this.layout(); } }));
-    const cell = short ? 26 : 30, cols = Math.max(3, Math.floor(W / cell)), y0 = narrow ? 148 : short ? 44 : 48;
-    const controlH = this.tab === 'skin' && !short ? 108 : 0;
-    const maxRows = short || narrow || this.tab === 'skin' ? Math.max(1, Math.floor((u.h - 34 - y0 - controlH) / (cell + (this.tab === 'cape' ? 12 : 2)))) : 99;
+    const cell = mobile ? (tiny ? 20 : 22) : short ? 26 : 30, cols = Math.max(3, Math.floor(W / cell));
+    const y0 = mobile ? (tiny ? 39 : 43) : narrow ? 148 : short ? 44 : 48;
+    const controlH = this.tab === 'skin' && !short && !mobile ? 108 : 0;
+    const maxRows = mobile ? (this.tab === 'skin' ? (tiny ? 1 : 2) : this.tab === 'cape' ? (tiny ? 2 : 3) : (tiny ? 3 : 4))
+      : (short || narrow || this.tab === 'skin' ? Math.max(1, Math.floor((u.h - 34 - y0 - controlH) / (cell + (this.tab === 'cape' ? 12 : 2)))) : 99);
     if (this.tab === 'skin') {
       const items = [
         { id: null, name: '默认（史蒂夫）', slim: false },
@@ -506,18 +516,29 @@ class WardrobeScreen extends FormScreen {
         this.widgets.push({ x: cx, y: cy, w: cell - 2, h: cell - 2, label: '', skinIcon: p.id, sel: p.id === this.look.skin, tip: [p.name + (p.slim ? '（纤细）' : '（经典）')],
           onClick: () => { this.look.skin = p.id; this.look.slim = !!p.slim; this.layout(); } });
       });
-      if (!short) {
-      const yy = y0 + Math.ceil(shown.length / cols) * (cell + 2) + 6;
-      this.widgets.push({ x: x0, y: yy, w: W, h: 18, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
-      this.widgets.push({ x: x0, y: yy + 24, w: W, h: 18, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
-      this.addField('skinUrl', x0, yy + 50, Math.max(64, W - 68), '', 600, (v) => String(v || '').slice(0, 600));
-      this.widgets.push({ x: x0 + W - 64, y: yy + 50, w: 64, h: 20, label: () => (this.busy ? '导入中…' : '导入链接'), enabled: !this.busy, onClick: () => this.useSkinUrl() });
-      this.addField('mojang', x0, yy + 82, W - 96, '', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
-      this.widgets.push({ x: x0 + W - 92, y: yy + 82, w: 92, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
+      if (mobile) {
+        const yy = tiny ? 61 : 90, gap = tiny ? 2 : 3, armH = tiny ? 16 : 18;
+        const r2 = yy + armH + 3, r3 = r2 + (tiny ? 22 : 23);
+        this.widgets.push({ x: x0, y: yy, w: W, h: armH, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
+        const pngW = tiny ? (W >= 260 ? 116 : 100) : (W >= 270 ? 132 : 124), linkW = tiny ? (W >= 260 ? 54 : 48) : (W >= 270 ? 60 : 50), urlW = Math.max(44, W - pngW - linkW - gap * 2);
+        this.widgets.push({ x: x0, y: r2, w: pngW, h: 20, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
+        this.addField('skinUrl', x0 + pngW + gap, r2, urlW, '', 600, (v) => String(v || '').slice(0, 600));
+        this.widgets.push({ x: x0 + W - linkW, y: r2, w: linkW, h: 20, label: () => (this.busy ? '导入中…' : '导入链接'), enabled: !this.busy, onClick: () => this.useSkinUrl() });
+        const mBtnW = tiny ? 92 : 104, mojW = Math.max(56, W - mBtnW - gap);
+        this.addField('mojang', x0, r3, mojW, '', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
+        this.widgets.push({ x: x0 + W - mBtnW, y: r3, w: mBtnW, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
+      } else if (!short) {
+        const yy = y0 + Math.ceil(shown.length / cols) * (cell + 2) + 6;
+        this.widgets.push({ x: x0, y: yy, w: W, h: 18, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
+        this.widgets.push({ x: x0, y: yy + 24, w: W, h: 18, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
+        this.addField('skinUrl', x0, yy + 50, Math.max(64, W - 68), '', 600, (v) => String(v || '').slice(0, 600));
+        this.widgets.push({ x: x0 + W - 64, y: yy + 50, w: 64, h: 20, label: () => (this.busy ? '导入中…' : '导入链接'), enabled: !this.busy, onClick: () => this.useSkinUrl() });
+        this.addField('mojang', x0, yy + 82, W - 96, '', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
+        this.widgets.push({ x: x0 + W - 92, y: yy + 82, w: 92, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
       }
     } else if (this.tab === 'cape') {
       const items = [{ id: null, name: '不穿披风' }, ...Capes.list.filter((c) => !c.admin || Capes.unlocked(c.id))];
-      items.slice(0, cols * Math.max(1, Math.floor((u.h - 34 - y0) / (cell + 12)))).forEach((c, i) => {
+      items.slice(0, cols * maxRows).forEach((c, i) => {
         const cx = x0 + (i % cols) * cell, cy = y0 + Math.floor(i / cols) * (cell + 12);
         const locked = c.id && !Capes.unlocked(c.id);
         // (the sign-in event's capes: owned once signed for, not unlocked by 三连 / following)
@@ -538,10 +559,12 @@ class WardrobeScreen extends FormScreen {
           onClick: () => { if (locked) this.toCheckin(d.id); else { this.look[k] = v; this.layout(); } } });
       });
     }
-    const bw = narrow ? Math.floor((u.w - 12 - 4) / 2) : 110, bx1 = narrow ? 6 : P.x, bx2 = narrow ? 10 + bw : P.x + 116;
+    const bw = mobile ? Math.floor((u.w - 12 - 6) / 2) : narrow ? Math.floor((u.w - 12 - 4) / 2) : 110;
+    const bx1 = mobile || narrow ? 6 : P.x, bx2 = mobile ? 12 + bw : narrow ? 10 + bw : P.x + 116;
+    const by = u.h - (tiny ? 26 : 28);
     this.widgets.push(
-      { x: bx1, y: u.h - 28, w: bw, h: 20, label: () => (this.busy ? '正在保存…' : this.dirty ? '保存' : '已保存'), gold: this.dirty, enabled: !this.busy && this.dirty, onClick: () => this.saveLook() },
-      { x: bx2, y: u.h - 28, w: bw, h: 20, label: '返回', onClick: () => this.back() },
+      { x: bx1, y: by, w: bw, h: 20, label: () => (this.busy ? '正在保存…' : this.dirty ? '保存' : '已保存'), gold: this.dirty, enabled: !this.busy && this.dirty, onClick: () => this.saveLook() },
+      { x: bx2, y: by, w: bw, h: 20, label: '返回', onClick: () => this.back() },
     );
   }
   submit() { if (this.field === 'skinUrl') this.useSkinUrl(); else if (this.field === 'mojang') this.useMojang(); }
@@ -650,6 +673,9 @@ class WardrobeScreen extends FormScreen {
       const r = this.fields && this.fields.mojang;
       if (r && !this.mojang && this.field !== 'mojang') Font.draw(c, fitText('正版玩家名（3–16 位）', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
     }
-    if (!Account.loggedIn || Account.isLocal) Font.center(c, fitText('登录账号后皮肤可同步到其他设备', ui.w - 8), ui.w / 2, ui.h - 42, '#FFD24A');
+    if (!Account.loggedIn || Account.isLocal) {
+      if (this.mobile) Font.center(c, fitText('登录可同步', P.w + 6), P.x + P.w / 2, P.y + P.h + 18, '#FFD24A');
+      else Font.center(c, fitText('登录账号后皮肤可同步到其他设备', ui.w - 8), ui.w / 2, ui.h - 42, '#FFD24A');
+    }
   }
 }

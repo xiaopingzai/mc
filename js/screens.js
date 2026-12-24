@@ -180,32 +180,51 @@ class TitleScreen extends MenuScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2, g = this.game;
     const short = u.h < 210, narrow = u.w < 320;
-    const l = short ? 52 : Math.floor(u.h / 4 + 48);
-    const a = short ? 20 : 24, b = short ? 40 : 48, c = short ? 60 : 84;
-    this.short = short; this.narrow = narrow; this.l = l;
-    // 窄屏（竖着拿的手机，约 195 宽）：按钮整行铺开
-    const full = narrow ? u.w - 12 : 200, fx = narrow ? 6 : cx - 100;
-    const b4 = Math.floor((u.w - 12 - 3 * 3) / 4), b3 = Math.floor((u.w - 12 - 20 - 3 * 2) / 3);
-    const rowB = narrow
-      ? ['皮肤', '模组', '反馈', '材质包'].map((t, i) => ({ x: 6 + i * (b4 + 3), w: b4 }))
-      : [{ x: cx - 100, w: 64 }, { x: cx - 32, w: 64 }, { x: cx + 36, w: 64 }, null];
-    // 材质包曾在行尾和「退出游戏」叠在一起：改成 说明 | 选项… | 材质包 | 退出游戏 | 全屏，整体仍是原版那 276 宽
-    const rowC = narrow
-      ? [{ x: 6, w: b3 }, { x: 6 + b3 + 3, w: b3 }, { x: 6 + 2 * (b3 + 3), w: b3 }, { x: u.w - 6 - 20, w: 20 }]
-      : [{ x: cx - 152, w: 48 }, { x: cx - 100, w: 98 }, { x: cx + 2, w: 48 }, { x: cx + 52, w: 50 }, { x: cx + 104, w: 20 }];
+    // 手机横屏（含界面大小 1~4 档）都使用紧凑标题栏：不会出现桌面排版和好友按钮叠在一起
+    const compact = short || narrow || (u.w < 620 && u.h < 260);
+    const tiny = compact && u.h < 175;
+    const l = tiny ? 35 : compact ? Math.min(64, Math.max(52, Math.floor((u.h - 130) / 2))) : Math.floor(u.h / 4 + 48);
+    const a = tiny ? 21 : compact ? 20 : 24, b = tiny ? 42 : compact ? 40 : 48, c = tiny ? 63 : compact ? 60 : 84;
+    this.short = compact; this.narrow = narrow; this.tiny = tiny; this.l = l;
+    // 手机 / 窄屏：主按钮居中，下面两行统一宽度排齐：皮肤/模组/反馈/材质包，说明/选项/退出/全屏
+    const mobile = compact;
+    const full = mobile ? Math.min(narrow ? u.w - 12 : 220, u.w - 12) : 200, fx = Math.floor(cx - full / 2);
+    let rowB, rowC, rowD;
+    if (mobile) {
+      const gw = narrow ? u.w - 12 : Math.min(320, u.w - 24), gx = Math.floor(cx - gw / 2);
+      const fs = fsSupported();
+      const b4 = Math.floor((gw - 9) / 4), b4x = (i) => gx + i * (b4 + 3);
+      const b3 = Math.floor((gw - 6 - (fs ? 26 : 0)) / 3), b3x = (i) => gx + i * (b3 + 3);
+      rowB = [
+        { x: b4x(0), y: l + b, w: b4, h: 20, label: '皮肤', tip: ['换皮肤（也可以用正版玩家的皮肤）、穿上原创披风、帽子和宠物'], onClick: () => g.ui.open(new WardrobeScreen(g, this)) },
+        { x: b4x(1), y: l + b, w: b4, h: 20, label: '模组', gold: true, tip: ['模组管理：连锁挖掘、矿透视、苹果皮、小地图设置等'], onClick: () => g.ui.open(new ModsScreen(g, this)) },
+        { x: b4x(2), y: l + b, w: b4, h: 20, label: '反馈', tip: ['遇到 bug、卡顿，或者有建议，发给我们'], onClick: () => g.ui.open(new FeedbackScreen(g, this, null)) },
+        { x: b4x(3), y: l + b, w: b4, h: 20, label: '材质包', gold: true, tip: ['搜索、导入材质包（资源包），像启动器的下载页', '启用后重新打开游戏生效'], onClick: () => g.ui.open(new PacksScreen(g, this)) },
+      ];
+      rowC = [
+        { x: b3x(0), y: l + c, w: b3, h: 20, label: '说明', tip: ['游戏操作与玩法说明'], onClick: () => g.ui.open(new HelpScreen(g, this)) },
+        { x: b3x(1), y: l + c, w: b3, h: 20, label: '选项…', onClick: () => g.ui.open(new OptionsScreen(g, this)) },
+        { x: b3x(2), y: l + c, w: b3, h: 20, label: '退出游戏', onClick: () => quitGame(g) },
+      ];
+      rowD = fs ? [{ x: gx + gw - 20, y: l + c, w: 20, h: 20, icon: 'icon_accessibility', tip: ['全屏'], onClick: () => toggleFullscreen() }] : [];
+    } else {
+      rowB = [
+        { x: cx - 100, y: l + b, w: 64, h: 20, label: '皮肤', tip: ['换皮肤（也可以用正版玩家的皮肤）、穿上原创披风、帽子和宠物'], onClick: () => g.ui.open(new WardrobeScreen(g, this)) },
+        { x: cx - 32, y: l + b, w: 64, h: 20, label: '模组', gold: true, tip: ['模组管理：连锁挖掘、矿透视、苹果皮、小地图设置等'], onClick: () => g.ui.open(new ModsScreen(g, this)) },
+        { x: cx + 36, y: l + b, w: 64, h: 20, label: '反馈', tip: ['遇到 bug、卡顿，或者有建议，发给我们'], onClick: () => g.ui.open(new FeedbackScreen(g, this, null)) },
+      ];
+      rowC = [
+        { x: cx - 152, y: l + c, w: 48, h: 20, label: '说明', tip: ['游戏操作与玩法说明'], onClick: () => g.ui.open(new HelpScreen(g, this)) },
+        { x: cx - 100, y: l + c, w: 98, h: 20, label: '选项…', onClick: () => g.ui.open(new OptionsScreen(g, this)) },
+        { x: cx + 2, y: l + c, w: 48, h: 20, label: '材质包', gold: true, tip: ['搜索、导入材质包（资源包），像启动器的下载页', '启用后重新打开游戏生效'], onClick: () => g.ui.open(new PacksScreen(g, this)) },
+        { x: cx + 52, y: l + c, w: 50, h: 20, label: '退出游戏', onClick: () => quitGame(g) },
+      ];
+      rowD = fsSupported() ? [{ x: cx + 104, y: l + c, w: 20, h: 20, icon: 'icon_accessibility', tip: ['全屏'], onClick: () => toggleFullscreen() }] : [];
+    }
     this.widgets = [
       { x: fx, y: l, w: full, h: 20, label: '单人游戏', onClick: () => singleGate(g, () => g.ui.open(new WorldListScreen(g)), this) },
       { x: fx, y: l + a, w: full, h: 20, label: '多人游戏', onClick: () => onlineGate(g, () => g.ui.open(new MultiplayerScreen(g, this)), this), tip: ['加入公开房间、用邀请码加入朋友的房间，或者自己开一个（4–10 人）'] },
-      { x: rowB[0].x, y: l + b, w: rowB[0].w, h: 20, label: '皮肤', tip: ['换皮肤（也可以用正版玩家的皮肤）、穿上原创披风、帽子和宠物'], onClick: () => g.ui.open(new WardrobeScreen(g, this)) },
-      { x: rowB[1].x, y: l + b, w: rowB[1].w, h: 20, label: '模组', gold: true, tip: ['模组管理：连锁挖掘、矿透视、苹果皮、小地图设置等'], onClick: () => g.ui.open(new ModsScreen(g, this)) },
-      { x: rowB[2].x, y: l + b, w: rowB[2].w, h: 20, label: '反馈', tip: ['遇到 bug、卡顿，或者有建议，发给我们'], onClick: () => g.ui.open(new FeedbackScreen(g, this, null)) },
-      rowB[3] ? { x: rowB[3].x, y: l + b, w: rowB[3].w, h: 20, label: '材质包', gold: true, tip: ['搜索、导入材质包（资源包），像启动器的下载页', '启用后重新打开游戏生效'], onClick: () => g.ui.open(new PacksScreen(g, this)) } : null,
-      { x: rowC[0].x, y: l + c, w: rowC[0].w, h: 20, label: '说明', tip: ['游戏操作与玩法说明'], onClick: () => g.ui.open(new HelpScreen(g, this)) },
-      { x: rowC[1].x, y: l + c, w: rowC[1].w, h: 20, label: narrow ? '选项…' : '选项…', onClick: () => g.ui.open(new OptionsScreen(g, this)) },
-      narrow ? null : { x: rowC[2].x, y: l + c, w: rowC[2].w, h: 20, label: '材质包', gold: true, tip: ['搜索、导入材质包（资源包），像启动器的下载页', '启用后重新打开游戏生效'], onClick: () => g.ui.open(new PacksScreen(g, this)) },
-      { x: rowC[narrow ? 2 : 3].x, y: l + c, w: rowC[narrow ? 2 : 3].w, h: 20, label: '退出游戏', onClick: () => quitGame(g) },
-      // (no 全屏 where the page can't go full screen: iPhones - see toggleFullscreen)
-      fsSupported() ? { x: rowC[narrow ? 3 : 4].x, y: l + c, w: rowC[narrow ? 3 : 4].w, h: 20, icon: 'icon_accessibility', tip: ['全屏'], onClick: () => toggleFullscreen() } : null,
+      ...rowB, ...rowC, ...rowD,
     ].filter(Boolean);
     // the account (top left) and, until everything is unlocked, the way to unlock it (top right)
     if (Account.loggedIn) {
@@ -215,8 +234,8 @@ class TitleScreen extends MenuScreen {
     else this.widgets.push({ x: 4, y: 4, w: 60, h: 18, gold: true, label: '登录', tip: ['登录后可以联机、云存档、换皮肤和披风'], onClick: () => g.ui.open(new LoginScreen(g, () => g.ui.open(new TitleScreen(g)))) });
     if (Account.loggedIn && !Account.allUnlocked() && !short && !narrow) this.widgets.push({ x: u.w - 112, y: 4, w: 108, h: 18, gold: true, label: '解锁披风和联机', onClick: () => g.ui.open(new UnlockScreen(g, this)) });
     // 隐藏彩蛋的点击区：标题 Logo（连点 9 下，或键盘连按 9 三下）
-    const lw = narrow ? Math.min(200, u.w - 8) : short ? 200 : 256, lh = narrow ? Math.round(lw * 34 / 200) : short ? 34 : 44;
-    this.logoBox = { x: Math.floor(cx - lw / 2), y: short ? 10 : 30, w: lw, h: lh };
+    const lw = tiny ? 160 : narrow ? Math.min(200, u.w - 8) : short ? 200 : 256, lh = tiny ? 27 : narrow ? Math.round(lw * 34 / 200) : short ? 34 : 44;
+    this.logoBox = { x: Math.floor(cx - lw / 2), y: tiny ? 5 : short ? 10 : 30, w: lw, h: lh };
   }
   drawExtra(ui) {
     const c = ui.ctx, w = ui.w, lg = ui.img.logo, ed = ui.img.edition;
@@ -230,14 +249,14 @@ class TitleScreen extends MenuScreen {
       }
     }
     // LogoRenderer: blit(logo, w/2-128, 30, 0, 0, 256, 44, 256, 64); blit(edition, w/2-64, 67, 0, 0, 128, 14, 128, 16)
-    const short = !!this.short, narrow = !!this.narrow;
-    const lw = narrow ? Math.min(200, w - 8) : short ? 200 : 256, lh = narrow ? Math.round(lw * 34 / 200) : short ? 34 : 44, ly = short ? 10 : 30;
+    const short = !!this.short, narrow = !!this.narrow, tiny = !!this.tiny;
+    const lw = tiny ? 160 : narrow ? Math.min(200, w - 8) : short ? 200 : 256, lh = tiny ? 27 : narrow ? Math.round(lw * 34 / 200) : short ? 34 : 44, ly = tiny ? 5 : short ? 10 : 30;
     const lx = Math.floor(w / 2 - lw / 2);
     c.imageSmoothingEnabled = true;
     if (lg && lg.width) c.drawImage(lg, 0, 0, lg.width, lg.height * 44 / 64, lx, ly, lw, lh);
     else Font.center(c, 'OpusMC', w / 2, ly + 8, '#FFFFFF');
-    if (!short && !narrow && ed && ed.width) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, lx + 64, ly + 37, 128, 14);
-    else if (narrow && ed && ed.width) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, Math.floor(w / 2 - 47), ly + lh - 4, 94, 10);
+    if (!tiny && !short && !narrow && ed && ed.width) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, lx + 64, ly + 37, 128, 14);
+    else if (!tiny && narrow && ed && ed.width) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, Math.floor(w / 2 - 47), ly + lh - 4, 94, 10);
     c.imageSmoothingEnabled = false;
     // SplashRenderer (the small screens have no room between the logo and the buttons)
     if (!short && !narrow) {
@@ -256,9 +275,10 @@ class TitleScreen extends MenuScreen {
       c.globalAlpha = 0.6; c.fillStyle = '#000'; c.fillRect(Math.floor(w / 2 - Font.width(q) / 2 - 4), l - 2, Font.width(q) + 8, 12); c.globalAlpha = 1;
       Font.center(c, q, w / 2, l, '#FFFF55');
     }
-    Font.draw(c, '原作者：OpusMC（B站 Toy 平台）', 2, ui.h - 10, '#FFFFFF');
+    const t1 = '原作者：OpusMC（B站 Toy 平台）';
     const t = '本页二创部署：xiaopingzai · 非官方作品，仅供学习交流';
-    if (narrow) Font.draw(c, '二创部署：xiaopingzai · 非官方作品', 2, ui.h - 21, '#FFFFFF');
+    Font.draw(c, t1, 2, ui.h - 10, '#FFFFFF');
+    if (narrow || Font.width(t1) + Font.width(t) + 12 > ui.w) Font.draw(c, '二创部署：xiaopingzai · 非官方作品', 2, ui.h - 21, '#FFFFFF');
     else Font.draw(c, t, ui.w - Font.width(t) - 2, ui.h - 10, '#FFFFFF');
   }
 }

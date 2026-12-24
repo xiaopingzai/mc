@@ -143,7 +143,7 @@ function bindInput(g) {
 
 // Player preview for the survival inventory
 Renderer.prototype.playerPreview = function (game, ui, x, y, w, h, opts) {
-  const gl = this.gl, S = Math.max(2, ui.scale), W = w * S, H = h * S;
+  const gl = this.gl, S = Math.max(2, ui.scale), W = Math.max(2, Math.round(w * S)), H = Math.max(2, Math.round(h * S)); // 界面大小非整数倍时也必须是整数像素，否则回读越界
   // only re-render when the head would turn (it follows the mouse). The picture comes back from the GPU
   // asynchronously: read into a pixel buffer, fenced, and copied out a frame or two later once the fence has
   // passed - a plain readPixels made the CPU wait for the whole frame (the world behind the inventory

@@ -109,6 +109,8 @@ const NewsBoard = {
   // w/2+190 at y 40-68 and was hidden behind the sign: under it then, on short chains like the narrow one - long ones
   // from the top would cross the splash)
   signRect(ui) {
+    // 手机横屏 / 矮屏：公告牌缩到右上角，别压住主菜单的材质包和全屏按钮
+    if (ui.w < 560 && ui.h < 260) return { x: ui.w - 52, y: 20, w: 46, h: 30, top: 4 };
     const unlock = typeof Account !== 'undefined' && Account.loggedIn && Account.allUnlocked && !Account.allUnlocked();
     if (ui.w / 2 + 190 <= ui.w - 62) return { x: ui.w - 60, y: 26, w: 54, h: 36, top: unlock ? 22 : 0 };
     if (ui.w / 2 + 128 <= ui.w - 62) return { x: ui.w - 60, y: 72, w: 54, h: 36, top: 66 };

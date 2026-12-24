@@ -854,7 +854,10 @@
           let x0, y, fw = 62, lw = 78;
           const narrow = w < 320, short = h < 210;
           if (narrow || short || w < 600) {
-            const sy = narrow ? (this.l + 84) : Math.min(h - 26, Math.max(h - 46, (this.l || 52) + (this.short ? 60 : 84) + 24));
+            const bot = this.widgets.reduce((m, x) => x && x.label && ['说明', '选项…', '退出游戏', '材质包'].includes(x.label) ? Math.max(m, x.y + x.h) : m, 0);
+            const sy = narrow ? Math.max((this.l || 52) + 84, bot + 8)
+              : this.short ? Math.min(h - 30, bot + 8)
+              : Math.min(h - 26, Math.max(h - 46, bot + 10));
             x0 = Math.floor((w - (fw + lw + 6)) / 2); y = sy;
           } else { x0 = 4; y = 26; }
           const self = this;

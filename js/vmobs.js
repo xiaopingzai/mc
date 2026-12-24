@@ -593,7 +593,7 @@ const mobLookKey = (e) => {
   return [e.type, e.variant, e.baby ? 1 : 0, e.saddled ? 1 : 0, e.rider ? 1 : 0, st(e.armorItem), e.chest ? 1 : 0, st(e.carpet), e.sit ? 1 : 0, e.sitting ? 1 : 0, e.cvar ?? '', e.sheared ? 1 : 0].join('/');
 };
 Renderer.prototype.mobPreview = function (game, e, ui, x, y, w, h) {
-  const gl = this.gl, S = Math.max(2, ui.scale), W = w * S, H = h * S;
+  const gl = this.gl, S = Math.max(2, ui.scale), W = Math.max(2, Math.round(w * S)), H = Math.max(2, Math.round(h * S)); // 界面大小非整数倍时也必须是整数像素，否则回读越界
   const key = e.id + ',' + Math.round(ui.mouse.x / 2) + ',' + Math.round(ui.mouse.y / 2) + ',' + W + ',' + H + ',' + mobLookKey(e);
   // (asked for every frame while its screen is open: a gap means the screen was opened again)
   const now = performance.now(), gap = this.mpv ? now - (this.mpv.at || 0) : 1e9;

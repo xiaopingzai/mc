@@ -1170,14 +1170,15 @@ Game.prototype.joinRoom = function (code, name) {
 class FormScreen extends MenuScreen {
   constructor(game, title, parent) { super(game, title); this.parent = parent; this.titleY = 20; this.fields = {}; this.field = null; this.note = ''; this.noteColor = '#A0A0A0'; }
   addField(k, x, y, w, label, max, filter) { this.fields[k] = { x, y, w, h: 20, label, max, filter }; }
-  focus(k) {
+  focus(k, tap) {
     const u = this.game.ui, b = this.fields[k]; if (!b) return;
     this.field = k;
-    u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[k], () => this.submit(), { onInput: (v) => { this[k] = b.filter ? b.filter(v) : v; }, onEsc: () => this.onEsc(), max: b.max });
+    // 手指 / 鼠标点输入框时直接聚焦并弹出键盘，不需要再点一次下方输入栏
+    u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[k], () => this.submit(), { onInput: (v) => { this[k] = b.filter ? b.filter(v) : v; }, onEsc: () => this.onEsc(), max: b.max, autofocus: !!tap });
   }
   submit() { }
   mouseDown(ui, mx, my, b) {
-    for (const k in this.fields) { const r = this.fields[k]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(k); return; } }
+    for (const k in this.fields) { const r = this.fields[k]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(k, true); return; } }
     super.mouseDown(ui, mx, my, b);
   }
   drawFields(ui) {
@@ -1191,7 +1192,7 @@ class FormScreen extends MenuScreen {
       ui.nine(active ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
       if (!active) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + 6, '#E0E0E0');
     }
-    if (this.note) Font.center(c, this.note, ui.w / 2, ui.h - 52, this.noteColor);
+    if (this.note) Font.center(c, this.note, this.noteX != null ? this.noteX : ui.w / 2, this.noteY != null ? this.noteY : ui.h - 52, this.noteColor);
   }
   say(text, bad) { this.note = text; this.noteColor = bad ? '#FF6060' : '#A0A0A0'; }
   back() { this.game.ui.hideInput(); this.game.ui.open(this.parent || new TitleScreen(this.game)); }
@@ -1641,10 +1642,10 @@ class DirectConnectScreen extends MenuScreen {
     ];
     this.focus(this.field);
   }
-  focus(f) {
+  focus(f, tap) {
     const u = this.game.ui, b = this.boxes[f];
     this.field = f;
-    u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[f], () => this.join(), { onInput: (v) => { this[f] = v; }, onEsc: () => this.onEsc(), max: f === 'name' ? 16 : 120 });
+    u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[f], () => this.join(), { onInput: (v) => { this[f] = v; }, onEsc: () => this.onEsc(), max: f === 'name' ? 16 : 120, autofocus: !!tap });
   }
   join() {
     const g = this.game, name = this.name.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
@@ -1682,7 +1683,7 @@ class DirectConnectScreen extends MenuScreen {
     })();
   }
   mouseDown(ui, mx, my, b) {
-    for (const f of ['name', 'url']) { const r = this.boxes[f]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(f); return; } }
+    for (const f of ['name', 'url']) { const r = this.boxes[f]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(f, true); return; } }
     super.mouseDown(ui, mx, my, b);
   }
   drawExtra(ui) {

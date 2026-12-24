@@ -2936,10 +2936,10 @@ class RoomSettingsScreen extends FormScreen {
       ];
       this.focus('url');
     }
-    focus(f) {
+    focus(f, tap) {
       const u = this.game.ui, b = this.boxes[f];
       this.field = f;
-      u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[f], () => this.test(), { onInput: (v) => { this[f] = v; }, onEsc: () => this.onEsc(), max: 120 });
+      u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[f], () => this.test(), { onInput: (v) => { this[f] = v; }, onEsc: () => this.onEsc(), max: 120, autofocus: !!tap });
     }
     async test() {
       let v = String(this.url || '').trim().replace(/\/+$/, '');
@@ -2972,7 +2972,7 @@ class RoomSettingsScreen extends FormScreen {
     }
     mouseDown(ui, mx, my, b) {
       const r = this.boxes.url;
-      if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus('url'); return; }
+      if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus('url', true); return; }
       super.mouseDown(ui, mx, my, b);
     }
     drawExtra(ui) {

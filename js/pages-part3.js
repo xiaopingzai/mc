@@ -1913,32 +1913,51 @@ class TitleScreen extends MenuScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2, g = this.game;
     const short = u.h < 210, narrow = u.w < 320;
-    const l = short ? 52 : Math.floor(u.h / 4 + 48);
-    const a = short ? 20 : 24, b = short ? 40 : 48, c = short ? 60 : 84;
-    this.short = short; this.narrow = narrow; this.l = l;
-    // 窄屏（竖着拿的手机，约 195 宽）：按钮整行铺开
-    const full = narrow ? u.w - 12 : 200, fx = narrow ? 6 : cx - 100;
-    const b4 = Math.floor((u.w - 12 - 3 * 3) / 4), b3 = Math.floor((u.w - 12 - 20 - 3 * 2) / 3);
-    const rowB = narrow
-      ? ['皮肤', '模组', '反馈', '材质包'].map((t, i) => ({ x: 6 + i * (b4 + 3), w: b4 }))
-      : [{ x: cx - 100, w: 64 }, { x: cx - 32, w: 64 }, { x: cx + 36, w: 64 }, null];
-    // 材质包曾在行尾和「退出游戏」叠在一起：改成 说明 | 选项… | 材质包 | 退出游戏 | 全屏，整体仍是原版那 276 宽
-    const rowC = narrow
-      ? [{ x: 6, w: b3 }, { x: 6 + b3 + 3, w: b3 }, { x: 6 + 2 * (b3 + 3), w: b3 }, { x: u.w - 6 - 20, w: 20 }]
-      : [{ x: cx - 152, w: 48 }, { x: cx - 100, w: 98 }, { x: cx + 2, w: 48 }, { x: cx + 52, w: 50 }, { x: cx + 104, w: 20 }];
+    // 手机横屏（含界面大小 1~4 档）都使用紧凑标题栏：不会出现桌面排版和好友按钮叠在一起
+    const compact = short || narrow || (u.w < 620 && u.h < 260);
+    const tiny = compact && u.h < 175;
+    const l = tiny ? 35 : compact ? Math.min(64, Math.max(52, Math.floor((u.h - 130) / 2))) : Math.floor(u.h / 4 + 48);
+    const a = tiny ? 21 : compact ? 20 : 24, b = tiny ? 42 : compact ? 40 : 48, c = tiny ? 63 : compact ? 60 : 84;
+    this.short = compact; this.narrow = narrow; this.tiny = tiny; this.l = l;
+    // 手机 / 窄屏：主按钮居中，下面两行统一宽度排齐：皮肤/模组/反馈/材质包，说明/选项/退出/全屏
+    const mobile = compact;
+    const full = mobile ? Math.min(narrow ? u.w - 12 : 220, u.w - 12) : 200, fx = Math.floor(cx - full / 2);
+    let rowB, rowC, rowD;
+    if (mobile) {
+      const gw = narrow ? u.w - 12 : Math.min(320, u.w - 24), gx = Math.floor(cx - gw / 2);
+      const fs = fsSupported();
+      const b4 = Math.floor((gw - 9) / 4), b4x = (i) => gx + i * (b4 + 3);
+      const b3 = Math.floor((gw - 6 - (fs ? 26 : 0)) / 3), b3x = (i) => gx + i * (b3 + 3);
+      rowB = [
+        { x: b4x(0), y: l + b, w: b4, h: 20, label: '皮肤', tip: ['换皮肤（也可以用正版玩家的皮肤）、穿上原创披风、帽子和宠物'], onClick: () => g.ui.open(new WardrobeScreen(g, this)) },
+        { x: b4x(1), y: l + b, w: b4, h: 20, label: '模组', gold: true, tip: ['模组管理：连锁挖掘、矿透视、苹果皮、小地图设置等'], onClick: () => g.ui.open(new ModsScreen(g, this)) },
+        { x: b4x(2), y: l + b, w: b4, h: 20, label: '反馈', tip: ['遇到 bug、卡顿，或者有建议，发给我们'], onClick: () => g.ui.open(new FeedbackScreen(g, this, null)) },
+        { x: b4x(3), y: l + b, w: b4, h: 20, label: '材质包', gold: true, tip: ['搜索、导入材质包（资源包），像启动器的下载页', '启用后重新打开游戏生效'], onClick: () => g.ui.open(new PacksScreen(g, this)) },
+      ];
+      rowC = [
+        { x: b3x(0), y: l + c, w: b3, h: 20, label: '说明', tip: ['游戏操作与玩法说明'], onClick: () => g.ui.open(new HelpScreen(g, this)) },
+        { x: b3x(1), y: l + c, w: b3, h: 20, label: '选项…', onClick: () => g.ui.open(new OptionsScreen(g, this)) },
+        { x: b3x(2), y: l + c, w: b3, h: 20, label: '退出游戏', onClick: () => quitGame(g) },
+      ];
+      rowD = fs ? [{ x: gx + gw - 20, y: l + c, w: 20, h: 20, icon: 'icon_accessibility', tip: ['全屏'], onClick: () => toggleFullscreen() }] : [];
+    } else {
+      rowB = [
+        { x: cx - 100, y: l + b, w: 64, h: 20, label: '皮肤', tip: ['换皮肤（也可以用正版玩家的皮肤）、穿上原创披风、帽子和宠物'], onClick: () => g.ui.open(new WardrobeScreen(g, this)) },
+        { x: cx - 32, y: l + b, w: 64, h: 20, label: '模组', gold: true, tip: ['模组管理：连锁挖掘、矿透视、苹果皮、小地图设置等'], onClick: () => g.ui.open(new ModsScreen(g, this)) },
+        { x: cx + 36, y: l + b, w: 64, h: 20, label: '反馈', tip: ['遇到 bug、卡顿，或者有建议，发给我们'], onClick: () => g.ui.open(new FeedbackScreen(g, this, null)) },
+      ];
+      rowC = [
+        { x: cx - 152, y: l + c, w: 48, h: 20, label: '说明', tip: ['游戏操作与玩法说明'], onClick: () => g.ui.open(new HelpScreen(g, this)) },
+        { x: cx - 100, y: l + c, w: 98, h: 20, label: '选项…', onClick: () => g.ui.open(new OptionsScreen(g, this)) },
+        { x: cx + 2, y: l + c, w: 48, h: 20, label: '材质包', gold: true, tip: ['搜索、导入材质包（资源包），像启动器的下载页', '启用后重新打开游戏生效'], onClick: () => g.ui.open(new PacksScreen(g, this)) },
+        { x: cx + 52, y: l + c, w: 50, h: 20, label: '退出游戏', onClick: () => quitGame(g) },
+      ];
+      rowD = fsSupported() ? [{ x: cx + 104, y: l + c, w: 20, h: 20, icon: 'icon_accessibility', tip: ['全屏'], onClick: () => toggleFullscreen() }] : [];
+    }
     this.widgets = [
       { x: fx, y: l, w: full, h: 20, label: '单人游戏', onClick: () => singleGate(g, () => g.ui.open(new WorldListScreen(g)), this) },
       { x: fx, y: l + a, w: full, h: 20, label: '多人游戏', onClick: () => onlineGate(g, () => g.ui.open(new MultiplayerScreen(g, this)), this), tip: ['加入公开房间、用邀请码加入朋友的房间，或者自己开一个（4–10 人）'] },
-      { x: rowB[0].x, y: l + b, w: rowB[0].w, h: 20, label: '皮肤', tip: ['换皮肤（也可以用正版玩家的皮肤）、穿上原创披风、帽子和宠物'], onClick: () => g.ui.open(new WardrobeScreen(g, this)) },
-      { x: rowB[1].x, y: l + b, w: rowB[1].w, h: 20, label: '模组', gold: true, tip: ['模组管理：连锁挖掘、矿透视、苹果皮、小地图设置等'], onClick: () => g.ui.open(new ModsScreen(g, this)) },
-      { x: rowB[2].x, y: l + b, w: rowB[2].w, h: 20, label: '反馈', tip: ['遇到 bug、卡顿，或者有建议，发给我们'], onClick: () => g.ui.open(new FeedbackScreen(g, this, null)) },
-      rowB[3] ? { x: rowB[3].x, y: l + b, w: rowB[3].w, h: 20, label: '材质包', gold: true, tip: ['搜索、导入材质包（资源包），像启动器的下载页', '启用后重新打开游戏生效'], onClick: () => g.ui.open(new PacksScreen(g, this)) } : null,
-      { x: rowC[0].x, y: l + c, w: rowC[0].w, h: 20, label: '说明', tip: ['游戏操作与玩法说明'], onClick: () => g.ui.open(new HelpScreen(g, this)) },
-      { x: rowC[1].x, y: l + c, w: rowC[1].w, h: 20, label: narrow ? '选项…' : '选项…', onClick: () => g.ui.open(new OptionsScreen(g, this)) },
-      narrow ? null : { x: rowC[2].x, y: l + c, w: rowC[2].w, h: 20, label: '材质包', gold: true, tip: ['搜索、导入材质包（资源包），像启动器的下载页', '启用后重新打开游戏生效'], onClick: () => g.ui.open(new PacksScreen(g, this)) },
-      { x: rowC[narrow ? 2 : 3].x, y: l + c, w: rowC[narrow ? 2 : 3].w, h: 20, label: '退出游戏', onClick: () => quitGame(g) },
-      // (no 全屏 where the page can't go full screen: iPhones - see toggleFullscreen)
-      fsSupported() ? { x: rowC[narrow ? 3 : 4].x, y: l + c, w: rowC[narrow ? 3 : 4].w, h: 20, icon: 'icon_accessibility', tip: ['全屏'], onClick: () => toggleFullscreen() } : null,
+      ...rowB, ...rowC, ...rowD,
     ].filter(Boolean);
     // the account (top left) and, until everything is unlocked, the way to unlock it (top right)
     if (Account.loggedIn) {
@@ -1948,8 +1967,8 @@ class TitleScreen extends MenuScreen {
     else this.widgets.push({ x: 4, y: 4, w: 60, h: 18, gold: true, label: '登录', tip: ['登录后可以联机、云存档、换皮肤和披风'], onClick: () => g.ui.open(new LoginScreen(g, () => g.ui.open(new TitleScreen(g)))) });
     if (Account.loggedIn && !Account.allUnlocked() && !short && !narrow) this.widgets.push({ x: u.w - 112, y: 4, w: 108, h: 18, gold: true, label: '解锁披风和联机', onClick: () => g.ui.open(new UnlockScreen(g, this)) });
     // 隐藏彩蛋的点击区：标题 Logo（连点 9 下，或键盘连按 9 三下）
-    const lw = narrow ? Math.min(200, u.w - 8) : short ? 200 : 256, lh = narrow ? Math.round(lw * 34 / 200) : short ? 34 : 44;
-    this.logoBox = { x: Math.floor(cx - lw / 2), y: short ? 10 : 30, w: lw, h: lh };
+    const lw = tiny ? 160 : narrow ? Math.min(200, u.w - 8) : short ? 200 : 256, lh = tiny ? 27 : narrow ? Math.round(lw * 34 / 200) : short ? 34 : 44;
+    this.logoBox = { x: Math.floor(cx - lw / 2), y: tiny ? 5 : short ? 10 : 30, w: lw, h: lh };
   }
   drawExtra(ui) {
     const c = ui.ctx, w = ui.w, lg = ui.img.logo, ed = ui.img.edition;
@@ -1963,14 +1982,14 @@ class TitleScreen extends MenuScreen {
       }
     }
     // LogoRenderer: blit(logo, w/2-128, 30, 0, 0, 256, 44, 256, 64); blit(edition, w/2-64, 67, 0, 0, 128, 14, 128, 16)
-    const short = !!this.short, narrow = !!this.narrow;
-    const lw = narrow ? Math.min(200, w - 8) : short ? 200 : 256, lh = narrow ? Math.round(lw * 34 / 200) : short ? 34 : 44, ly = short ? 10 : 30;
+    const short = !!this.short, narrow = !!this.narrow, tiny = !!this.tiny;
+    const lw = tiny ? 160 : narrow ? Math.min(200, w - 8) : short ? 200 : 256, lh = tiny ? 27 : narrow ? Math.round(lw * 34 / 200) : short ? 34 : 44, ly = tiny ? 5 : short ? 10 : 30;
     const lx = Math.floor(w / 2 - lw / 2);
     c.imageSmoothingEnabled = true;
     if (lg && lg.width) c.drawImage(lg, 0, 0, lg.width, lg.height * 44 / 64, lx, ly, lw, lh);
     else Font.center(c, 'OpusMC', w / 2, ly + 8, '#FFFFFF');
-    if (!short && !narrow && ed && ed.width) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, lx + 64, ly + 37, 128, 14);
-    else if (narrow && ed && ed.width) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, Math.floor(w / 2 - 47), ly + lh - 4, 94, 10);
+    if (!tiny && !short && !narrow && ed && ed.width) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, lx + 64, ly + 37, 128, 14);
+    else if (!tiny && narrow && ed && ed.width) c.drawImage(ed, 0, 0, ed.width, ed.height * 14 / 16, Math.floor(w / 2 - 47), ly + lh - 4, 94, 10);
     c.imageSmoothingEnabled = false;
     // SplashRenderer (the small screens have no room between the logo and the buttons)
     if (!short && !narrow) {
@@ -1989,9 +2008,10 @@ class TitleScreen extends MenuScreen {
       c.globalAlpha = 0.6; c.fillStyle = '#000'; c.fillRect(Math.floor(w / 2 - Font.width(q) / 2 - 4), l - 2, Font.width(q) + 8, 12); c.globalAlpha = 1;
       Font.center(c, q, w / 2, l, '#FFFF55');
     }
-    Font.draw(c, '原作者：OpusMC（B站 Toy 平台）', 2, ui.h - 10, '#FFFFFF');
+    const t1 = '原作者：OpusMC（B站 Toy 平台）';
     const t = '本页二创部署：xiaopingzai · 非官方作品，仅供学习交流';
-    if (narrow) Font.draw(c, '二创部署：xiaopingzai · 非官方作品', 2, ui.h - 21, '#FFFFFF');
+    Font.draw(c, t1, 2, ui.h - 10, '#FFFFFF');
+    if (narrow || Font.width(t1) + Font.width(t) + 12 > ui.w) Font.draw(c, '二创部署：xiaopingzai · 非官方作品', 2, ui.h - 21, '#FFFFFF');
     else Font.draw(c, t, ui.w - Font.width(t) - 2, ui.h - 10, '#FFFFFF');
   }
 }
@@ -14580,7 +14600,7 @@ const mobLookKey = (e) => {
   return [e.type, e.variant, e.baby ? 1 : 0, e.saddled ? 1 : 0, e.rider ? 1 : 0, st(e.armorItem), e.chest ? 1 : 0, st(e.carpet), e.sit ? 1 : 0, e.sitting ? 1 : 0, e.cvar ?? '', e.sheared ? 1 : 0].join('/');
 };
 Renderer.prototype.mobPreview = function (game, e, ui, x, y, w, h) {
-  const gl = this.gl, S = Math.max(2, ui.scale), W = w * S, H = h * S;
+  const gl = this.gl, S = Math.max(2, ui.scale), W = Math.max(2, Math.round(w * S)), H = Math.max(2, Math.round(h * S)); // 界面大小非整数倍时也必须是整数像素，否则回读越界
   const key = e.id + ',' + Math.round(ui.mouse.x / 2) + ',' + Math.round(ui.mouse.y / 2) + ',' + W + ',' + H + ',' + mobLookKey(e);
   // (asked for every frame while its screen is open: a gap means the screen was opened again)
   const now = performance.now(), gap = this.mpv ? now - (this.mpv.at || 0) : 1e9;
@@ -27682,7 +27702,7 @@ function bindInput(g) {
 
 // Player preview for the survival inventory
 Renderer.prototype.playerPreview = function (game, ui, x, y, w, h, opts) {
-  const gl = this.gl, S = Math.max(2, ui.scale), W = w * S, H = h * S;
+  const gl = this.gl, S = Math.max(2, ui.scale), W = Math.max(2, Math.round(w * S)), H = Math.max(2, Math.round(h * S)); // 界面大小非整数倍时也必须是整数像素，否则回读越界
   // only re-render when the head would turn (it follows the mouse). The picture comes back from the GPU
   // asynchronously: read into a pixel buffer, fenced, and copied out a frame or two later once the fence has
   // passed - a plain readPixels made the CPU wait for the whole frame (the world behind the inventory
@@ -30232,14 +30252,15 @@ Game.prototype.joinRoom = function (code, name) {
 class FormScreen extends MenuScreen {
   constructor(game, title, parent) { super(game, title); this.parent = parent; this.titleY = 20; this.fields = {}; this.field = null; this.note = ''; this.noteColor = '#A0A0A0'; }
   addField(k, x, y, w, label, max, filter) { this.fields[k] = { x, y, w, h: 20, label, max, filter }; }
-  focus(k) {
+  focus(k, tap) {
     const u = this.game.ui, b = this.fields[k]; if (!b) return;
     this.field = k;
-    u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[k], () => this.submit(), { onInput: (v) => { this[k] = b.filter ? b.filter(v) : v; }, onEsc: () => this.onEsc(), max: b.max });
+    // 手指 / 鼠标点输入框时直接聚焦并弹出键盘，不需要再点一次下方输入栏
+    u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[k], () => this.submit(), { onInput: (v) => { this[k] = b.filter ? b.filter(v) : v; }, onEsc: () => this.onEsc(), max: b.max, autofocus: !!tap });
   }
   submit() { }
   mouseDown(ui, mx, my, b) {
-    for (const k in this.fields) { const r = this.fields[k]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(k); return; } }
+    for (const k in this.fields) { const r = this.fields[k]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(k, true); return; } }
     super.mouseDown(ui, mx, my, b);
   }
   drawFields(ui) {
@@ -30253,7 +30274,7 @@ class FormScreen extends MenuScreen {
       ui.nine(active ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
       if (!active) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + 6, '#E0E0E0');
     }
-    if (this.note) Font.center(c, this.note, ui.w / 2, ui.h - 52, this.noteColor);
+    if (this.note) Font.center(c, this.note, this.noteX != null ? this.noteX : ui.w / 2, this.noteY != null ? this.noteY : ui.h - 52, this.noteColor);
   }
   say(text, bad) { this.note = text; this.noteColor = bad ? '#FF6060' : '#A0A0A0'; }
   back() { this.game.ui.hideInput(); this.game.ui.open(this.parent || new TitleScreen(this.game)); }
@@ -30703,10 +30724,10 @@ class DirectConnectScreen extends MenuScreen {
     ];
     this.focus(this.field);
   }
-  focus(f) {
+  focus(f, tap) {
     const u = this.game.ui, b = this.boxes[f];
     this.field = f;
-    u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[f], () => this.join(), { onInput: (v) => { this[f] = v; }, onEsc: () => this.onEsc(), max: f === 'name' ? 16 : 120 });
+    u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[f], () => this.join(), { onInput: (v) => { this[f] = v; }, onEsc: () => this.onEsc(), max: f === 'name' ? 16 : 120, autofocus: !!tap });
   }
   join() {
     const g = this.game, name = this.name.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
@@ -30744,7 +30765,7 @@ class DirectConnectScreen extends MenuScreen {
     })();
   }
   mouseDown(ui, mx, my, b) {
-    for (const f of ['name', 'url']) { const r = this.boxes[f]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(f); return; } }
+    for (const f of ['name', 'url']) { const r = this.boxes[f]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(f, true); return; } }
     super.mouseDown(ui, mx, my, b);
   }
   drawExtra(ui) {
@@ -35868,19 +35889,29 @@ class WardrobeScreen extends FormScreen {
     const i = R.indexOf(id);
     return [i >= 0 ? '签到第 ' + (i + 1) + ' 天' : '签到活动奖励', ...(typeof Checkin !== 'undefined' && Checkin.shown() ? ['点一下去签到'] : [])];
   }
-  pv() { const u = this.game.ui; return u.w < 320 || u.h < 210 ? { x: 6, y: 26, w: 60, h: 96 } : { x: Math.max(8, Math.floor(u.w / 2 - 190)), y: 26, w: 110, h: 170 }; }
+  pv() {
+    const u = this.game.ui;
+    if (u.w < 320) return { x: 6, y: 26, w: 60, h: 96 };
+    if (u.w < 620 && u.h < 240) return u.h < 190 ? { x: 6, y: 28, w: 60, h: 82 } : { x: 6, y: 30, w: 64, h: 100 }; // 手机横屏：小预览，右侧放详细皮肤设置
+    return { x: Math.max(8, Math.floor(u.w / 2 - 190)), y: 26, w: 110, h: 170 };
+  }
   layout() {
-    const u = this.game.ui, g = this.game, P = this.pv(), narrow = u.w < 320;
-    const x0 = narrow ? 6 : P.x + P.w + 10, W = narrow ? u.w - 12 : Math.min(270, u.w - x0 - 8);
-    const short = u.h < 210;
-    this.fields = {}; this.widgets = [];
+    const u = this.game.ui, g = this.game, P = this.pv(), narrow = u.w < 320, short = u.h < 210;
+    const mobile = u.w >= 320 && u.w < 620 && u.h < 240; // 手机横屏：完整显示预设皮肤、手臂、本地 PNG、链接、正版名
+    const tiny = mobile && u.h < 190; // 界面大小调到最大 / 小屏手机：进一步压缩高度，设置一个不少
+    this.mobile = mobile;
+    const x0 = mobile ? (tiny ? 72 : 76) : narrow ? 6 : P.x + P.w + 10;
+    const W = mobile ? Math.min(338, u.w - x0 - 8) : narrow ? u.w - 12 : Math.min(270, u.w - x0 - 8);
+    this.fields = {}; this.widgets = []; this.noteY = mobile ? (tiny ? 126 : 157) : null; this.noteX = mobile ? Math.round(x0 + W / 2) : null;
     const TABS = [['skin', '皮肤'], ['cape', '披风'], ['hat', '帽子'], ['pet', '宠物'], ['pre', '前缀']], tw = W / TABS.length;
-    const tabY = narrow ? 126 : 24;
-    TABS.forEach(([k, cn], i) => this.widgets.push({ x: Math.round(x0 + i * tw), y: tabY, w: Math.round(x0 + (i + 1) * tw) - Math.round(x0 + i * tw) - 2, h: 18, label: cn,
+    const tabY = mobile ? (tiny ? 20 : 22) : narrow ? 126 : 24, tabH = tiny ? 16 : 18;
+    TABS.forEach(([k, cn], i) => this.widgets.push({ x: Math.round(x0 + i * tw), y: tabY, w: Math.round(x0 + (i + 1) * tw) - Math.round(x0 + i * tw) - 2, h: tabH, label: cn,
       color: this.tab === k ? '#FFFF55' : undefined, onClick: () => { this.tab = k; this.page = 0; this.layout(); } }));
-    const cell = short ? 26 : 30, cols = Math.max(3, Math.floor(W / cell)), y0 = narrow ? 148 : short ? 44 : 48;
-    const controlH = this.tab === 'skin' && !short ? 108 : 0;
-    const maxRows = short || narrow || this.tab === 'skin' ? Math.max(1, Math.floor((u.h - 34 - y0 - controlH) / (cell + (this.tab === 'cape' ? 12 : 2)))) : 99;
+    const cell = mobile ? (tiny ? 20 : 22) : short ? 26 : 30, cols = Math.max(3, Math.floor(W / cell));
+    const y0 = mobile ? (tiny ? 39 : 43) : narrow ? 148 : short ? 44 : 48;
+    const controlH = this.tab === 'skin' && !short && !mobile ? 108 : 0;
+    const maxRows = mobile ? (this.tab === 'skin' ? (tiny ? 1 : 2) : this.tab === 'cape' ? (tiny ? 2 : 3) : (tiny ? 3 : 4))
+      : (short || narrow || this.tab === 'skin' ? Math.max(1, Math.floor((u.h - 34 - y0 - controlH) / (cell + (this.tab === 'cape' ? 12 : 2)))) : 99);
     if (this.tab === 'skin') {
       const items = [
         { id: null, name: '默认（史蒂夫）', slim: false },
@@ -35893,18 +35924,29 @@ class WardrobeScreen extends FormScreen {
         this.widgets.push({ x: cx, y: cy, w: cell - 2, h: cell - 2, label: '', skinIcon: p.id, sel: p.id === this.look.skin, tip: [p.name + (p.slim ? '（纤细）' : '（经典）')],
           onClick: () => { this.look.skin = p.id; this.look.slim = !!p.slim; this.layout(); } });
       });
-      if (!short) {
-      const yy = y0 + Math.ceil(shown.length / cols) * (cell + 2) + 6;
-      this.widgets.push({ x: x0, y: yy, w: W, h: 18, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
-      this.widgets.push({ x: x0, y: yy + 24, w: W, h: 18, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
-      this.addField('skinUrl', x0, yy + 50, Math.max(64, W - 68), '', 600, (v) => String(v || '').slice(0, 600));
-      this.widgets.push({ x: x0 + W - 64, y: yy + 50, w: 64, h: 20, label: () => (this.busy ? '导入中…' : '导入链接'), enabled: !this.busy, onClick: () => this.useSkinUrl() });
-      this.addField('mojang', x0, yy + 82, W - 96, '', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
-      this.widgets.push({ x: x0 + W - 92, y: yy + 82, w: 92, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
+      if (mobile) {
+        const yy = tiny ? 61 : 90, gap = tiny ? 2 : 3, armH = tiny ? 16 : 18;
+        const r2 = yy + armH + 3, r3 = r2 + (tiny ? 22 : 23);
+        this.widgets.push({ x: x0, y: yy, w: W, h: armH, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
+        const pngW = tiny ? (W >= 260 ? 116 : 100) : (W >= 270 ? 132 : 124), linkW = tiny ? (W >= 260 ? 54 : 48) : (W >= 270 ? 60 : 50), urlW = Math.max(44, W - pngW - linkW - gap * 2);
+        this.widgets.push({ x: x0, y: r2, w: pngW, h: 20, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
+        this.addField('skinUrl', x0 + pngW + gap, r2, urlW, '', 600, (v) => String(v || '').slice(0, 600));
+        this.widgets.push({ x: x0 + W - linkW, y: r2, w: linkW, h: 20, label: () => (this.busy ? '导入中…' : '导入链接'), enabled: !this.busy, onClick: () => this.useSkinUrl() });
+        const mBtnW = tiny ? 92 : 104, mojW = Math.max(56, W - mBtnW - gap);
+        this.addField('mojang', x0, r3, mojW, '', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
+        this.widgets.push({ x: x0 + W - mBtnW, y: r3, w: mBtnW, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
+      } else if (!short) {
+        const yy = y0 + Math.ceil(shown.length / cols) * (cell + 2) + 6;
+        this.widgets.push({ x: x0, y: yy, w: W, h: 18, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
+        this.widgets.push({ x: x0, y: yy + 24, w: W, h: 18, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
+        this.addField('skinUrl', x0, yy + 50, Math.max(64, W - 68), '', 600, (v) => String(v || '').slice(0, 600));
+        this.widgets.push({ x: x0 + W - 64, y: yy + 50, w: 64, h: 20, label: () => (this.busy ? '导入中…' : '导入链接'), enabled: !this.busy, onClick: () => this.useSkinUrl() });
+        this.addField('mojang', x0, yy + 82, W - 96, '', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
+        this.widgets.push({ x: x0 + W - 92, y: yy + 82, w: 92, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
       }
     } else if (this.tab === 'cape') {
       const items = [{ id: null, name: '不穿披风' }, ...Capes.list.filter((c) => !c.admin || Capes.unlocked(c.id))];
-      items.slice(0, cols * Math.max(1, Math.floor((u.h - 34 - y0) / (cell + 12)))).forEach((c, i) => {
+      items.slice(0, cols * maxRows).forEach((c, i) => {
         const cx = x0 + (i % cols) * cell, cy = y0 + Math.floor(i / cols) * (cell + 12);
         const locked = c.id && !Capes.unlocked(c.id);
         // (the sign-in event's capes: owned once signed for, not unlocked by 三连 / following)
@@ -35925,10 +35967,12 @@ class WardrobeScreen extends FormScreen {
           onClick: () => { if (locked) this.toCheckin(d.id); else { this.look[k] = v; this.layout(); } } });
       });
     }
-    const bw = narrow ? Math.floor((u.w - 12 - 4) / 2) : 110, bx1 = narrow ? 6 : P.x, bx2 = narrow ? 10 + bw : P.x + 116;
+    const bw = mobile ? Math.floor((u.w - 12 - 6) / 2) : narrow ? Math.floor((u.w - 12 - 4) / 2) : 110;
+    const bx1 = mobile || narrow ? 6 : P.x, bx2 = mobile ? 12 + bw : narrow ? 10 + bw : P.x + 116;
+    const by = u.h - (tiny ? 26 : 28);
     this.widgets.push(
-      { x: bx1, y: u.h - 28, w: bw, h: 20, label: () => (this.busy ? '正在保存…' : this.dirty ? '保存' : '已保存'), gold: this.dirty, enabled: !this.busy && this.dirty, onClick: () => this.saveLook() },
-      { x: bx2, y: u.h - 28, w: bw, h: 20, label: '返回', onClick: () => this.back() },
+      { x: bx1, y: by, w: bw, h: 20, label: () => (this.busy ? '正在保存…' : this.dirty ? '保存' : '已保存'), gold: this.dirty, enabled: !this.busy && this.dirty, onClick: () => this.saveLook() },
+      { x: bx2, y: by, w: bw, h: 20, label: '返回', onClick: () => this.back() },
     );
   }
   submit() { if (this.field === 'skinUrl') this.useSkinUrl(); else if (this.field === 'mojang') this.useMojang(); }
@@ -36037,7 +36081,10 @@ class WardrobeScreen extends FormScreen {
       const r = this.fields && this.fields.mojang;
       if (r && !this.mojang && this.field !== 'mojang') Font.draw(c, fitText('正版玩家名（3–16 位）', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
     }
-    if (!Account.loggedIn || Account.isLocal) Font.center(c, fitText('登录账号后皮肤可同步到其他设备', ui.w - 8), ui.w / 2, ui.h - 42, '#FFD24A');
+    if (!Account.loggedIn || Account.isLocal) {
+      if (this.mobile) Font.center(c, fitText('登录可同步', P.w + 6), P.x + P.w / 2, P.y + P.h + 18, '#FFD24A');
+      else Font.center(c, fitText('登录账号后皮肤可同步到其他设备', ui.w - 8), ui.w / 2, ui.h - 42, '#FFD24A');
+    }
   }
 }
 
@@ -39742,6 +39789,8 @@ const NewsBoard = {
   // w/2+190 at y 40-68 and was hidden behind the sign: under it then, on short chains like the narrow one - long ones
   // from the top would cross the splash)
   signRect(ui) {
+    // 手机横屏 / 矮屏：公告牌缩到右上角，别压住主菜单的材质包和全屏按钮
+    if (ui.w < 560 && ui.h < 260) return { x: ui.w - 52, y: 20, w: 46, h: 30, top: 4 };
     const unlock = typeof Account !== 'undefined' && Account.loggedIn && Account.allUnlocked && !Account.allUnlocked();
     if (ui.w / 2 + 190 <= ui.w - 62) return { x: ui.w - 60, y: 26, w: 54, h: 36, top: unlock ? 22 : 0 };
     if (ui.w / 2 + 128 <= ui.w - 62) return { x: ui.w - 60, y: 72, w: 54, h: 36, top: 66 };
@@ -44124,10 +44173,10 @@ class RoomSettingsScreen extends FormScreen {
       ];
       this.focus('url');
     }
-    focus(f) {
+    focus(f, tap) {
       const u = this.game.ui, b = this.boxes[f];
       this.field = f;
-      u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[f], () => this.test(), { onInput: (v) => { this[f] = v; }, onEsc: () => this.onEsc(), max: 120 });
+      u.showInput(b.x + 4, b.y + 6, b.w - 8, 10, this[f], () => this.test(), { onInput: (v) => { this[f] = v; }, onEsc: () => this.onEsc(), max: 120, autofocus: !!tap });
     }
     async test() {
       let v = String(this.url || '').trim().replace(/\/+$/, '');
@@ -44160,7 +44209,7 @@ class RoomSettingsScreen extends FormScreen {
     }
     mouseDown(ui, mx, my, b) {
       const r = this.boxes.url;
-      if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus('url'); return; }
+      if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus('url', true); return; }
       super.mouseDown(ui, mx, my, b);
     }
     drawExtra(ui) {
@@ -52917,7 +52966,10 @@ function devClearHostile(g, radius) {
           let x0, y, fw = 62, lw = 78;
           const narrow = w < 320, short = h < 210;
           if (narrow || short || w < 600) {
-            const sy = narrow ? (this.l + 84) : Math.min(h - 26, Math.max(h - 46, (this.l || 52) + (this.short ? 60 : 84) + 24));
+            const bot = this.widgets.reduce((m, x) => x && x.label && ['说明', '选项…', '退出游戏', '材质包'].includes(x.label) ? Math.max(m, x.y + x.h) : m, 0);
+            const sy = narrow ? Math.max((this.l || 52) + 84, bot + 8)
+              : this.short ? Math.min(h - 30, bot + 8)
+              : Math.min(h - 26, Math.max(h - 46, bot + 10));
             x0 = Math.floor((w - (fw + lw + 6)) / 2); y = sy;
           } else { x0 = 4; y = 26; }
           const self = this;
