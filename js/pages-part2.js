@@ -15437,17 +15437,63 @@ const Features = (() => {
   }
   // ---- 26.4 Deep Freeze: Ice Caves -----------------------------------------------------------------
   // The ice caves are a 3-D underground biome, and the placed-feature system only ever sees the surface, so
-  // the ceilings' icicles and the floors' ice crystals are placed straight onto the carved air pockets the
-  // same way 26.3's Dappled Forest does its own trees.
+  // this generator places the official 26.4.1 decoration onto the carved air pockets directly:
+  //   large_icicle (packed ice spikes), icicle_cluster / icicles, ice_crystals, snow layers, ice_crevasse
+  //   (brittle ice surface, water filled crack) and the ice-cave ore / stone blobs.
   function iceCaves(ctx, ch, rand) {
     const R = ctx.R, x0 = ch.cx * 16, z0 = ch.cz * 16;
-    const CRY = BID.ice_crystal, ICI = BID.icicle, BRI = BID.brittle_ice;
+    const CRY = BID.ice_crystal, ICI = BID.icicle, BRI = BID.brittle_ice, SNOW = BID.snow !== undefined ? BID.snow : BID.snow_layer;
     if (CRY === undefined || ICI === undefined) return;
-    const ICE = new Set();
-    for (const k in BID) if (/^(packed_ice|calcite|snow_block|ice)$/.test(k)) ICE.add(BID[k]);
+    const W = BID.water !== undefined ? BID.water : BID.flowing_water, PICE = BID.packed_ice, CAL = BID.calcite;
+    const ICE = new Set([PICE, CAL, BID.snow_block, BID.ice].filter((v) => v !== undefined));
+    const REPL = new Set([BID.stone, CAL, PICE, BID.deepslate, BID.andesite, BID.diorite, BID.granite, BID.gravel, BID.tuff].filter((v) => v !== undefined));
+    const inC = (x, z) => x >= x0 && x < x0 + 16 && z >= z0 && z < z0 + 16;
+    const put = (x, y, z, id, m = 0) => { if (!inC(x, z) || y < R.minY || y >= R.maxY || !R.canWrite(x, y, z)) return false; return R.set(x, y, z, id, m); };
+    // icicle meta: bits 0-1 thickness (0 tip, 1 frustum, 2 middle, 3 base), bit 2 tip_merge, bit 3 up, bit 4 attached
+    const icm = (th, up, att) => (th & 7) | (up ? 8 : 0) | (att ? 16 : 0);
+
+    // a hanging icicle under the ceiling block at cy (air starts at cy-1); max length 4 like vanilla
+    const hang = (cx, cy, cz, maxLen = 4) => {
+      if (maxLen < 1 || !inC(cx, cz)) return 0;
+      let n = 0; while (n < maxLen && cy - 1 - n >= R.minY && R.id(cx, cy - 1 - n, cz) === 0) n++;
+      if (!n) return 0;
+      for (let i = 0; i < n; i++) {
+        const yy = cy - 1 - i;
+        const th = n === 1 ? 0 : (i === 0 ? 3 : i === n - 1 ? 0 : (i === n - 2 ? 1 : 2));
+        put(cx, yy, cz, ICI, icm(th, false, i === 0));
+      }
+      return n;
+    };
+
+    // large_icicle (large_speleothem): a packed ice cone from the ceiling down or the floor up
+    let spikes = 0;
+    const largeSpike = (cx, floor, ceil, cz) => {
+      const gap = ceil - floor - 1;
+      if (gap < 8 || spikes >= 4) return;
+      const down = rand.nextBoolean();
+      const maxLen = down ? gap - 2 : gap - 2;
+      let len = Math.floor((down ? gap * (0.35 + rand.nextDouble() * 0.3) : gap * (0.3 + rand.nextDouble() * 0.28)));
+      len = Math.max(6, Math.min(maxLen, 26, len));
+      if (len < 6) return;
+      const maxR = Math.min(6, Math.max(2, Math.floor(len * 0.22) + 1));
+      spikes++;
+      for (let i = 0; i < len; i++) {
+        const yy = down ? ceil - 1 - i : floor + 1 + i;
+        if (yy < R.minY + 1 || yy >= R.maxY) break;
+        const t = i / len, rad = maxR * (1 - t * t * 0.92) * (0.82 + 0.18 * Math.sin(t * 3.1));
+        const ri = Math.ceil(rad);
+        for (let dx = -ri; dx <= ri; dx++) for (let dz = -ri; dz <= ri; dz++) {
+          if (dx * dx + dz * dz > rad * rad) continue;
+          const tx = cx + dx, tz = cz + dz; if (!inC(tx, tz)) continue;
+          const cur = R.id(tx, yy, tz);
+          if (cur === 0 || REPL.has(cur)) put(tx, yy, tz, PICE, 0);
+        }
+      }
+    };
+
     let budget = 140;
     for (let lx = 0; lx < 16; lx++) for (let lz = 0; lz < 16; lz++) {
-      if (budget <= 0) return;
+      if (budget <= 0) break;
       const x = x0 + lx, z = z0 + lz;
       let y = R.minY + 2;
       while (y < R.maxY - 2 && budget > 0) {
@@ -15458,23 +15504,126 @@ const Features = (() => {
         if (b - a > 26 || b - a < 1) continue;                 // a cave pocket, not the sky or a big cavern
         if (ctx.biomeAt(x, (a + b) >> 1, z) !== 'ice_caves') continue;
         budget--;
-        // floor: ice crystals and the odd patch of brittle ice
-        if (ICE.has(R.id(x, floor, z))) {
-          if (R.isAir(x, floor + 1, z) && rand.nextInt(100) < 9) R.set(x, floor + 1, z, CRY, 0);
-          if (R.id(x, floor, z) === BID.packed_ice && rand.nextInt(100) < 7) R.set(x, floor, z, BRI, 0);
+        const floorId = R.id(x, floor, z), ceilId = R.id(x, ceil, z);
+        const hgt = b - a + 1;
+
+        // floor: snow layers, ice crystals, the odd brittle floor, large spikes
+        if (ICE.has(floorId) || floorId === BID.stone || REPL.has(floorId)) {
+          if (SNOW !== undefined && R.isAir(x, floor + 1, z) && rand.nextInt(100) < 20) put(x, floor + 1, z, SNOW, 0);
+          if (R.isAir(x, floor + 1, z) && rand.nextInt(100) < 12) {
+            put(x, floor + 1, z, CRY, withProp(CRY, 0, 'facing', 'up'));
+            if (rand.nextInt(100) < 25) {
+              for (let k = 0; k < 2; k++) {
+                const dx = rand.nextInt(3) - 1, dz = rand.nextInt(3) - 1;
+                if ((dx || dz) && R.isAir(x + dx, floor + 1, z + dz) && inC(x + dx, z + dz)) put(x + dx, floor + 1, z + dz, CRY, withProp(CRY, 0, 'facing', 'up'));
+              }
+            }
+          }
+          if (hgt >= 9 && rand.nextInt(100) < 4) largeSpike(x, floor, ceil, z);
         }
-        // ceiling: an icicle hanging down from the stone (base under the ceiling, tip above the air)
-        if (R.isAir(x, ceil - 1, z) && (ICE.has(R.id(x, ceil, z)) || BLOCKS[R.id(x, ceil, z)]) && rand.nextInt(100) < 11) {
-          const len = 1 + rand.nextInt(4);
-          for (let i = 0; i < len; i++) {
-            const yy = ceil - 1 - i;
-            if (!R.isAir(x, yy, z)) break;
-            const m = i === 0 ? 3 : (i === len - 1 ? 0 : (i === 1 ? 2 : 1));
-            R.set(x, yy, z, ICI, m);
+        // wall ice crystals (facing away from the supporting wall, like AbstractCrystalClusterBlock)
+        if (R.isAir(x, a + 1, z) && rand.nextInt(100) < 3) {
+          const dirs = [['west', -1, 0], ['east', 1, 0], ['north', 0, -1], ['south', 0, 1]];
+          const d = dirs[rand.nextInt(4)], wx = x + d[1], wz = z + d[2];
+          if (ICE.has(R.id(wx, a + 1, wz)) || R.id(wx, a + 1, wz) === BID.stone) put(x, a + 1, z, CRY, withProp(CRY, 0, 'facing', d[0]));
+        }
+
+        // ceiling: icicles (hanging down), icicle clusters, large spikes
+        if (R.isAir(x, ceil - 1, z) && (ICE.has(ceilId) || R.id(x, ceil, z) === BID.stone)) {
+          if (rand.nextInt(100) < 12) {
+            hang(x, ceil, z, 1 + rand.nextInt(4));
+            // icicle_cluster: a few neighbours on the same ceiling
+            if (rand.nextInt(100) < 7) {
+              for (let k = 0; k < 6; k++) {
+                const dx = rand.nextInt(7) - 3, dz = rand.nextInt(7) - 3, nx = x + dx, nz = z + dz;
+                if (!inC(nx, nz)) continue;
+                for (let dy = -1; dy <= 1; dy++) {
+                  const cy = ceil + dy;
+                  if (cy < R.minY + 2 || cy >= R.maxY) continue;
+                  const id = R.id(nx, cy, nz);
+                  if ((ICE.has(id) || id === BID.stone) && R.id(nx, cy - 1, nz) === 0) { hang(nx, cy, nz, 2 + rand.nextInt(3)); break; }
+                }
+              }
+            }
+          }
+          if (hgt >= 9 && rand.nextInt(100) < 4) largeSpike(x, floor, ceil, z);
+        }
+      }
+    }
+
+    // ---- ice_crevasse: 16 attempts per chunk, 6..16 long, 6..10 deep, bottom 4..6 water, brittle ice surface ----
+    const NB4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (let n = 0; n < 16; n++) {
+      const cx = x0 + rand.nextInt(16), cz = z0 + rand.nextInt(16);
+      const yTry = R.minY + 24 + rand.nextInt(Math.max(1, R.maxY - R.minY - 88));
+      let sy = -1;
+      for (let yy = yTry + 8; yy >= yTry && yy > R.minY + 1; yy--) {
+        const id = R.id(cx, yy, cz);
+        if (REPL.has(id) && R.id(cx, yy + 1, cz) === 0) { sy = yy; break; }
+      }
+      if (sy < 0 || ctx.biomeAt(cx, sy, cz) !== 'ice_caves') continue;
+      let dir = rand.nextInt(4), dx = NB4[dir][0], dz = NB4[dir][1];
+      const len = rand.nextIntBetween(6, 16), depth = rand.nextIntBetween(6, 10), fillDepth = rand.nextIntBetween(4, 6);
+      const halfW = rand.nextInt(3) === 0 ? 1 : 0; // 1 or 3 blocks wide (max_width 4)
+      for (let l = 0; l < len; l++) {
+        const wx = cx + dx * l, wz = cz + dz * l;
+        if (!inC(wx, wz)) continue;
+        if (l % 4 === 3 && rand.nextInt(3) === 0) { // gentle wiggle
+          const nd = rand.nextBoolean() ? (dir + 1) & 3 : (dir + 3) & 3;
+          dir = nd; dx = NB4[dir][0]; dz = NB4[dir][1];
+        }
+        for (let w = -halfW; w <= halfW; w++) {
+          const px = wx + (-dz) * w, pz = wz + dx * w;
+          if (!inC(px, pz)) continue;
+          let top = -1;
+          for (let yy = sy + 2; yy >= sy - 8 && yy > R.minY + 1; yy--) {
+            if (REPL.has(R.id(px, yy, pz)) && R.id(px, yy + 1, pz) === 0) { top = yy; break; }
+          }
+          if (top < 0) continue;
+          if (BRI !== undefined) put(px, top, pz, BRI, 0);
+          for (let d = 1; d <= depth; d++) {
+            const yy = top - d; if (yy < R.minY + 1) break;
+            const id = R.id(px, yy, pz); if (!REPL.has(id)) continue;
+            if (d > depth - fillDepth) { if (W !== undefined) put(px, yy, pz, W, 0); }
+            else put(px, yy, pz, 0, 0);
           }
         }
       }
     }
+
+    // ---- ice cave ores + stone blobs (the vanilla placed ore features, simplified to veins in replaceable rock) ----
+    const vein = (cx, cy, cz, name, size) => {
+      let placed = 0;
+      for (let i = 0; i < size * 3 && placed < size; i++) {
+        const px = cx + rand.nextInt(3) - 1, py = cy + rand.nextInt(3) - 1, pz = cz + rand.nextInt(3) - 1;
+        if (py < R.minY + 1 || py >= R.maxY || !inC(px, pz)) continue;
+        const cur = R.id(px, py, pz); if (!REPL.has(cur)) continue;
+        let key = name;
+        if (py + R.minY < 0) { const dk = 'deepslate_' + name; if (BID[dk] !== undefined) key = dk; }
+        const id = BID[key]; if (id === undefined) continue;
+        put(px, py, pz, id, 0); placed++;
+      }
+    };
+    const ore = (name, count, wmin, wmax, size) => {
+      const bot = wmin - R.minY, top = wmax - R.minY;
+      const tries = Math.max(1, Math.round(count * 0.4));
+      for (let i = 0; i < tries; i++) {
+        const x = x0 + rand.nextInt(16), z = z0 + rand.nextInt(16);
+        const y = Math.max(R.minY + 1, Math.min(R.maxY - 1, bot + rand.nextInt(Math.max(1, top - bot))));
+        if (ctx.biomeAt(x, y, z) !== 'ice_caves') continue;
+        vein(x, y, z, name, Math.min(22, size));
+      }
+    };
+    ore('coal_ore', 30, 136, 320, 17); ore('coal_ore', 20, 0, 192, 17);
+    ore('iron_ore', 90, 80, 320, 9); ore('iron_ore', 10, -24, 56, 9); ore('iron_ore', 10, -64, 72, 4);
+    ore('gold_ore', 4, -64, 32, 9); ore('gold_ore', 1, -64, -48, 9);
+    ore('redstone_ore', 4, -64, 15, 8); ore('redstone_ore', 8, -64, -32, 8);
+    ore('diamond_ore', 7, -64, 16, 4); ore('diamond_ore', 2, -64, -4, 8); ore('diamond_ore', 1, -64, 16, 12); ore('diamond_ore', 4, -64, 16, 8);
+    ore('lapis_ore', 2, -32, 32, 7); ore('lapis_ore', 4, -64, 64, 7);
+    ore('copper_ore', 16, -16, 112, 10);
+    ore('gravel', 14, -64, 320, 20);
+    ore('diorite', 4, 64, 128, 20); ore('diorite', 2, 0, 60, 20);
+    ore('andesite', 4, 64, 128, 20); ore('andesite', 2, 0, 60, 20);
   }
 
   // ---- 26.3 Dappled Forest: poplars, fallen logs, red shrubs and shelf mushrooms -----------------

@@ -286,11 +286,12 @@ const WG = {};
       let lo = 1e9, hi = -1e9;
       amps.forEach((v, i) => { if (v !== 0) { lo = Math.min(lo, i); hi = Math.max(hi, i); } });
       this.valueFactor = 0.16666666666666666 / (0.1 * (1 + 1 / (hi - lo + 1)));
-      this.maxValue = (this.a.maxValue + this.b.maxValue) * this.valueFactor;
+      this.scale = params.baseAmplitude !== undefined ? params.baseAmplitude : 1; // 26.4 NoiseParameters.baseAmplitude
+      this.maxValue = (this.a.maxValue + this.b.maxValue) * this.valueFactor * this.scale;
     }
     get(x, y, z) {
       const F = 1.0181268882175227;
-      return (this.a.get(x, y, z) + this.b.get(x * F, y * F, z * F)) * this.valueFactor;
+      return (this.a.get(x, y, z) + this.b.get(x * F, y * F, z * F)) * this.valueFactor * this.scale;
     }
   }
   class BlendedNoise {
@@ -895,7 +896,9 @@ const WG = {};
     mid(span(0.26666668, 0.4)); high(span(0.4, 0.56666666)); peaks(span(0.56666666, 0.7666667)); high(span(0.7666667, 0.93333334)); mid(span(0.93333334, 1));
     // underground
     // 26.4 ice caves: under the cold inland surfaces, ahead of the dripstone caves in that corner
-    under(span(-1, -0.45), FULL, span(0.8, 1), FULL, FULL, 0, 'ice_caves');
+    // 26.4.1 OverworldBiomeBuilder.addUndergroundBiomes: ice caves = temperature [-1,-0.8], humidity [-1,0.7],
+    // continentalness deep ocean .. ocean, erosion full, weirdness [0.5,1.1], at lush-cave depth (0.2..0.9)
+    under(span(-1, -0.8), span(-1, 0.7), span(deepOceanC, oceanC), FULL, span(0.5, 1.1), 0, 'ice_caves');
     under(FULL, FULL, span(0.8, 1), FULL, FULL, 0, 'dripstone_caves');
     under(FULL, span(0.7, 1), FULL, FULL, FULL, 0, 'lush_caves');
     // 26.2 sulfur caves: vanilla places them at lush-cave depth where the weirdness noise is very low
@@ -1198,7 +1201,18 @@ const WG = {};
       const t = c.type.replace('minecraft:', ''), X = this.ctx;
       switch (t) {
         case 'biome': { const set = new Set([].concat(c.biome_is).map(b => b.replace('minecraft:', ''))); return () => set.has(X.biome()); }
-        case 'noise_threshold': { const n = this.rs.noise(c.noise), lo = c.min_threshold, hi = c.max_threshold; return () => { const d = n.get(X.x, 0, X.z); return d >= lo && d <= hi; }; }
+        case 'noise_threshold': {
+          const n = this.rs.noise(c.noise), lo = c.min_threshold, hi = c.max_threshold, is3 = !!c.is_3d, nm = c.noise;
+          return () => {
+            let d;
+            if (is3) {
+              // 3D noise (26.4 ice caves): sample once per (block stamp, noise) since the band sequence tries 5 of them
+              if (X._n3s !== X.stamp || X._n3k !== nm) { X._n3s = X.stamp; X._n3k = nm; X._n3v = n.get(X.x, X.y, X.z); }
+              d = X._n3v;
+            } else d = n.get(X.x, 0, X.z);
+            return d >= lo && d <= hi;
+          };
+        }
         case 'vertical_gradient': {
           const i = this.anchor(c.true_at_and_below), j = this.anchor(c.false_at_and_above), fac = this.rs.factory(c.random_name);
           return () => { const k = X.y; if (k <= i) return true; if (k >= j) return false; const d = 1 + (k - i) / (j - i) * (0 - 1); return fac.at(X.x, k, X.z).nextFloat() < d; };

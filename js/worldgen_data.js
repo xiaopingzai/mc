@@ -6,61 +6,94 @@ self.WG_DATA = {"noise_settings":{"overworld":{"noise":{"height":384,"min_y":-64
 D.biome_order.push("dappled_forest");D.biome_cn.dappled_forest="斑驳森林";})();
 
 
-// ===== 26.4 Deep Freeze: the Ice Caves biome (data only: it must exist before the worldgen reads it) =====
+// ===== 26.4 Deep Freeze: the Ice Caves biome (official 26.4.1 data) =================================================
 (function () {
   const D = self.WG_DATA;
-  if (!D || !D.biome || D.biome.ice_caves) return;
-  // ---- the Ice Caves biome ---------------------------------------------------------------------------------------------
-  {
+  if (!D || !D.biome) return;
+
+  // noise registry: ice_cave_gradient (3D bands that paint calcite / packed ice into the ice caves)
+  D.noise = D.noise || {};
+  if (!D.noise.ice_cave_gradient) D.noise.ice_cave_gradient = {
+    amplitudes: [1.0, 0.0, 1.0], firstOctave: -4, baseAmplitude: 1.1817507833955654,
+  };
+
+  // ---- the Ice Caves biome (data/minecraft/worldgen/biome/ice_caves.json, 26.4.1) --------------------------------------
   D.biome.ice_caves = {
-    temperature: -0.7, downfall: 0.5, has_precipitation: true,
-    effects: { water_color: '#3f76e4', fog_color: '#cfe6ff' },
+    temperature: 0.0, downfall: 0.0, has_precipitation: true,
+    effects: { water_color: '#14559b' },
     attributes: {
-      'minecraft:visual/fog_color': '#cfe6ff',
-      'minecraft:visual/sky_color': '#8fb4ff',
-      'minecraft:visual/ambient_light_color': '#bfd8ff',
-      'minecraft:audio/background_music': { default: { max_delay: 24000, min_delay: 12000, sound: 'minecraft:music.overworld.ice_caves' } },
-      'minecraft:gameplay/increased_fire_burnout': true,
-      'minecraft:gameplay/snow_golem_melts': false,
+      'minecraft:audio/background_music': { default: { max_delay: 24000, min_delay: 12000, sound: 'minecraft:music.overworld.sulfur_caves' } },
+      'minecraft:gameplay/natural_mob_spawns': {
+        modifier: 'overlay',
+        argument: {
+          spawn_costs: {},
+          spawns_by_category: {
+            ambient: [{ type: 'minecraft:bat', count: 8, weight: 10 }],
+            monster: [
+              { type: 'minecraft:creeper', count: 4, weight: 100 },
+              { type: 'minecraft:skeleton', count: 4, weight: 90 },
+              { type: 'minecraft:stray', count: 4, weight: 10 },
+              { type: 'minecraft:frostbite', count: 4, weight: 50 },
+              { type: 'minecraft:slime', count: 4, weight: 100 },
+              { type: 'minecraft:spider', count: 4, weight: 100 },
+              { type: 'minecraft:zombie', count: 4, weight: 50 },
+              { type: 'minecraft:enderman', count: { type: 'minecraft:uniform', max_inclusive: 4, min_inclusive: 1 }, weight: 10 },
+              { type: 'minecraft:witch', count: 1, weight: 5 },
+              { type: 'minecraft:zombie_villager', count: 1, weight: 5 },
+            ],
+            underground_water_creature: [{ type: 'minecraft:glow_squid', count: { type: 'minecraft:uniform', max_inclusive: 4, min_inclusive: 2 }, weight: 10 }],
+          },
+        },
+      },
+      'minecraft:visual/fog_color': '#14559b',
+      'minecraft:visual/sky_color': '#7fa1ff',
+      'minecraft:visual/water_fog_color': '#14559b',
     },
-    // no vanilla feature list: the ice caves are decorated by js/features.js (iceCaves) instead, like 26.3's
-    // Dappled Forest, so that icicles and crystals can hang from ceilings the placed features never see
+    // 26.4.1's vanilla feature list is 10 steps of placed features; this port decorates the ice caves itself in
+    // js/features.js (iceCaves) because the carvers never expose ceiling air pockets to the generic feature placer.
     features: [[], [], [], [], [], [], [], [], [], []],
     carvers: ['minecraft:cave', 'minecraft:cave_extra_underground', 'minecraft:canyon'],
     spawners: {
-      monster: [{ type: 'minecraft:stray', weight: 80, minCount: 1, maxCount: 2 }, { type: 'minecraft:frostbite', weight: 20, minCount: 1, maxCount: 2 }],
       ambient: [{ type: 'minecraft:bat', weight: 10, minCount: 8, maxCount: 8 }],
+      monster: [
+        { type: 'minecraft:creeper', weight: 100, minCount: 4, maxCount: 4 },
+        { type: 'minecraft:skeleton', weight: 90, minCount: 4, maxCount: 4 },
+        { type: 'minecraft:stray', weight: 10, minCount: 4, maxCount: 4 },
+        { type: 'minecraft:frostbite', weight: 50, minCount: 4, maxCount: 4 },
+        { type: 'minecraft:slime', weight: 100, minCount: 4, maxCount: 4 },
+        { type: 'minecraft:spider', weight: 100, minCount: 4, maxCount: 4 },
+        { type: 'minecraft:zombie', weight: 50, minCount: 4, maxCount: 4 },
+        { type: 'minecraft:enderman', weight: 10, minCount: 1, maxCount: 4 },
+        { type: 'minecraft:witch', weight: 5, minCount: 1, maxCount: 1 },
+        { type: 'minecraft:zombie_villager', weight: 5, minCount: 1, maxCount: 1 },
+      ],
+      underground_water_creature: [{ type: 'minecraft:glow_squid', weight: 10, minCount: 2, maxCount: 4 }],
       creature: [],
     },
     spawn_costs: {},
     player_spawn_friendly: false,
     creature_spawn_probability: 0.1,
   };
-  D.biome_order.push('ice_caves');
-  D.biome_cn.ice_caves = '冰洞';
+  if (Array.isArray(D.biome_order) && !D.biome_order.includes('ice_caves')) D.biome_order.push('ice_caves');
+  if (D.biome_cn) D.biome_cn.ice_caves = '冰洞';
 
-  // surface rules: ice caves turn the stone they cut into calcite and packed ice, with snow on the floors
+  // ---- surface rule: biome_surface/ice_caves = sequence(overworld/ice_cave_bands, stone) ----------------------------
   const mcBlock = (k) => ({ type: 'minecraft:block', result_state: { Name: 'minecraft:' + k } });
   const cond = (c, then) => ({ type: 'minecraft:condition', if_true: c, then_run: then });
   const seq = (l) => ({ type: 'minecraft:sequence', sequence: l });
-  const noise = (n, a, b) => ({ type: 'minecraft:noise_threshold', noise: 'minecraft:' + n, min_threshold: a, max_threshold: b });
-  const gran = (t, off) => ({ type: 'minecraft:stone_depth', surface_type: t, offset: off, add_surface_depth: true, secondary_depth_range: 0 });
+  const band = (a, b, block) => cond({ type: 'minecraft:noise_threshold', is_3d: true, noise: 'minecraft:ice_cave_gradient', min_threshold: a, max_threshold: b }, mcBlock(block));
   const iceRule = cond({ type: 'minecraft:biome', biome_is: 'minecraft:ice_caves' }, seq([
-    cond(gran('ceiling', 0), seq([
-      cond(noise('surface', -0.2, 0.2), mcBlock('packed_ice')),
-      mcBlock('calcite'),
-    ])),
-    cond(gran('floor', 0), seq([
-      cond(noise('surface', -0.15, 0.15), mcBlock('packed_ice')),
-      cond(noise('surface_secondary', 0.1, 1), mcBlock('snow_block')),
-      mcBlock('calcite'),
-    ])),
-    mcBlock('calcite'),
+    band(-0.6000000238418579, -0.5, 'calcite'),
+    band(-0.5, 0.20000000298023224, 'packed_ice'),
+    band(0.20000000298023224, 0.30000001192092896, 'calcite'),
+    band(0.30000001192092896, 0.5, 'packed_ice'),
+    band(0.5, 0.699999988079071, 'calcite'),
+    mcBlock('stone'),
   ]));
-  // insert right after the dripstone caves rule (the sibling spot of every cave surface rule)
+  // insert right after the dripstone caves biome rule, where the other underground biome rules live
   const root = D.noise_settings && D.noise_settings.overworld && D.noise_settings.overworld.surface_rule;
   let placed = false;
-  const walk = (n) => {
+  const insert = (n) => {
     if (!n || typeof n !== 'object' || placed) return;
     if (n.type === 'minecraft:sequence' && Array.isArray(n.sequence)) {
       for (let i = 0; i < n.sequence.length; i++) {
@@ -70,9 +103,8 @@ D.biome_order.push("dappled_forest");D.biome_cn.dappled_forest="斑驳森林";})
         }
       }
     }
-    for (const k in n) if (n[k] && typeof n[k] === 'object') walk(n[k]);
+    for (const k in n) if (n[k] && typeof n[k] === 'object') insert(n[k]);
   };
-  if (root) walk(root);
+  if (root) insert(root);
   if (!placed) console.warn('26.4: no dripstone caves surface rule found, ice caves get plain stone');
-  }
 })();

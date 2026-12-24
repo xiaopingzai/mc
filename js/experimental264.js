@@ -26,75 +26,84 @@
     if (m & 8) b.push([5, 0, 12, 11, 16, 16]);
     return b;
   };
-  // soulshale: the dark stone of the soul sand valleys and the ancient cities (26.2 block, added here so that the
-  // 26.4 chiseled variant has something to be chiseled from)
+  // soulshale: not a vanilla block (26.4 only has chiseled soulshale, which comes from ancient city chests).
+  // Kept as a hidden legacy block so that older test worlds that placed it still load; no recipe, no creative tab.
   if (!has('soulshale')) {
     defBlock(3200, 'soulshale', '灵魂页岩', { tex: 'deepslate', tintRGB: [126, 116, 132], hardness: 1.5, tool: 'pickaxe', needsTool: true, sound: 'deepslate', drops: (m, s) => [[BID.soulshale, 1]] });
-    defBlock(3201, 'chiseled_soulshale', '雕纹灵魂页岩', { tex: 'deepslate', tintRGB: [104, 96, 122], hardness: 1.5, tool: 'pickaxe', needsTool: true, sound: 'deepslate', drops: (m, s) => [[BID.chiseled_soulshale, 1]] });
+  }
+  if (!has('chiseled_soulshale')) {
+    defBlock(3201, 'chiseled_soulshale', '雕纹灵魂页岩', { tex: 'chiseled_soulshale', hardness: 2.0, tool: 'pickaxe', needsTool: true, sound: 'deepslate', drops: (m, s) => [[BID.chiseled_soulshale, 1]] });
   }
 
-  // ice crystals: a cluster of pale blue shards on the floor / walls of the ice caves
+  // ice crystals: a cluster of pale blue shards on the floor / walls of the ice caves (vanilla ice_crystal.png)
   if (!has('ice_crystal')) {
     defBlock(3210, 'ice_crystal', '冰晶', {
-      shape: SH_CROSS, tex: 'ice', render: 'cutout', opaque: false, opacity: 1, solid: false, hardness: 0.2,
-      tool: 'pickaxe', sound: 'glass', needsSupport: true, light: 3, drops: (m, s) => [[BID.ice_crystal, 1]],
-      tintRGB: [186, 226, 255],
+      shape: SH_CROSS, tex: 'ice_crystal', flatIcon: 'i_ice_crystal', render: 'cutout', opaque: false, opacity: 1, solid: false, hardness: 1.5,
+      tool: 'pickaxe', sound: 'glass', needsSupport: true, light: 4, drops: (m, s) => [[BID.ice_crystal, 1]],
+      states: [{ facing: 'up' }, { facing: 'down' }, { facing: 'north' }, { facing: 'south' }, { facing: 'west' }, { facing: 'east' }],
     });
   }
 
-  // icicles: the hanging cones under the ice caves' ceilings (four thicknesses, like pointed dripstone)
+  // icicles: vanilla template_icicle cross planes, with thickness / vertical_direction / attached state bits:
+  // bits 0-1 thickness (0 tip, 1 frustum, 2 middle, 3 base), bit 2 tip_merge, bit 3 pointing up, bit 4 attached.
   if (!has('icicle')) {
-    const ICE_BOX = (m) => {
-      const w = [2, 3, 5, 7][m & 3];
-      return [[8 - w, 0, 8 - w, 8 + w, 16, 8 + w]];
-    };
+    const ICE_THICK = ['tip', 'frustum', 'middle', 'base'];
+    const ICICLE_STATES = [];
+    for (let m = 0; m < 32; m++) ICICLE_STATES.push({
+      thickness: (m & 4) ? 'tip_merge' : ICE_THICK[m & 3],
+      vertical_direction: (m & 8) ? 'up' : 'down',
+      waterlogged: 'false',
+      attached: (m & 16) ? 'true' : 'false',
+    });
     defBlock(3211, 'icicle', '冰柱', {
-      shape: SH_BOXES, boxes: ICE_BOX, tex: 'ice', render: 'translucent', opaque: false, opacity: 1,
-      solid: true, collide: () => [], hardness: 0.3, tool: 'pickaxe', sound: 'glass', light: 4,
-      states: [{ thickness: 'tip' }, { thickness: 'frustum' }, { thickness: 'middle' }, { thickness: 'base' }],
+      shape: SH_CROSS, tex: 'icicle_tip', flatIcon: 'i_icicle', render: 'cutout', opaque: false, opacity: 1,
+      solid: false, hardness: 0.5, tool: 'pickaxe', sound: 'glass',
+      states: ICICLE_STATES,
+      texFn: (face, meta) => T((meta & 4) ? 'icicle_tip_merge' : ['icicle_tip', 'icicle_frustum', 'icicle_middle', 'icicle_base'][meta & 3]),
       drops: (m, s) => [[BID.icicle, 1]],
-      tintRGB: [196, 232, 255],
     });
   }
 
-  // brittle ice: cracks under a player's feet and falls apart (three crack stages, then gone)
+  // brittle ice: age 0..3 crack stages, four official textures; cracks while walked on, then disappears
   if (!has('brittle_ice')) {
     defBlock(3212, 'brittle_ice', '脆冰', {
-      tex: 'ice', render: 'translucent', opaque: false, opacity: 1, hardness: 0.3, tool: 'pickaxe',
-      sound: 'glass', drops: (m, s) => ((s && s.silk) ? [[BID.brittle_ice, 1]] : []), tintRGB: [188, 220, 244],
+      tex: 'brittle_ice_0', texFn: (face, meta) => T('brittle_ice_' + (meta & 3)),
+      states: [{ age: '0' }, { age: '1' }, { age: '2' }, { age: '3' }],
+      render: 'translucent', opaque: false, opacity: 2, cullSame: true, hardness: 0.5, tool: 'pickaxe', slip: 0.98,
+      sound: 'glass', drops: (m, s) => ((s && s.silk) ? [[BID.brittle_ice, 1]] : []),
     });
   }
 
-  // packed ice bricks (+ slab, stairs, wall, chiseled)
+  // packed ice bricks (+ slab, stairs, wall, chiseled), official 26.4 textures
   if (!has('packed_ice_bricks')) {
-    const PIB = { hardness: 0.8, tool: 'pickaxe', needsTool: true, sound: 'glass', tintRGB: [186, 222, 255] };
-    defBlock(3220, 'packed_ice_bricks', '浮冰砖', Object.assign({ tex: 'packed_ice' }, PIB));
-    defBlock(3221, 'chiseled_packed_ice', '雕纹浮冰', Object.assign({ tex: 'packed_ice', tintRGB: [160, 205, 250] }, PIB));
-    defBlock(3222, 'packed_ice_brick_slab', '浮冰砖台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, tex: 'packed_ice', drops: slabDrop('packed_ice_brick_slab') }, PIB));
-    defBlock(3223, 'packed_ice_brick_stairs', '浮冰砖楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true, tex: 'packed_ice' }, PIB));
-    defBlock(3224, 'packed_ice_brick_wall', '浮冰砖墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true, tex: 'packed_ice' }, PIB));
+    const PIB = { hardness: 0.5, tool: 'pickaxe', needsTool: true, sound: 'glass' };
+    defBlock(3220, 'packed_ice_bricks', '浮冰砖', Object.assign({ tex: 'packed_ice_bricks' }, PIB));
+    defBlock(3221, 'chiseled_packed_ice', '雕纹浮冰', Object.assign({ tex: 'chiseled_packed_ice' }, PIB));
+    defBlock(3222, 'packed_ice_brick_slab', '浮冰砖台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, tex: 'packed_ice_bricks', drops: slabDrop('packed_ice_brick_slab') }, PIB));
+    defBlock(3223, 'packed_ice_brick_stairs', '浮冰砖楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true, tex: 'packed_ice_bricks' }, PIB));
+    defBlock(3224, 'packed_ice_brick_wall', '浮冰砖墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true, tex: 'packed_ice_bricks' }, PIB));
   }
 
   // snow bricks (+ slab, stairs, wall): only a shovel takes them
   if (!has('snow_bricks')) {
-    const SB = { hardness: 0.3, tool: 'shovel', needsTool: true, sound: 'snow' };
-    defBlock(3230, 'snow_bricks', '雪砖', Object.assign({ tex: 'snow' }, SB));
-    defBlock(3231, 'snow_brick_slab', '雪砖台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, tex: 'snow', drops: slabDrop('snow_brick_slab') }, SB));
-    defBlock(3232, 'snow_brick_stairs', '雪砖楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true, tex: 'snow' }, SB));
-    defBlock(3233, 'snow_brick_wall', '雪砖墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true, tex: 'snow' }, SB));
+    const SB = { hardness: 0.6, tool: 'shovel', needsTool: true, sound: 'snow' };
+    defBlock(3230, 'snow_bricks', '雪砖', Object.assign({ tex: 'snow_bricks' }, SB));
+    defBlock(3231, 'snow_brick_slab', '雪砖台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, tex: 'snow_bricks', drops: slabDrop('snow_brick_slab') }, SB));
+    defBlock(3232, 'snow_brick_stairs', '雪砖楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true, tex: 'snow_bricks' }, SB));
+    defBlock(3233, 'snow_brick_wall', '雪砖墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true, tex: 'snow_bricks' }, SB));
   }
 
   // calcite set: pillar, slab, stairs, wall + polished calcite set + polished calcite bricks set (official 26.4)
   if (!has('calcite_slab')) {
     const CA = { hardness: 0.75, tool: 'pickaxe', needsTool: true, sound: 'stone', tex: 'calcite' };
-    const PC = { hardness: 0.75, tool: 'pickaxe', needsTool: true, sound: 'stone', tex: 'calcite', tintRGB: [242, 243, 237] };
-    const PB = { hardness: 0.75, tool: 'pickaxe', needsTool: true, sound: 'stone', tex: 'calcite', tintRGB: [228, 231, 224] };
+    const PC = { hardness: 0.75, tool: 'pickaxe', needsTool: true, sound: 'stone', tex: 'polished_calcite' };
+    const PB = { hardness: 0.75, tool: 'pickaxe', needsTool: true, sound: 'stone', tex: 'polished_calcite_bricks' };
     defBlock(3240, 'calcite_slab', '方解石台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, drops: slabDrop('calcite_slab') }, CA));
     defBlock(3241, 'calcite_stairs', '方解石楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true }, CA));
     defBlock(3242, 'calcite_wall', '方解石墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true }, CA));
-    defBlock(3243, 'calcite_pillar', '方解石柱', Object.assign({}, CA, { tex: { top: 'calcite', side: 'calcite' }, axis: true, texFn: logTex, tintRGB: [236, 238, 232] }));
+    defBlock(3243, 'calcite_pillar', '方解石柱', Object.assign({}, CA, { tex: { top: 'calcite_pillar_top', side: 'calcite_pillar_side' }, axis: true, texFn: logTex }));
     defBlock(3244, 'polished_calcite', '磨制方解石', Object.assign({}, PC));
-    defBlock(3245, 'polished_calcite_slab', '磨制方解石台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, drops: slabDrop('polished_calcite_slab') }, PC));
+    defBlock(3245, 'polished_calcite_slab', '磨制方解石台阶', Object.assign({ shape: SH_BOXES, boxes: (m) => SLAB_BOXES[m & 3], slab: true, tex: { top: 'polished_calcite', bottom: 'polished_calcite', side: 'polished_calcite_slab_side' }, drops: slabDrop('polished_calcite_slab') }, PC));
     defBlock(3246, 'polished_calcite_stairs', '磨制方解石楼梯', Object.assign({ shape: SH_BOXES, boxes: stairBoxes, stairs: true }, PC));
     defBlock(3247, 'polished_calcite_wall', '磨制方解石墙', Object.assign({ shape: SH_BOXES, boxes: wallBox264, collide: wallCollide, wall: true }, PC));
     defBlock(3248, 'polished_calcite_bricks', '磨制方解石砖', Object.assign({}, PB));
@@ -110,15 +119,16 @@
   // ---- items + creative tabs ------------------------------------------------------------------------------------------
   const PUSH = (key, tab, cn, extra) => { if (!ITEM_DATA.some((e) => e.key === key)) ITEM_DATA.push(Object.assign({ key, tab, cn }, extra || {})); };
   const TAB_B = 'building_blocks', TAB_N = 'natural_blocks';
-  PUSH('soulshale', TAB_N, '灵魂页岩'); PUSH('chiseled_soulshale', TAB_B, '雕纹灵魂页岩');
+  PUSH('chiseled_soulshale', TAB_B, '雕纹灵魂页岩');
   PUSH('ice_crystal', TAB_N, '冰晶'); PUSH('icicle', TAB_N, '冰柱'); PUSH('brittle_ice', TAB_N, '脆冰');
   ['packed_ice_bricks', 'chiseled_packed_ice', 'packed_ice_brick_slab', 'packed_ice_brick_stairs', 'packed_ice_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
   ['snow_bricks', 'snow_brick_slab', 'snow_brick_stairs', 'snow_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
   ['calcite_slab', 'calcite_stairs', 'calcite_wall', 'calcite_pillar', 'polished_calcite', 'polished_calcite_slab', 'polished_calcite_stairs', 'polished_calcite_wall', 'polished_calcite_bricks', 'polished_calcite_brick_slab', 'polished_calcite_brick_stairs', 'polished_calcite_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
   // items that are not blocks go through defItem (it resolves the texture through the atlas and hands out an id)
   const MK = (key, cn, o) => { if (typeof defItem === 'function' && ITEM_KEY[key] === undefined) defItem(key, cn, o); PUSH(key, o.tab, cn); };
-  MK('ice_ball', '冰球', { tab: 'misc', stack: 16, texKey: 'snowball' });
-  MK('music_disc_flurry', '音乐唱片', { tab: 'tools', stack: 1, texKey: 'music_disc_bounce' });
+  MK('ice_ball', '冰球', { tab: 'misc', stack: 16, texKey: 'ice_ball' });
+  MK('frostbite_spawn_egg', '霜咬刷怪蛋', { tab: 'misc', stack: 64, texKey: 'frostbite_spawn_egg', spawnEgg: 'frostbite' });
+  MK('music_disc_flurry', '音乐唱片', { tab: 'tools', stack: 1, texKey: 'music_disc_flurry' });
 
   const K = (k) => BID[k];
   // ---- recipes --------------------------------------------------------------------------------------------------------
@@ -131,7 +141,6 @@
     sh('packed_ice_bricks', 4, ['##', '##'], { '#': [K('packed_ice')] });
     sh('snow_bricks', 4, ['##', '##'], { '#': [K('snow_block')] });
     sh('chiseled_packed_ice', 1, ['#', '#'], { '#': [K('packed_ice_brick_slab')] });
-    sh('chiseled_soulshale', 1, ['#', '#'], { '#': [K('soulshale')] });
     sh('calcite_pillar', 2, ['#', '#'], { '#': [K('calcite')] });
     sh('polished_calcite', 4, ['##', '##'], { '#': [K('calcite')] });
     sh('polished_calcite_bricks', 4, ['##', '##'], { '#': [K('polished_calcite')] });
@@ -146,14 +155,13 @@
   try {
     if (typeof STONECUTTING === 'object' && STONECUTTING) {
       const add = (input, out, n) => { const k = String(K(input)); (STONECUTTING[k] = STONECUTTING[k] || []).push({ result: out, count: n }); };
-      add('packed_ice', 'packed_ice_brick_slab', 2); add('packed_ice', 'packed_ice_brick_stairs', 1); add('packed_ice', 'packed_ice_brick_wall', 1);
+      add('packed_ice', 'packed_ice_bricks', 1); add('packed_ice', 'chiseled_packed_ice', 1); add('packed_ice', 'packed_ice_brick_slab', 2); add('packed_ice', 'packed_ice_brick_stairs', 1); add('packed_ice', 'packed_ice_brick_wall', 1);
       add('packed_ice_bricks', 'packed_ice_brick_slab', 2); add('packed_ice_bricks', 'packed_ice_brick_stairs', 1); add('packed_ice_bricks', 'packed_ice_brick_wall', 1); add('packed_ice_bricks', 'chiseled_packed_ice', 1);
       add('calcite', 'calcite_slab', 2); add('calcite', 'calcite_stairs', 1); add('calcite', 'calcite_wall', 1); add('calcite', 'calcite_pillar', 1); add('calcite', 'polished_calcite', 1);
       add('calcite', 'polished_calcite_slab', 2); add('calcite', 'polished_calcite_stairs', 1); add('calcite', 'polished_calcite_wall', 1);
       add('polished_calcite', 'polished_calcite_slab', 2); add('polished_calcite', 'polished_calcite_stairs', 1); add('polished_calcite', 'polished_calcite_wall', 1); add('polished_calcite', 'polished_calcite_bricks', 1);
       add('calcite', 'polished_calcite_bricks', 1);
       add('polished_calcite_bricks', 'polished_calcite_brick_slab', 2); add('polished_calcite_bricks', 'polished_calcite_brick_stairs', 1); add('polished_calcite_bricks', 'polished_calcite_brick_wall', 1);
-      add('soulshale', 'chiseled_soulshale', 1);
     }
   } catch (e) { console.warn('26.4 stonecutter', e); }
 
@@ -166,49 +174,102 @@
 (function () {
   if (typeof EFFECTS === 'undefined' || typeof EFFECT_LIST === 'undefined') return;
 
-  // ---- 26.4 data: Flurry disc song, igloo / ancient city loot, Potion of Freezing --------------------------------
+  // ---- 26.4 data: Flurry disc song, igloo / ancient city loot, Potion of Freezing, wandering trader trades -------
   try {
     const JD = self.ENTITY_DATA && self.ENTITY_DATA.extra && self.ENTITY_DATA.extra.jukebox_song;
     if (JD && !JD.flurry) JD.flurry = { comparator_output: 7, length_in_seconds: 154, description: { translate: 'jukebox_song.minecraft.flurry' } };
   } catch (e) {}
+
+  // Vanilla 26.4.1 loot tables:
+  //  - igloo chest: a guaranteed extra pool of one music disc (Flurry)
+  //  - ancient city: chiseled soulshale, weight 3, inside the main (rolls 5..10) pool
+  //  - ancient city ice box / anything else: unchanged (26.4.1 adds no chiseled soulshale there)
   try {
     const L = self.STRUCT_DATA && self.STRUCT_DATA.loot;
-    const addLoot = (key, item, weight, emptyWeight, count) => {
-      const t = L && L[key]; if (!t || t._f264) return;
-      t.pools.push({ rolls: 1, entries: [
-        { type: 'minecraft:item', name: item, weight: weight, ...(count > 1 ? { functions: [{ function: 'minecraft:set_count', count: count }] } : {}) },
-        ...(emptyWeight ? [{ type: 'minecraft:empty', weight: emptyWeight }] : []),
-      ] });
-    };
-    addLoot('chests/igloo_chest', 'minecraft:music_disc_flurry', 3, 7, 1);
-    addLoot('chests/ancient_city', 'minecraft:chiseled_soulshale', 23, 77, 1);
-    addLoot('chests/ancient_city_ice_box', 'minecraft:chiseled_soulshale', 23, 77, 1);
-    if (L) ['chests/igloo_chest', 'chests/ancient_city', 'chests/ancient_city_ice_box'].forEach((k) => { if (L[k]) L[k]._f264 = true; });
+    if (L) {
+      const ig = L['chests/igloo_chest'];
+      if (ig && !ig._f264) {
+        ig.pools = ig.pools || [];
+        if (!ig.pools.some((p) => (p.entries || []).some((e) => e && e.name === 'minecraft:music_disc_flurry'))) {
+          ig.pools.push({ rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:music_disc_flurry' }] });
+        }
+        ig._f264 = true;
+      }
+      const ac = L['chests/ancient_city'];
+      if (ac && !ac._f264) {
+        const pool = ac.pools && ac.pools[0];
+        if (pool && Array.isArray(pool.entries)) {
+          if (!pool.entries.some((e) => e && e.name === 'minecraft:chiseled_soulshale')) {
+            pool.entries.push({ type: 'minecraft:item', name: 'minecraft:chiseled_soulshale', weight: 3 });
+          }
+        }
+        ac._f264 = true;
+      }
+      const box = L['chests/ancient_city_ice_box'];
+      if (box && !box._f264) {
+        for (const p of box.pools || []) if (Array.isArray(p.entries)) p.entries = p.entries.filter((e) => !(e && e.name === 'minecraft:chiseled_soulshale'));
+        box._f264 = true;
+      }
+    }
   } catch (e) { console.warn('26.4 loot', e); }
+
+  // Potions + brewing (vanilla: water + ice_ball -> mundane, awkward + ice_ball -> freezing,
+  // freezing + redstone -> long_freezing; gunpowder / dragon breath handled by the common brew logic)
   try {
-    if (typeof POTIONS !== 'undefined' && !POTIONS.freezing) POTIONS.freezing = [['freezing', 900, 0]];
-    if (typeof BREW_MIXES !== 'undefined' && typeof BREW_INGREDIENTS !== 'undefined' && !BREW_MIXES.some((m) => m[2] === 'freezing')) {
-      BREW_MIXES.push(['awkward', 'ice_ball', 'freezing']); BREW_INGREDIENTS.add('ice_ball');
+    if (typeof POTIONS !== 'undefined') {
+      if (!POTIONS.freezing) POTIONS.freezing = [['freezing', 900, 0]];
+      if (!POTIONS.long_freezing) POTIONS.long_freezing = [['freezing', 1800, 0]];
+    }
+    if (typeof BREW_MIXES !== 'undefined') {
+      const addMix = (a, b, c) => { if (!BREW_MIXES.some((m) => m[0] === a && m[1] === b && m[2] === c)) BREW_MIXES.push([a, b, c]); };
+      addMix('awkward', 'ice_ball', 'freezing');
+      addMix('water', 'ice_ball', 'mundane');
+      addMix('freezing', 'redstone', 'long_freezing');
+      if (typeof BREW_INGREDIENTS !== 'undefined' && BREW_INGREDIENTS.add) BREW_INGREDIENTS.add('ice_ball');
     }
   } catch (e) { console.warn('26.4 potion', e); }
 
-  // ---- Freezing: a new bad effect, slower feet and a little damage while it lasts --------------------------------
+  // Wandering trader: emerald -> ice crystal (2 emerald, 1 crystal), emerald -> icicle (1 emerald, 2 icicles), 5 uses each
+  try {
+    const ex = self.ENTITY_DATA && self.ENTITY_DATA.extra;
+    if (ex && ex.villager_trade) {
+      ex.villager_trade['wandering_trader/emerald_ice_crystal'] = { gives: { id: 'minecraft:ice_crystal' }, max_uses: 5, reputation_discount: 0.05, wants: { count: 2, id: 'minecraft:emerald' } };
+      ex.villager_trade['wandering_trader/emerald_icicle'] = { gives: { count: 2, id: 'minecraft:icicle' }, max_uses: 5, reputation_discount: 0.05, wants: { id: 'minecraft:emerald' } };
+      ex.tags = ex.tags || {};
+      const tk = 'villager_trade:wandering_trader/common';
+      const list = ex.tags[tk] || (ex.tags[tk] = []);
+      for (const k of ['minecraft:wandering_trader/emerald_ice_crystal', 'minecraft:wandering_trader/emerald_icicle']) if (!list.includes(k)) list.push(k);
+    }
+  } catch (e) { console.warn('26.4 trades', e); }
+
+  // ---- Freezing effect (vanilla 26.4.1: color 0x9EEEEE; ticksFrozen 0..140, freeze damage every 40 ticks) --------
   if (!EFFECTS.freezing) {
-    EFFECT_LIST.push(['freezing', '冰冻', -1, 0x9BD8FF]);
-    EFFECTS.freezing = { key: 'freezing', id: EFFECT_LIST.length - 1, cn: '冰冻', kind: -1, color: 0x9BD8FF, freeze: true };
+    EFFECT_LIST.push(['freezing', '冰冻', -1, 0x9EEEEE]);
+    EFFECTS.freezing = { key: 'freezing', id: EFFECT_LIST.length - 1, cn: '冰冻', kind: -1, color: 0x9EEEEE, freeze: true };
+  } else {
+    EFFECTS.freezing.color = 0x9EEEEE;
+    for (const row of EFFECT_LIST) if (row && row[0] === 'freezing') row[3] = 0x9EEEEE;
   }
+  // Vanilla freezing slows movement by -0.05 * percentFrozen (not 20% per effect level)
   if (typeof effectSpeedFactor === 'function' && !effectSpeedFactor.__frz) {
     const base = effectSpeedFactor;
     effectSpeedFactor = function (p) {
       const f = base(p);
-      if (!p || !p.effectAmp) return f;
-      const a = p.effectAmp('freezing');
-      return a < 0 ? f : f * Math.max(0.2, 1 - 0.2 * (a + 1));
+      const pct = p && p._ticksFrozen ? Math.max(0, Math.min(1, p._ticksFrozen / 140)) : 0;
+      return pct > 0 ? f * (1 - 0.05 * pct) : f;
     };
     effectSpeedFactor.__frz = true;
   }
 
-  // ---- per-tick: freezing damage, and brittle ice cracking under the player's feet ------------------------------
+  // ---- Freezing per-entity tick -------------------------------------------------------------------------------
+  // 26.4.1 tags: immune_to_freezing = polar_bear, snow_golem, #undead; #undead = #skeletons + #zombies + wither + phantom
+  // (#zombies 26.4 adds camel_husk, zombie_nautilus, zombified_piglin, frostbite)
+  const FREEZE_IMMUNE = new Set(['zombie', 'husk', 'drowned', 'frostbite', 'zombie_villager', 'camel_husk', 'zombie_nautilus', 'zombified_piglin',
+    'skeleton', 'stray', 'wither_skeleton', 'bogged', 'phantom', 'wither', 'zoglin', 'skeleton_horse', 'zombie_horse', 'polar_bear', 'snow_golem']);
+  const FREEZE_HURTS_EXTRA = new Set(['strider', 'blaze', 'magma_cube']);
+  const NO_BRITTLE_CRACK = new Set(['frostbite', 'stray']);
+  const TICKS_TO_FREEZE = 140;
+
   function leatherWorn(e) {
     const sl = e && e.inv && e.inv.slots; if (!sl) return false;
     for (let i = 36; i < 40; i++) {
@@ -217,118 +278,184 @@
     }
     return false;
   }
-  function freezeImmuneMob(e) {
-    const k = String(e && (e.type || e.key || '')).toLowerCase();
-    return /zombie|drowned|husk|frostbite|stray/.test(k);
+  function canFreeze(e) {
+    if (!e || e.dead) return false;
+    const g = e.game;
+    if (e === (g && g.player)) {
+      if (!g || g.mode === 'spectator' || e.spectator) return false;
+      return !(e.fire > 0 || leatherWorn(e));
+    }
+    const t = String(e.type || '');
+    if (FREEZE_IMMUNE.has(t)) return false;
+    return !(e.fire > 0);
   }
-  function freezeAndBrittle(p) {
-    const g = p.game; if (!g) return;
-    if (p.effectAmp && p.effectAmp('freezing') >= 0 && !p.dead) {
-      p._frzT = (p._frzT || 0) + 1;
-      if (p._frzT % 40 === 0) {
-        if (p === g.player) {
-          // 玩家：着火或穿戴任意皮革盔甲时免疫冰冻伤害（效果仍保留）
-          if (!(p.fire > 0 || leatherWorn(p)) && typeof p.damage === 'function') p.damage(1, { freeze: true });
-        } else if (!freezeImmuneMob(p)) {
-          if (typeof p.hurt === 'function') p.hurt(1, { type: 'freeze', freeze: true });
-          else if (typeof p.damage === 'function') p.damage(1, { freeze: true });
-        }
+  function freezeTick(e) {
+    if (!e || e.dead) return;
+    const eff = e.effectAmp ? e.effectAmp('freezing') : -1;
+    if (!canFreeze(e)) { e._ticksFrozen = Math.max(0, (e._ticksFrozen || 0) - 2); e._frzCycle = 0; return; }
+    if (eff >= 0) e._ticksFrozen = Math.min(TICKS_TO_FREEZE, (e._ticksFrozen || 0) + 1);
+    else e._ticksFrozen = Math.max(0, (e._ticksFrozen || 0) - 2);
+    if ((e._ticksFrozen || 0) >= TICKS_TO_FREEZE) {
+      e._frzCycle = (e._frzCycle || 0) + 1;
+      if (e._frzCycle >= 40) {
+        e._frzCycle = 0;
+        let dmg = eff >= 0 ? 1.5 : 1.0;
+        if (FREEZE_HURTS_EXTRA.has(String(e.type || ''))) dmg *= 5;
+        if (typeof e.hurt === 'function') e.hurt(dmg, { type: 'freeze', freeze: true });
       }
-    } else p._frzT = 0;
-    const w = g.world; if (!w || BID.brittle_ice === undefined) return;
-    if (!p.onGround || p.dead || p.inWater) { g._brk = null; return; }
-    const minY = w.minY || 0;
-    const x = Math.floor(p.pos[0]), z = Math.floor(p.pos[2]), iy = Math.floor(p.pos[1] - 0.08);
-    if (iy < 0) return;
-    if (w.getBlock(x, iy, z) !== BID.brittle_ice) { g._brk = null; return; }
-    const k = x + ',' + iy + ',' + z;
-    if (!g._brk || g._brk.k !== k) g._brk = { k, t: 0 };
-    g._brk.t++;
-    const t = g._brk.t;
-    if (t === 14) { if (w.setMeta) w.setMeta(x, iy, z, 1); Sound.ev('block.glass.hit', p.pos, 0.6, 0.6); }
-    else if (t === 30) {
-      w.setBlock(x, iy, z, 0); g._brk = null;
+    } else e._frzCycle = 0;
+  }
+
+  // ---- Brittle ice: CrackingIceBlock / BrittleIceBlock mechanics (age 0..3, stepOn, 24 tick cooldown, 6-neighbour) ----
+  const brittleSched = (g) => g._brittleSched || (g._brittleSched = new Map());
+  const bkey = (x, y, z) => x + ',' + y + ',' + z;
+  function brittleParticles(g, x, y, z, n) {
+    if (!g.particles) return;
+    for (let i = 0; i < n; i++) g.particles.spawn('block', x + 0.15 + Math.random() * 0.7, y + 0.1 + Math.random() * 0.4, z + 0.15 + Math.random() * 0.7,
+      (Math.random() - 0.5) * 0.25, Math.random() * 0.2, (Math.random() - 0.5) * 0.25, { id: BID.brittle_ice, meta: 0 });
+  }
+  function brittleMelt(g, x, y, z) {
+    const w = g.world;
+    if (!w || w.getBlock(x, y, z) !== BID.brittle_ice) return true;
+    const age = w.getMeta(x, y, z) & 3, pos = [x + 0.5, y + 0.5, z + 0.5];
+    if (age < 3) {
+      w.setMeta(x, y, z, age + 1);
       if (g.flushMesh) g.flushMesh();
-      Sound.ev('block.glass.break', p.pos, 1, 0.55);
-      for (let i = 0; i < 10; i++) g.particles.spawn('block', x + 0.5, iy + minY + 0.2, z + 0.5, (Math.random() - 0.5) * 0.3, Math.random() * 0.25, (Math.random() - 0.5) * 0.3, { id: BID.brittle_ice });
+      if (!Sound.ev('block.brittle_ice.crack', pos, 0.8, 0.9 + Math.random() * 0.2)) Sound.ev('block.glass.hit', pos, 0.8, 0.85 + Math.random() * 0.2);
+      if (age === 0) brittleParticles(g, x, y, z, 7);
+      return false;
+    }
+    w.setBlock(x, y, z, 0, 0, 1);
+    if (g.flushMesh) g.flushMesh();
+    if (!Sound.ev('block.brittle_ice.break', pos, 1, 0.55)) Sound.ev('block.glass.break', pos, 1, 0.55);
+    brittleParticles(g, x, y, z, 16);
+    return true;
+  }
+  function brittlePropagate(g, x, y, z) {
+    const w = g.world, now = g.tickCount || 0, sch = brittleSched(g);
+    const NB = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    for (const [dx, dy, dz] of NB) {
+      const nx = x + dx, ny = y + dy, nz = z + dz;
+      if (w.getBlock(nx, ny, nz) !== BID.brittle_ice) continue;
+      const gone = brittleMelt(g, nx, ny, nz);
+      if (!gone) sch.set(bkey(nx, ny, nz), now + 24);
     }
   }
+  function brittleStep(e) {
+    const g = e && e.game, w = g && g.world;
+    if (!g || !w || BID.brittle_ice === undefined || e.dead || !e.onGround || e.inWater) return;
+    if (NO_BRITTLE_CRACK.has(String(e.type || ''))) return;
+    const x = Math.floor(e.pos[0]), z = Math.floor(e.pos[2]), y = Math.floor(e.pos[1] - 0.08);
+    if (y < 0 || w.getBlock(x, y, z) !== BID.brittle_ice) return;
+    const sch = brittleSched(g), k = bkey(x, y, z), now = g.tickCount || 0;
+    if (sch.size) for (const [kk, due] of sch) { if (due <= now) sch.delete(kk); }
+    const due = sch.get(k);
+    if (due && due > now) return;
+    const gone = brittleMelt(g, x, y, z);
+    if (gone) brittlePropagate(g, x, y, z);
+    sch.set(k, now + 24);
+  }
+
   if (typeof Player !== 'undefined' && Player.prototype.tick && !Player.prototype.tick.__frz264) {
     const pt = Player.prototype.tick;
     Player.prototype.tick = function (input) {
       pt.call(this, input);
-      try { freezeAndBrittle(this); } catch (e) { if (!this.__frzWarn) { this.__frzWarn = true; console.warn('26.4 freeze tick', e); } }
+      try { freezeTick(this); brittleStep(this); } catch (e) { if (!this.__frzWarn) { this.__frzWarn = true; console.warn('26.4 freeze tick', e); } }
     };
     Player.prototype.tick.__frz264 = true;
   }
-
-  // 生物同样受冰冻伤害：每 40 tick 掉 1 点，僵尸/溺尸/尸壳/霜咬免疫
-  if (typeof VMob !== 'undefined' && VMob.prototype.tick && !VMob.prototype.tick.__frz264) {
-    const mt = VMob.prototype.tick;
-    VMob.prototype.tick = function (...args) {
-      mt.apply(this, args);
-      try {
-        if (this.dead || !this.effectAmp || this.effectAmp('freezing') < 0) { this._frzT = 0; return; }
-        if (freezeImmuneMob(this)) { this._frzT = 0; return; }
-        this._frzT = (this._frzT || 0) + 1;
-        if (this._frzT % 40 === 0 && typeof this.hurt === 'function') this.hurt(1, { type: 'freeze', freeze: true });
-      } catch (e) {}
+  // Every mob (cow, zombie, ... subclasses override VMob.tick) goes through Game.tickEntity, so hook there instead
+  // of VMob.prototype.tick — otherwise a subclass with its own tick() would never freeze or crack brittle ice.
+  if (typeof Game !== 'undefined' && Game.prototype.tickEntity && !Game.prototype.tickEntity.__frz264) {
+    const te = Game.prototype.tickEntity;
+    Game.prototype.tickEntity = function (e) {
+      te.call(this, e);
+      if (e && !e.dead && e !== this.player && typeof Living !== 'undefined' && e instanceof Living) {
+        try { freezeTick(e); brittleStep(e); } catch (err) {}
+      }
     };
-    VMob.prototype.tick.__frz264 = true;
+    Game.prototype.tickEntity.__frz264 = true;
   }
 
-  // ---- Frostbite: the zombie that froze solid ------------------------------------------------------------------
+  // ---- Frostbite: hp 24, speed 0.21, xp 5; 25% holds an ice ball; throws it up to 16 blocks; melee freezes 3s ------
   if (typeof ZombieKind === 'function' && typeof defVMob === 'function' && !MOB_TYPES.frostbite) {
     class FrostbiteKind extends ZombieKind {
+      constructor(g, type, x, y, z) {
+        super(g, type, x, y, z);
+        this.hand = null;
+        if (Math.random() > 0.75 && ITEM_KEY.ice_ball !== undefined) this.hand = makeStack('ice_ball', 1);
+      }
       wantsPlayer() { return this.game.difficulty > 0 && (!this.game.isDay() || this.game.player.inWater); }
+      hasIceBall() { return !!(this.hand && ITEMS[this.hand.id] && ITEMS[this.hand.id].key === 'ice_ball'); }
+      ranged(c, t, d) {
+        if (!this.hasIceBall()) return this.chase(c, t, d);
+        c.look = t; c.face = Math.atan2(-(t.pos[0] - this.pos[0]), -(t.pos[2] - this.pos[2]));
+        if (d > 12) { c.goal = [t.pos[0], t.pos[1], t.pos[2]]; c.mod = 1.0; }
+        if (this.attackCd > 0 || !this.canSee(t) || d > 16) return;
+        const df = this.game.difficulty; let mn = 20, mx = 40;
+        if (df <= 1) { mn = 60; mx = 60; } else if (df === 3) { mn = 15; mx = 30; }
+        this.attackCd = mn + Math.floor(Math.random() * (mx - mn + 1));
+        const [vx, vy, vz, l] = lookVec(this, t), sp = 1.5;
+        const ball = new Thrown(this.game, this.pos[0], this.pos[1] + this.h * 0.85, this.pos[2], [vx * sp, vy * sp + l * 0.01, vz * sp], this, 'ice_ball');
+        ball.noPickup = true; this.game.entities.push(ball);
+        if (!Sound.ev('entity.ice_ball.throw', this.pos, 0.9, 0.95)) Sound.ev('entity.snowball.throw', this.pos, 0.9, 0.95);
+        this.swingT = 6;
+      }
       melee(t) {
         super.melee(t);
-        if (t && t.addEffect) t.addEffect('freezing', 0, 200 + 100 * this.game.difficulty);
-      }
-      moveBy(c) {
-        // walks over powder snow without sinking (the pack's powder snow has no sink, this is for the record)
-        super.moveBy(c);
+        this.attackCd = 30; // MELEE_ATTACK_TICKS
+        if (t && t.addEffect) t.addEffect('freezing', 0, 60); // FREEZING_TICKS_ON_MELEE
       }
       tick() {
         super.tick();
-        // in water a Frostbite thaws back into an ordinary zombie (vanilla)
         if (!this.dead && this.inWater && (this.age || 0) % 20 === 0 && this.game && this.game.addEntity) {
           const g = this.game, z = createMob(g, 'zombie', this.pos[0], this.pos[1], this.pos[2]);
           z.yaw = this.yaw; g.addEntity(z); this.dead = true; return;
         }
-        // an icy shimmer so that it reads as frozen even with the husk body
-        if (this.game && this.game.particles && (this.age || 0) % 9 === 0) {
+        if (this.game && this.game.particles && (this.age || 0) % 10 === 0 && this._ticksFrozen > 0) {
           this.game.particles.spawn('effect', this.pos[0], this.pos[1] + this.h * 0.7, this.pos[2], (Math.random() - 0.5) * 0.2, Math.random() * 0.1, (Math.random() - 0.5) * 0.2, { col: [150, 210, 255] });
         }
       }
     }
     defVMob('frostbite', {
-      cls: FrostbiteKind, zombieArms: true, burns: true, xp: 6, shadowR: 0.4,
-      tex2: 'entity/zombie/husk', outer: 'entity/zombie/drowned_outer_layer',
-      T: { cn: '霜咬', hostile: true, attack: 3, hp: 20, cat: 'monster' },
+      cls: FrostbiteKind, zombieArms: true, burns: true, xp: 5, shadowR: 0.4,
+      tex2: 'entity/zombie/frostbite', outer: 'entity/zombie/frostbite_outer_layer',
+      T: { cn: '霜咬', hostile: true, attack: 3, hp: 24, speed: 0.21, w: 0.6, h: 1.95, eye: 1.74, cat: 'monster' },
     });
   }
 
-  // ---- Ice Ball: a thrown projectile that freezes what it hits -------------------------------------------------
+  // ---- Ice Ball: throwable, 1.3 x speed damage on hit, no AoE freeze; knocks icicles / pots / chorus flowers off --
   if (typeof Thrown === 'function' && ITEM_KEY && ITEM_KEY.ice_ball !== undefined) {
     const burst = Thrown.prototype.burst;
     Thrown.prototype.burst = function () {
       if (this.kind !== 'ice_ball') return burst.call(this);
       if (this.burst_) return; this.burst_ = true; this.dead = true;
-      const g = this.game, [x, y, z] = this.pos;
-      Sound.ev('entity.snowball.throw', this.pos, 0.8, 0.7);
-      for (let i = 0; i < 10; i++) g.particles.spawn('effect', x, y, z, (Math.random() - 0.5) * 0.35, (Math.random() - 0.3) * 0.3, (Math.random() - 0.5) * 0.35, { col: [150, 210, 255] });
+      const g = this.game, [x, y, z] = this.pos, v = this.vel || [0, 0, 0];
+      const sp = Math.hypot(v[0], v[1], v[2]), dmg = Math.ceil(Math.max(0, sp * 1.3));
+      let best = null, bd = 1.6;
       for (const e of [g.player, ...g.entities]) {
-        if (!e || e.dead || !e.addEffect || e === this.shooter) continue;
-        const d = Math.hypot(e.pos[0] + 0.5 - x, e.pos[1] + (e.h || 1) / 2 - y, e.pos[2] + 0.5 - z);
-        if (d < 1.6) e.addEffect('freezing', 0, 160);
+        if (!e || e.dead || e.deathTime > 0 || e === this.shooter || (!(e instanceof Living) && !e.hittable)) continue;
+        const dd = Math.hypot(e.pos[0] - x, e.pos[1] + (e.h || 1) * 0.5 - y, e.pos[2] - z);
+        if (dd < bd) { bd = dd; best = e; }
       }
-      // mob projectiles knock decorations off (26.4): icicles, decorated pots and chorus flowers
-      const w = g.world, minY = (w && w.minY) || 0, bx = Math.floor(x), by = Math.floor(y) - minY, bz = Math.floor(z);
-      if (w && by >= 0) {
-        const id = w.getBlock(bx, by, bz);
-        if (id === BID.icicle || (BID.decorated_pot !== undefined && id === BID.decorated_pot) || (BID.chorus_flower !== undefined && id === BID.chorus_flower)) {
-          w.setBlock(bx, by, bz, 0); if (g.flushMesh) g.flushMesh();
+      if (best && dmg > 0 && typeof best.hurt === 'function') {
+        const km = best instanceof Living ? 0.15 : 0;
+        best.hurt(dmg, { type: 'ice_ball', attacker: this.shooter, player: this.fromPlayer, knockFrom: [x - v[0], 0, z - v[2]], knock: km });
+      }
+      if (!Sound.ev('entity.ice_ball.break', this.pos, 0.9, 0.95)) Sound.ev('entity.snowball.break', this.pos, 0.9, 0.95);
+      for (let i = 0; i < 10; i++) g.particles.spawn('effect', x, y, z, (Math.random() - 0.5) * 0.35, (Math.random() - 0.3) * 0.3, (Math.random() - 0.5) * 0.35, { col: [170, 220, 255] });
+      // projectiles knock fragile decorations off: icicles, decorated pots, chorus flowers
+      const w = g.world;
+      if (w) {
+        const bx = Math.floor(x), by = Math.floor(y), bz = Math.floor(z);
+        for (const [ox, oy, oz] of [[0, 0, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]]) {
+          const id = w.getBlock(bx + ox, by + oy, bz + oz);
+          if (id === BID.icicle || (BID.decorated_pot !== undefined && id === BID.decorated_pot) || (BID.chorus_flower !== undefined && id === BID.chorus_flower)) {
+            w.setBlock(bx + ox, by + oy, bz + oz, 0, 0, 1);
+            if (g.flushMesh) g.flushMesh();
+            if (id !== BID.chorus_flower) brittleParticles(g, bx + ox, by + oy, bz + oz, 4);
+            break;
+          }
         }
       }
     };
@@ -337,8 +464,8 @@
       if (held && def && def.key === 'ice_ball') {
         const p = this.player, d = this.lookDir();
         const a = new Thrown(this, p.pos[0], p.pos[1] + p.eye() - 0.1, p.pos[2], d.map((v) => v * 1.5), p, 'ice_ball');
-        a.baseDmg = 1; this.entities.push(a);
-        Sound.ev('entity.snowball.throw', p.pos, 0.5, 0.7);
+        this.entities.push(a);
+        if (!Sound.ev('entity.ice_ball.throw', p.pos, 0.5, 0.95)) Sound.ev('entity.snowball.throw', p.pos, 0.5, 0.7);
         if (this.mode !== 'creative') { held.count--; if (!held.count) p.inv.slots[p.inv.sel] = null; }
         p.swing();
         return true;
@@ -346,6 +473,23 @@
       return useEq.call(this, held, def);
     };
   }
+
+  // ---- Advancement: Kill a Frostbite using an Ice Ball ("What Goes Around Comes Around") ------------------------
+  try {
+    if (typeof ADVANCEMENTS === 'object' && ADVANCEMENTS && !ADVANCEMENTS['adventure/what_goes_around_comes_around']) {
+      ADVANCEMENTS['adventure/what_goes_around_comes_around'] = { cat: 'adventure', title: '因果报应', desc: '用冰球击杀一只霜咬', icon: 'ice_ball', frame: 'task', parent: 'adventure/kill_a_mob', hidden: false };
+    }
+    if (typeof Game !== 'undefined' && Game.prototype.onMobKilled && !Game.prototype.onMobKilled.__ice264) {
+      const omk = Game.prototype.onMobKilled;
+      Game.prototype.onMobKilled = function (m, src) {
+        omk.call(this, m, src);
+        try {
+          if (m && m.type === 'frostbite' && src && src.type === 'ice_ball' && (src.player || src.attacker === this.player)) this.grant('adventure/what_goes_around_comes_around');
+        } catch (e) {}
+      };
+      Game.prototype.onMobKilled.__ice264 = true;
+    }
+  } catch (e) { console.warn('26.4 advancement', e); }
 
   // ---- Strays in the frozen oceans, peaks, rivers and slopes (26.4 changed their spawning grounds) ---------------
   try {
