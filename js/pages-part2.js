@@ -10755,7 +10755,7 @@ class Game {
       }
     }
     // vanilla survival rules (supports_* tags) for everything else, incl. the data-driven plants
-    if (typeof Features !== 'undefined' && (b.states || b.id >= 1024 || b.needsSupport)) return Features.canSurvive({ id: (a, c, d) => w.getBlock(a, c, d) }, id, meta, x, y, z);
+    if (typeof Features !== 'undefined' && (b.states || b.id >= 1024 || b.needsSupport)) return Features.canSurvive({ id: (a, c, d) => w.getBlock(a, c, d), meta: (a, c, d) => w.getMeta(a, c, d) }, id, meta, x, y, z);
     if (b.needsSupport) return below === 2 || below === 3 || below === 63 || below === 88;
     return true;
   }
@@ -14298,6 +14298,20 @@ const Features = (() => {
     if (!b) return false;
     const k = b.key, below = R.id(x, y - 1, z), bb = BLOCKS[below];
     if (propOf(id, meta, 'half') === 'upper') return below === id;
+    // 26.4.1 ice cave blocks (IceCrystalBlock / IcicleBlock)
+    if (k === 'ice_crystal') {
+      const D = { up: [0, -1, 0], down: [0, 1, 0], north: [0, 0, 1], south: [0, 0, -1], east: [-1, 0, 0], west: [1, 0, 0] }[propOf(id, meta, 'facing')];
+      if (!D) return false;
+      const nx = R.id(x + D[0], y + D[1], z + D[2]), nB = BLOCKS[nx];
+      return !!SOLIDCUBE[nx] || (!!nB && nB.shape === SH_CUBE && !!nB.solid);
+    }
+    if (k === 'icicle') {
+      const up = propOf(id, meta, 'vertical_direction') === 'up';
+      const ny = up ? y - 1 : y + 1, nx = R.id(x, ny, z), nB = BLOCKS[nx];
+      const sturdy = !!SOLIDCUBE[nx] || (!!nB && nB.shape === SH_CUBE && !!nB.solid);
+      if (sturdy) return true;
+      return nx === id && propOf(id, R.meta(x, ny, z), 'vertical_direction') === (up ? 'up' : 'down');
+    }
     switch (k) {
       case 'cactus': {
         for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = R.id(x + dx, y, z + dz), nb = BLOCKS[n]; if ((nb && nb.solid) || IS_FLUID[n]) return false; }
@@ -15523,9 +15537,9 @@ const Features = (() => {
         }
         // wall ice crystals (facing away from the supporting wall, like AbstractCrystalClusterBlock)
         if (R.isAir(x, a + 1, z) && rand.nextInt(100) < 3) {
-          const dirs = [['west', -1, 0], ['east', 1, 0], ['north', 0, -1], ['south', 0, 1]];
+          const dirs = [['west', -1, 0, 'east'], ['east', 1, 0, 'west'], ['north', 0, -1, 'south'], ['south', 0, 1, 'north']];
           const d = dirs[rand.nextInt(4)], wx = x + d[1], wz = z + d[2];
-          if (ICE.has(R.id(wx, a + 1, wz)) || R.id(wx, a + 1, wz) === BID.stone) put(x, a + 1, z, CRY, withProp(CRY, 0, 'facing', d[0]));
+          if (ICE.has(R.id(wx, a + 1, wz)) || R.id(wx, a + 1, wz) === BID.stone) put(x, a + 1, z, CRY, withProp(CRY, 0, 'facing', d[3]));
         }
 
         // ceiling: icicles (hanging down), icicle clusters, large spikes

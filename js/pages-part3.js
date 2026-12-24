@@ -18109,7 +18109,7 @@ function checkWitherBuild(g, x, y, z) {
     });
     defBlock(3211, 'icicle', '冰柱', {
       shape: SH_CROSS, tex: 'icicle_tip', flatIcon: 'i_icicle', render: 'cutout', opaque: false, opacity: 1,
-      solid: false, hardness: 0.5, tool: 'pickaxe', sound: 'glass',
+      solid: false, hardness: 0.5, tool: 'pickaxe', sound: 'glass', needsSupport: true,
       states: ICICLE_STATES,
       texFn: (face, meta) => T((meta & 4) ? 'icicle_tip_merge' : ['icicle_tip', 'icicle_frustum', 'icicle_middle', 'icicle_base'][meta & 3]),
       drops: (m, s) => [[BID.icicle, 1]],

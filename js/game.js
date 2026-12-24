@@ -1304,7 +1304,7 @@ class Game {
       }
     }
     // vanilla survival rules (supports_* tags) for everything else, incl. the data-driven plants
-    if (typeof Features !== 'undefined' && (b.states || b.id >= 1024 || b.needsSupport)) return Features.canSurvive({ id: (a, c, d) => w.getBlock(a, c, d) }, id, meta, x, y, z);
+    if (typeof Features !== 'undefined' && (b.states || b.id >= 1024 || b.needsSupport)) return Features.canSurvive({ id: (a, c, d) => w.getBlock(a, c, d), meta: (a, c, d) => w.getMeta(a, c, d) }, id, meta, x, y, z);
     if (b.needsSupport) return below === 2 || below === 3 || below === 63 || below === 88;
     return true;
   }
