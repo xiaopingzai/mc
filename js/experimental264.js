@@ -315,22 +315,49 @@
   }
   // exposed for the older powder-snow block in mobitems.js so it uses the exact 26.4.1 immune_to_freezing list
   window.__frzImmune = (t) => FREEZE_IMMUNE.has(String(t || ''));
+  // Vanilla has one TicksFrozen value per entity: InsideBlockEffectType.FREEZE adds 1/tick in powder snow,
+  // FreezingMobEffect adds 1/tick, and LivingEntity.tick decays 2/tick when neither applies. The old code kept
+  // powder snow in `frozenT` and the effect in `_ticksFrozen`, so an entity in snow with Freezing took two
+  // independent damage timers (double damage) and the screen/ice-heart overlay ignored Freezing outside snow.
+  function inPowderSnowNow(e) {
+    const g = e && e.game, w = g && g.world;
+    if (!w || BID.powder_snow === undefined) return false;
+    const x = Math.floor(e.pos[0]), z = Math.floor(e.pos[2]);
+    return w.getBlock(x, Math.floor(e.pos[1] + 0.1), z) === BID.powder_snow
+      || w.getBlock(x, Math.floor(e.pos[1] + (e.h || 1.9) * 0.8), z) === BID.powder_snow;
+  }
   function freezeTick(e) {
     if (!e || e.dead) return;
     const eff = e.effectAmp ? e.effectAmp('freezing') : -1;
-    if (!canFreeze(e)) { e._ticksFrozen = Math.max(0, (e._ticksFrozen || 0) - 2); e._frzCycle = 0; return; }
-    if (eff >= 0) e._ticksFrozen = Math.min(TICKS_TO_FREEZE, (e._ticksFrozen || 0) + 1);
-    else e._ticksFrozen = Math.max(0, (e._ticksFrozen || 0) - 2);
-    if ((e._ticksFrozen || 0) >= TICKS_TO_FREEZE) {
-      e._frzCycle = (e._frzCycle || 0) + 1;
-      if (e._frzCycle >= 40) {
-        e._frzCycle = 0;
-        let dmg = eff >= 0 ? 1.5 : 1.0;
-        if (FREEZE_HURTS_EXTRA.has(String(e.type || ''))) dmg *= 5;
-        if (typeof e.hurt === 'function') e.hurt(dmg, { type: 'freeze', freeze: true });
+    const inSnow = inPowderSnowNow(e);
+    const can = canFreeze(e);
+    if (!can || (!inSnow && eff < 0)) e._ticksFrozen = Math.max(0, (e._ticksFrozen || 0) - 2);
+    else e._ticksFrozen = Math.min(TICKS_TO_FREEZE, (e._ticksFrozen || 0) + (inSnow ? 1 : 0) + (eff >= 0 ? 1 : 0));
+    e.frozenT = e._ticksFrozen; // legacy HUD / ice-heart icon reads frozenT
+    // LivingEntity.tick: damage at tickCount % 40 while fully frozen and canFreeze (1.0, or 1.5 with Freezing)
+    const tc = e.age !== undefined ? e.age : ((e.game && e.game.tickCount) || 0);
+    if (can && e._ticksFrozen >= TICKS_TO_FREEZE && tc % 40 === 0) {
+      let dmg = eff >= 0 ? 1.5 : 1.0;
+      if (FREEZE_HURTS_EXTRA.has(String(e.type || ''))) dmg *= 5;
+      if (typeof e.hurt === 'function') e.hurt(dmg, { type: 'freeze', freeze: true });
+    }
+    // LivingEntity.tick (client): visible mob effects emit one particle with 1/4 chance each tick
+    // (1/15 when invisible); FreezingMobEffect uses the official freezing_0..5 snowflake sprite set.
+    if (eff >= 0 && e.game && e.game.particles) {
+      const chance = e.invisible ? 1 / 15 : 0.25;
+      if (Math.random() < chance) {
+        const w = e.w || (e.T && e.T.w) || 0.6, h = e.h || (e.T && e.T.h) || 1.9;
+        e.game.particles.spawn('freezing', e.pos[0] + (Math.random() - 0.5) * w, e.pos[1] + Math.random() * h, e.pos[2] + (Math.random() - 0.5) * w, 1, 1, 1, {});
       }
-    } else e._frzCycle = 0;
+    }
   }
+  window.__frzState = { inPowderSnowNow, canFreeze, freezeTick, TICKS_TO_FREEZE };
+  // vanilla LivingEntityRenderer.isShaking: fully frozen bodies shiver by 0.4*pi degrees
+  window.__frzShakeYaw = function (e, a) {
+    const t = (e && (e._ticksFrozen || e.frozenT)) || 0;
+    if (t < TICKS_TO_FREEZE) return 0;
+    return Math.cos(Math.floor(((e && e.age) || 0) + (a || 0)) * 3.25) * Math.PI * 0.4 * Math.PI / 180;
+  };
 
   // ---- Zombie freezing conversion (26.4.1 Zombie.freezingTracker: 140 ticks in powder snow, then 300 ticks) ----------
   // Zombie -> Frostbite; Husk / Drowned -> Zombie (vanilla convertsToWhenFreezing overrides); ZombieVillager & ZombifiedPiglin never.
@@ -480,9 +507,6 @@
             if (this._fbWetConv >= 0) { if (--this._fbWetConv < 0) { convertMob(this.game, this, 'zombie'); return; } }
             else if (++this._fbWetT >= 600) this._fbWetConv = 300;
           } else { this._fbWetT = -1; this._fbWetConv = -1; }
-        }
-        if (this.game && this.game.particles && (this.age || 0) % 10 === 0 && this._ticksFrozen > 0) {
-          this.game.particles.spawn('effect', this.pos[0], this.pos[1] + this.h * 0.7, this.pos[2], (Math.random() - 0.5) * 0.2, Math.random() * 0.1, (Math.random() - 0.5) * 0.2, { col: [150, 210, 255] });
         }
       }
     }

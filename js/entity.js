@@ -1340,6 +1340,15 @@ class Particles {
       // potion swirls round whoever has an effect, and splash potions' burst (vanilla SpellParticle: 8-40 ticks, the
       // sprite running through the effect frames, in the effects' colour). Missing, they came out as layer 0 - stone
       case 'effect': p.frames = 3; p.base = T('p_effect_0'); p.life = Math.floor(8 / (r() * 0.8 + 0.2)); p.size = 0.06 + r() * 0.04; p.col = extra.col || [255, 255, 255]; break;
+      // 26.4.1 FreezingParticle: official freezing_0..5 snowflakes, slow random drift, gravity 0.003/tick capped
+      // at -0.14, then stays 20 ticks after landing (used by the visible Freezing mob effect)
+      case 'freezing': {
+        p.layer = T('p_freezing_' + (r() * 6 | 0));
+        p.life = Math.max(10, Math.floor(32 / (r() * 0.8 + 0.2) * 0.9));
+        p.size = 0.04;
+        p.vx = (r() * 2 - 1) * 0.01; p.vy = (r() * 2 - 1) * 0.01 * 0.25; p.vz = (r() * 2 - 1) * 0.01;
+        break;
+      }
       case 'bone_meal': p.layer = T('p_effect_' + (r() * 3 | 0)); p.life = 20; p.size = 0.08; p.col = [120, 220, 90]; p.bright = true; break;
       case 'rain': p.layer = T('p_splash_' + (r() * 4 | 0)); p.life = 6; p.size = 0.06; p.grav = 0.04; p.col = [100, 140, 230]; break;
       case 'portal': p.frames = 8; p.base = T('p_generic_0'); p.life = 30 + r() * 20; p.size = 0.06 + r() * 0.05; p.reverse = true; p.bright = true; { const k = r() * 0.6 + 0.4; p.col = [Math.round(230 * k), Math.round(80 * k), 255]; } p.vx *= 0.5; p.vy = p.vy * 0.5 - 0.01; p.vz *= 0.5; break;
@@ -1369,6 +1378,20 @@ class Particles {
     for (const p of this.list) {
       p.px = p.x; p.py = p.y; p.pz = p.z;
       p.age++;
+      if (p.type === 'freezing') {
+        const nx = p.x + p.vx, nz = p.z + p.vz;
+        let ny = p.y + p.vy;
+        const below = w.getBlock(Math.floor(nx), Math.floor(p.y + Math.min(0, p.vy) - 0.001), Math.floor(nz));
+        if (below && SOLIDCUBE[below] && p.vy <= 0) {
+          if (!p.landed) { p.life = p.age + 20; p.landed = true; }
+          p.vy = 0; ny = p.y;
+          p.vx *= 0.55; p.vz *= 0.55;
+        }
+        p.x = nx; p.y = ny; p.z = nz;
+        if (p.vy > -0.14) p.vy = Math.max(-0.14, p.vy - 0.003);
+        if (p.age % 4 === 1) p.light = w.getLight(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z));
+        continue;
+      }
       p.vy -= p.grav;
       let nx = p.x + p.vx, ny = p.y + p.vy, nz = p.z + p.vz;
       if (p.grav > 0) {

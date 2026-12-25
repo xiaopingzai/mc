@@ -3222,6 +3222,9 @@ class Game {
       if (pl && e.sneaking && !e.flying && !(e.pose === 'swim' || e.netSwim)) M4.translate(m, 0, -2 / 16, 0);
       if (!isPlayer && e.prevBodyYaw !== undefined) { let d = e.bodyYaw - e.prevBodyYaw; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; by = e.prevBodyYaw + d * a; }
       M4.rotY(m, by);
+      // 26.4.1 LivingEntityRenderer.isShaking: a fully frozen living body shivers by 0.4*pi degrees
+      // (vanilla adds Mth.cos(floor(ageInTicks) * 3.25) * PI * 0.4 to bodyRot in degrees)
+      if ((e._ticksFrozen || e.frozenT || 0) >= 140) M4.rotY(m, Math.cos(Math.floor((e.age || 0) + a) * 3.25) * Math.PI * 0.4 * Math.PI / 180);
       // swimming / crawling: lie forward (tilted with the view while swimming), like vanilla's setupRotations
       const sw = pl ? lerp(e.prevSwimAmt || 0, e.swimAmt || 0, a) : 0;
       if (pl && e.gliding) {
