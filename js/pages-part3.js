@@ -18574,36 +18574,167 @@ function checkWitherBuild(g, x, y, z) {
     ['frozen_ocean', 'deep_frozen_ocean', 'frozen_peaks', 'frozen_river', 'jagged_peaks', 'snowy_slopes'].forEach((n) => add(n, Object.assign({}, entry)));
   } catch (e) { console.warn('26.4 stray spawns', e); }
 
-  // ---- Icicle growth / melt (vanilla IcicleBlock + SpeleothemBlock) ------------------------------------------------
-  // Hanging icicles under packed ice grow a tip downwards (max 4 blocks long, 0.011377778 per random tick, like
-  // vanilla); block light above 4 or magma within two blocks below melts them (dropping an icicle). Upward spikes
-  // (corals of the floor) do not grow. This is deliberately lightweight: the world's random tick table calls it.
+  // ---- Icicle: vanilla SpeleothemBlock / IcicleBlock random tick, falling stalactite, drip snow, ice crystal chime --
+  // Sourced from the 26.4.1 jar: IcicleBlock.randomTick, SpeleothemBlock.growStalactiteOrStalagmiteIfPossible/
+  // spawnFallingStalactite, AmbientIceCrystalBlockSoundsPlayer, IceCrystalBlock.animateTick.
+  let FallingIcicleClass = null;
   try {
-    if (typeof BLOCK_RANDOM_TICK !== 'undefined') {
+    FallingIcicleClass = class FallingIcicle extends FallingBlock {
+      constructor(g, x, y, z, id, meta) {
+        super(g, x, y, z, id, meta);
+        // thickness bits 0-1 (0 tip, 1 frustum, 2 middle, 3 base), bit 2 tip_merge, bit 3 up, bit 4 attached
+        this.tip = (meta & 4) !== 0 || (meta & 3) === 0;
+        this.startY = y; this.dmgPer = 6; this.hitSet = new Set();
+      }
+      tick() {
+        this.savePrev(); this.age++;
+        this.vel[1] = (this.vel[1] - 0.04) * 0.98;
+        this.move(0, this.vel[1], 0);
+        // Vanilla FallingBlockEntity hurtEntities: a falling tip hurts what it passes through, damage growing with
+        // distance fallen (1.0 x size per block, capped at 40)
+        if (this.tip && this.vel[1] < 0) {
+          const x0 = this.pos[0] - 0.45, x1 = this.pos[0] + 0.45, z0 = this.pos[2] - 0.45, z1 = this.pos[2] + 0.45;
+          const y0 = this.pos[1], y1 = this.pos[1] + 0.95;
+          const hit = (e) => {
+            if (!e || e === this || e.dead || e.deathTime > 0 || !e.hurt || this.hitSet.has(e) || e.noFallHurt) return;
+            let b = null; try { b = e.box(); } catch (err) { } if (!b) return;
+            if (b[3] <= x0 || b[0] >= x1 || b[4] <= y0 || b[1] >= y1 || b[5] <= z0 || b[2] >= z1) return;
+            this.hitSet.add(e);
+            const dmg = Math.min(40, Math.max(1, Math.floor((Math.max(1 + this.startY - this.pos[1], 5)) * this.dmgPer)));
+            e.hurt(dmg, { type: 'falling_stalactite', player: true, knockFrom: [this.pos[0], this.pos[1] + 1, this.pos[2]] });
+          };
+          hit(this.game.player);
+          for (const e of this.game.entities) hit(e);
+        }
+        if (this.onGround || this.age > 600) {
+          this.dead = true;
+          const x = Math.floor(this.pos[0]), z = Math.floor(this.pos[2]);
+          let y = Math.floor(this.pos[1] + 0.5);
+          const free = (yy) => { const c = this.world.getBlock(x, yy, z); return c === 0 || REPLACEABLE[c]; };
+          for (let k = 0; k < 8 && this.onGround && !free(y) && SOLIDCUBE[this.world.getBlock(x, y, z)]; k++) y++;
+          if (free(y)) {
+            this.world.setBlock(x, y, z, this.blockId, this.meta);
+            if (this.tip) { if (!Sound.ev('block.icicle.land', [x + 0.5, y + 0.5, z + 0.5], 0.8, 1)) Sound.ev('block.glass.break', [x + 0.5, y + 0.5, z + 0.5], 0.7, 0.8); }
+          } else this.game.dropItem(this.pos[0], this.pos[1], this.pos[2], makeStack(this.blockId, 1));
+        }
+      }
+    };
+  } catch (e) { console.warn('26.4 falling icicle', e); }
+
+  try {
+    if (typeof BLOCK_RANDOM_TICK !== 'undefined' && BID.icicle !== undefined) {
+      // IcicleBlock.randomTick: startPos = a hanging column's top (no icicle above) or a floor spike's bottom
+      // (no icicle below). Only non-start pieces can melt. A melting stalagmite, or a tip/tip_merge with a block
+      // (not air) under it, breaks and drops; every other melting piece sends the whole stalactite down as falling
+      // blocks. A melting piece above magma never grows (wouldMelt also blocks canGrow).
+      const spawnFalling = (g, x, y, z, id, meta) => {
+        if (!FallingIcicleClass) { if (g.breakBlock) g.breakBlock(x, y, z, true, false); return; }
+        const w = g.world, col = [];
+        let yy = y, mm = meta, guard = 0;
+        while (guard++ < 24 && w.getBlock(x, yy, z) === id && !(mm & 8)) {
+          col.push([yy, mm]);
+          if ((mm & 4) || (mm & 3) === 0) break;     // a tip or tip_merge ends the hanging column
+          yy--; mm = w.getMeta(x, yy, z);
+        }
+        if (!col.length) return;
+        const topY = y, ents = [];
+        for (const [cy, cm] of col) {
+          w.setBlock(x, cy, z, 0, 0);
+          const en = new FallingIcicleClass(g, x, cy, z, id, cm);
+          if (en.tip) en.dmgPer = Math.max(1 + topY - cy, 6);
+          ents.push(en);
+        }
+        for (const en of ents) g.entities.push(en);
+        if (g.flushMesh) g.flushMesh();
+      };
       BLOCK_RANDOM_TICK.icicle = (g, x, y, z, id, meta) => {
         const w = g && g.world; if (!w || BID.icicle === undefined) return;
-        const bright = typeof w.blockLightAt === 'function' ? w.blockLightAt(x, y, z) : 0;
-        const below1 = w.getBlock(x, y - 1, z), below2 = w.getBlock(x, y - 2, z);
-        if (bright > 4 || (typeof g.dryAt === 'function' && g.dryAt(x, z)) || below1 === BID.magma_block || below2 === BID.magma_block) {
-          if (g.breakBlock) g.breakBlock(x, y, z, true, true); else w.setBlock(x, y, z, 0, 0);
+        const isUp = !!(meta & 8);
+        const above = w.getBlock(x, y + 1, z), below = w.getBlock(x, y - 1, z);
+        // isStalactiteStartPos / isStalagmiteStartPos: no icicle of this block above/below (direction ignored)
+        const isStart = isUp ? (below !== id) : (above !== id);
+        const light = typeof w.blockLightAt === 'function' ? w.blockLightAt(x, y, z) : 0;
+        const b1 = w.getBlock(x, y - 1, z), b2 = w.getBlock(x, y - 2, z);
+        // wouldMelt: WATER_EVAPORATES (dry biomes), block light > 4, or magma_block in the two blocks below
+        const wouldMelt = light > 4 || (typeof g.dryAt === 'function' && g.dryAt(x, z)) || b1 === BID.magma_block || b2 === BID.magma_block;
+        if (!isStart && wouldMelt) {
+          const tipLike = (meta & 4) !== 0 || (meta & 3) === 0;
+          if (isUp || (tipLike && below !== 0)) {
+            if (g.breakBlock) g.breakBlock(x, y, z, true, false); else w.setBlock(x, y, z, 0, 0);
+          } else spawnFalling(g, x, y, z, id, meta);
           return;
         }
-        if (meta & 8) return;                       // floor spikes do not grow
-        if (Math.random() >= 0.011377778) return;  // SpeleothemBlock.randomTick
-        let ry = y, guard = 0;
-        while (guard++ < 8 && w.getBlock(x, ry + 1, z) === id && !(w.getMeta(x, ry + 1, z) & 8)) ry++;
-        if (w.getBlock(x, ry + 1, z) !== BID.packed_ice) return;  // IcicleBlock.canGrow: packed ice above the start
-        let ty = ry, len = 1, tm = w.getMeta(x, ry, z);
-        while (len < 4 && w.getBlock(x, ty - 1, z) === id && !(w.getMeta(x, ty - 1, z) & 8)) { ty--; len++; tm = w.getMeta(x, ty, z); }
-        if (len >= 4) return;                        // short tips only, total length 4 like getMaxGrowthLength
-        if ((tm & 3) !== 0 || (tm & 4)) return;      // must end in an unmerged tip
-        if (w.getBlock(x, ty - 1, z) !== 0) return;  // cannot grow into water or blocks
-        w.setBlock(x, ty, z, id, (tm & ~3) | 1, 1);  // old tip becomes a frustum
-        w.setBlock(x, ty - 1, z, id, 0, 1);          // new hanging tip
+        // SpeleothemBlock.randomTick: only the top of a hanging column grows (floor spikes never do), 0.011377778
+        if (isUp || !isStart || Math.random() >= 0.011377778) return;
+        // IcicleBlock.canGrow: packed ice above, not wouldMelt, and the state at the start is a stalactite
+        if (wouldMelt || above !== BID.packed_ice) return;
+        // findTip(..., max 4, includeMergedTip = false): the column must end in a plain TIP within 4 blocks
+        let ty = y, tm = meta, tip = (tm & 4) === 0 && (tm & 3) === 0;
+        for (let i = 1; i < 4 && !tip; i++) {
+          const ny = y - i, nid = w.getBlock(x, ny, z);
+          if (nid !== id) break;                      // pathPredicate
+          const nm = w.getMeta(x, ny, z);
+          if (nm & 8) break;                          // another direction ends the path
+          ty = ny; tm = nm; tip = (tm & 4) === 0 && (tm & 3) === 0;
+        }
+        if (!tip) return;
+        // isFreeHangingStalactite + canTipGrow: the cell below the tip must be air (no fluid, no block)
+        if (w.getBlock(x, ty - 1, z) !== 0) return;
+        w.setBlock(x, ty, z, id, (tm & ~7) | 1, 1);    // old tip becomes a frustum
+        w.setBlock(x, ty - 1, z, id, 0, 1);            // new hanging tip (tip, down, not merged, not attached)
         if (g.flushMesh) g.flushMesh();
       };
     }
   } catch (e) { console.warn('26.4 icicle ticks', e); }
+
+  // Client-side block animation (vanilla IceCrystalBlock.animateTick + IcicleBlock.animateTick): once a second look
+  // for ice crystals on packed ice and free-hanging icicle tips near the player; every tick each crystal has a 1/250
+  // chance to play its ambient chime and each tip a 2% chance to drip a snow-dust particle.
+  try {
+    if (typeof Game !== 'undefined' && Game.prototype.ambientParticles) {
+      const baseAmbient = Game.prototype.ambientParticles;
+      Game.prototype.ambientParticles = function (...a) {
+        const r = baseAmbient.apply(this, a);
+        try {
+          const p = this.player, w = this.world;
+          if (!p || !w || BID.ice_crystal === undefined || BID.icicle === undefined) return r;
+          const t = this.tickCount | 0, st = this.__deepFreezeFx || (this.__deepFreezeFx = { t: -999, crystals: [], icicles: [] });
+          if (t - st.t >= 20) {
+            st.t = t; st.crystals.length = 0; st.icicles.length = 0;
+            const px = Math.floor(p.pos[0]), py = Math.floor(p.pos[1]), pz = Math.floor(p.pos[2]);
+            for (let x = px - 12; x <= px + 12; x++) for (let z = pz - 12; z <= pz + 12; z++) for (let y = py - 8; y <= py + 8; y++) {
+              const id = w.getBlock(x, y, z);
+              if (id === BID.ice_crystal) {
+                if (w.getBlock(x, y - 1, z) === BID.packed_ice && st.crystals.length < 64) st.crystals.push([x, y, z]);
+              } else if (id === BID.icicle) {
+                const m = w.getMeta(x, y, z);
+                // plain hanging tip: vertical_direction down, thickness tip (not tip_merge); attached/waterlogged ignored
+                if ((m & 12) === 0 && (m & 3) === 0 && st.icicles.length < 64) st.icicles.push([x, y, z]);
+              }
+            }
+          }
+          for (const c of st.crystals) {
+            if (w.getBlock(c[0], c[1], c[2]) !== BID.ice_crystal || w.getBlock(c[0], c[1] - 1, c[2]) !== BID.packed_ice) continue;
+            if (Math.random() < 1 / 250) {
+              const pos = [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5];
+              if (!Sound.ev('block.ice_crystal.ambient', pos, 1, 1)) Sound.ev('block.amethyst_block.chime', pos, 0.8, 1.15);
+            }
+          }
+          for (const c of st.icicles) {
+            if (w.getBlock(c[0], c[1], c[2]) !== BID.icicle) continue;
+            const m = w.getMeta(c[0], c[1], c[2]);
+            if ((m & 12) !== 0 || (m & 3) !== 0) continue;
+            if (Math.random() < 0.02) {
+              const q = this.particles.spawn('block', c[0] + 0.5, c[1] + 0.25, c[2] + 0.5, 0, 0, 0, { id: BID.snow_block || 33, meta: 0 });
+              if (q) { q.size = 0.055; q.life = 14 + (Math.random() * 8 | 0); }
+            }
+          }
+        } catch (e) { if (!this.__dfxWarn) { this.__dfxWarn = 1; console.warn('26.4 deep freeze fx', e); } }
+        return r;
+      };
+    }
+  } catch (e) { console.warn('26.4 deep freeze client fx', e); }
+
   // these blocks are registered after js/world.js ran: rebuild the world's block tables so 26.4 slabs/stairs/walls,
   // ice crystals, icicles and brittle ice get their real opacity / light / solid-cube flags (without this every new
   // block kept the default opacity 15: ice crystals and icicles rendered pitch black and slabs blocked light like stone)
@@ -36038,21 +36169,28 @@ const Skins = (() => {
     if (!presetsP) presetsP = new Promise((res) => { const s = document.createElement('script'); s.src = 'js/skins_data.js'; s.onload = () => res(self.SKIN_PRESETS || []); s.onerror = () => res([]); document.head.appendChild(s); });
     return presetsP;
   }
-  // an image -> a 64 x 64 skin canvas (vanilla SkinTextureDownloader.processLegacySkin for 64 x 32 ones)
-  // HD skins (128 x 128 / 256 x 256) are scaled down first; drawing 128 x 128 at (0, 0) on a
-  // 64 x 64 canvas would keep only the top-left quarter and produce a broken model.
+  // an image -> a skin canvas. 64 x 64 skins stay 64 x 64; 64 x 32 legacy skins are expanded like vanilla
+  // SkinTextureDownloader.processLegacySkin. 128 x 128 and 256 x 256 HD skins keep their original pixels (no
+  // down-scaling: the player model has matching 128/256 UV sets, so HD detail stays sharp).
   function normalize(img) {
-    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
-    const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
     const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
     const legacy = sh * 2 === sw && sw >= 64 && sw % 2 === 0;
-    const dw = 64, dh = legacy ? 32 : 64;
+    // square HD skins: keep 128 or 256 (larger ones scaled down to 256), other sizes go to 64
+    const square = sw === sh && sw >= 128 && sw <= 512 && sw % 2 === 0;
+    const hd = square ? (sw >= 256 ? 256 : 128) : 0;
+    const size = hd || 64;
+    const cv = document.createElement('canvas'); cv.width = size; cv.height = size;
+    const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
+    // 64 x 32 legacy images are laid out for a 64 x 32 canvas and expanded below; everything else fills its canvas
+    const dw = legacy ? 64 : size, dh = legacy ? 32 : size; // 128/256 HD: fill the whole square (not squeezed into 64 wide)
+    if (legacy) { cv.width = 64; cv.height = 64; }
     x.drawImage(img, 0, 0, sw, sh, 0, 0, dw, dh);
     if (legacy) {
       const copy = (sx, sy, dx, dy, w, h) => { const d = x.getImageData(sx, sy, w, h), o = x.createImageData(w, h); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) for (let k = 0; k < 4; k++) o.data[(j * w + i) * 4 + k] = d.data[(j * w + (w - 1 - i)) * 4 + k]; x.putImageData(o, sx + dx, sy + dy); };
       copy(4, 16, 16, 32, 4, 4); copy(8, 16, 16, 32, 4, 4); copy(0, 20, 24, 32, 4, 12); copy(4, 20, 16, 32, 4, 12); copy(8, 20, 8, 32, 4, 12); copy(12, 20, 16, 32, 4, 12);
       copy(44, 16, -8, 32, 4, 4); copy(48, 16, -8, 32, 4, 4); copy(40, 20, 0, 32, 4, 12); copy(44, 20, -8, 32, 4, 12); copy(48, 20, -16, 32, 4, 12); copy(52, 20, -8, 32, 4, 12);
     }
+    if (hd) cv.hd = hd;
     // 保留皮肤原本的透明度：没画/透明的像素（例如缺了一条腿、只剩几十个像素的皮肤、镂空皮肤）
     // 保持透明，不再强行补成不透明（以前会把透明像素补成黑块，和 Java 版看到的不一样）。
     // 也不改动完全画满的第二层（帽子/外套）——它属于皮肤本身，要和 Java 版一样显示出来。
@@ -36201,16 +36339,47 @@ const Skins = (() => {
     return e.look || null;
   }
   function initModels(r) {
-    if (r.models.steve_slim) return;
-    const P = (parts) => { for (const p of parts) p.mesh = r.makeModelPart(p.boxes, 64, 64); return { parts }; };
-    // slim arms (vanilla PlayerModel slim: 3 px wide, the pivot in the same place)
-    r.models.steve_slim = P(r.models.steve.parts.map((p) => {
+    if (r._skinModelsBuilt) return;
+    // The player models exist for 64 x 64 skins (render.js), plus 128 x 128 and 256 x 256 HD variants. HD skins are
+    // the standard 64-layout scaled 2x / 4x, so the same 64-grid UVs map onto the full-resolution texture
+    // (normalised 8/64 = 16/128) - no re-scaling of UV numbers. A 128 skin is kept at full resolution instead of
+    // being down-sampled to 64 (which blurred / lost its detail).
+    const base = r.models.steve.parts;
+    const slimOf = (parts) => parts.map((p) => {
       if (p.name === 'rarm') return { name: 'rarm', pivot: [5.5, 22, 0], boxes: [[40, 16, -1.5, -10, -2, 3, 12, 4], [40, 32, -1.5, -10, -2, 3, 12, 4, 0.25]] };
       if (p.name === 'larm') return { name: 'larm', pivot: [-5.5, 22, 0], boxes: [[32, 48, -1.5, -10, -2, 3, 12, 4], [48, 48, -1.5, -10, -2, 3, 12, 4, 0.25]] };
       return { name: p.name, pivot: p.pivot, boxes: p.boxes, rotX: p.rotX, rotY: p.rotY, parent: p.parent };
-    }));
-    r.models.arm_slim = P([{ name: 'arm', pivot: [0, 0, 0], boxes: [[40, 16, -1.5, -10, -2, 3, 12, 4], [40, 32, -1.5, -10, -2, 3, 12, 4, 0.25]] }]);
-    r.models.arm_left_slim = P([{ name: 'arm', pivot: [0, 0, 0], boxes: [[32, 48, -1.5, -10, -2, 3, 12, 4], [48, 48, -1.5, -10, -2, 3, 12, 4, 0.25]] }]);
+    });
+    const armWide = [{ name: 'arm', pivot: [0, 0, 0], boxes: [[40, 16, -2, -10, -2, 4, 12, 4], [40, 32, -2, -10, -2, 4, 12, 4, 0.25]] }];
+    const armLeftWide = [{ name: 'arm', pivot: [0, 0, 0], boxes: [[32, 48, -2, -10, -2, 4, 12, 4], [48, 48, -2, -10, -2, 4, 12, 4, 0.25]] }];
+    const armSlim = [{ name: 'arm', pivot: [0, 0, 0], boxes: [[40, 16, -1.5, -10, -2, 3, 12, 4], [40, 32, -1.5, -10, -2, 3, 12, 4, 0.25]] }];
+    const armLeftSlim = [{ name: 'arm', pivot: [0, 0, 0], boxes: [[32, 48, -1.5, -10, -2, 3, 12, 4], [48, 48, -1.5, -10, -2, 3, 12, 4, 0.25]] }];
+    const mk = (name, size, parts) => {
+      const ps = parts.map((p) => ({ name: p.name, pivot: p.pivot, boxes: p.boxes, rotX: p.rotX, rotY: p.rotY, parent: p.parent }));
+      for (const p of ps) p.mesh = r.makeModelPart(p.boxes, 64, 64);
+      r.models[name] = { parts: ps };
+    };
+    for (const size of [64, 128, 256]) {
+      const suf = size === 64 ? '' : '_' + size;
+      const wide = slimOf(base).map((p) => {
+        // slimOf returns slim arms; wide uses the original arm boxes
+        if (p.name === 'rarm') return { name: 'rarm', pivot: base.find((q) => q.name === 'rarm').pivot, boxes: base.find((q) => q.name === 'rarm').boxes };
+        if (p.name === 'larm') return { name: 'larm', pivot: base.find((q) => q.name === 'larm').pivot, boxes: base.find((q) => q.name === 'larm').boxes };
+        return p;
+      });
+      if (!r.models['steve' + suf]) mk('steve' + suf, size, wide);
+      mk('steve' + suf + '_slim', size, slimOf(base));
+      mk('arm' + suf, size, armWide);
+      mk('arm_left' + suf, size, armLeftWide);
+      mk('arm' + suf + '_slim', size, armSlim);
+      mk('arm_left' + suf + '_slim', size, armLeftSlim);
+    }
+    r._skinModelsBuilt = true;
+  }
+  // how a skin is drawn: HD size (0 for 64) and arm model
+  function modelInfo(l) {
+    const cv = l && l.skin ? canv.get(l.skin) : null;
+    return { hd: (cv && cv.hd && cv.hd > 64) ? cv.hd : 0, slim: !!(l && l.slim) || !!(cv && cv.slim) };
   }
   // ---- 基岩版皮肤包导入（.mcpack / .mcaddon / .zip：skins.json + *.png + 可选 cape 与 .lang 名称）----
   const u16 = (d, o) => d[o] | (d[o + 1] << 8);
@@ -36458,7 +36627,17 @@ const Skins = (() => {
     const im = await blobImage(file);
     const id = importCustom(im, !!defaultSlim, name.replace(/\.[^.]+$/, ''));
     const q = customList().find((c) => 'u:' + c.id === id);
-    return { packName: '', skins: [{ id, name: (q && q.name) || name, slim: !!defaultSlim, cape: null }], capes: [], errors: [] };
+    // 相册选图在 iPhone 上可能被转成 JPG：没有透明通道，镂空处会变成实心底色，提示换 PNG/粘贴
+    let notice = '';
+    if (!( /^image\/png$/i.test(file.type || '') || /\.png$/i.test(name) )) {
+      try {
+        const c = document.createElement('canvas'); c.width = 64; c.height = 64; const x = c.getContext('2d'); x.drawImage(im, 0, 0, 64, 64);
+        const d = x.getImageData(0, 0, 64, 64).data; let transparent = 0;
+        for (let i = 3; i < d.length; i += 4) if (d[i] < 128) transparent++;
+        if (!transparent) notice = '图片不是 PNG，透明背景可能已丢失（建议用 PNG 或直接粘贴）';
+      } catch (e) { }
+    }
+    return { packName: '', skins: [{ id, name: (q && q.name) || name, slim: !!defaultSlim, cape: null }], capes: [], errors: [], notice };
   }
   // 在「披风」页导入：PNG 当作独立披风；基岩包导入全部内容并返回其中的披风
   async function importCapeFile(file) {
@@ -36482,9 +36661,9 @@ const Skins = (() => {
     presets, load, normalize, customList, importCustom, removeCustom, javaSkin: jskin, loadUrlSkin, urlSkinName,
     absorbAccount, accountLook, importSkinFile, importCapeFile,
     javaId(name) { const k = String(name || '').trim().toLowerCase(); return k ? 'j:' + k : null; },
-    modelOf(g, e) { const l = lookOf(g, e); const cv = l && l.skin && canv.get(l.skin); const slim = !!(l && l.slim) || !!(cv && cv.slim); if (slim) { initModels(g.renderer); return 'steve_slim'; } return 'steve'; },
+    modelOf(g, e) { const l = lookOf(g, e), m = modelInfo(l); if (m.hd || m.slim) initModels(g.renderer); return 'steve' + (m.hd ? '_' + m.hd : '') + (m.slim ? '_slim' : ''); },
     texOf(g, e) { const l = lookOf(g, e); return tex(g.renderer, l && l.skin); },
-    armOf(g, left) { const l = lookOf(g, g.player); if (l && l.slim) { initModels(g.renderer); return left ? 'arm_left_slim' : 'arm_slim'; } return left ? 'arm_left' : 'arm'; },
+    armOf(g, left) { const l = lookOf(g, g.player), m = modelInfo(l); if (m.hd || m.slim) initModels(g.renderer); return 'arm' + (left ? '_left' : '') + (m.hd ? '_' + m.hd : '') + (m.slim ? '_slim' : ''); },
     setPreview(l) { preview = l; },
     preview() { return preview; },
     // what this player wears, for the others in a room (and the decorations it owns: cosmetics.js)
@@ -36616,9 +36795,25 @@ class WardrobeScreen extends FormScreen {
       this.customs.push({ id: s.skin.slice(2), name: '已保存的自定义皮肤', png: s.png, slim: !!s.slim });
     }
     this.fileInput = null; this.capeInput = null;
-    this.yaw = 0.5; this.drag = null; this.busy = false;
+    this.yaw = Math.PI; this.drag = null; this.busy = false; // start facing the camera (front), not the back
     Skins.presets().then((l) => { this.list = l; for (const p of l) Skins.load('p:' + p.id).catch(() => { }); if (this.game.ui.screen === this) this.layout(); });
     Account.loadGate();
+    if (!WardrobeScreen._clip) {
+      WardrobeScreen._clip = true;
+      // 粘贴 / 拖入皮肤图片（手机相册选图可能转成 JPG 丢掉透明，粘贴原图更稳）
+      document.addEventListener('paste', (e) => {
+        const sc = this.game.ui.screen; if (!(sc instanceof WardrobeScreen) || sc.tab !== 'skin' || sc.busy) return;
+        const t = e.target; if (t && /^(INPUT|TEXTAREA)$/.test(t.tagName || '')) return;
+        const items = (e.clipboardData && e.clipboardData.items) || [];
+        for (const it of items) if (it.type && it.type.startsWith('image/')) { const f = it.getAsFile(); if (f) { e.preventDefault(); sc.onLocalSkin(f); return; } }
+      });
+      document.addEventListener('dragover', (e) => { const sc = this.game.ui.screen; if (sc instanceof WardrobeScreen && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault(); });
+      document.addEventListener('drop', (e) => {
+        const sc = this.game.ui.screen; if (!(sc instanceof WardrobeScreen) || sc.busy) return;
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (!f) return;
+        e.preventDefault(); if (sc.tab === 'cape' && /\.(png|jpe?g|webp)$/i.test(f.name || '')) sc.onCapeFile(f); else sc.onLocalSkin(f);
+      });
+    }
   }
   get dirty() {
     const s = (Account.data && Account.data.skin) || {};
@@ -36747,9 +36942,8 @@ class WardrobeScreen extends FormScreen {
     try {
       const im = await Skins.loadUrlSkin(url);
       const id = Skins.importCustom(im, this.look.slim, Skins.urlSkinName(url));
-      this.customs = Skins.customList(); this.look.skin = id;
-      this.say('已从链接导入皮肤');
-      if (Account.loggedIn && !Account.isLocal) await this.saveLook();
+      this.customs = Skins.customList(); this.look.skin = id; this.yaw = Math.PI;
+      await this.saveImported('已从链接导入皮肤并应用' + ((im.naturalWidth || im.width) >= 128 ? '（高清）' : ''));
     } catch (e) { this.say((e && e.message) || '皮肤链接读取失败', true); }
     this.busy = false; this.layout();
   }
@@ -36757,9 +36951,21 @@ class WardrobeScreen extends FormScreen {
     const n = nameOnly(this.mojang || '');
     if (n.length < 3) { this.say('输入正版玩家名（3–16 个英文字母、数字或下划线）', true); return; }
     this.busy = true; this.say('正在查找 ' + n + ' 的皮肤…'); this.layout();
-    try { const cv = await Skins.load('m:' + n); this.look.skin = 'm:' + n; this.look.slim = !!cv.slim; this.say('找到了：' + n + (cv.slim ? '（纤细手臂）' : '（经典手臂）')); }
+    try { const cv = await Skins.load('m:' + n); this.look.skin = 'm:' + n; this.look.slim = !!cv.slim; this.yaw = Math.PI; await this.saveImported('已找到并应用：' + n + (cv.slim ? '（纤细手臂）' : '（经典手臂）')); }
     catch (e) { this.say(e.message, true); }
     this.busy = false; this.layout();
+  }
+  // 导入/换肤后立即应用并保存：游客存到本机账号，登入的账号同步到云端（不必再手动点“保存”，
+  // 之前导入完直接返回时皮肤会没被选中/刷新后丢失）
+  async saveImported(msg) {
+    try {
+      const look = Skins.accountLook(this.look);
+      await Account.update({ skin: look }, { strict: !Account.isLocal });
+      this.say(msg + (Account.isLocal ? '，已保存到本机' : '，已保存到账号'));
+    } catch (e) {
+      this.say(msg + '；但账号同步失败，只保存在这台设备：' + ((e && e.message) || '网络错误'), true);
+    }
+    if (this.game.net && typeof this.game.net.sendLook === 'function') this.game.net.sendLook();
   }
   pickLocalSkin() {
     if (!this.fileInput) {
@@ -36778,16 +36984,20 @@ class WardrobeScreen extends FormScreen {
       this.customs = Skins.customList();
       if (res.skins && res.skins.length) {
         const sk = res.skins[0];
-        this.look.skin = sk.id; this.look.slim = !!sk.slim;
+        this.look.skin = sk.id; this.look.slim = !!sk.slim; this.yaw = Math.PI;
         if (sk.cape) this.look.cape = sk.cape;
         const ns = res.skins.length, nc = res.capes ? res.capes.length : 0, err = res.errors ? res.errors.length : 0;
-        let msg = ns > 1 ? `已导入 ${ns} 个皮肤` : '已导入皮肤';
+        let hd = 0; try { const cv = await Skins.load(sk.id); hd = (cv && cv.hd) || 0; } catch (e) { }
+        let msg = ns > 1 ? `已导入 ${ns} 个皮肤` : (hd ? `已导入 ${hd}×${hd} 高清皮肤` : '已导入皮肤');
         if (nc) msg += `和 ${nc} 个披风`;
         if (err) msg += `（${err} 项跳过）`;
-        this.say(msg);
+        if (res.notice) msg += '；' + res.notice;
+        await this.saveImported(msg);
+      } else {
+        let msg = res.capes && res.capes.length ? `已导入披风：${res.capes[0].name}` : '已导入';
+        if (res.notice) msg += '；' + res.notice;
+        await this.saveImported(msg);
       }
-      // 登录玩家导入后直接上传到账号：换设备登录时不必再手动点保存
-      if (Account.loggedIn && !Account.isLocal) await this.saveLook();
     } catch (e) { this.say((e && e.message) || '导入失败', true); }
     this.busy = false; this.layout();
   }
@@ -36814,9 +37024,9 @@ class WardrobeScreen extends FormScreen {
         this.look.cape = res.capes[0].id;
         let msg = '已导入披风：' + res.capes[0].name;
         if (res.skins && res.skins.length) msg += `（同时导入 ${res.skins.length} 个皮肤）`;
-        this.say(msg);
+        if (res.notice) msg += '；' + res.notice;
+        await this.saveImported(msg);
       }
-      if (Account.loggedIn && !Account.isLocal) await this.saveLook();
     } catch (e) { this.say((e && e.message) || '披风导入失败', true); }
     this.busy = false; this.layout();
   }
@@ -36851,7 +37061,7 @@ class WardrobeScreen extends FormScreen {
       c.strokeStyle = w.sel ? '#FFFFFF' : '#555555'; c.lineWidth = 1; c.strokeRect(w.x + 0.5, w.y + 0.5, w.w - 1, w.h - 1);
       if (w.skinIcon !== undefined) {
         const img = w.skinIcon ? this.faceOf(w.skinIcon) : this.game.renderer.images.steve;
-        if (img) { c.drawImage(img, 8, 8, 8, 8, w.x + 4, w.y + 4, w.w - 8, w.h - 8); c.drawImage(img, 40, 8, 8, 8, w.x + 3, w.y + 3, w.w - 6, w.h - 6); }
+        if (img) { const u = (img.width || 64) / 64; c.drawImage(img, 8 * u, 8 * u, 8 * u, 8 * u, w.x + 4, w.y + 4, w.w - 8, w.h - 8); c.drawImage(img, 40 * u, 8 * u, 8 * u, 8 * u, w.x + 3, w.y + 3, w.w - 6, w.h - 6); }
       } else if (w.capeIcon) { Capes.drawFlat(c, w.capeIcon, w.x + 4, w.y + 3, 2, w.locked); if (w.locked) drawIcon(c, 'lock', w.x + w.w - 11, w.y + w.h - 11, 1, '#FFD24A'); }
       else if (w.cosIcon) { Cosmetics.drawIcon(c, w.cosIcon, w.x + 2, w.y + 2, w.w - 4, w.locked); if (w.locked) drawIcon(c, 'lock', w.x + w.w - 11, w.y + w.h - 11, 1, '#FFD24A'); }
       else Font.center(c, '无', w.x + w.w / 2, w.y + w.h / 2 - 4, '#A0A0A0');
@@ -36862,8 +37072,7 @@ class WardrobeScreen extends FormScreen {
   drawExtra(ui) {
     const c = ui.ctx, P = this.pv(), g = this.game;
     drawCard(c, P.x - 2, P.y - 2, P.w + 4, P.h + 4, false);
-    // the turning preview (it turns by itself unless dragged)
-    if (!this.drag) this.yaw += 0.01;
+    // the preview starts facing the camera; drag to turn it (no auto-spin, so the imported face is always visible first)
     Skins.setPreview(this.look);
     const cv = g.renderer.playerPreview(g, ui, P.x, P.y, P.w, P.h, { yaw: this.yaw });
     Skins.setPreview(null);

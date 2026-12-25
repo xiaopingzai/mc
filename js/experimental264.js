@@ -522,36 +522,167 @@
     ['frozen_ocean', 'deep_frozen_ocean', 'frozen_peaks', 'frozen_river', 'jagged_peaks', 'snowy_slopes'].forEach((n) => add(n, Object.assign({}, entry)));
   } catch (e) { console.warn('26.4 stray spawns', e); }
 
-  // ---- Icicle growth / melt (vanilla IcicleBlock + SpeleothemBlock) ------------------------------------------------
-  // Hanging icicles under packed ice grow a tip downwards (max 4 blocks long, 0.011377778 per random tick, like
-  // vanilla); block light above 4 or magma within two blocks below melts them (dropping an icicle). Upward spikes
-  // (corals of the floor) do not grow. This is deliberately lightweight: the world's random tick table calls it.
+  // ---- Icicle: vanilla SpeleothemBlock / IcicleBlock random tick, falling stalactite, drip snow, ice crystal chime --
+  // Sourced from the 26.4.1 jar: IcicleBlock.randomTick, SpeleothemBlock.growStalactiteOrStalagmiteIfPossible/
+  // spawnFallingStalactite, AmbientIceCrystalBlockSoundsPlayer, IceCrystalBlock.animateTick.
+  let FallingIcicleClass = null;
   try {
-    if (typeof BLOCK_RANDOM_TICK !== 'undefined') {
+    FallingIcicleClass = class FallingIcicle extends FallingBlock {
+      constructor(g, x, y, z, id, meta) {
+        super(g, x, y, z, id, meta);
+        // thickness bits 0-1 (0 tip, 1 frustum, 2 middle, 3 base), bit 2 tip_merge, bit 3 up, bit 4 attached
+        this.tip = (meta & 4) !== 0 || (meta & 3) === 0;
+        this.startY = y; this.dmgPer = 6; this.hitSet = new Set();
+      }
+      tick() {
+        this.savePrev(); this.age++;
+        this.vel[1] = (this.vel[1] - 0.04) * 0.98;
+        this.move(0, this.vel[1], 0);
+        // Vanilla FallingBlockEntity hurtEntities: a falling tip hurts what it passes through, damage growing with
+        // distance fallen (1.0 x size per block, capped at 40)
+        if (this.tip && this.vel[1] < 0) {
+          const x0 = this.pos[0] - 0.45, x1 = this.pos[0] + 0.45, z0 = this.pos[2] - 0.45, z1 = this.pos[2] + 0.45;
+          const y0 = this.pos[1], y1 = this.pos[1] + 0.95;
+          const hit = (e) => {
+            if (!e || e === this || e.dead || e.deathTime > 0 || !e.hurt || this.hitSet.has(e) || e.noFallHurt) return;
+            let b = null; try { b = e.box(); } catch (err) { } if (!b) return;
+            if (b[3] <= x0 || b[0] >= x1 || b[4] <= y0 || b[1] >= y1 || b[5] <= z0 || b[2] >= z1) return;
+            this.hitSet.add(e);
+            const dmg = Math.min(40, Math.max(1, Math.floor((Math.max(1 + this.startY - this.pos[1], 5)) * this.dmgPer)));
+            e.hurt(dmg, { type: 'falling_stalactite', player: true, knockFrom: [this.pos[0], this.pos[1] + 1, this.pos[2]] });
+          };
+          hit(this.game.player);
+          for (const e of this.game.entities) hit(e);
+        }
+        if (this.onGround || this.age > 600) {
+          this.dead = true;
+          const x = Math.floor(this.pos[0]), z = Math.floor(this.pos[2]);
+          let y = Math.floor(this.pos[1] + 0.5);
+          const free = (yy) => { const c = this.world.getBlock(x, yy, z); return c === 0 || REPLACEABLE[c]; };
+          for (let k = 0; k < 8 && this.onGround && !free(y) && SOLIDCUBE[this.world.getBlock(x, y, z)]; k++) y++;
+          if (free(y)) {
+            this.world.setBlock(x, y, z, this.blockId, this.meta);
+            if (this.tip) { if (!Sound.ev('block.icicle.land', [x + 0.5, y + 0.5, z + 0.5], 0.8, 1)) Sound.ev('block.glass.break', [x + 0.5, y + 0.5, z + 0.5], 0.7, 0.8); }
+          } else this.game.dropItem(this.pos[0], this.pos[1], this.pos[2], makeStack(this.blockId, 1));
+        }
+      }
+    };
+  } catch (e) { console.warn('26.4 falling icicle', e); }
+
+  try {
+    if (typeof BLOCK_RANDOM_TICK !== 'undefined' && BID.icicle !== undefined) {
+      // IcicleBlock.randomTick: startPos = a hanging column's top (no icicle above) or a floor spike's bottom
+      // (no icicle below). Only non-start pieces can melt. A melting stalagmite, or a tip/tip_merge with a block
+      // (not air) under it, breaks and drops; every other melting piece sends the whole stalactite down as falling
+      // blocks. A melting piece above magma never grows (wouldMelt also blocks canGrow).
+      const spawnFalling = (g, x, y, z, id, meta) => {
+        if (!FallingIcicleClass) { if (g.breakBlock) g.breakBlock(x, y, z, true, false); return; }
+        const w = g.world, col = [];
+        let yy = y, mm = meta, guard = 0;
+        while (guard++ < 24 && w.getBlock(x, yy, z) === id && !(mm & 8)) {
+          col.push([yy, mm]);
+          if ((mm & 4) || (mm & 3) === 0) break;     // a tip or tip_merge ends the hanging column
+          yy--; mm = w.getMeta(x, yy, z);
+        }
+        if (!col.length) return;
+        const topY = y, ents = [];
+        for (const [cy, cm] of col) {
+          w.setBlock(x, cy, z, 0, 0);
+          const en = new FallingIcicleClass(g, x, cy, z, id, cm);
+          if (en.tip) en.dmgPer = Math.max(1 + topY - cy, 6);
+          ents.push(en);
+        }
+        for (const en of ents) g.entities.push(en);
+        if (g.flushMesh) g.flushMesh();
+      };
       BLOCK_RANDOM_TICK.icicle = (g, x, y, z, id, meta) => {
         const w = g && g.world; if (!w || BID.icicle === undefined) return;
-        const bright = typeof w.blockLightAt === 'function' ? w.blockLightAt(x, y, z) : 0;
-        const below1 = w.getBlock(x, y - 1, z), below2 = w.getBlock(x, y - 2, z);
-        if (bright > 4 || (typeof g.dryAt === 'function' && g.dryAt(x, z)) || below1 === BID.magma_block || below2 === BID.magma_block) {
-          if (g.breakBlock) g.breakBlock(x, y, z, true, true); else w.setBlock(x, y, z, 0, 0);
+        const isUp = !!(meta & 8);
+        const above = w.getBlock(x, y + 1, z), below = w.getBlock(x, y - 1, z);
+        // isStalactiteStartPos / isStalagmiteStartPos: no icicle of this block above/below (direction ignored)
+        const isStart = isUp ? (below !== id) : (above !== id);
+        const light = typeof w.blockLightAt === 'function' ? w.blockLightAt(x, y, z) : 0;
+        const b1 = w.getBlock(x, y - 1, z), b2 = w.getBlock(x, y - 2, z);
+        // wouldMelt: WATER_EVAPORATES (dry biomes), block light > 4, or magma_block in the two blocks below
+        const wouldMelt = light > 4 || (typeof g.dryAt === 'function' && g.dryAt(x, z)) || b1 === BID.magma_block || b2 === BID.magma_block;
+        if (!isStart && wouldMelt) {
+          const tipLike = (meta & 4) !== 0 || (meta & 3) === 0;
+          if (isUp || (tipLike && below !== 0)) {
+            if (g.breakBlock) g.breakBlock(x, y, z, true, false); else w.setBlock(x, y, z, 0, 0);
+          } else spawnFalling(g, x, y, z, id, meta);
           return;
         }
-        if (meta & 8) return;                       // floor spikes do not grow
-        if (Math.random() >= 0.011377778) return;  // SpeleothemBlock.randomTick
-        let ry = y, guard = 0;
-        while (guard++ < 8 && w.getBlock(x, ry + 1, z) === id && !(w.getMeta(x, ry + 1, z) & 8)) ry++;
-        if (w.getBlock(x, ry + 1, z) !== BID.packed_ice) return;  // IcicleBlock.canGrow: packed ice above the start
-        let ty = ry, len = 1, tm = w.getMeta(x, ry, z);
-        while (len < 4 && w.getBlock(x, ty - 1, z) === id && !(w.getMeta(x, ty - 1, z) & 8)) { ty--; len++; tm = w.getMeta(x, ty, z); }
-        if (len >= 4) return;                        // short tips only, total length 4 like getMaxGrowthLength
-        if ((tm & 3) !== 0 || (tm & 4)) return;      // must end in an unmerged tip
-        if (w.getBlock(x, ty - 1, z) !== 0) return;  // cannot grow into water or blocks
-        w.setBlock(x, ty, z, id, (tm & ~3) | 1, 1);  // old tip becomes a frustum
-        w.setBlock(x, ty - 1, z, id, 0, 1);          // new hanging tip
+        // SpeleothemBlock.randomTick: only the top of a hanging column grows (floor spikes never do), 0.011377778
+        if (isUp || !isStart || Math.random() >= 0.011377778) return;
+        // IcicleBlock.canGrow: packed ice above, not wouldMelt, and the state at the start is a stalactite
+        if (wouldMelt || above !== BID.packed_ice) return;
+        // findTip(..., max 4, includeMergedTip = false): the column must end in a plain TIP within 4 blocks
+        let ty = y, tm = meta, tip = (tm & 4) === 0 && (tm & 3) === 0;
+        for (let i = 1; i < 4 && !tip; i++) {
+          const ny = y - i, nid = w.getBlock(x, ny, z);
+          if (nid !== id) break;                      // pathPredicate
+          const nm = w.getMeta(x, ny, z);
+          if (nm & 8) break;                          // another direction ends the path
+          ty = ny; tm = nm; tip = (tm & 4) === 0 && (tm & 3) === 0;
+        }
+        if (!tip) return;
+        // isFreeHangingStalactite + canTipGrow: the cell below the tip must be air (no fluid, no block)
+        if (w.getBlock(x, ty - 1, z) !== 0) return;
+        w.setBlock(x, ty, z, id, (tm & ~7) | 1, 1);    // old tip becomes a frustum
+        w.setBlock(x, ty - 1, z, id, 0, 1);            // new hanging tip (tip, down, not merged, not attached)
         if (g.flushMesh) g.flushMesh();
       };
     }
   } catch (e) { console.warn('26.4 icicle ticks', e); }
+
+  // Client-side block animation (vanilla IceCrystalBlock.animateTick + IcicleBlock.animateTick): once a second look
+  // for ice crystals on packed ice and free-hanging icicle tips near the player; every tick each crystal has a 1/250
+  // chance to play its ambient chime and each tip a 2% chance to drip a snow-dust particle.
+  try {
+    if (typeof Game !== 'undefined' && Game.prototype.ambientParticles) {
+      const baseAmbient = Game.prototype.ambientParticles;
+      Game.prototype.ambientParticles = function (...a) {
+        const r = baseAmbient.apply(this, a);
+        try {
+          const p = this.player, w = this.world;
+          if (!p || !w || BID.ice_crystal === undefined || BID.icicle === undefined) return r;
+          const t = this.tickCount | 0, st = this.__deepFreezeFx || (this.__deepFreezeFx = { t: -999, crystals: [], icicles: [] });
+          if (t - st.t >= 20) {
+            st.t = t; st.crystals.length = 0; st.icicles.length = 0;
+            const px = Math.floor(p.pos[0]), py = Math.floor(p.pos[1]), pz = Math.floor(p.pos[2]);
+            for (let x = px - 12; x <= px + 12; x++) for (let z = pz - 12; z <= pz + 12; z++) for (let y = py - 8; y <= py + 8; y++) {
+              const id = w.getBlock(x, y, z);
+              if (id === BID.ice_crystal) {
+                if (w.getBlock(x, y - 1, z) === BID.packed_ice && st.crystals.length < 64) st.crystals.push([x, y, z]);
+              } else if (id === BID.icicle) {
+                const m = w.getMeta(x, y, z);
+                // plain hanging tip: vertical_direction down, thickness tip (not tip_merge); attached/waterlogged ignored
+                if ((m & 12) === 0 && (m & 3) === 0 && st.icicles.length < 64) st.icicles.push([x, y, z]);
+              }
+            }
+          }
+          for (const c of st.crystals) {
+            if (w.getBlock(c[0], c[1], c[2]) !== BID.ice_crystal || w.getBlock(c[0], c[1] - 1, c[2]) !== BID.packed_ice) continue;
+            if (Math.random() < 1 / 250) {
+              const pos = [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5];
+              if (!Sound.ev('block.ice_crystal.ambient', pos, 1, 1)) Sound.ev('block.amethyst_block.chime', pos, 0.8, 1.15);
+            }
+          }
+          for (const c of st.icicles) {
+            if (w.getBlock(c[0], c[1], c[2]) !== BID.icicle) continue;
+            const m = w.getMeta(c[0], c[1], c[2]);
+            if ((m & 12) !== 0 || (m & 3) !== 0) continue;
+            if (Math.random() < 0.02) {
+              const q = this.particles.spawn('block', c[0] + 0.5, c[1] + 0.25, c[2] + 0.5, 0, 0, 0, { id: BID.snow_block || 33, meta: 0 });
+              if (q) { q.size = 0.055; q.life = 14 + (Math.random() * 8 | 0); }
+            }
+          }
+        } catch (e) { if (!this.__dfxWarn) { this.__dfxWarn = 1; console.warn('26.4 deep freeze fx', e); } }
+        return r;
+      };
+    }
+  } catch (e) { console.warn('26.4 deep freeze client fx', e); }
+
   // these blocks are registered after js/world.js ran: rebuild the world's block tables so 26.4 slabs/stairs/walls,
   // ice crystals, icicles and brittle ice get their real opacity / light / solid-cube flags (without this every new
   // block kept the default opacity 15: ice crystals and icicles rendered pitch black and slabs blocked light like stone)
