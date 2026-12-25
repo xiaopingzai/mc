@@ -117,13 +117,21 @@ const p2pLook = (l) => {
   if (!l || typeof l !== 'object') return null;
   const rawSkin = typeof l.skin === 'string' ? l.skin : '';
   let skin = p2pSkin(rawSkin);
-  const png = p2pWirePng(l.png);
+  // pngO 是 OpusMC 之间用的原图（保留镂空像素、高清）；png 是给官方 TinyMC 的 64×64 兼容版。
+  // 只收到 png 的旧客户端/官方 TinyMC 皮肤，就把它当原图。
+  const png = p2pWirePng(l.pngO) || p2pWirePng(l.png);
   // 旧版 OpusMC 发来 u:custom_xxx + PNG：按官方 hash 换成 u:xxxxxxx，两边都能认
   if (!skin && png && /^u:[a-z0-9_]+$/.test(rawSkin)) {
     try { const w = Skins.wireId && Skins.wireId(png); if (w) skin = w; } catch (e) { }
   }
   // (a custom skin travels with its PNG; Skins.accept keeps it for this page and for forwarding)
-  if (skin && png) { try { Skins.accept(skin === rawSkin ? l : Object.assign({}, l, { skin, png })); } catch (e) { } }
+  if (skin && png) {
+    try {
+      const src = skin === rawSkin ? l : Object.assign({}, l, { skin });
+      const acc = Object.assign({}, src, { png: p2pWirePng(l.png) || png, ...(p2pWirePng(l.pngO) ? { pngO: p2pWirePng(l.pngO) } : {}) });
+      Skins.accept(acc);
+    } catch (e) { }
+  }
   return { skin, slim: !!l.slim, cape: p2pWord(l.cape) && typeof Capes !== 'undefined' && Capes.info(l.cape) ? l.cape : null, hat: p2pWord(l.hat), pet: p2pWord(l.pet), pre: p2pWord(l.pre), ad: l.ad ? 1 : 0 };
 };
 const p2pAd = () => (typeof Account !== 'undefined' && Account.isAdmin ? 1 : 0);
@@ -1243,19 +1251,22 @@ class LocalHost {
         if (m.swing) a.swingT = 6; a.heldId = p2pItem(m.held); a.armorItems = (Array.isArray(m.armor) ? m.armor : []).map((id) => (p2pItem(id) == null ? null : { id, count: 1 }));
         a.creative = m.mode === 'creative'; a.spectator = m.mode === 'spectator'; a.deadGuest = !!m.dead; a.flying = !!m.flying; a.netSwim = !!m.swim;
         if (m.look) {
-          const rawPng = p2pWirePng(m.look.png);
+          const safePng = p2pWirePng(m.look.png), origPng = p2pWirePng(m.look.pngO) || safePng;
           const look = p2pLook(m.look);
           if (look) {
             look.ad = p.ad;
             a.look = look;
             const key = [look.skin || '', look.slim ? 1 : 0, look.cape || '', look.hat || '', look.pet || '', look.pre || ''].join('|');
-            const png = rawPng && look.skin && /^(u|r):/.test(look.skin) ? rawPng : null;
-            const hasNewPng = !!(png && !(p.skinWire && p.skinWire.png === png));
+            const wirePng = safePng && look.skin && /^(u|r):/.test(look.skin) ? safePng : null;
+            const wireOrig = origPng && look.skin && /^(u|r):/.test(look.skin) ? origPng : null;
+            const hasNewPng = !!((wirePng || wireOrig) && !(p.skinWire && p.skinWire.png === wirePng && p.skinWire.pngO === (wireOrig !== wirePng ? wireOrig : undefined)));
             if (p.skinKey !== key || p.adKey !== p.ad || hasNewPng) {
               p.skinKey = key; p.adKey = p.ad;
-              const wire = Object.assign({}, look, { ad: p.ad });
-              const keepPng = png || (p.skinWire && p.skinWire.skin === look.skin ? p2pWirePng(p.skinWire.png) : null);
-              if (keepPng && look.skin && /^(u|r):/.test(look.skin)) wire.png = keepPng;
+              let wire = Object.assign({}, look, { ad: p.ad });
+              if (wirePng) wire.png = wirePng;
+              if (wireOrig && wireOrig !== wirePng) wire.pngO = wireOrig; else delete wire.pngO;
+              // 旧版 OpusMC 只发来一张原图时，若本机已经算出该皮肤的安全版，转发时一并补上（官方 TinyMC 房客能看到正常皮肤）
+              if (!wire.pngO && wire.png && look.skin && /^(u|r):/.test(look.skin) && Skins.wireLook) wire = Skins.wireLook(wire);
               p.skinWire = wire;
               this.toAll({ t: 'look', name: p.name, look: wire }, p);
             }
@@ -1448,7 +1459,14 @@ class LocalHost {
   // puts them together). One too large for it threw, and that guest got none
   sendSnapshot(p) {
     const s = this.snapshot(p), j = JSON.stringify(s), lim = p.link.maxSize() - 256, pending = p._snapPng || [];
-    const commit = () => { if (pending.length) { if (!p.skinPngSent) p.skinPngSent = new Set(); for (const id of pending) p.skinPngSent.add(id); } p._snapPng = null; };
+    const commit = () => {
+      if (pending.length) {
+        if (!p.skinPngSent) p.skinPngSent = new Set();
+        if (!p.skinSafeSent) p.skinSafeSent = new Set();
+        for (const x of pending) { const id = Array.isArray(x) ? x[0] : x, safe = Array.isArray(x) && x[1]; p.skinPngSent.add(id); if (safe) p.skinSafeSent.add(id); }
+      }
+      p._snapPng = null;
+    };
     // 没变化（玩家和附近实体都静止）时不必 10 次/秒发一模一样的数据，留 1 秒一次心跳；房主走动时自然每次都变
     if (p.lastSnapJ === j && this.g.tickCount % 20 !== 0) { p._snapPng = null; return; }
     const n = p2pBytes(j);
@@ -1498,7 +1516,8 @@ class LocalHost {
   snapshot(p) {
     const a = p.avatar, R2 = 64 * 64, ents = [];
     if (!p.skinPngSent) p.skinPngSent = new Set();
-    const sent = p.skinPngSent, pending = [];
+    if (!p.skinSafeSent) p.skinSafeSent = new Set();
+    const sent = p.skinPngSent, sentSafe = p.skinSafeSent, pending = [];
     for (const row of this.snapshotRows()) {
       const e = row.e;
       if (e === a) continue;
@@ -1508,15 +1527,25 @@ class LocalHost {
       // 官方 TinyMC 只能通过玩家实体行的 look.png 记住别人的自定义皮肤（它不处理单独的 look 消息）
       if (row.host || e instanceof GuestAvatar) {
         const d = r[6], look = d && d.look, sid = look && look.skin;
-        if (sid && /^(u|r):/.test(sid) && !sent.has(sid) && !pending.includes(sid)) {
-          let png = p2pWirePng(look.png);
-          if (!png && row.host && this.hostLook && this.hostLook.skin === sid) png = p2pWirePng(this.hostLook.png);
-          if (!png && typeof Skins !== 'undefined' && Skins.remotePng) png = Skins.remotePng(sid);
-          if (png) {
-            const r2 = r.slice();
-            r2[6] = Object.assign({}, d, { look: Object.assign({}, look, { png }) });
-            r = r2; pending.push(sid);
+        let wp = null;
+        if (sid && /^(u|r):/.test(sid)) {
+          if (row.host && this.hostLook && this.hostLook.skin === sid) {
+            const safe = p2pWirePng(this.hostLook.png), orig = p2pWirePng(this.hostLook.pngO);
+            if (safe) wp = { png: safe, pngO: orig && orig !== safe ? orig : null };
           }
+          if (!wp && typeof Skins !== 'undefined' && Skins.wireOf) wp = Skins.wireOf(sid);
+          if (!wp && typeof Skins !== 'undefined' && Skins.remotePng) {
+            const orig = Skins.remotePng(sid); if (orig) wp = { png: orig, pngO: null };
+          }
+        }
+        const hasSafe = !!(wp && wp.pngO);
+        const need = wp && wp.png && (!sent.has(sid) || (hasSafe && !sentSafe.has(sid)));
+        if (need && !pending.some((x) => x[0] === sid && (x[1] || !hasSafe))) {
+          const lk = Object.assign({}, look, { png: wp.png });
+          if (wp.pngO) lk.pngO = wp.pngO;
+          const r2 = r.slice();
+          r2[6] = Object.assign({}, d, { look: lk });
+          r = r2; pending.push([sid, hasSafe]);
         }
       }
       ents.push(r);

@@ -36,7 +36,7 @@ const Skins = (() => {
       const cape = typeof raw.cape === 'string' && raw.cape ? raw.cape : (old && old.cape) || null;
       if (!old) { list.push({ id, name, png: raw.png, slim, ...(cape ? { cape } : {}) }); changed = true; }
       else {
-        if (old.png !== raw.png) { old.png = raw.png; canv.delete('u:' + id); loading.delete('u:' + id); changed = true; }
+        if (old.png !== raw.png) { old.png = raw.png; canv.delete('u:' + id); loading.delete('u:' + id); safeCache.delete('u:' + id); changed = true; }
         if (raw.name && old.name !== name) { old.name = name; changed = true; }
         if (cape && old.cape !== cape) { old.cape = cape; changed = true; }
         if (raw.slim !== undefined && !!old.slim !== slim) { old.slim = slim; changed = true; }
@@ -98,6 +98,7 @@ const Skins = (() => {
     if (old) {
       if (cp && old.cape !== cp) { old.cape = cp; saveCustomList(list); }
       cv.slim = !!slim; canv.set('u:' + old.id, cv);
+      rememberSafe('u:' + old.id, old.png, cv);
       return 'u:' + old.id;
     }
     let id = 'custom_' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
@@ -107,12 +108,14 @@ const Skins = (() => {
     saveCustomList(list);
     cv.slim = !!slim;
     canv.set('u:' + id, cv);
+    rememberSafe('u:' + id, png, cv);
     return 'u:' + id;
   }
   function removeCustom(id) {
     const key = id.startsWith('u:') ? id.slice(2) : id;
     saveCustomList(customList().filter((q) => q.id !== key));
     canv.delete('u:' + key);
+    safeCache.delete('u:' + key);
   }
   // ---- 联机时对方发来的皮肤：只放在内存里，不写进本地皮肤列表 ----
   // (自定义皮肤原先只有一个本机编号 u:..., 对方没有同一份文件，只能画成史蒂夫；发送时改成 r:... 并带上 PNG)
@@ -198,6 +201,88 @@ const Skins = (() => {
     // 保持透明，不再强行补成不透明（以前会把透明像素补成黑块，和 Java 版看到的不一样）。
     // 也不改动完全画满的第二层（帽子/外套）——它属于皮肤本身，要和 Java 版一样显示出来。
     return cv;
+  }
+  // ---- 给官方 TinyMC 的兼容版皮肤 ----
+  // 官方 TinyMC 的 normalize() 会把基础层（头、身体、四肢）的透明像素强制补成不透明（alpha=255），
+  // 镂空像素在它那边会变成黑块/色块；第二层（帽子、外套）的透明像素则保留。
+  // 这里另做一份 64×64 的「官方 TinyMC 安全版」：基础层透明处用相邻像素/镜像对侧肢体补好颜色，
+  // 外层的透明像素原样保留；原图仍留给 OpusMC 客户端（能显示真正的镂空）。
+  const safeCache = new Map();   // id -> { src: 原图 dataURL, png: 安全版 dataURL }
+  function tinySafeCanvas(src) {
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
+    const x = cv.getContext('2d', { willReadFrequently: true }); x.imageSmoothingEnabled = false;
+    x.drawImage(src, 0, 0, src.width || 64, src.height || 64, 0, 0, 64, 64);
+    const im = x.getImageData(0, 0, 64, 64), d = im.data;
+    const I = (u, v) => (v * 64 + u) * 4, A = (u, v) => d[I(u, v) + 3];
+    // 官方 TinyMC 认为整片第二层都不透明的是旧皮肤「糊上去的帽子」，会清掉；这里照做，保证两边画面一致
+    let full = true;
+    for (let v = 0; v < 16 && full; v++) for (let u = 32; u < 64; u++) if (A(u, v) < 128) { full = false; break; }
+    if (full) for (let v = 0; v < 16; v++) for (let u = 32; u < 64; u++) d[I(u, v) + 3] = 0;
+    // [x0, y0, x1, y1, 对侧肢体 x0, y0]；对侧用于整条腿/手臂都镂空时镜像补齐
+    const rects = [
+      [0, 0, 32, 16, -1, -1], [16, 16, 40, 32, -1, -1],
+      [40, 16, 56, 32, 32, 48], [0, 16, 16, 32, 16, 48],
+      [32, 48, 48, 64, 40, 16], [16, 48, 32, 64, 0, 16],
+    ];
+    let sumR = 0, sumG = 0, sumB = 0, sumN = 0;
+    for (let v = 0; v < 64; v++) for (let u = 0; u < 64; u++) if (A(u, v) >= 128) {
+      const k = I(u, v); sumR += d[k]; sumG += d[k + 1]; sumB += d[k + 2]; sumN++;
+    }
+    const avg = sumN ? [sumR / sumN, sumG / sumN, sumB / sumN] : [160, 120, 100];
+    for (const R of rects) {
+      const [x0, y0, x1, y1, mx, my] = R, w = x1 - x0, h = y1 - y0;
+      let any = false;
+      for (let v = y0; v < y1; v++) for (let u = x0; u < x1; u++) if (A(u, v) >= 128) { any = true; break; }
+      if (!any && mx >= 0) {
+        // 整块都透明：把对侧肢体左右镜像抄过来（像原版 64×32 老皮肤扩展那样）
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+          const s = I(mx + (w - 1 - i), my + j), t = I(x0 + i, y0 + j);
+          d[t] = d[s]; d[t + 1] = d[s + 1]; d[t + 2] = d[s + 2]; d[t + 3] = d[s + 3];
+        }
+      }
+      // 把该区域内每个透明像素填成最近的实心像素颜色（多源 BFS）
+      const dist = new Int16Array(w * h).fill(-1), q = [];
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (A(x0 + i, y0 + j) >= 128) { dist[j * w + i] = 0; q.push(j * w + i); }
+      if (!q.length) {
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+          const t = I(x0 + i, y0 + j); d[t] = avg[0]; d[t + 1] = avg[1]; d[t + 2] = avg[2]; d[t + 3] = 255;
+        }
+        continue;
+      }
+      for (let qi = 0; qi < q.length; qi++) {
+        const cur = q[qi], ci = cur % w, cj = (cur - ci) / w;
+        const nbs = [[ci - 1, cj], [ci + 1, cj], [ci, cj - 1], [ci, cj + 1]];
+        for (const [ni, nj] of nbs) {
+          if (ni < 0 || nj < 0 || ni >= w || nj >= h) continue;
+          const niKey = nj * w + ni; if (dist[niKey] >= 0) continue;
+          dist[niKey] = dist[cur] + 1;
+          const s = I(x0 + ci, y0 + cj), t = I(x0 + ni, y0 + nj);
+          d[t] = d[s]; d[t + 1] = d[s + 1]; d[t + 2] = d[s + 2];
+          q.push(niKey);
+        }
+      }
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) d[I(x0 + i, y0 + j) + 3] = 255;
+    }
+    x.putImageData(im, 0, 0);
+    return cv.toDataURL('image/png');
+  }
+  function rememberSafe(id, origPng, cv) {
+    if (!id || !origPng) return null;
+    const old = safeCache.get(id);
+    if (old && old.src === origPng) return old.png;
+    try {
+      const c = cv || canv.get(id);
+      if (!c) return null;
+      const png = tinySafeCanvas(c);
+      safeCache.set(id, { src: origPng, png });
+      return png;
+    } catch (e) { return null; }
+  }
+  function safePngOf(id, origPng) {
+    if (!id || !origPng) return null;
+    const old = safeCache.get(id);
+    if (old && old.src === origPng && isWirePng(old.png)) return old.png;
+    return rememberSafe(id, origPng);
   }
   // ---- Java 服务器里的玩家：按名字去 Mojang 查皮肤（正版账号才有）----
   // playerdb.co 给出皮肤贴图地址和 textures 属性（里面带 slim 标记），图从 textures.minecraft.net 取，
@@ -312,6 +397,11 @@ const Skins = (() => {
       } else throw new Error('皮肤编号不对');
       const cv = normalize(await loadImg(src)); cv.slim = slim;
       canv.set(id, cv);
+      if (id.startsWith('u:') || id.startsWith('r:')) {
+        const c = id.startsWith('u:') ? customSkin(id) : null, r = remote.get(id);
+        const orig = c ? c.png : (r ? r.png : null);
+        if (orig) rememberSafe(id, orig, cv);
+      }
       return cv;
     })();
     loading.set(id, p);
@@ -691,42 +781,84 @@ const Skins = (() => {
       const l = lookOf(g, g.player) || {}, out = api.portable(g);
       if (l.skin && l.skin.startsWith('u:')) {
         const c = customSkin(l.skin);
-        if (c && out.skin && isWirePng(c.png)) out.png = c.png;
+        if (c && out.skin) {
+          const orig = isWirePng(c.png) ? c.png : null;
+          const safe = safePngOf(l.skin, c.png);
+          // png = 官方 TinyMC 能正常显示的 64×64 兼容版（基础层补好颜色、外层保留透明）
+          // pngO = OpusMC 之间用的原图（保留真正的镂空像素、高清像素）；对方认 pngO 优先
+          if (safe) { out.png = safe; if (orig && orig !== safe) out.pngO = orig; }
+          else if (orig) out.png = orig;
+          if (!canv.has(l.skin)) load(l.skin).catch(() => { });
+        }
       }
       return out;
     },
     // take a peer's look: remember its PNG (once) and give back the compact look kept on the entity
     accept(l) {
-      if (!l || typeof l !== 'object' || typeof l.skin !== 'string' || !isWireId(l.skin) || !isWirePng(l.png)) return false;
+      if (!l || typeof l !== 'object' || typeof l.skin !== 'string' || !isWireId(l.skin)) return false;
+      // 原图（保留镂空/高清）优先取 pngO；png 是给官方 TinyMC 的兼容版
+      const orig = isWirePng(l.pngO) ? l.pngO : (isWirePng(l.png) ? l.png : null);
+      if (!orig) return false;
+      const safe = isWirePng(l.png) && l.png !== orig ? l.png : null;
       const old = remote.get(l.skin);
-      if (!old || old.png !== l.png) {
-        remote.set(l.skin, { png: l.png, slim: !!l.slim });
-        canv.delete(l.skin); loading.delete(l.skin);
+      if (!old || old.png !== orig) {
+        remote.set(l.skin, { png: orig, slim: !!l.slim });
+        canv.delete(l.skin); loading.delete(l.skin); safeCache.delete(l.skin);
         saveRemoteCache();
       }
+      if (safe) safeCache.set(l.skin, { src: orig, png: safe });
       if (!canv.has(l.skin) && !loading.has(l.skin)) load(l.skin).catch(() => { });
       return true;
     },
     // attach the remembered PNG when forwarding a peer's look to another client (official TinyMC only accepts u: + png)
     wireLook(l) {
       if (!l || typeof l !== 'object') return l;
-      if (isWirePng(l.png)) return l;
+      let safe = isWirePng(l.png) ? l.png : null;
+      let orig = isWirePng(l.pngO) ? l.pngO : null;
       if (l.skin && isWireId(l.skin)) {
         const v = remote.get(l.skin);
-        if (v && isWirePng(v.png)) return Object.assign({}, l, { png: v.png });
+        if (!orig && v && isWirePng(v.png)) orig = v.png;
+        if (orig && !safe) safe = safePngOf(l.skin, orig);
       }
-      return l;
+      if (!orig && safe) orig = safe;
+      if (!safe && !orig) return l;
+      const out = Object.assign({}, l);
+      if (safe) out.png = safe; else delete out.png;
+      if (orig && safe && orig !== safe) out.pngO = orig; else delete out.pngO;
+      return out;
+    },
+    // 给联机转发用：{ png: 官方 TinyMC 兼容版, pngO: 原图（不同时） }
+    wireOf(id) {
+      if (!id || !isWireId(id)) return null;
+      const v = remote.get(id), orig = v && isWirePng(v.png) ? v.png : null;
+      if (!orig) return null;
+      let safe = safePngOf(id, orig);
+      if (!safe && !canv.has(id) && !loading.has(id)) load(id).catch(() => { });
+      if (!safe) safe = orig;
+      return { png: safe, pngO: safe !== orig ? orig : null };
+    },
+    tinySafe(png) {
+      if (!isWirePng(png)) return null;
+      try { return tinySafeCanvas(png); } catch (e) { return null; }
     },
     wireId(png) { return isWirePng(png) ? hashSkin(png) : null; },
     remotePng(id) { const v = remote.get(id); return v && isWirePng(v.png) ? v.png : null; },
     // a cheap fingerprint of the look (no PNG): state messages only carry the look when this changes
     key(g) {
       const l = api.mine(g);
-      return [l.skin || '', l.slim ? 1 : 0, l.cape || '', l.hat || '', l.pet || '', l.pre || ''].join('|');
+      let k = [l.skin || '', l.slim ? 1 : 0, l.cape || '', l.hat || '', l.pet || '', l.pre || ''].join('|');
+      // 自定义皮肤的安全版还没算好时先用 o；算好后变 s，联机时会把更合适的版本补发给对方
+      if (l.skin && l.skin.startsWith('u:')) {
+        const c = customSkin(l.skin);
+        if (c) { const s = safeCache.get(l.skin); k += '|' + (s && s.src === c.png ? 's' : 'o'); }
+      }
+      return k;
     },
   };
   try { absorbAccount(); } catch (e) { }
   try { loadRemoteCache(); } catch (e) { }
+  // 提前把本机自定义皮肤加载一遍，联机时官方 TinyMC 兼容版已经就绪（不用等第一次换皮肤/重进）
+  try { setTimeout(() => { for (const c of customList()) if (c && c.id && c.png) api.load('u:' + c.id).catch(() => { }); }, 0); } catch (e) { }
   return api;
 })();
 
