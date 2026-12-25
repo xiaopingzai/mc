@@ -834,7 +834,8 @@ const Skins = (() => {
       if (!orig) return null;
       let safe = safePngOf(id, orig);
       if (!safe && !canv.has(id) && !loading.has(id)) load(id).catch(() => { });
-      if (!safe) safe = orig;
+      // png 只返回真正算好的官方 TinyMC 64×64 兼容版；没算好时不要拿原图冒充（官方 TinyMC 会把透明基础层画成黑块）
+      if (!safe) return { png: null, pngO: orig };
       return { png: safe, pngO: safe !== orig ? orig : null };
     },
     tinySafe(png) {

@@ -36997,7 +36997,8 @@ const Skins = (() => {
       if (!orig) return null;
       let safe = safePngOf(id, orig);
       if (!safe && !canv.has(id) && !loading.has(id)) load(id).catch(() => { });
-      if (!safe) safe = orig;
+      // png 只返回真正算好的官方 TinyMC 64×64 兼容版；没算好时不要拿原图冒充（官方 TinyMC 会把透明基础层画成黑块）
+      if (!safe) return { png: null, pngO: orig };
       return { png: safe, pngO: safe !== orig ? orig : null };
     },
     tinySafe(png) {
@@ -42677,6 +42678,30 @@ const p2pLook = (l) => {
   }
   return { skin, slim: !!l.slim, cape: p2pWord(l.cape) && typeof Capes !== 'undefined' && Capes.info(l.cape) ? l.cape : null, hat: p2pWord(l.hat), pet: p2pWord(l.pet), pre: p2pWord(l.pre), ad: l.ad ? 1 : 0 };
 };
+// 让一条 look 在当前连接上真的发得出去：优先保 png（官方 TinyMC 的 64×64 兼容版）；
+// png+pngO（镂空/高清原图）合起来太大时先丢掉 pngO，再不行才丢掉 png。
+// 官方 TinyMC 中转单条上限 48KB，p2pBytes 对 ASCII 会按 3 倍估算，所以高清原图在走中转时要让位给兼容版。
+function p2pFitLookFor(link, look, wrap, preferOrig) {
+  if (!look || typeof look !== 'object') return look;
+  const max = (link && link.maxSize ? link.maxSize() : 48 * 1024) - 512;
+  const out = Object.assign({}, look);
+  const size = (l) => { try { return p2pBytes(JSON.stringify(wrap ? wrap(l) : l)); } catch (e) { return 1e9; } };
+  if (size(out) <= max || (!out.png && !out.pngO)) return out;
+  // 给 OpusMC 房客：两份合起来发不下时，优先只发镂空/高清原图（对方认 pngO）
+  if (preferOrig && out.pngO) {
+    const onlyO = Object.assign({}, look); delete onlyO.png;
+    if (size(onlyO) <= max) return onlyO;
+    const onlyS = Object.assign({}, look); delete onlyS.pngO;
+    if (onlyS.png && size(onlyS) <= max) return onlyS;
+    delete out.png; delete out.pngO; return out;
+  }
+  // 给官方 TinyMC / 不知道对方是谁：优先只发 64×64 兼容版 png，宁可少图也不发会变黑块的透明基础层
+  if (out.png) {
+    const onlyS = Object.assign({}, look); delete onlyS.pngO;
+    if (size(onlyS) <= max) return onlyS;
+  }
+  delete out.png; delete out.pngO; return out;
+}
 const p2pAd = () => (typeof Account !== 'undefined' && Account.isAdmin ? 1 : 0);
 // a list (block changes) in as many messages as the connection takes, each one standing alone: a /fill of some 13,000
 // blocks is more than 256 KB, and the whole change was lost for the guests (measured with a 4 KB limit: 3,584 blocks,
@@ -43662,10 +43687,12 @@ class LocalHost {
     // (flat and structures: what the guest's world generates from the seed - without them a superflat host's guests
     // walked on normal terrain, feedback 11-01 20:36 / 20:38)
     const hostLook = Object.assign({}, Skins.share(g), { ad: p2pAd() });
-    const looks = [{ name: this.hostName(), look: hostLook }];
+    const fitHost = p2pFitLookFor(p.link, hostLook, (l) => ({ t: 'look', name: this.hostName(), look: l }), !!p.extChunk);
+    const looks = [{ name: this.hostName(), look: fitHost }];
     for (const q of this.peers.values()) if (q.joined) {
       const ql = q.skinWire || (q.look ? { ...q.look, ad: q.ad ? 1 : 0 } : null);
-      looks.push({ name: q.name, look: ql ? Skins.wireLook(ql) : null });
+      const wl = ql ? Skins.wireLook(ql) : null;
+      looks.push({ name: q.name, look: wl ? p2pFitLookFor(p.link, wl, (l) => ({ t: 'look', name: q.name, look: l }), !!p.extChunk) : null });
     }
     this.hostLook = hostLook; this.hostLookKey = Skins.key(g);
     const wm = {
@@ -43674,7 +43701,7 @@ class LocalHost {
       dim: curDim, time: g.worldTime, weather: g.weather, rain: g.rainTarget, spawn: g.player.spawn || m.spawn, near: [sp[0], sp[1], sp[2]], host: this.hostName(),
       saved, sponsor: this.sponsor, players: [...this.peers.values()].filter((q) => q.joined).map((q) => q.name), roster: this.roster(),
       modPerms: this.modPerm(p.name), allow3d: this.allow3d !== false, locatorBar: this.locatorBar !== false, radio: this.radio ? { on: !!this.radio.on, st: this.radio.st | 0 } : { on: false, st: 0 }, preKeys,
-      hostLook, looks,
+      hostLook: fitHost, looks,
     };
     // welcome 是进房的必需包：自定义皮肤 PNG 等可选字段太大时逐级去掉，绝不让它被背压/大小挡掉。
     let sent = p.link.send(wm), looksDropped = false;
@@ -43690,10 +43717,14 @@ class LocalHost {
         if (this.peers.get(p.id) !== p || !p.joined) return;
         const it = looks[i]; if (!it) return;
         if (it.look) {
-          const msg = { t: 'look', name: it.name, look: it.look };
+          let fit = p2pFitLookFor(p.link, it.look, (l) => ({ t: 'look', name: it.name, look: l }), !!p.extChunk);
+          let msg = { t: 'look', name: it.name, look: fit };
           if (!p.link.send(msg)) {
-            const slimMsg = Object.assign({}, msg, { look: Object.assign({}, it.look) }); delete slimMsg.look.png;
-            if (!p.link.send(slimMsg)) p.link.send({ t: 'look', name: it.name, look: { skin: null, slim: false, ad: it.look.ad ? 1 : 0 } });
+            const slim = Object.assign({}, fit); delete slim.pngO;
+            if (!p.link.send({ t: 'look', name: it.name, look: slim })) {
+              const tiny = Object.assign({}, fit); delete tiny.pngO; delete tiny.png;
+              if (!p.link.send({ t: 'look', name: it.name, look: tiny })) p.link.send({ t: 'look', name: it.name, look: { skin: null, slim: false, ad: it.look.ad ? 1 : 0 } });
+            }
           }
         }
         setTimeout(() => sendOne(i + 1), 70);
@@ -43776,7 +43807,22 @@ class LocalHost {
         // 协议能力：OpusMC 客户端会带 ext:1；官方 TinyMC 客户端不发 hello，按老格式回区块
         if (m.ext || m.v >= 2 || (m.caps && m.caps.ext)) p.extChunk = true;
         if (!p.joined) this.welcome(p);
-        else if (p.welcomeMsg) p.link.send(p.welcomeMsg);
+        else if (p.welcomeMsg) {
+          p.link.send(p.welcomeMsg);
+          // 先到的 welcome 还不知道对方是 OpusMC，用的是官方 TinyMC 兼容版；hello 之后补发一次原图（发得下的话）
+          if (p.extChunk) {
+            const sendLook = (name, look) => {
+              if (!look) return;
+              const lk = p2pFitLookFor(p.link, look, (l) => ({ t: 'look', name, look: l }), true);
+              p.link.send({ t: 'look', name, look: lk });
+            };
+            sendLook(this.hostName(), this.hostLook);
+            for (const q of this.peers.values()) if (q.joined && q !== p) {
+              const wl = q.skinWire || (q.look ? { ...q.look, ad: q.ad ? 1 : 0 } : null);
+              if (wl) sendLook(q.name, Skins.wireLook(wl));
+            }
+          }
+        }
         break;
       }
       case 'state': {
@@ -43808,10 +43854,14 @@ class LocalHost {
               let wire = Object.assign({}, look, { ad: p.ad });
               if (wirePng) wire.png = wirePng;
               if (wireOrig && wireOrig !== wirePng) wire.pngO = wireOrig; else delete wire.pngO;
-              // 旧版 OpusMC 只发来一张原图时，若本机已经算出该皮肤的安全版，转发时一并补上（官方 TinyMC 房客能看到正常皮肤）
-              if (!wire.pngO && wire.png && look.skin && /^(u|r):/.test(look.skin) && Skins.wireLook) wire = Skins.wireLook(wire);
+              // 统一整理：本机有安全版就补一份给官方 TinyMC，有原图就留 pngO 给 OpusMC 房客
+              if (look.skin && /^(u|r):/.test(look.skin) && Skins.wireLook) wire = Skins.wireLook(wire);
               p.skinWire = wire;
-              this.toAll({ t: 'look', name: p.name, look: wire }, p);
+              const nm = p.name;
+              for (const q of this.peers.values()) if (q.joined && q !== p) {
+                const lk = p2pFitLookFor(q.link, wire, (l) => ({ t: 'look', name: nm, look: l }), !!q.extChunk);
+                q.link.send({ t: 'look', name: nm, look: lk });
+              }
             }
           }
         } else if (a.look && a.look.ad !== p.ad) { a.look = { ...a.look, ad: p.ad }; }
@@ -43995,7 +44045,14 @@ class LocalHost {
     // (the host changed its skin while friends are in: tell them once, with the PNG if it is a custom skin)
     if (g.tickCount % 40 === 0) {
       const key = Skins.key(g);
-      if (this.hostLookKey !== key) { this.hostLookKey = key; this.hostLook = Object.assign({}, Skins.share(g), { ad: p2pAd() }); this.toAll({ t: 'look', name: this.hostName(), look: this.hostLook }); }
+      if (this.hostLookKey !== key) {
+        this.hostLookKey = key; this.hostLook = Object.assign({}, Skins.share(g), { ad: p2pAd() });
+        const nm = this.hostName();
+        for (const q of this.peers.values()) if (q.joined) {
+          const lk = p2pFitLookFor(q.link, this.hostLook, (l) => ({ t: 'look', name: nm, look: l }), !!q.extChunk);
+          q.link.send({ t: 'look', name: nm, look: lk });
+        }
+      }
     }
   }
   // a snapshot in as many messages as the connection's message size needs (all but the last say more: 1; the guest
@@ -44081,14 +44138,30 @@ class LocalHost {
             const orig = Skins.remotePng(sid); if (orig) wp = { png: orig, pngO: null };
           }
         }
-        const hasSafe = !!(wp && wp.pngO);
-        const need = wp && wp.png && (!sent.has(sid) || (hasSafe && !sentSafe.has(sid)));
-        if (need && !pending.some((x) => x[0] === sid && (x[1] || !hasSafe))) {
-          const lk = Object.assign({}, look, { png: wp.png });
-          if (wp.pngO) lk.pngO = wp.pngO;
-          const r2 = r.slice();
-          r2[6] = Object.assign({}, d, { look: lk });
-          r = r2; pending.push([sid, hasSafe]);
+        let hasSafe = false;
+        if (wp && (wp.png || wp.pngO)) {
+          const fits = (lk) => { const probe = r.slice(); probe[6] = Object.assign({}, d, { look: lk }); return p2pBytes(JSON.stringify({ t: 'E', list: [probe] })) <= p.link.maxSize() - 512; };
+          let lk = null;
+          if (wp.png) lk = Object.assign({}, look, { png: wp.png });
+          if (wp.pngO) {
+            if (lk) {
+              const withO = Object.assign({}, lk, { pngO: wp.pngO });
+              if (fits(withO)) { lk = withO; hasSafe = true; }
+              else if (p.extChunk) {
+                const onlyO = Object.assign({}, look, { png: wp.pngO }); // OpusMC 房客：中转太小时只发镂空/高清原图
+                if (fits(onlyO)) { lk = onlyO; hasSafe = true; }
+              }
+            } else if (p.extChunk) {
+              const onlyO = Object.assign({}, look, { png: wp.pngO });
+              if (fits(onlyO)) { lk = onlyO; hasSafe = true; }
+            }
+          }
+          const need = !!lk && (!sent.has(sid) || (hasSafe && !sentSafe.has(sid)));
+          if (need && fits(lk) && !pending.some((x) => x[0] === sid && (x[1] || !hasSafe))) {
+            const r2 = r.slice();
+            r2[6] = Object.assign({}, d, { look: lk });
+            r = r2; pending.push([sid, hasSafe]);
+          }
         }
       }
       ents.push(r);
@@ -44407,6 +44480,8 @@ class LocalGuest {
   // the host's world, as a world of this game: its store id makes the chunk reads go to the host
   async onWelcome(m) {
     const g = this.g, id = 'p2p~' + this.code;
+    // OpusMC 房主的 welcome 带 locatorBar/allow3d/radio 等字段；官方 TinyMC 房主没有：决定房客发皮肤时优先原图还是兼容版
+    this.hostOpus = ('locatorBar' in m) || ('allow3d' in m) || ('radio' in m);
     const curDim = (m.dim === 'nether' || m.dim === 'end') ? m.dim : 'overworld';
     const wbes0 = [...(this.wbes || []), ...((this.wbesD && this.wbesD[curDim]) || [])];
     const permNorm = (p) => (typeof modPermNormalize === 'function' ? modPermNormalize(p) : { chain: !!(p && p.chain), ore: !!(p && p.ore) });
@@ -44632,7 +44707,11 @@ class LocalGuest {
     // 站着不动、状态没变时不重复 10 次/秒发同样的 state；每秒补一次心跳，final 或换皮肤/切维度必发
     const sKey = m.pos[0] + ',' + m.pos[1] + ',' + m.pos[2] + ',' + m.yaw + ',' + m.pitch + ',' + (m.sneak ? 1 : 0) + (m.swing ? 1 : 0) + ',' + m.held + ',' + m.armor.join('-') + ',' + m.mode + (m.dead ? 1 : 0) + (m.flying ? 1 : 0) + (m.swim ? 1 : 0) + ',' + m.dim;
     if (!final && !lookChanged && sKey === this.stateKey && g.tickCount % 20 !== 0) return;
-    if (lookChanged) m.look = Object.assign({}, Skins.share(g), { ad: m.ad });
+    if (lookChanged) {
+      const base = Object.assign({}, m);
+      base.look = Object.assign({}, Skins.share(g), { ad: m.ad });
+      m.look = p2pFitLookFor(this.link, base.look, (l) => Object.assign({}, base, { look: l }), !!this.hostOpus);
+    }
     if (this.send(m)) { this.stateKey = sKey; if (lookChanged) this.lookKey = key; }
     if (final || g.tickCount % 200 === 0) this.send({ t: 'pstate', data: { pos: [...p.pos], yaw: p.yaw, pitch: p.pitch, health: p.health, food: p.food, sat: p.saturation, xp: p.xp, inv: p.inv.slots, sel: p.inv.sel, flying: p.flying, dim: g.dim, effects: [] } });
   }
