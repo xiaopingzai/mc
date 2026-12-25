@@ -768,8 +768,16 @@ const Skins = (() => {
     },
     // a look another game can draw without this machine's custom-skin list: a custom skin becomes u:<hash> (official TinyMC)
     portable(g) {
-      const cp0 = Capes.of(g, g.player), cp = cp0 && !String(cp0).startsWith('c:') ? cp0 : null;
-      const l = lookOf(g, g.player) || {}, base = { skin: l.skin || null, slim: !!l.slim, cape: cp, ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) };
+      const l = lookOf(g, g.player) || {};
+      let cp0 = Capes.of(g, g.player);
+      if (!cp0 && l.cape && String(l.cape).startsWith('c:') && Capes.info && Capes.info(l.cape)) cp0 = l.cape;
+      const cp = cp0 && !String(cp0).startsWith('c:') ? cp0 : null;
+      const base = { skin: l.skin || null, slim: !!l.slim, cape: cp, ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) };
+      // 自定义披风：cape 仍留 null 让官方 TinyMC 能收下，另带 capePng 给 OpusMC 玩家（官方客户端会忽略这个字段）
+      if (cp0 && String(cp0).startsWith('c:') && typeof Capes !== 'undefined' && Capes.customPng) {
+        const png = Capes.customPng(cp0);
+        if (png) base.capePng = png;
+      }
       if (base.skin && base.skin.startsWith('u:')) {
         const c = customSkin(base.skin);
         base.skin = c ? hashSkin(c.png) : null;
@@ -847,7 +855,10 @@ const Skins = (() => {
     // a cheap fingerprint of the look (no PNG): state messages only carry the look when this changes
     key(g) {
       const l = api.mine(g);
-      let k = [l.skin || '', l.slim ? 1 : 0, l.cape || '', l.hat || '', l.pet || '', l.pre || ''].join('|');
+      let cpLocal = typeof Capes !== 'undefined' && Capes.of ? Capes.of(g, g.player) : null;
+      const lv = lookOf(g, g.player) || {};
+      if (!cpLocal && lv.cape && String(lv.cape).startsWith('c:') && typeof Capes !== 'undefined' && Capes.info && Capes.info(lv.cape)) cpLocal = lv.cape;
+      let k = [l.skin || '', l.slim ? 1 : 0, l.cape || cpLocal || '', l.hat || '', l.pet || '', l.pre || ''].join('|');
       // 自定义皮肤的安全版还没算好时先用 o；算好后变 s，联机时会把更合适的版本补发给对方
       if (l.skin && l.skin.startsWith('u:')) {
         const c = customSkin(l.skin);
@@ -869,7 +880,8 @@ const Skins = (() => {
   const word = (v) => !v || /^[a-z]{3,16}$/.test(String(v));
   const skinOk = (v) => v === null || /^(p:[a-z_]{3,20}|m:[A-Za-z0-9_]{3,16}|u:[a-z0-9_]+|r:[a-z0-9]{4,16})$/.test(v || '');
   const pngOk = (l) => !l.png || (!!l.skin && /^(u|r):[a-z0-9]{4,16}$/.test(l.skin) && typeof l.png === 'string' && l.png.length <= 96 * 1024 && /^data:image\//.test(l.png));
-  const ok = (l) => l && typeof l === 'object' && skinOk(l.skin) && pngOk(l) && (!l.cape || Capes.info(l.cape)) && word(l.hat) && word(l.pet) && word(l.pre);
+  const capePngOk = (v) => v === undefined || (typeof v === 'string' && v.length <= 120 * 1024 && /^data:image\/png;base64,/.test(v));
+  const ok = (l) => l && typeof l === 'object' && skinOk(l.skin) && pngOk(l) && capePngOk(l.capePng) && (!l.cape || (typeof Capes !== 'undefined' && Capes.info && Capes.info(l.cape))) && word(l.hat) && word(l.pet) && word(l.pre);
   const om = NetClient.prototype.onMessage;
   function kickLook(n) {
     if (!n || !n.room) return;
@@ -878,9 +890,14 @@ const Skins = (() => {
   }
   NetClient.prototype.onMessage = function (m) {
     if (m && m.t === 'look') {
-      if (!ok(m.look)) return;
-      if (m.look.png) Skins.accept(m.look);
-      (this.looks || (this.looks = new Map())).set(String(m.name), { skin: m.look.skin || null, slim: !!m.look.slim, cape: m.look.cape || null, hat: m.look.hat || null, pet: m.look.pet || null, pre: m.look.pre || null });
+      let lk = m.look;
+      if (lk && typeof lk === 'object' && typeof lk.capePng === 'string' && typeof Capes !== 'undefined' && Capes.remoteAccept) {
+        const cid = Capes.remoteAccept(lk.capePng);
+        if (cid) lk = Object.assign({}, lk, { cape: cid });
+      }
+      if (!ok(lk)) return;
+      if (lk.png) Skins.accept(lk);
+      (this.looks || (this.looks = new Map())).set(String(m.name), { skin: lk.skin || null, slim: !!lk.slim, cape: lk.cape || null, hat: lk.hat || null, pet: lk.pet || null, pre: lk.pre || null });
       for (const e of this.g.entities) if (e.type === 'player' && e.name === m.name) e.look = this.looks.get(m.name);
       return;
     }

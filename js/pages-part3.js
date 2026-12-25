@@ -35877,6 +35877,57 @@ const Capes = (() => {
     try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(customCapes.map((x) => ({ id: x.id, name: x.name, png: x.png })))); } catch (e) { }
   }
   let customCapes = readCustom();
+  // ---- 联机收到的自定义披风（其他玩家发来的 64×32 披风 PNG）：按内容哈希存一份，晚进房间的玩家也能从快照拿到 ----
+  const REMOTE_KEY = 'mcjs-remote-capes', MAX_REMOTE_CAPE = 24;
+  const remoteCapes = new Map();
+  function readRemoteCapes() {
+    try {
+      const a = JSON.parse(localStorage.getItem(REMOTE_KEY) || '[]');
+      if (!Array.isArray(a)) return;
+      for (const x of a) {
+        if (!x || typeof x.id !== 'string' || !/^c:r[a-z0-9]{3,24}$/.test(x.id) || !isCapePng(x.png)) continue;
+        if (remoteCapes.size >= MAX_REMOTE_CAPE) break;
+        remoteCapes.set(x.id, { id: x.id, png: x.png });
+      }
+    } catch (e) { }
+  }
+  function writeRemoteCapes() {
+    try {
+      const arr = [...remoteCapes.values()].slice(-MAX_REMOTE_CAPE).map((x) => ({ id: x.id, png: x.png }));
+      localStorage.setItem(REMOTE_KEY, JSON.stringify(arr));
+    } catch (e) { }
+  }
+  function capeHash(png) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < png.length; i++) { h ^= png.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return 'c:r' + h.toString(36) + png.length.toString(36);
+  }
+  function remoteAccept(png) {
+    if (!isCapePng(png)) return null;
+    const id = capeHash(png);
+    if (!remoteCapes.has(id)) {
+      remoteCapes.set(id, { id, png });
+      if (remoteCapes.size > MAX_REMOTE_CAPE) { const first = remoteCapes.keys().next().value; remoteCapes.delete(first); }
+      writeRemoteCapes();
+    }
+    return id;
+  }
+  function remotePngOf(id) {
+    const rc = id && remoteCapes.get(String(id));
+    return rc && isCapePng(rc.png) ? rc.png : null;
+  }
+  function loadRemoteEntry(rc) {
+    if (!rc || rc._loading) return;
+    rc._loading = 1;
+    const im = new Image();
+    im.onload = () => {
+      try { const cv = capeCanvas(im); rc._cv = cv; made.set(rc.id, { frames: [cv] }); } catch (e) { }
+      rc._loading = 0;
+    };
+    im.onerror = () => { rc._loading = 0; };
+    im.src = rc.png;
+  }
+  function preloadRemote() { for (const rc of remoteCapes.values()) if (!rc._cv && !rc._loading) loadRemoteEntry(rc); }
   function capeCanvas(img) {
     const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
     if (!sw || !sh || sw < 10 || sh < 16) throw new Error('不是有效的披风图片（需要至少 10×16 像素）');
@@ -35903,7 +35954,9 @@ const Capes = (() => {
   function customInfo(id) {
     if (!id || !String(id).startsWith('c:')) return null;
     const key = String(id).slice(2), cc = customCapes.find((x) => x.id === key);
-    return cc ? { id: 'c:' + cc.id, name: cc.name, anim: false, custom: true } : null;
+    if (cc) return { id: 'c:' + cc.id, name: cc.name, anim: false, custom: true };
+    const rc = remoteCapes.get(String(id));
+    return rc ? { id: rc.id, name: '联机披风', anim: false, custom: true, remote: true } : null;
   }
   function customPng(id) {
     if (!id || !String(id).startsWith('c:')) return null;
@@ -35966,6 +36019,11 @@ const Capes = (() => {
     let c = made.get(id);
     if (c) return c;
     if (typeof id === 'string' && id.startsWith('c:')) {
+      const rc = remoteCapes.get(id);
+      if (rc) {
+        if (rc._cv) { c = { frames: [rc._cv] }; made.set(id, c); return c; }
+        loadRemoteEntry(rc); return null;
+      }
       const cc = customCapes.find((x) => x.id === id.slice(2));
       if (!cc) return null;
       if (cc._cv) { c = { frames: [cc._cv] }; made.set(id, c); return c; }
@@ -36085,10 +36143,11 @@ const Capes = (() => {
   function all() {
     return [...customCapes.map((c) => ({ id: 'c:' + c.id, name: c.name, anim: false, custom: true })), ...LIST];
   }
-  try { preloadCustom(); } catch (e) { }
+  try { readRemoteCapes(); preloadCustom(); preloadRemote(); } catch (e) { }
   return { list: LIST, all, get, texKey, draw, drawFlat, of, info, unlocked, shown, initModel, initWings, fx,
     customList() { return customCapes.map((c) => ({ id: c.id, name: c.name, png: c.png })); }, importCustom: importCustomCape,
-    removeCustom: removeCustomCape, customInfo, customPng, absorbAccount: absorbAccountCapes, accountList: accountCapeList, preloadCustom };
+    removeCustom: removeCustomCape, customInfo, customPng, absorbAccount: absorbAccountCapes, accountList: accountCapeList, preloadCustom,
+    remoteAccept, remotePngOf, remoteInfo: (id) => (id && remoteCapes.has(String(id)) ? { id: String(id), name: '联机披风', anim: false, custom: true, remote: true } : null), isRemote: (id) => !!(id && remoteCapes.has(String(id))) };
 })();
 
 // the player models draw their capes; an elytra worn by a caped player shows the cape (vanilla WingsLayer)
@@ -36931,8 +36990,16 @@ const Skins = (() => {
     },
     // a look another game can draw without this machine's custom-skin list: a custom skin becomes u:<hash> (official TinyMC)
     portable(g) {
-      const cp0 = Capes.of(g, g.player), cp = cp0 && !String(cp0).startsWith('c:') ? cp0 : null;
-      const l = lookOf(g, g.player) || {}, base = { skin: l.skin || null, slim: !!l.slim, cape: cp, ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) };
+      const l = lookOf(g, g.player) || {};
+      let cp0 = Capes.of(g, g.player);
+      if (!cp0 && l.cape && String(l.cape).startsWith('c:') && Capes.info && Capes.info(l.cape)) cp0 = l.cape;
+      const cp = cp0 && !String(cp0).startsWith('c:') ? cp0 : null;
+      const base = { skin: l.skin || null, slim: !!l.slim, cape: cp, ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) };
+      // 自定义披风：cape 仍留 null 让官方 TinyMC 能收下，另带 capePng 给 OpusMC 玩家（官方客户端会忽略这个字段）
+      if (cp0 && String(cp0).startsWith('c:') && typeof Capes !== 'undefined' && Capes.customPng) {
+        const png = Capes.customPng(cp0);
+        if (png) base.capePng = png;
+      }
       if (base.skin && base.skin.startsWith('u:')) {
         const c = customSkin(base.skin);
         base.skin = c ? hashSkin(c.png) : null;
@@ -37010,7 +37077,10 @@ const Skins = (() => {
     // a cheap fingerprint of the look (no PNG): state messages only carry the look when this changes
     key(g) {
       const l = api.mine(g);
-      let k = [l.skin || '', l.slim ? 1 : 0, l.cape || '', l.hat || '', l.pet || '', l.pre || ''].join('|');
+      let cpLocal = typeof Capes !== 'undefined' && Capes.of ? Capes.of(g, g.player) : null;
+      const lv = lookOf(g, g.player) || {};
+      if (!cpLocal && lv.cape && String(lv.cape).startsWith('c:') && typeof Capes !== 'undefined' && Capes.info && Capes.info(lv.cape)) cpLocal = lv.cape;
+      let k = [l.skin || '', l.slim ? 1 : 0, l.cape || cpLocal || '', l.hat || '', l.pet || '', l.pre || ''].join('|');
       // 自定义皮肤的安全版还没算好时先用 o；算好后变 s，联机时会把更合适的版本补发给对方
       if (l.skin && l.skin.startsWith('u:')) {
         const c = customSkin(l.skin);
@@ -37032,7 +37102,8 @@ const Skins = (() => {
   const word = (v) => !v || /^[a-z]{3,16}$/.test(String(v));
   const skinOk = (v) => v === null || /^(p:[a-z_]{3,20}|m:[A-Za-z0-9_]{3,16}|u:[a-z0-9_]+|r:[a-z0-9]{4,16})$/.test(v || '');
   const pngOk = (l) => !l.png || (!!l.skin && /^(u|r):[a-z0-9]{4,16}$/.test(l.skin) && typeof l.png === 'string' && l.png.length <= 96 * 1024 && /^data:image\//.test(l.png));
-  const ok = (l) => l && typeof l === 'object' && skinOk(l.skin) && pngOk(l) && (!l.cape || Capes.info(l.cape)) && word(l.hat) && word(l.pet) && word(l.pre);
+  const capePngOk = (v) => v === undefined || (typeof v === 'string' && v.length <= 120 * 1024 && /^data:image\/png;base64,/.test(v));
+  const ok = (l) => l && typeof l === 'object' && skinOk(l.skin) && pngOk(l) && capePngOk(l.capePng) && (!l.cape || (typeof Capes !== 'undefined' && Capes.info && Capes.info(l.cape))) && word(l.hat) && word(l.pet) && word(l.pre);
   const om = NetClient.prototype.onMessage;
   function kickLook(n) {
     if (!n || !n.room) return;
@@ -37041,9 +37112,14 @@ const Skins = (() => {
   }
   NetClient.prototype.onMessage = function (m) {
     if (m && m.t === 'look') {
-      if (!ok(m.look)) return;
-      if (m.look.png) Skins.accept(m.look);
-      (this.looks || (this.looks = new Map())).set(String(m.name), { skin: m.look.skin || null, slim: !!m.look.slim, cape: m.look.cape || null, hat: m.look.hat || null, pet: m.look.pet || null, pre: m.look.pre || null });
+      let lk = m.look;
+      if (lk && typeof lk === 'object' && typeof lk.capePng === 'string' && typeof Capes !== 'undefined' && Capes.remoteAccept) {
+        const cid = Capes.remoteAccept(lk.capePng);
+        if (cid) lk = Object.assign({}, lk, { cape: cid });
+      }
+      if (!ok(lk)) return;
+      if (lk.png) Skins.accept(lk);
+      (this.looks || (this.looks = new Map())).set(String(m.name), { skin: lk.skin || null, slim: !!lk.slim, cape: lk.cape || null, hat: lk.hat || null, pet: lk.pet || null, pre: lk.pre || null });
       for (const e of this.g.entities) if (e.type === 'player' && e.name === m.name) e.look = this.looks.get(m.name);
       return;
     }
@@ -42657,6 +42733,36 @@ const p2pWord = (v) => (typeof v === 'string' && /^[a-z]{3,16}$/.test(v) ? v : n
 // a skin id: presets (p:), a Mojang name (m:), a custom PNG id (u:, official TinyMC) or the older r: id
 const p2pSkin = (v) => (typeof v === 'string' && /^(p:[a-z_]{3,20}|m:[A-Za-z0-9_]{3,16}|u:[a-z0-9]{4,16}|r:[a-z0-9]{4,16})$/.test(v) ? v : null);
 const p2pWirePng = (v) => (typeof v === 'string' && v.length <= 96 * 1024 && /^data:image\//.test(v) ? v : null);
+const p2pWireCapePng = (v) => (typeof v === 'string' && v.length <= 120 * 1024 && /^data:image\/png;base64,/.test(v) ? v : null);
+const p2pCapeId = (v) => (typeof v === 'string' && /^(?:[a-z]{3,16}|c:r[a-z0-9]{3,24})$/.test(v) ? v : null);
+function p2pCapeKnown(id) {
+  if (!id) return false;
+  if (!p2pCapeId(id)) return false;
+  try { return typeof Capes !== 'undefined' && Capes.info && !!Capes.info(id); } catch (e) { return false; }
+}
+// 把「自定义披风」整理成可转发的外观：cape 用联机临时编号 c:r...（官方 TinyMC 会在 p2pLook 里丢掉这个编号，
+// 收到的 capePng 它也不认识）；愿意收的 OpusMC 端会同时拿到 capePng 并缓存。
+function p2pCapeWireLook(look) {
+  if (!look || typeof look !== 'object') return look;
+  let cid = typeof look.cape === 'string' && look.cape.startsWith('c:') ? look.cape : '';
+  let png = p2pWireCapePng(look.capePng);
+  if (!cid && png && typeof Capes !== 'undefined' && Capes.remoteAccept) { try { cid = Capes.remoteAccept(png) || ''; } catch (e) { } }
+  if (cid && !png && typeof Capes !== 'undefined' && Capes.remotePngOf) { try { png = p2pWireCapePng(Capes.remotePngOf(cid)); } catch (e) { } }
+  if (!cid && !png) return look;
+  const out = Object.assign({}, look);
+  if (cid) out.cape = cid;
+  if (png) out.capePng = png; else delete out.capePng;
+  return out;
+}
+// 官方 TinyMC 不认识自定义披风：cape 必须是 null 且不要带 capePng，否则它的外观校验会拒收
+function p2pCapeOfficial(look) {
+  if (!look || typeof look !== 'object') return look;
+  if (!look.capePng && !(typeof look.cape === 'string' && look.cape.startsWith('c:'))) return look;
+  const out = Object.assign({}, look);
+  if (typeof out.cape === 'string' && out.cape.startsWith('c:')) out.cape = null;
+  delete out.capePng;
+  return out;
+}
 const p2pLook = (l) => {
   if (!l || typeof l !== 'object') return null;
   const rawSkin = typeof l.skin === 'string' ? l.skin : '';
@@ -42676,31 +42782,62 @@ const p2pLook = (l) => {
       Skins.accept(acc);
     } catch (e) { }
   }
-  return { skin, slim: !!l.slim, cape: p2pWord(l.cape) && typeof Capes !== 'undefined' && Capes.info(l.cape) ? l.cape : null, hat: p2pWord(l.hat), pet: p2pWord(l.pet), pre: p2pWord(l.pre), ad: l.ad ? 1 : 0 };
+  // 自定义披风：优先收 capePng（按内容哈希缓存），没有就认已经缓存的联机披风编号；官方 TinyMC 只认内置编号
+  let cape = null;
+  const cpng = p2pWireCapePng(l.capePng);
+  if (cpng && typeof Capes !== 'undefined' && Capes.remoteAccept) {
+    try { cape = Capes.remoteAccept(cpng); } catch (e) { }
+  }
+  if (!cape) {
+    const rawCape = typeof l.cape === 'string' ? l.cape : '';
+    if (rawCape.startsWith('c:')) { if (p2pCapeKnown(rawCape)) cape = rawCape; }
+    else if (p2pCapeKnown(rawCape)) cape = rawCape;
+  }
+  return { skin, slim: !!l.slim, cape, hat: p2pWord(l.hat), pet: p2pWord(l.pet), pre: p2pWord(l.pre), ad: l.ad ? 1 : 0 };
 };
-// 让一条 look 在当前连接上真的发得出去：优先保 png（官方 TinyMC 的 64×64 兼容版）；
-// png+pngO（镂空/高清原图）合起来太大时先丢掉 pngO，再不行才丢掉 png。
-// 官方 TinyMC 中转单条上限 48KB，p2pBytes 对 ASCII 会按 3 倍估算，所以高清原图在走中转时要让位给兼容版。
+// 让一条 look 在当前连接上真的发得出去：
+// - 官方 TinyMC 只收 64×64 兼容皮肤 png，不认识自定义披风（去掉 capePng、cape 置 null）；
+// - OpusMC 房客优先保留镂空/高清原图 pngO 和自定义披风 capePng，实在放不下再逐级精简。
 function p2pFitLookFor(link, look, wrap, preferOrig) {
   if (!look || typeof look !== 'object') return look;
   const max = (link && link.maxSize ? link.maxSize() : 48 * 1024) - 512;
-  const out = Object.assign({}, look);
   const size = (l) => { try { return p2pBytes(JSON.stringify(wrap ? wrap(l) : l)); } catch (e) { return 1e9; } };
-  if (size(out) <= max || (!out.png && !out.pngO)) return out;
-  // 给 OpusMC 房客：两份合起来发不下时，优先只发镂空/高清原图（对方认 pngO）
-  if (preferOrig && out.pngO) {
-    const onlyO = Object.assign({}, look); delete onlyO.png;
-    if (size(onlyO) <= max) return onlyO;
-    const onlyS = Object.assign({}, look); delete onlyS.pngO;
-    if (onlyS.png && size(onlyS) <= max) return onlyS;
-    delete out.png; delete out.pngO; return out;
+  if (!preferOrig) {
+    const o0 = p2pCapeOfficial(look);
+    const out = o0 === look ? Object.assign({}, look) : o0;
+    delete out.pngO; // 官方 TinyMC 不认 pngO，别浪费它的 48KB 通道
+    if (size(out) <= max) return out;
+    if (out.png) { const core = Object.assign({}, out); delete core.png; return core; }
+    return out;
   }
-  // 给官方 TinyMC / 不知道对方是谁：优先只发 64×64 兼容版 png，宁可少图也不发会变黑块的透明基础层
-  if (out.png) {
-    const onlyS = Object.assign({}, look); delete onlyS.pngO;
-    if (size(onlyS) <= max) return onlyS;
+  const src = p2pCapeWireLook(look);
+  const variants = [];
+  const noCape = (o) => { const x = Object.assign({}, o); delete x.capePng; return x; };
+  if (src.pngO && src.png) {
+    variants.push(src);
+    variants.push(Object.assign({}, src, { png: src.pngO, pngO: undefined }));          // 只留原图 + 披风
+    variants.push(Object.assign({}, src, { pngO: undefined }));                        // 只留兼容版 + 披风
+    variants.push(noCape(Object.assign({}, src, { png: src.pngO, pngO: undefined }))); // 只留原图
+    variants.push(noCape(Object.assign({}, src, { pngO: undefined })));                // 只留兼容版
+    variants.push(noCape(src));                                                        // 皮肤两份都留，披风下一轮
+  } else if (src.pngO) {
+    variants.push(src, noCape(src));
+  } else if (src.png) {
+    variants.push(src, noCape(src));
   }
-  delete out.png; delete out.pngO; return out;
+  // 皮肤图都放不下时，至少把自定义披风发出去（p2pLook 也认 cape 编号）
+  if (src.capePng) { const c = Object.assign({}, src); delete c.png; delete c.pngO; variants.push(c); }
+  const core = Object.assign({}, src); delete core.png; delete core.pngO; delete core.capePng;
+  if (typeof core.cape === 'string' && core.cape.startsWith('c:')) core.cape = null;
+  variants.push(core);
+  for (const v of variants) {
+    if (!v) continue;
+    // p2pLook 把 undefined 当作缺省；先清掉 undefined 字段，避免 JSON 里被忽略后大小估算误判
+    const o = {};
+    for (const k in v) if (v[k] !== undefined) o[k] = v[k];
+    if (size(o) <= max) return o;
+  }
+  return core;
 }
 const p2pAd = () => (typeof Account !== 'undefined' && Account.isAdmin ? 1 : 0);
 // a list (block changes) in as many messages as the connection takes, each one standing alone: a /fill of some 13,000
@@ -43686,12 +43823,12 @@ class LocalHost {
     for (let i = 0; i < parts.length; i++) if (!p.link.sendBulk(parts[i])) { metaQ.push(...parts.slice(i)); break; }
     // (flat and structures: what the guest's world generates from the seed - without them a superflat host's guests
     // walked on normal terrain, feedback 11-01 20:36 / 20:38)
-    const hostLook = Object.assign({}, Skins.share(g), { ad: p2pAd() });
+    const hostLook = p2pCapeWireLook(Object.assign({}, Skins.share(g), { ad: p2pAd() }));
     const fitHost = p2pFitLookFor(p.link, hostLook, (l) => ({ t: 'look', name: this.hostName(), look: l }), !!p.extChunk);
     const looks = [{ name: this.hostName(), look: fitHost }];
     for (const q of this.peers.values()) if (q.joined) {
       const ql = q.skinWire || (q.look ? { ...q.look, ad: q.ad ? 1 : 0 } : null);
-      const wl = ql ? Skins.wireLook(ql) : null;
+      const wl = ql ? p2pCapeWireLook(Skins.wireLook(ql)) : null;
       looks.push({ name: q.name, look: wl ? p2pFitLookFor(p.link, wl, (l) => ({ t: 'look', name: q.name, look: l }), !!p.extChunk) : null });
     }
     this.hostLook = hostLook; this.hostLookKey = Skins.key(g);
@@ -43819,7 +43956,7 @@ class LocalHost {
             sendLook(this.hostName(), this.hostLook);
             for (const q of this.peers.values()) if (q.joined && q !== p) {
               const wl = q.skinWire || (q.look ? { ...q.look, ad: q.ad ? 1 : 0 } : null);
-              if (wl) sendLook(q.name, Skins.wireLook(wl));
+              if (wl) sendLook(q.name, p2pCapeWireLook(Skins.wireLook(wl)));
             }
           }
         }
@@ -43849,11 +43986,15 @@ class LocalHost {
             const wirePng = safePng && look.skin && /^(u|r):/.test(look.skin) ? safePng : null;
             const wireOrig = origPng && look.skin && /^(u|r):/.test(look.skin) ? origPng : null;
             const hasNewPng = !!((wirePng || wireOrig) && !(p.skinWire && p.skinWire.png === wirePng && p.skinWire.pngO === (wireOrig !== wirePng ? wireOrig : undefined)));
-            if (p.skinKey !== key || p.adKey !== p.ad || hasNewPng) {
-              p.skinKey = key; p.adKey = p.ad;
+            const inCapePng = p2pWireCapePng(m.look.capePng);
+            const hasNewCape = !!(inCapePng && p.capePng !== inCapePng);
+            if (p.skinKey !== key || p.adKey !== p.ad || hasNewPng || hasNewCape) {
+              p.skinKey = key; p.adKey = p.ad; p.capePng = inCapePng;
               let wire = Object.assign({}, look, { ad: p.ad });
               if (wirePng) wire.png = wirePng;
               if (wireOrig && wireOrig !== wirePng) wire.pngO = wireOrig; else delete wire.pngO;
+              // 自定义披风：转发时带上 capePng，官方 TinyMC 由 p2pFitLookFor 自动清掉
+              wire = p2pCapeWireLook(wire);
               // 统一整理：本机有安全版就补一份给官方 TinyMC，有原图就留 pngO 给 OpusMC 房客
               if (look.skin && /^(u|r):/.test(look.skin) && Skins.wireLook) wire = Skins.wireLook(wire);
               p.skinWire = wire;
@@ -44058,20 +44199,25 @@ class LocalHost {
   // a snapshot in as many messages as the connection's message size needs (all but the last say more: 1; the guest
   // puts them together). One too large for it threw, and that guest got none
   sendSnapshot(p) {
-    const s = this.snapshot(p), j = JSON.stringify(s), lim = p.link.maxSize() - 256, pending = p._snapPng || [];
+    const s = this.snapshot(p), j = JSON.stringify(s), lim = p.link.maxSize() - 256, pending = p._snapPng || [], capePending = p._snapCape || [];
+    const clear = () => { p._snapPng = null; p._snapCape = null; };
     const commit = () => {
       if (pending.length) {
         if (!p.skinPngSent) p.skinPngSent = new Set();
         if (!p.skinSafeSent) p.skinSafeSent = new Set();
         for (const x of pending) { const id = Array.isArray(x) ? x[0] : x, safe = Array.isArray(x) && x[1]; p.skinPngSent.add(id); if (safe) p.skinSafeSent.add(id); }
       }
-      p._snapPng = null;
+      if (capePending.length) {
+        if (!p.capeSent) p.capeSent = new Set();
+        for (const k of capePending) p.capeSent.add(k);
+      }
+      clear();
     };
     // 没变化（玩家和附近实体都静止）时不必 10 次/秒发一模一样的数据，留 1 秒一次心跳；房主走动时自然每次都变
-    if (p.lastSnapJ === j && this.g.tickCount % 20 !== 0) { p._snapPng = null; return; }
+    if (p.lastSnapJ === j && this.g.tickCount % 20 !== 0) { clear(); return; }
     const n = p2pBytes(j);
     if (n <= lim) {
-      if (p.link.send(j)) { p.lastSnapJ = j; commit(); } else p._snapPng = null;
+      if (p.link.send(j)) { p.lastSnapJ = j; commit(); } else clear();
       return;
     }
     const parts = [], cut = (l) => { if (l.length < 2 || p2pBytes(JSON.stringify(l)) <= lim) parts.push(l); else { const h = l.length >> 1; cut(l.slice(0, h)); cut(l.slice(h)); } };
@@ -44084,7 +44230,7 @@ class LocalHost {
       const sent = bulk ? p.link.sendBulk(msg) : p.link.send(msg);
       if (!sent) ok = false;
     });
-    if (ok) { p.lastSnapJ = j; commit(); } else p._snapPng = null;
+    if (ok) { p.lastSnapJ = j; commit(); } else clear();
   }
   // 同一 tick 内所有房客共用的实体行（每个实体只构造一次，不再为每个房客重复 toFixed / 对象拼装）
   snapshotRows() {
@@ -44117,56 +44263,95 @@ class LocalHost {
     const a = p.avatar, R2 = 64 * 64, ents = [];
     if (!p.skinPngSent) p.skinPngSent = new Set();
     if (!p.skinSafeSent) p.skinSafeSent = new Set();
-    const sent = p.skinPngSent, sentSafe = p.skinSafeSent, pending = [];
+    if (!p.capeSent) p.capeSent = new Set();
+    const sent = p.skinPngSent, sentSafe = p.skinSafeSent, sentCape = p.capeSent, pending = [], capePending = [];
+    const maxRow = p.link.maxSize() - 512;
+    const rowFits = (rr) => p2pBytes(JSON.stringify({ t: 'E', list: [rr] })) <= maxRow;
     for (const row of this.snapshotRows()) {
       const e = row.e;
       if (e === a) continue;
       const dx = row.x - a.pos[0], dz = row.z - a.pos[2];
       if (!row.host && dx * dx + dz * dz > R2 && !(e instanceof GuestAvatar)) continue;
       let r = row.r;
-      // 官方 TinyMC 只能通过玩家实体行的 look.png 记住别人的自定义皮肤（它不处理单独的 look 消息）
+      // 官方 TinyMC 只能通过玩家实体行的 look.png 记住别人的自定义皮肤（它不处理单独的 look 消息）；
+      // 自定义披风只给 OpusMC 房客，官方 TinyMC 收到的是 cape:null 且不带 capePng
       if (row.host || e instanceof GuestAvatar) {
-        const d = r[6], look = d && d.look, sid = look && look.skin;
-        let wp = null;
-        if (sid && /^(u|r):/.test(sid)) {
-          if (row.host && this.hostLook && this.hostLook.skin === sid) {
-            const safe = p2pWirePng(this.hostLook.png), orig = p2pWirePng(this.hostLook.pngO);
-            if (safe) wp = { png: safe, pngO: orig && orig !== safe ? orig : null };
+        const d = r[6], rawLook = d && d.look;
+        if (rawLook) {
+          let look = p.extChunk ? p2pCapeWireLook(rawLook) : p2pCapeOfficial(rawLook);
+          let cid = typeof look.cape === 'string' && look.cape.startsWith('c:') ? look.cape : '';
+          let capePng = p.extChunk ? p2pWireCapePng(look.capePng) : null;
+          let capeKey = '';
+          if (capePng) {
+            capeKey = (row.host ? 'host' : (d.pid || d.name || '')) + '|' + (cid || '') + '|' + capePng.length + '|' + capePng.slice(-24);
+            // 同一个房客已经收过这份披风：记录行里只留联机编号，不再每次快照重复带图片
+            if (sentCape.has(capeKey)) { look = Object.assign({}, look); delete look.capePng; capePng = null; }
           }
-          if (!wp && typeof Skins !== 'undefined' && Skins.wireOf) wp = Skins.wireOf(sid);
-          if (!wp && typeof Skins !== 'undefined' && Skins.remotePng) {
-            const orig = Skins.remotePng(sid); if (orig) wp = { png: orig, pngO: null };
-          }
-        }
-        let hasSafe = false;
-        if (wp && (wp.png || wp.pngO)) {
-          const fits = (lk) => { const probe = r.slice(); probe[6] = Object.assign({}, d, { look: lk }); return p2pBytes(JSON.stringify({ t: 'E', list: [probe] })) <= p.link.maxSize() - 512; };
-          let lk = null;
-          if (wp.png) lk = Object.assign({}, look, { png: wp.png });
-          if (wp.pngO) {
-            if (lk) {
-              const withO = Object.assign({}, lk, { pngO: wp.pngO });
-              if (fits(withO)) { lk = withO; hasSafe = true; }
-              else if (p.extChunk) {
-                const onlyO = Object.assign({}, look, { png: wp.pngO }); // OpusMC 房客：中转太小时只发镂空/高清原图
-                if (fits(onlyO)) { lk = onlyO; hasSafe = true; }
-              }
-            } else if (p.extChunk) {
-              const onlyO = Object.assign({}, look, { png: wp.pngO });
-              if (fits(onlyO)) { lk = onlyO; hasSafe = true; }
+          if (look !== rawLook) { r = r.slice(); r[6] = Object.assign({}, d, { look }); }
+          const sid = look.skin;
+          let wp = null;
+          if (sid && /^(u|r):/.test(sid)) {
+            if (row.host && this.hostLook && this.hostLook.skin === sid) {
+              const safe = p2pWirePng(this.hostLook.png), orig = p2pWirePng(this.hostLook.pngO);
+              if (safe) wp = { png: safe, pngO: orig && orig !== safe ? orig : null };
+            }
+            if (!wp && typeof Skins !== 'undefined' && Skins.wireOf) wp = Skins.wireOf(sid);
+            if (!wp && typeof Skins !== 'undefined' && Skins.remotePng) {
+              const orig = Skins.remotePng(sid); if (orig) wp = { png: orig, pngO: null };
             }
           }
-          const need = !!lk && (!sent.has(sid) || (hasSafe && !sentSafe.has(sid)));
-          if (need && fits(lk) && !pending.some((x) => x[0] === sid && (x[1] || !hasSafe))) {
-            const r2 = r.slice();
-            r2[6] = Object.assign({}, d, { look: lk });
-            r = r2; pending.push([sid, hasSafe]);
+          const pick = (base) => {
+            let lk = null, hasSafe = false;
+            const fits = (x) => { const probe = r.slice(); probe[6] = Object.assign({}, d, { look: x }); return rowFits(probe); };
+            if (wp && (wp.png || wp.pngO)) {
+              if (wp.png) lk = Object.assign({}, base, { png: wp.png });
+              if (wp.pngO) {
+                if (lk) {
+                  const withO = Object.assign({}, lk, { pngO: wp.pngO });
+                  if (fits(withO)) { lk = withO; hasSafe = true; }
+                  else if (p.extChunk) {
+                    const onlyO = Object.assign({}, base, { png: wp.pngO }); // OpusMC 房客：中转太小时只发镂空/高清原图
+                    if (fits(onlyO)) { lk = onlyO; hasSafe = true; }
+                  }
+                } else if (p.extChunk) {
+                  const onlyO = Object.assign({}, base, { png: wp.pngO });
+                  if (fits(onlyO)) { lk = onlyO; hasSafe = true; }
+                }
+              }
+              if (lk && !fits(lk)) lk = null;
+            }
+            return { lk, hasSafe };
+          };
+          let cand = pick(look);
+          // 皮肤图 + 披风图合起来放不下：优先保皮肤、去掉这次要补的 capePng（行里仍保留联机披风编号）
+          if (!cand.lk && capePng) {
+            const noCape = Object.assign({}, look); delete noCape.capePng;
+            const c2 = pick(noCape);
+            if (c2.lk) {
+              look = noCape; capePng = null;
+              r = r.slice(); r[6] = Object.assign({}, d, { look });
+              cand = c2;
+            }
           }
+          if (cand.lk) {
+            const need = !!sid && (!sent.has(sid) || (cand.hasSafe && !sentSafe.has(sid)));
+            if (need && !pending.some((x) => x[0] === sid && (x[1] || !cand.hasSafe))) {
+              const r2 = r.slice();
+              r2[6] = Object.assign({}, d, { look: cand.lk });
+              r = r2; pending.push([sid, cand.hasSafe]);
+            }
+          }
+          // 没有皮肤图要补时，这一行带着披风图也必须能在当前连接一条消息里发出去
+          if (capePng && !rowFits(r)) {
+            const dd = Object.assign({}, d, { look: Object.assign({}, look) }); delete dd.look.capePng;
+            const r2 = r.slice(); r2[6] = dd; r = r2; capePng = null;
+          }
+          if (capePng && capeKey) capePending.push(capeKey);
         }
       }
       ents.push(r);
     }
-    p._snapPng = pending;
+    p._snapPng = pending; p._snapCape = capePending;
     return { t: 'E', list: ents };
   }
   // 房主的皮肤外观：按指纹缓存，避免每个快照都给自定义皮肤重新算哈希

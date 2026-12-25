@@ -447,6 +447,57 @@ const Capes = (() => {
     try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(customCapes.map((x) => ({ id: x.id, name: x.name, png: x.png })))); } catch (e) { }
   }
   let customCapes = readCustom();
+  // ---- 联机收到的自定义披风（其他玩家发来的 64×32 披风 PNG）：按内容哈希存一份，晚进房间的玩家也能从快照拿到 ----
+  const REMOTE_KEY = 'mcjs-remote-capes', MAX_REMOTE_CAPE = 24;
+  const remoteCapes = new Map();
+  function readRemoteCapes() {
+    try {
+      const a = JSON.parse(localStorage.getItem(REMOTE_KEY) || '[]');
+      if (!Array.isArray(a)) return;
+      for (const x of a) {
+        if (!x || typeof x.id !== 'string' || !/^c:r[a-z0-9]{3,24}$/.test(x.id) || !isCapePng(x.png)) continue;
+        if (remoteCapes.size >= MAX_REMOTE_CAPE) break;
+        remoteCapes.set(x.id, { id: x.id, png: x.png });
+      }
+    } catch (e) { }
+  }
+  function writeRemoteCapes() {
+    try {
+      const arr = [...remoteCapes.values()].slice(-MAX_REMOTE_CAPE).map((x) => ({ id: x.id, png: x.png }));
+      localStorage.setItem(REMOTE_KEY, JSON.stringify(arr));
+    } catch (e) { }
+  }
+  function capeHash(png) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < png.length; i++) { h ^= png.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return 'c:r' + h.toString(36) + png.length.toString(36);
+  }
+  function remoteAccept(png) {
+    if (!isCapePng(png)) return null;
+    const id = capeHash(png);
+    if (!remoteCapes.has(id)) {
+      remoteCapes.set(id, { id, png });
+      if (remoteCapes.size > MAX_REMOTE_CAPE) { const first = remoteCapes.keys().next().value; remoteCapes.delete(first); }
+      writeRemoteCapes();
+    }
+    return id;
+  }
+  function remotePngOf(id) {
+    const rc = id && remoteCapes.get(String(id));
+    return rc && isCapePng(rc.png) ? rc.png : null;
+  }
+  function loadRemoteEntry(rc) {
+    if (!rc || rc._loading) return;
+    rc._loading = 1;
+    const im = new Image();
+    im.onload = () => {
+      try { const cv = capeCanvas(im); rc._cv = cv; made.set(rc.id, { frames: [cv] }); } catch (e) { }
+      rc._loading = 0;
+    };
+    im.onerror = () => { rc._loading = 0; };
+    im.src = rc.png;
+  }
+  function preloadRemote() { for (const rc of remoteCapes.values()) if (!rc._cv && !rc._loading) loadRemoteEntry(rc); }
   function capeCanvas(img) {
     const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
     if (!sw || !sh || sw < 10 || sh < 16) throw new Error('不是有效的披风图片（需要至少 10×16 像素）');
@@ -473,7 +524,9 @@ const Capes = (() => {
   function customInfo(id) {
     if (!id || !String(id).startsWith('c:')) return null;
     const key = String(id).slice(2), cc = customCapes.find((x) => x.id === key);
-    return cc ? { id: 'c:' + cc.id, name: cc.name, anim: false, custom: true } : null;
+    if (cc) return { id: 'c:' + cc.id, name: cc.name, anim: false, custom: true };
+    const rc = remoteCapes.get(String(id));
+    return rc ? { id: rc.id, name: '联机披风', anim: false, custom: true, remote: true } : null;
   }
   function customPng(id) {
     if (!id || !String(id).startsWith('c:')) return null;
@@ -536,6 +589,11 @@ const Capes = (() => {
     let c = made.get(id);
     if (c) return c;
     if (typeof id === 'string' && id.startsWith('c:')) {
+      const rc = remoteCapes.get(id);
+      if (rc) {
+        if (rc._cv) { c = { frames: [rc._cv] }; made.set(id, c); return c; }
+        loadRemoteEntry(rc); return null;
+      }
       const cc = customCapes.find((x) => x.id === id.slice(2));
       if (!cc) return null;
       if (cc._cv) { c = { frames: [cc._cv] }; made.set(id, c); return c; }
@@ -655,10 +713,11 @@ const Capes = (() => {
   function all() {
     return [...customCapes.map((c) => ({ id: 'c:' + c.id, name: c.name, anim: false, custom: true })), ...LIST];
   }
-  try { preloadCustom(); } catch (e) { }
+  try { readRemoteCapes(); preloadCustom(); preloadRemote(); } catch (e) { }
   return { list: LIST, all, get, texKey, draw, drawFlat, of, info, unlocked, shown, initModel, initWings, fx,
     customList() { return customCapes.map((c) => ({ id: c.id, name: c.name, png: c.png })); }, importCustom: importCustomCape,
-    removeCustom: removeCustomCape, customInfo, customPng, absorbAccount: absorbAccountCapes, accountList: accountCapeList, preloadCustom };
+    removeCustom: removeCustomCape, customInfo, customPng, absorbAccount: absorbAccountCapes, accountList: accountCapeList, preloadCustom,
+    remoteAccept, remotePngOf, remoteInfo: (id) => (id && remoteCapes.has(String(id)) ? { id: String(id), name: '联机披风', anim: false, custom: true, remote: true } : null), isRemote: (id) => !!(id && remoteCapes.has(String(id))) };
 })();
 
 // the player models draw their capes; an elytra worn by a caped player shows the cape (vanilla WingsLayer)
