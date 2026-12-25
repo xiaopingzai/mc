@@ -187,13 +187,9 @@ const Skins = (() => {
       copy(4, 16, 16, 32, 4, 4); copy(8, 16, 16, 32, 4, 4); copy(0, 20, 24, 32, 4, 12); copy(4, 20, 16, 32, 4, 12); copy(8, 20, 8, 32, 4, 12); copy(12, 20, 16, 32, 4, 12);
       copy(44, 16, -8, 32, 4, 4); copy(48, 16, -8, 32, 4, 4); copy(40, 20, 0, 32, 4, 12); copy(44, 20, -8, 32, 4, 12); copy(48, 20, -16, 32, 4, 12); copy(52, 20, -8, 32, 4, 12);
     }
-    // the base layer has no see-through pixels; a hat drawn fully opaque (old skins) is no hat at all
-    const d = x.getImageData(0, 0, 64, 64), p = d.data, A = (i, j) => p[(j * 64 + i) * 4 + 3];
-    const opaque = (x0, y0, x1, y1) => { for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) p[(j * 64 + i) * 4 + 3] = 255; };
-    opaque(0, 0, 32, 16); opaque(0, 16, 64, 32); opaque(16, 48, 48, 64);
-    let full = true; for (let j = 0; j < 16 && full; j++) for (let i = 32; i < 64; i++) if (A(i, j) < 128) { full = false; break; }
-    if (full) for (let j = 0; j < 16; j++) for (let i = 32; i < 64; i++) p[(j * 64 + i) * 4 + 3] = 0;
-    x.putImageData(d, 0, 0);
+    // 保留皮肤原本的透明度：没画/透明的像素（例如缺了一条腿、只剩几十个像素的皮肤、镂空皮肤）
+    // 保持透明，不再强行补成不透明（以前会把透明像素补成黑块，和 Java 版看到的不一样）。
+    // 也不改动完全画满的第二层（帽子/外套）——它属于皮肤本身，要和 Java 版一样显示出来。
     return cv;
   }
   // ---- Java 服务器里的玩家：按名字去 Mojang 查皮肤（正版账号才有）----
