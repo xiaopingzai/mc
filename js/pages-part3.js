@@ -18687,6 +18687,84 @@ function checkWitherBuild(g, x, y, z) {
     }
   } catch (e) { console.warn('26.4 icicle ticks', e); }
 
+  // ---- IceBlock.playerDestroy: breaking ice without Silk Touch over water turns it into water ----
+  try {
+    if (typeof Game !== 'undefined' && Game.prototype.breakBlock && !Game.prototype.breakBlock.__ice264) {
+      const baseBreak = Game.prototype.breakBlock;
+      Game.prototype.breakBlock = function (x, y, z, natural, silent, chainCall) {
+        const w = this.world, id = w && w.getBlock(x, y, z);
+        const held = natural ? null : (this.player && this.player.inv && this.player.inv.held);
+        const silk = !!held && typeof enchLevel === 'function' && enchLevel(held, 'silk_touch') > 0;
+        const below = w && y > 0 ? w.getBlock(x, y - 1, z) : 0;
+        const r = baseBreak.apply(this, arguments);
+        try {
+          if (!natural && BID.ice !== undefined && id === BID.ice && !silk && w.getBlock(x, y, z) === 0 && !(typeof this.dryAt === 'function' && this.dryAt(x, z))) {
+            if (below === (typeof WATER !== 'undefined' ? WATER : 9) || below === 10) { w.setBlock(x, y, z, typeof WATER !== 'undefined' ? WATER : 9, 0, 1); if (this.flushMesh) this.flushMesh(); }
+          }
+        } catch (e) { }
+        return r;
+      };
+      Game.prototype.breakBlock.__ice264 = true;
+    }
+  } catch (e) { console.warn('26.4 ice break', e); }
+
+  // ---- IceBlock.randomTick (26.4.1): ice / brittle ice melt under strong block light (> 11 - light dampening) ----
+  // Ice becomes water (air in dry biomes); BrittleIceBlock.melt destroys it with no drop. Sound/particles as break.
+  try {
+    if (typeof BLOCK_RANDOM_TICK !== 'undefined') {
+      if (BID.ice !== undefined) BLOCK_RANDOM_TICK.ice = (g, x, y, z, id) => {
+        const w = g && g.world; if (!w) return;
+        const o = (BLOCKS[id] && BLOCKS[id].opacity) || 0;
+        if ((w.blockLightAt ? w.blockLightAt(x, y, z) : 0) <= 11 - o) return;
+        const dry = typeof g.dryAt === 'function' && g.dryAt(x, z);
+        w.setBlock(x, y, z, dry ? 0 : (typeof WATER !== 'undefined' ? WATER : 9), 0, 1);
+        if (g.flushMesh) g.flushMesh();
+      };
+      if (BID.brittle_ice !== undefined) BLOCK_RANDOM_TICK.brittle_ice = (g, x, y, z, id) => {
+        const w = g && g.world; if (!w || w.getBlock(x, y, z) !== id) return;
+        const o = (BLOCKS[id] && BLOCKS[id].opacity) || 0;
+        if ((w.blockLightAt ? w.blockLightAt(x, y, z) : 0) <= 11 - o) return;
+        const pos = [x + 0.5, y + 0.5, z + 0.5];
+        w.setBlock(x, y, z, 0, 0, 1);
+        if (g.flushMesh) g.flushMesh();
+        if (g.particles) for (let i = 0; i < 16; i++) g.particles.spawn('block', x + 0.15 + Math.random() * 0.7, y + 0.1 + Math.random() * 0.4, z + 0.15 + Math.random() * 0.7, (Math.random() - 0.5) * 0.25, Math.random() * 0.2, (Math.random() - 0.5) * 0.25, { id, meta: 0 });
+        if (!Sound.ev('block.brittle_ice.break', pos, 1, 0.55)) Sound.ev('block.glass.break', pos, 1, 0.55);
+      };
+    }
+  } catch (e) { console.warn('26.4 ice melt ticks', e); }
+
+  // ---- SpeleothemBlock.fallOnDamage: landing on an upward TIP (icicle / pointed dripstone) hurts 2x ----
+  // Vanilla: causeFallDamage(fallDistance + 2.5, 2.0f, stalagmite) — replaces the normal 1x fall damage
+  try {
+    if (typeof Living !== 'undefined' && Living.prototype.onLand && !Living.prototype.onLand.__ice264) {
+      const baseOnLand = Living.prototype.onLand;
+      Living.prototype.onLand = function (d) {
+        try {
+          const w = this.world;
+          if (w && BID && BID.icicle !== undefined) {
+            const x = Math.floor(this.pos[0]), z = Math.floor(this.pos[2]), y = Math.floor(this.pos[1] - 0.2), id = w.getBlock(x, y, z);
+            const b = BLOCKS[id];
+            if (b && (id === BID.icicle || b.key === 'pointed_dripstone')) {
+              const m = w.getMeta(x, y, z);
+              if (Features.propOf(id, m, 'vertical_direction') === 'up' && Features.propOf(id, m, 'thickness') === 'tip') {
+                const jb = this.effects ? this.effectAmp('jump_boost') + 1 : 0;
+                const n = Math.ceil(d + 2.5 - 3 - jb);
+                if (n > 0) this.hurt(n * 2, { type: 'stalagmite' });
+                if (d > 1.5) {
+                  Sound.ev((this === this.game.player ? 'entity.player.' : 'entity.generic.') + (n > 4 ? 'big_fall' : 'small_fall'), this.pos, 1, 1);
+                  Sound.block('fall', b.sound, this.pos);
+                }
+                return;
+              }
+            }
+          }
+        } catch (e) { }
+        return baseOnLand.call(this, d);
+      };
+      Living.prototype.onLand.__ice264 = true;
+    }
+  } catch (e) { console.warn('26.4 speleothem fall damage', e); }
+
   // Client-side block animation (vanilla IceCrystalBlock.animateTick + IcicleBlock.animateTick): once a second look
   // for ice crystals on packed ice and free-hanging icicle tips near the player; every tick each crystal has a 1/250
   // chance to play its ambient chime and each tip a 2% chance to drip a snow-dust particle.
@@ -18698,19 +18776,33 @@ function checkWitherBuild(g, x, y, z) {
         try {
           const p = this.player, w = this.world;
           if (!p || !w || BID.ice_crystal === undefined || BID.icicle === undefined) return r;
-          const t = this.tickCount | 0, st = this.__deepFreezeFx || (this.__deepFreezeFx = { t: -999, crystals: [], icicles: [] });
+          const t = this.tickCount | 0, st = this.__deepFreezeFx || (this.__deepFreezeFx = { t: -999, crystals: [], icicles: [], ices: [] });
           if (t - st.t >= 20) {
-            st.t = t; st.crystals.length = 0; st.icicles.length = 0;
+            st.t = t; st.crystals.length = 0; st.icicles.length = 0; st.ices.length = 0;
             const px = Math.floor(p.pos[0]), py = Math.floor(p.pos[1]), pz = Math.floor(p.pos[2]);
             for (let x = px - 12; x <= px + 12; x++) for (let z = pz - 12; z <= pz + 12; z++) for (let y = py - 8; y <= py + 8; y++) {
               const id = w.getBlock(x, y, z);
               if (id === BID.ice_crystal) {
                 if (w.getBlock(x, y - 1, z) === BID.packed_ice && st.crystals.length < 64) st.crystals.push([x, y, z]);
+              } else if (id === BID.ice) {
+                if (st.ices.length < 48 && w.getBlock(x, y - 1, z) === (typeof WATER !== 'undefined' ? WATER : 9) && w.getBlock(x, y + 1, z) === 0) {
+                  // AmbientIceBlockSoundsPlayer: all blocks along the 4 horizontal rays (8 each) must be ice
+                  let all = true;
+                  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let d = 1; d <= 8 && all; d++) if (w.getBlock(x + dx * d, y, z + dz * d) !== BID.ice) all = false;
+                  if (all) st.ices.push([x, y, z]);
+                }
               } else if (id === BID.icicle) {
                 const m = w.getMeta(x, y, z);
                 // plain hanging tip: vertical_direction down, thickness tip (not tip_merge); attached/waterlogged ignored
                 if ((m & 12) === 0 && (m & 3) === 0 && st.icicles.length < 64) st.icicles.push([x, y, z]);
               }
+            }
+          }
+          for (const c of st.ices) {
+            if (w.getBlock(c[0], c[1], c[2]) !== BID.ice) continue;
+            if (Math.random() < 1 / 10000) {
+              const pos = [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5];
+              if (!Sound.ev('block.ice.ambient', pos, 1, 1)) Sound.ev('block.glass.place', pos, 0.7, 0.5);
             }
           }
           for (const c of st.crystals) {
