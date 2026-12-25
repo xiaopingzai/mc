@@ -21,6 +21,7 @@ const Skins = (() => {
   }
   // 把账号云端保存的自定义皮肤并回本机列表：换设备登录后，皮肤库里所有已保存的皮肤都能选。
   function absorbAccount() {
+    try { if (typeof Capes !== 'undefined' && Capes.absorbAccount) Capes.absorbAccount(); } catch (e) { }
     const s = typeof Account !== 'undefined' && Account.data && Account.data.skin;
     if (!s || typeof s !== 'object') return false;
     const list = customList();
@@ -32,10 +33,13 @@ const Skins = (() => {
       const name = cleanName(raw.name, '云端皮肤 ' + (list.length + 1));
       const slim = !!raw.slim;
       const old = list.find((q) => q && q.id === id);
-      if (!old) { list.push({ id, name, png: raw.png, slim }); changed = true; }
+      const cape = typeof raw.cape === 'string' && raw.cape ? raw.cape : (old && old.cape) || null;
+      if (!old) { list.push({ id, name, png: raw.png, slim, ...(cape ? { cape } : {}) }); changed = true; }
       else {
         if (old.png !== raw.png) { old.png = raw.png; canv.delete('u:' + id); loading.delete('u:' + id); changed = true; }
         if (raw.name && old.name !== name) { old.name = name; changed = true; }
+        if (cape && old.cape !== cape) { old.cape = cape; changed = true; }
+        if (raw.slim !== undefined && !!old.slim !== slim) { old.slim = slim; changed = true; }
       }
     };
     // 旧版账号只在 skin 里带当前选中那一张 PNG；新版还带整个 customs 列表
@@ -63,22 +67,43 @@ const Skins = (() => {
       if (!q || seen.has(q.id) || arr.length >= MAX_SYNC_CUSTOMS) return;
       if (total + q.png.length > MAX_SYNC_CHARS) return;
       seen.add(q.id); total += q.png.length;
-      arr.push({ id: q.id, name: cleanName(q.name, '自定义皮肤'), png: q.png, slim: !!q.slim });
+      const item = { id: q.id, name: cleanName(q.name, '自定义皮肤'), png: q.png, slim: !!q.slim };
+      if (typeof q.cape === 'string' && q.cape) item.cape = q.cape;
+      arr.push(item);
     };
     if (selected) add(selected);
     for (const q of local) add(q);
     if (arr.length) out.customs = arr; else delete out.customs;
+    // 自定义披风（选中项带一份 PNG，另附整个自定义披风库），换设备登录后同样能恢复
+    if (typeof Capes !== 'undefined') {
+      try {
+        if (out.cape && String(out.cape).startsWith('c:') && Capes.customPng) {
+          const cp = Capes.customPng(out.cape), ci = Capes.customInfo(out.cape);
+          if (cp && isPng(cp)) { out.capePng = cp; if (ci) out.capeName = ci.name; }
+        }
+        const cc = Capes.accountList ? Capes.accountList() : [];
+        if (cc.length) out.capeCustoms = cc; else delete out.capeCustoms;
+      } catch (e) { }
+    }
     return out;
   }
-  function importCustom(img, slim, name) {
+  function importCustom(img, slim, name, cape) {
     const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
     if (!skinDimsOk(sw, sh)) throw new Error('不是标准皮肤展开图（支持 64×64、64×32 或对应高清尺寸）');
     const cv = normalize(img);
     const png = cv.toDataURL('image/png');
     const list = customList();
-    const id = 'custom_' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+    const old = list.find((q) => q && q.png === png && !!q.slim === !!slim);
+    const cp = typeof cape === 'string' && cape ? cape : null;
+    if (old) {
+      if (cp && old.cape !== cp) { old.cape = cp; saveCustomList(list); }
+      cv.slim = !!slim; canv.set('u:' + old.id, cv);
+      return 'u:' + old.id;
+    }
+    let id = 'custom_' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+    while (list.some((q) => q && q.id === id)) id += Math.floor(Math.random() * 10);
     const nm = String(name || '').replace(/[\\/:*?"<>|\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20) || ('自定义 ' + (list.length + 1));
-    list.push({ id, name: nm, png, slim: !!slim });
+    list.push({ id, name: nm, png, slim: !!slim, ...(cp ? { cape: cp } : {}) });
     saveCustomList(list);
     cv.slim = !!slim;
     canv.set('u:' + id, cv);
@@ -325,9 +350,275 @@ const Skins = (() => {
     r.models.arm_slim = P([{ name: 'arm', pivot: [0, 0, 0], boxes: [[40, 16, -1.5, -10, -2, 3, 12, 4], [40, 32, -1.5, -10, -2, 3, 12, 4, 0.25]] }]);
     r.models.arm_left_slim = P([{ name: 'arm', pivot: [0, 0, 0], boxes: [[32, 48, -1.5, -10, -2, 3, 12, 4], [48, 48, -1.5, -10, -2, 3, 12, 4, 0.25]] }]);
   }
+  // ---- 基岩版皮肤包导入（.mcpack / .mcaddon / .zip：skins.json + *.png + 可选 cape 与 .lang 名称）----
+  const u16 = (d, o) => d[o] | (d[o + 1] << 8);
+  const u32 = (d, o) => (d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (d[o + 3] << 24)) >>> 0;
+  // pure-JS inflate fallback for browsers without DecompressionStream('deflate-raw')
+  function inflateRawJS(data) {
+    let pos = 0, bitbuf = 0, bitcnt = 0, outBuf = new Uint8Array(65536), outLen = 0;
+    const ensure = (extra) => {
+      if (outLen + extra <= outBuf.length) return;
+      let cap = outBuf.length * 2; while (cap < outLen + extra) cap *= 2;
+      const nb = new Uint8Array(cap); nb.set(outBuf.subarray(0, outLen)); outBuf = nb;
+    };
+    const getBit = () => {
+      if (!bitcnt) { if (pos >= data.length) throw new Error('压缩数据不完整'); bitbuf = data[pos++]; bitcnt = 8; }
+      const b = bitbuf & 1; bitbuf >>= 1; bitcnt--; return b;
+    };
+    const getBits = (n) => { let v = 0; for (let i = 0; i < n; i++) v |= getBit() << i; return v; };
+    const huff = (lengths) => {
+      const count = new Array(16).fill(0);
+      for (const l of lengths) if (l > 0 && l <= 15) count[l]++;
+      const next = new Array(16).fill(0); count[0] = 0; let code = 0;
+      for (let bits = 1; bits <= 15; bits++) { code = (code + count[bits - 1]) << 1; next[bits] = code; }
+      const map = new Map();
+      for (let i = 0; i < lengths.length; i++) {
+        const l = lengths[i]; if (!l) continue;
+        map.set(l + ',' + next[l], i); next[l]++;
+      }
+      return map;
+    };
+    const decode = (map) => {
+      let code = 0;
+      for (let len = 1; len <= 15; len++) {
+        code = (code << 1) | getBit();
+        const v = map.get(len + ',' + code);
+        if (v !== undefined) return v;
+      }
+      throw new Error('压缩数据损坏');
+    };
+    const LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+    const LE = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+    const DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+    const DE = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+    const outByte = (b) => { ensure(1); outBuf[outLen++] = b; };
+    let final = 0;
+    while (!final) {
+      final = getBit();
+      const type = getBits(2);
+      if (type === 0) {
+        bitcnt = 0;
+        if (pos + 4 > data.length) throw new Error('压缩数据损坏');
+        const len = data[pos] | (data[pos + 1] << 8), nlen = data[pos + 2] | (data[pos + 3] << 8); pos += 4;
+        if (((len ^ 0xffff) & 0xffff) !== nlen) throw new Error('压缩数据损坏');
+        ensure(len);
+        for (let i = 0; i < len; i++) { if (pos >= data.length) throw new Error('压缩数据损坏'); outBuf[outLen++] = data[pos++]; }
+      } else if (type === 1 || type === 2) {
+        let lit, dist;
+        if (type === 1) {
+          const ll = new Array(288);
+          for (let i = 0; i < 144; i++) ll[i] = 8; for (let i = 144; i < 256; i++) ll[i] = 9;
+          for (let i = 256; i < 280; i++) ll[i] = 7; for (let i = 280; i < 288; i++) ll[i] = 8;
+          lit = huff(ll); dist = huff(new Array(32).fill(5));
+        } else {
+          const hlit = getBits(5) + 257, hdist = getBits(5) + 1, hclen = getBits(4) + 4;
+          const order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+          const clen = new Array(19).fill(0); for (let i = 0; i < hclen; i++) clen[order[i]] = getBits(3);
+          const ch = huff(clen), lens = [];
+          while (lens.length < hlit + hdist) {
+            const sym = decode(ch);
+            if (sym < 16) lens.push(sym);
+            else if (sym === 16) { const prev = lens.length ? lens[lens.length - 1] : 0, rep = getBits(2) + 3; for (let k = 0; k < rep; k++) lens.push(prev); }
+            else if (sym === 17) { const rep = getBits(3) + 3; for (let k = 0; k < rep; k++) lens.push(0); }
+            else { const rep = getBits(7) + 11; for (let k = 0; k < rep; k++) lens.push(0); }
+          }
+          lit = huff(lens.slice(0, hlit)); dist = huff(lens.slice(hlit));
+        }
+        for (;;) {
+          const sym = decode(lit);
+          if (sym < 256) outByte(sym);
+          else if (sym === 256) break;
+          else {
+            const li = sym - 257; if (li < 0 || li >= LB.length) throw new Error('压缩数据损坏');
+            const len = LB[li] + getBits(LE[li]), di = decode(dist);
+            if (di >= DB.length) throw new Error('压缩数据损坏');
+            const ds = DB[di] + getBits(DE[di]);
+            if (!ds || ds > outLen) throw new Error('压缩数据损坏');
+            ensure(len);
+            for (let k = 0; k < len; k++) { outBuf[outLen] = outBuf[outLen - ds]; outLen++; }
+          }
+        }
+      } else throw new Error('皮肤包使用了不支持的压缩方式');
+    }
+    return outBuf.subarray(0, outLen);
+  }
+  async function inflateRaw(data) {
+    if (typeof DecompressionStream === 'function') {
+      try {
+        const ds = new DecompressionStream('deflate-raw');
+        const ab = await new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer();
+        return new Uint8Array(ab);
+      } catch (e) { }
+    }
+    return inflateRawJS(data);
+  }
+  async function unzipEntries(ab) {
+    const d = new Uint8Array(ab);
+    let e = -1;
+    for (let i = d.length - 22; i >= Math.max(0, d.length - 65557); i--) {
+      if (d[i] === 0x50 && d[i + 1] === 0x4b && d[i + 2] === 0x05 && d[i + 3] === 0x06) { e = i; break; }
+    }
+    if (e < 0) throw new Error('不是有效的 ZIP / 基岩版皮肤包（需要 .mcpack、.mcaddon 或 .zip）');
+    const count = u16(d, e + 10), cdOff = u32(d, e + 16);
+    const td = new TextDecoder('utf-8');
+    const files = new Map(); let p = cdOff;
+    for (let n = 0; n < count; n++) {
+      if (p + 46 > d.length || u32(d, p) !== 0x02014b50) throw new Error('ZIP 目录损坏');
+      const method = u16(d, p + 10), csize = u32(d, p + 20), usize = u32(d, p + 24);
+      const nl = u16(d, p + 28), el = u16(d, p + 30), cl = u16(d, p + 32), lho = u32(d, p + 42);
+      let name = td.decode(d.subarray(p + 46, p + 46 + nl)).replace(/\\/g, '/').replace(/^\/+/, '');
+      p += 46 + nl + el + cl;
+      if (!name || name.endsWith('/')) continue;
+      if (csize === 0xffffffff || usize === 0xffffffff || lho === 0xffffffff) throw new Error('暂不支持 ZIP64 格式的皮肤包');
+      if (lho + 30 > d.length || u32(d, lho) !== 0x04034b50) throw new Error('ZIP 文件头损坏');
+      const lnl = u16(d, lho + 26), lel = u16(d, lho + 28), start = lho + 30 + lnl + lel;
+      const raw = d.subarray(start, start + csize);
+      if (method === 0) files.set(name, raw.slice());
+      else if (method === 8) files.set(name, await inflateRaw(raw));
+      else throw new Error('皮肤包使用了不支持的压缩方式');
+    }
+    return files;
+  }
+  async function collectPackFiles(ab, depth) {
+    const files = await unzipEntries(ab);
+    if (depth > 1) return files;
+    const hasSkin = [...files.keys()].some((n) => /(^|\/)skins\.json$/i.test(n));
+    if (hasSkin) return files;
+    const merged = new Map(files);
+    for (const [name, data] of files) {
+      if (/\.(mcpack|zip)$/i.test(name) && data.length > 4 && data[0] === 0x50 && data[1] === 0x4b) {
+        try {
+          const sub = await collectPackFiles(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), (depth || 0) + 1);
+          const pre = name.includes('/') ? name.slice(0, name.lastIndexOf('/') + 1) : '';
+          for (const [n, b] of sub) merged.set(pre + n, b);
+        } catch (e) { }
+      }
+    }
+    return merged;
+  }
+  function bytesImage(bytes) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+      const im = new Image();
+      im.onload = () => { URL.revokeObjectURL(url); res(im); };
+      im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('皮肤包里的图片读不出来')); };
+      im.src = url;
+    });
+  }
+  function blobImage(file) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file);
+      const im = new Image();
+      im.onload = () => { URL.revokeObjectURL(url); res(im); };
+      im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('图片读不出来，请换一张 PNG 图片')); };
+      im.src = url;
+    });
+  }
+  function findAsset(files, base, ref) {
+    const r = String(ref || '').replace(/\\/g, '/').replace(/^\.?\//, '');
+    if (!r) return null;
+    const tryNames = [base + r, r, base + 'textures/' + r, 'textures/' + r];
+    for (const n of tryNames) { const k = n.replace(/\/+/g, '/'); if (files.has(k)) return files.get(k); }
+    const baseName = r.split('/').pop().toLowerCase();
+    for (const [n, b] of files) if (n.toLowerCase().startsWith(base.toLowerCase()) && n.toLowerCase().endsWith('/' + baseName)) return b;
+    for (const [n, b] of files) if (n.toLowerCase().endsWith('/' + baseName) || n.toLowerCase() === baseName) return b;
+    return null;
+  }
+  function parseLang(txt) {
+    const m = {};
+    for (const line of String(txt || '').split(/\r?\n/)) {
+      const i = line.indexOf('='); if (i < 1 || /^\s*#/.test(line)) continue;
+      m[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    }
+    return m;
+  }
+  async function parseBedrockPack(files, sjPath, fileName) {
+    const src = files.get(sjPath);
+    let meta; try { meta = JSON.parse(new TextDecoder('utf-8').decode(src)); } catch (e) { throw new Error('皮肤包的 skins.json 格式有误'); }
+    const entries = meta && Array.isArray(meta.skins) ? meta.skins : [];
+    if (!entries.length) throw new Error('皮肤包里没有皮肤（skins.json 是空的）');
+    const base = sjPath.includes('/') ? sjPath.slice(0, sjPath.lastIndexOf('/') + 1) : '';
+    const paths = [...files.keys()];
+    const rank = (n) => /zh_cn\.lang$/i.test(n) ? 0 : /en_us\.lang$/i.test(n) ? 1 : 2;
+    const langMaps = paths.filter((n) => n.startsWith(base) && /(^|\/)texts\/[^/]+\.lang$/i.test(n))
+      .sort((a, b) => rank(a) - rank(b)).map((n) => parseLang(new TextDecoder('utf-8').decode(files.get(n))));
+    const langVal = (...keys) => { for (const m of langMaps) for (const k of keys) if (k && m[k]) return m[k]; return null; };
+    const packKeys = [meta.serialize_name, meta.localization_name].filter(Boolean);
+    const packName = (packKeys.length && langVal(...packKeys.map((k) => 'skinpack.' + k))) || meta.serialize_name || fileName.replace(/\.[^.]+$/, '') || '基岩版皮肤包';
+    const out = { packName, skins: [], capes: [], errors: [] };
+    for (const entry of entries.slice(0, 64)) {
+      if (!entry || typeof entry !== 'object' || !entry.texture) continue;
+      const texBytes = findAsset(files, base, entry.texture);
+      if (!texBytes) { out.errors.push('缺少皮肤图片：' + entry.texture); continue; }
+      const slim = /slim/i.test(String(entry.geometry || ''));
+      const locKey = entry.localization_name ? String(entry.localization_name) : '';
+      let nm = (locKey && langVal(...packKeys.map((k) => 'skin.' + k + '.' + locKey), 'skin.' + locKey)) || locKey || String(entry.texture).split('/').pop().replace(/\.[^.]+$/, '') || '基岩皮肤';
+      let capeId = null;
+      if (entry.cape) {
+        const cbytes = findAsset(files, base, entry.cape);
+        if (cbytes && typeof Capes !== 'undefined' && Capes.importCustom) {
+          try { const cim = await bytesImage(cbytes); capeId = Capes.importCustom(cim, nm + ' 披风'); if (!out.capes.some((c) => c.id === capeId)) out.capes.push({ id: capeId, name: nm + ' 披风' }); }
+          catch (e) { out.errors.push(String(e.message || e)); }
+        } else if (!cbytes) out.errors.push('缺少披风图片：' + entry.cape);
+      }
+      try {
+        const im = await bytesImage(texBytes);
+        const id = importCustom(im, slim, String(nm), capeId);
+        out.skins.push({ id, name: String(nm), slim, cape: capeId });
+      } catch (e) { out.errors.push(String(e.message || e)); }
+    }
+    return out;
+  }
+  async function importPackBuffer(ab, fileName) {
+    const files = await collectPackFiles(ab, 0);
+    const jsons = [...files.keys()].filter((n) => /(^|\/)skins\.json$/i.test(n)).sort((a, b) => a.length - b.length);
+    if (!jsons.length) throw new Error('压缩包里没有 skins.json，不是基岩版皮肤包（需要 .mcpack / .mcaddon）');
+    // 一个 .mcaddon 可以放多个皮肤包（各有一个 skins.json）：逐个导入
+    const skins = [], capes = [], errors = [], packNames = [];
+    let lastErr = null;
+    for (const sj of jsons) {
+      try { const r = await parseBedrockPack(files, sj, fileName); packNames.push(r.packName); skins.push(...r.skins); capes.push(...r.capes); errors.push(...r.errors); }
+      catch (e) { lastErr = e; }
+    }
+    if (!skins.length) throw new Error((lastErr && lastErr.message) || '皮肤包里没有可用的皮肤');
+    return { packName: [...new Set(packNames)].join(' + '), skins, capes, errors };
+  }
+  // 导入任意皮肤文件：PNG 皮肤，或基岩版皮肤包（.mcpack / .mcaddon / .zip，含披风）
+  async function importSkinFile(file, defaultSlim) {
+    const name = String((file && file.name) || '皮肤');
+    let head = new Uint8Array(0);
+    try { head = new Uint8Array(await file.slice(0, 4).arrayBuffer()); } catch (e) { }
+    const zip = (head[0] === 0x50 && head[1] === 0x4b) || /\.(mcpack|mcaddon|zip)$/i.test(name);
+    if (zip) {
+      const res = await importPackBuffer(await file.arrayBuffer(), name);
+      return res;
+    }
+    const im = await blobImage(file);
+    const id = importCustom(im, !!defaultSlim, name.replace(/\.[^.]+$/, ''));
+    const q = customList().find((c) => 'u:' + c.id === id);
+    return { packName: '', skins: [{ id, name: (q && q.name) || name, slim: !!defaultSlim, cape: null }], capes: [], errors: [] };
+  }
+  // 在「披风」页导入：PNG 当作独立披风；基岩包导入全部内容并返回其中的披风
+  async function importCapeFile(file) {
+    const name = String((file && file.name) || '披风');
+    let head = new Uint8Array(0);
+    try { head = new Uint8Array(await file.slice(0, 4).arrayBuffer()); } catch (e) { }
+    const zip = (head[0] === 0x50 && head[1] === 0x4b) || /\.(mcpack|mcaddon|zip)$/i.test(name);
+    if (zip) {
+      const res = await importPackBuffer(await file.arrayBuffer(), name);
+      if (!res.capes.length) throw new Error('这个皮肤包里没有披风（skins.json 里没有 cape 字段）');
+      return res;
+    }
+    if (typeof Capes === 'undefined' || !Capes.importCustom) throw new Error('披风功能没有加载');
+    const im = await blobImage(file);
+    const id = Capes.importCustom(im, name.replace(/\.[^.]+$/, ''));
+    const ci = Capes.customInfo(id);
+    return { packName: '', skins: [], capes: [{ id, name: (ci && ci.name) || name }], errors: [] };
+  }
+
   const api = {
     presets, load, normalize, customList, importCustom, removeCustom, javaSkin: jskin, loadUrlSkin, urlSkinName,
-    absorbAccount, accountLook,
+    absorbAccount, accountLook, importSkinFile, importCapeFile,
     javaId(name) { const k = String(name || '').trim().toLowerCase(); return k ? 'j:' + k : null; },
     modelOf(g, e) { const l = lookOf(g, e); const cv = l && l.skin && canv.get(l.skin); const slim = !!(l && l.slim) || !!(cv && cv.slim); if (slim) { initModels(g.renderer); return 'steve_slim'; } return 'steve'; },
     texOf(g, e) { const l = lookOf(g, e); return tex(g.renderer, l && l.skin); },
@@ -335,10 +626,16 @@ const Skins = (() => {
     setPreview(l) { preview = l; },
     preview() { return preview; },
     // what this player wears, for the others in a room (and the decorations it owns: cosmetics.js)
-    mine(g) { const l = lookOf(g, g.player) || {}; return { skin: l.skin || null, slim: !!l.slim, cape: Capes.of(g, g.player), ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) }; },
+    mine(g) {
+      const l = lookOf(g, g.player) || {}, cp0 = Capes.of(g, g.player);
+      // 自定义披风是本地导入的，联机协议只认识内置披风编号；发 null 防止对方的皮肤校验拒收整份外观
+      const cp = cp0 && !String(cp0).startsWith('c:') ? cp0 : null;
+      return { skin: l.skin || null, slim: !!l.slim, cape: cp, ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) };
+    },
     // a look another game can draw without this machine's custom-skin list: a custom skin becomes u:<hash> (official TinyMC)
     portable(g) {
-      const l = lookOf(g, g.player) || {}, base = { skin: l.skin || null, slim: !!l.slim, cape: Capes.of(g, g.player), ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) };
+      const cp0 = Capes.of(g, g.player), cp = cp0 && !String(cp0).startsWith('c:') ? cp0 : null;
+      const l = lookOf(g, g.player) || {}, base = { skin: l.skin || null, slim: !!l.slim, cape: cp, ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) };
       if (base.skin && base.skin.startsWith('u:')) {
         const c = customSkin(base.skin);
         base.skin = c ? hashSkin(c.png) : null;
@@ -456,7 +753,7 @@ class WardrobeScreen extends FormScreen {
     if (s.skin && s.skin.startsWith('u:') && s.png && !this.customs.some((c) => 'u:' + c.id === s.skin)) {
       this.customs.push({ id: s.skin.slice(2), name: '已保存的自定义皮肤', png: s.png, slim: !!s.slim });
     }
-    this.fileInput = null;
+    this.fileInput = null; this.capeInput = null;
     this.yaw = 0.5; this.drag = null; this.busy = false;
     Skins.presets().then((l) => { this.list = l; for (const p of l) Skins.load('p:' + p.id).catch(() => { }); if (this.game.ui.screen === this) this.layout(); });
     Account.loadGate();
@@ -505,23 +802,26 @@ class WardrobeScreen extends FormScreen {
     const maxRows = mobile ? (this.tab === 'skin' ? (tiny ? 1 : 2) : this.tab === 'cape' ? (tiny ? 2 : 3) : (tiny ? 3 : 4))
       : (short || narrow || this.tab === 'skin' ? Math.max(1, Math.floor((u.h - 34 - y0 - controlH) / (cell + (this.tab === 'cape' ? 12 : 2)))) : 99);
     if (this.tab === 'skin') {
+      const cs = this.customs.slice().reverse();
+      const ciSel = cs.findIndex((c) => 'u:' + c.id === this.look.skin);
+      if (ciSel > 0) cs.unshift(cs.splice(ciSel, 1)[0]);
       const items = [
         { id: null, name: '默认（史蒂夫）', slim: false },
+        ...cs.map((c) => ({ id: 'u:' + c.id, name: c.name, slim: !!c.slim, custom: true, cape: c.cape || null })),
         ...this.list.filter((p) => p.own).map((p) => ({ id: 'p:' + p.id, name: p.name, slim: !!p.slim })),
-        ...this.customs.map((c) => ({ id: 'u:' + c.id, name: c.name, slim: !!c.slim, custom: true })),
       ];
       const shown = items.slice(0, cols * maxRows);
       shown.forEach((p, i) => {
         const cx = x0 + (i % cols) * cell, cy = y0 + Math.floor(i / cols) * (cell + 2);
         this.widgets.push({ x: cx, y: cy, w: cell - 2, h: cell - 2, label: '', skinIcon: p.id, sel: p.id === this.look.skin, tip: [p.name + (p.slim ? '（纤细）' : '（经典）')],
-          onClick: () => { this.look.skin = p.id; this.look.slim = !!p.slim; this.layout(); } });
+          onClick: () => { this.look.skin = p.id; this.look.slim = !!p.slim; if (p.cape && (typeof Capes === 'undefined' || Capes.info(p.cape))) this.look.cape = p.cape; this.layout(); } });
       });
       if (mobile) {
         const yy = tiny ? 61 : 90, gap = tiny ? 2 : 3, armH = tiny ? 16 : 18;
         const r2 = yy + armH + 3, r3 = r2 + (tiny ? 22 : 23);
         this.widgets.push({ x: x0, y: yy, w: W, h: armH, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
         const pngW = tiny ? (W >= 260 ? 116 : 100) : (W >= 270 ? 132 : 124), linkW = tiny ? (W >= 260 ? 54 : 48) : (W >= 270 ? 60 : 50), urlW = Math.max(44, W - pngW - linkW - gap * 2);
-        this.widgets.push({ x: x0, y: r2, w: pngW, h: 20, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
+        this.widgets.push({ x: x0, y: r2, w: pngW, h: 20, gold: true, label: () => (this.busy ? '正在导入…' : '导入皮肤/基岩包'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
         this.addField('skinUrl', x0 + pngW + gap, r2, urlW, '', 600, (v) => String(v || '').slice(0, 600));
         this.widgets.push({ x: x0 + W - linkW, y: r2, w: linkW, h: 20, label: () => (this.busy ? '导入中…' : '导入链接'), enabled: !this.busy, onClick: () => this.useSkinUrl() });
         const mBtnW = tiny ? 92 : 104, mojW = Math.max(56, W - mBtnW - gap);
@@ -530,21 +830,21 @@ class WardrobeScreen extends FormScreen {
       } else if (!short) {
         const yy = y0 + Math.ceil(shown.length / cols) * (cell + 2) + 6;
         this.widgets.push({ x: x0, y: yy, w: W, h: 18, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
-        this.widgets.push({ x: x0, y: yy + 24, w: W, h: 18, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
+        this.widgets.push({ x: x0, y: yy + 24, w: W, h: 18, gold: true, label: () => (this.busy ? '正在导入…' : '导入皮肤/基岩包'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
         this.addField('skinUrl', x0, yy + 50, Math.max(64, W - 68), '', 600, (v) => String(v || '').slice(0, 600));
         this.widgets.push({ x: x0 + W - 64, y: yy + 50, w: 64, h: 20, label: () => (this.busy ? '导入中…' : '导入链接'), enabled: !this.busy, onClick: () => this.useSkinUrl() });
         this.addField('mojang', x0, yy + 82, W - 96, '', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
         this.widgets.push({ x: x0 + W - 92, y: yy + 82, w: 92, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
       }
     } else if (this.tab === 'cape') {
-      const items = [{ id: null, name: '不穿披风' }, ...Capes.list.filter((c) => !c.admin || Capes.unlocked(c.id))];
+      const items = [{ id: null, name: '不穿披风' }, ...Capes.all().filter((c) => !c.admin || Capes.unlocked(c.id))];
       items.slice(0, cols * maxRows).forEach((c, i) => {
         const cx = x0 + (i % cols) * cell, cy = y0 + Math.floor(i / cols) * (cell + 12);
         const locked = c.id && !Capes.unlocked(c.id);
         // (the sign-in event's capes: owned once signed for, not unlocked by 三连 / following)
         const how = c.ev ? this.evHow('cape:' + c.id) : [c.anim ? '关注 UP 主解锁' : '给视频三连解锁', '点一下去解锁'];
         this.widgets.push({ x: cx, y: cy, w: cell - 2, h: cell + 8, label: '', capeIcon: c.id, locked, sel: c.id === this.look.cape,
-          tip: [c.name + (c.anim ? '（动态）' : ''), ...(locked ? how : [])],
+          tip: [c.name + (c.custom ? '（自定义）' : c.anim ? '（动态）' : ''), ...(locked ? how : [])],
           onClick: () => { if (locked && c.ev) this.toCheckin('cape:' + c.id); else if (locked) g.ui.open(new UnlockScreen(g, this, c.anim ? '关注 UP 主就能穿上动态披风' : '给视频三连就能穿上静态披风')); else { this.look.cape = c.id; this.layout(); } } });
       });
     } else {
@@ -559,13 +859,22 @@ class WardrobeScreen extends FormScreen {
           onClick: () => { if (locked) this.toCheckin(d.id); else { this.look[k] = v; this.layout(); } } });
       });
     }
-    const bw = mobile ? Math.floor((u.w - 12 - 6) / 2) : narrow ? Math.floor((u.w - 12 - 4) / 2) : 110;
-    const bx1 = mobile || narrow ? 6 : P.x, bx2 = mobile ? 12 + bw : narrow ? 10 + bw : P.x + 116;
+    const three = this.tab === 'cape', gapB = 4;
+    let bw, bx1, bx2, bx3;
+    if (mobile || narrow) {
+      bw = Math.floor((u.w - 12 - gapB * (three ? 2 : 1)) / (three ? 3 : 2));
+      bx1 = 6; bx2 = bx1 + bw + gapB; bx3 = bx2 + bw + gapB;
+    } else if (three) {
+      bw = 92; bx1 = P.x; bx2 = bx1 + bw + gapB; bx3 = bx2 + bw + gapB;
+    } else {
+      bw = 110; bx1 = P.x; bx2 = P.x + 116; bx3 = 0;
+    }
     const by = u.h - (tiny ? 26 : 28);
     this.widgets.push(
       { x: bx1, y: by, w: bw, h: 20, label: () => (this.busy ? '正在保存…' : this.dirty ? '保存' : '已保存'), gold: this.dirty, enabled: !this.busy && this.dirty, onClick: () => this.saveLook() },
       { x: bx2, y: by, w: bw, h: 20, label: '返回', onClick: () => this.back() },
     );
+    if (three) this.widgets.push({ x: bx3, y: by, w: bw, h: 20, gold: true, label: () => (this.busy ? '正在导入…' : '导入披风'), enabled: !this.busy, onClick: () => this.pickCapeFile() });
   }
   submit() { if (this.field === 'skinUrl') this.useSkinUrl(); else if (this.field === 'mojang') this.useMojang(); }
   async useSkinUrl() {
@@ -593,24 +902,60 @@ class WardrobeScreen extends FormScreen {
   pickLocalSkin() {
     if (!this.fileInput) {
       const inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = 'image/png,image/x-png'; inp.style.display = 'none';
+      inp.type = 'file'; inp.accept = '.png,image/png,image/x-png,.mcpack,.mcaddon,.zip'; inp.style.display = 'none';
       inp.onchange = () => this.onLocalSkin(inp.files && inp.files[0]);
       document.body.appendChild(inp); this.fileInput = inp;
     }
     this.fileInput.value = ''; this.fileInput.click();
   }
   async onLocalSkin(file) {
-    if (!file) return;
+    if (!file || this.busy) return;
     this.busy = true; this.layout();
     try {
-      const im = await new Promise((res, rej) => { const url = URL.createObjectURL(file), im = new Image(); im.onload = () => { URL.revokeObjectURL(url); res(im); }; im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('图片读不出来，请换一张 PNG 皮肤')); }; im.src = url; });
-      const id = Skins.importCustom(im, this.look.slim, String(file.name || '').replace(/\.[^.]+$/, ''));
+      const res = await Skins.importSkinFile(file, this.look.slim);
       this.customs = Skins.customList();
-      this.look.skin = id;
-      this.say('已导入皮肤');
+      if (res.skins && res.skins.length) {
+        const sk = res.skins[0];
+        this.look.skin = sk.id; this.look.slim = !!sk.slim;
+        if (sk.cape) this.look.cape = sk.cape;
+        const ns = res.skins.length, nc = res.capes ? res.capes.length : 0, err = res.errors ? res.errors.length : 0;
+        let msg = ns > 1 ? `已导入 ${ns} 个皮肤` : '已导入皮肤';
+        if (nc) msg += `和 ${nc} 个披风`;
+        if (err) msg += `（${err} 项跳过）`;
+        this.say(msg);
+      }
       // 登录玩家导入后直接上传到账号：换设备登录时不必再手动点保存
       if (Account.loggedIn && !Account.isLocal) await this.saveLook();
-    } catch (e) { this.say(e.message, true); }
+    } catch (e) { this.say((e && e.message) || '导入失败', true); }
+    this.busy = false; this.layout();
+  }
+  pickCapeFile() {
+    if (!this.capeInput) {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = '.png,image/png,.mcpack,.mcaddon,.zip'; inp.style.display = 'none';
+      inp.onchange = () => this.onCapeFile(inp.files && inp.files[0]);
+      document.body.appendChild(inp); this.capeInput = inp;
+    }
+    this.capeInput.value = ''; this.capeInput.click();
+  }
+  async onCapeFile(file) {
+    if (!file || this.busy) return;
+    this.busy = true; this.layout();
+    try {
+      const res = await Skins.importCapeFile(file);
+      this.customs = Skins.customList();
+      if (res.skins && res.skins.length) {
+        const sk = res.skins[0]; this.look.skin = sk.id; this.look.slim = !!sk.slim;
+        if (sk.cape) this.look.cape = sk.cape;
+      }
+      if (res.capes && res.capes.length) {
+        this.look.cape = res.capes[0].id;
+        let msg = '已导入披风：' + res.capes[0].name;
+        if (res.skins && res.skins.length) msg += `（同时导入 ${res.skins.length} 个皮肤）`;
+        this.say(msg);
+      }
+      if (Account.loggedIn && !Account.isLocal) await this.saveLook();
+    } catch (e) { this.say((e && e.message) || '披风导入失败', true); }
     this.busy = false; this.layout();
   }
   async saveLook() {

@@ -21263,24 +21263,33 @@ if (BID.end_portal !== undefined) BLOCKS[BID.end_portal].onUse = (g) => { g.ente
 'use strict';
 // ---------------------------------------------------------------------------
 // 模组：竖直半砖（vslab）
-// 原版没有竖直半砖；开启「模组管理 → 竖直半砖」后，拿着任意台阶点击方块侧面，
-// 会贴着那一面放成竖着的半格方块。所有材质都自动从现有 106 种台阶生成，
-// 掉落物仍是原来的台阶。点击竖半砖内侧的竖直面可以两块拼回完整方块。
+// 参照原版竖直半砖模组：
+//  - 106 种原版台阶各自生成一种可合成、可拿在手里的竖直半砖物品（1 台阶 ↔ 1 竖直半砖）；
+//  - 物品像普通方块一样放置，正面朝向玩家所看的方向（东/西/南/北四种摆法），
+//    两块同材质竖半砖放在同一格会拼成完整方块（meta bit2 = 双拼）；
+//  - 支持含水、创造/生存、正常挖掘掉落、鼠标中键选取，并加入创造物品栏「建筑方块」和 JEI 配方。
+//  - 联机时仍由房主的「竖直半砖」模组权限 / 逐人权限控制。
 // ---------------------------------------------------------------------------
 const VSLAB_OF = new Int16Array(MAX_BLOCKS);   // 普通台阶 id -> 竖直台阶 id
 const VSLAB_BASE = new Int16Array(MAX_BLOCKS); // 竖直台阶 id -> 普通台阶 id
-// 点击面的法线方向 -> 新方块应占的半边：0 西(-x) 1 东(+x) 2 北(-z) 3 南(+z)
-// face: 0=-x 1=+x 2=-y 3=+y 4=-z 5=+z
-const VSLAB_FACE_HALF = [1, 0, 0, 0, 3, 2];
-const VSLAB_OPPOSITE = [1, 0, 3, 2];
-const VSLAB_MERGE_FACE = [1, 0, 5, 4]; // 竖半砖露出的内侧竖直面，点击它能拼回完整方块
+const VSLAB_ITEMS = [];                        // { id, key, cn, base, slim, baseKey }
+const VSLAB_FULL_BOX = [[0, 0, 0, 16, 16, 16]];
+// meta 低 2 位：0 西半边(x 0..8) / 1 东半边(x 8..16) / 2 北半边(z 0..8) / 3 南半边(z 8..16)
+// meta bit2：已拼成完整方块
 function verticalSlabBoxes(meta) {
+  if (meta & 4) return VSLAB_FULL_BOX;
   switch (meta & 3) {
     case 1: return [[8, 0, 0, 16, 16, 16]]; // 东半边
     case 2: return [[0, 0, 0, 16, 16, 8]];  // 北半边
     case 3: return [[0, 0, 8, 16, 16, 16]]; // 南半边
     default: return [[0, 0, 0, 8, 16, 16]]; // 西半边
   }
+}
+// 玩家朝向 -> 竖半砖占据的半边（与原版竖直半砖模组一致：放在玩家面向的远半格，薄面朝向玩家）
+function verticalSlabPlaceMeta(yaw) {
+  const dx = -Math.sin(yaw || 0), dz = -Math.cos(yaw || 0);
+  if (Math.abs(dx) > Math.abs(dz)) return dx > 0 ? 1 : 0;
+  return dz > 0 ? 3 : 2;
 }
 (() => {
   // 方块和物品共用同一个数字 id 命名空间：必须避开 BLOCKS、ITEMS 以及后面 part4 才注册的 3600-3607 探险地图。
@@ -21294,11 +21303,11 @@ function verticalSlabBoxes(meta) {
     if (vid >= 4081) break;
     next = vid + 1;
     let key = base.key + '_vertical';
-    while (BID[key] !== undefined) key += '_v';
+    while (BID[key] !== undefined || ITEM_KEY[key] !== undefined) key += '_v';
     const vb = defBlock(vid, key, base.cn + '（竖）', {
       shape: SH_BOXES, solid: true, render: base.render, opaque: false, opacity: 0,
       hardness: base.hardness, tool: base.tool, level: base.level, needsTool: base.needsTool,
-      sound: base.sound, light: base.light, drops: base.drops, boxes: verticalSlabBoxes,
+      sound: base.sound, light: base.light, drops: (m) => [[key, (m & 4) ? 2 : 1]], boxes: verticalSlabBoxes,
       noItem: true, flammable: base.flammable, fuel: 0, slip: base.slip,
     });
     vb.tex = base.tex.slice();
@@ -21314,16 +21323,67 @@ function verticalSlabBoxes(meta) {
     vb.solid = true;
     vb.slab = false;
     vb.stairs = false;
+    vb.vertical = true;
+    vb.waterlogged = true;
     vb.soundGroup = base.soundGroup;
     vb.slow = base.slow || 0;
     vb.damage = base.damage || 0;
-    vb.noItem = true;
+    vb.noItem = false; // 已有自己的物品，JEI 列表 / 创造搜索不再把它当“无物品方块”过滤
+    // 竖直半砖自己的物品（可合成、可放进物品栏、能中键选取、能在创造搜索里搜到）
+    const baseItem = ITEMS[base.id];
+    ITEMS[vid] = {
+      id: vid, key, cn: base.cn + '（竖）', block: vid, stack: 64,
+      fuel: (baseItem && baseItem.fuel) || 0, flat: null,
+    };
+    ITEM_KEY[key] = vid;
     VSLAB_OF[id] = vid;
     VSLAB_BASE[vid] = id;
+    VSLAB_ITEMS.push({ id: vid, key, cn: base.cn + '（竖）', base: id, baseKey: base.key });
     if (typeof FLUID_WALL !== 'undefined') FLUID_WALL[vid] = 1;
     if (typeof TRANS_LATE !== 'undefined' && vb.render === 'translucent') TRANS_LATE[vid] = 1;
   }
   if (typeof refreshBlockTables === 'function') refreshBlockTables();
+  if (typeof WATERLOGGABLE !== 'undefined' && WATERLOGGABLE) for (const it of VSLAB_ITEMS) WATERLOGGABLE[it.id] = 1;
+
+  // 合成配方（参照原版 Vertical Slabs 模组）：1 个普通台阶 ↔ 1 个竖直半砖
+  if (typeof shapeless === 'function') {
+    for (const it of VSLAB_ITEMS) {
+      const baseKey = BLOCKS[it.base] && BLOCKS[it.base].key;
+      if (!baseKey || ITEM_KEY[baseKey] === undefined) continue;
+      shapeless(it.key, 1, [baseKey]);
+      shapeless(baseKey, 1, [it.key]);
+    }
+  }
+
+  // 创造物品栏：把 106 个竖半砖放进「建筑方块」页签（普通创造和超平坦选方块共用 creativeTabItems）
+  if (typeof creativeTabItems === 'function' && VSLAB_ITEMS.length) {
+    const origCreativeTabItems = creativeTabItems;
+    creativeTabItems = function (tab) {
+      const list = origCreativeTabItems(tab);
+      if (tab !== 'building_blocks') return list;
+      const keys = VSLAB_ITEMS.map((it) => it.key);
+      return list.concat(keys);
+    };
+  }
+  // 超平坦「选择方块」界面（screens.js）：同样把竖半砖放进建筑方块分类，并且能正确换回物品 id
+  if (typeof flatBlockTabs === 'function' && VSLAB_ITEMS.length) {
+    const origFlatBlockTabs = flatBlockTabs;
+    flatBlockTabs = function () {
+      const r = origFlatBlockTabs();
+      if (r && !r._vslabAdded) {
+        const extra = VSLAB_ITEMS.map((it) => ({ key: it.key, bid: it.id, iid: it.id, cn: it.cn, tab: 'building_blocks' }));
+        r.all.push(...extra);
+        const tab = r.tabs.find((x) => x.id === 'building_blocks');
+        if (tab) tab.items.push(...extra);
+        r._vslabAdded = true;
+      }
+      return r;
+    };
+    if (typeof blockItemId === 'function') {
+      const origBlockItemId = blockItemId;
+      blockItemId = function (bid) { return VSLAB_BASE[bid] ? bid : origBlockItemId(bid); };
+    }
+  }
 })();
 
 
@@ -35504,12 +35564,116 @@ const Capes = (() => {
   }
   const artAt = (a) => (u, v) => { const r = a.rows[Math.min(15, Math.floor(v * 16))], ch = r[Math.min(9, Math.floor(u * 10))]; return hex(a.pal[ch] || '#FF00FF'); };
   const made = new Map(); // id -> { frames: [canvas], tex, shown }
+  // ---- 自定义披风（导入基岩版皮肤包里的披风、或单独导入 64×32 披风 PNG）----
+  const CUSTOM_KEY = 'mcjs-custom-capes', MAX_CUSTOM = 32;
+  const cleanCapeName = (v, fb) => String(v || '').replace(/[\\/:*?"<>|\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20) || fb;
+  const isCapePng = (v) => typeof v === 'string' && v.length <= 300000 && /^data:image\/png;base64,/.test(v);
+  function readCustom() {
+    try {
+      const a = JSON.parse(localStorage.getItem(CUSTOM_KEY) || '[]');
+      if (!Array.isArray(a)) return [];
+      return a.filter((x) => x && typeof x.id === 'string' && /^[a-z0-9_]{1,40}$/.test(x.id) && isCapePng(x.png))
+        .slice(0, MAX_CUSTOM).map((x) => ({ id: x.id, name: cleanCapeName(x.name, '自定义披风'), png: x.png }));
+    } catch (e) { return []; }
+  }
+  function writeCustom() {
+    try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(customCapes.map((x) => ({ id: x.id, name: x.name, png: x.png })))); } catch (e) { }
+  }
+  let customCapes = readCustom();
+  function capeCanvas(img) {
+    const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
+    if (!sw || !sh || sw < 10 || sh < 16) throw new Error('不是有效的披风图片（需要至少 10×16 像素）');
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 32;
+    const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
+    x.drawImage(img, 0, 0, sw, sh, 0, 0, 64, 32);
+    return cv;
+  }
+  function loadCapeEntry(cc) {
+    if (!cc || cc._loading) return;
+    cc._loading = 1;
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const cv = capeCanvas(im), id = 'c:' + cc.id;
+        cc._cv = cv; made.set(id, { frames: [cv] });
+      } catch (e) { }
+      cc._loading = 0;
+    };
+    im.onerror = () => { cc._loading = 0; };
+    im.src = cc.png;
+  }
+  function preloadCustom() { for (const cc of customCapes) if (!made.has('c:' + cc.id) && !cc._cv) loadCapeEntry(cc); }
+  function customInfo(id) {
+    if (!id || !String(id).startsWith('c:')) return null;
+    const key = String(id).slice(2), cc = customCapes.find((x) => x.id === key);
+    return cc ? { id: 'c:' + cc.id, name: cc.name, anim: false, custom: true } : null;
+  }
+  function customPng(id) {
+    if (!id || !String(id).startsWith('c:')) return null;
+    const cc = customCapes.find((x) => x.id === String(id).slice(2));
+    return cc ? cc.png : null;
+  }
+  function importCustomCape(img, name) {
+    const cv = capeCanvas(img), png = cv.toDataURL('image/png');
+    const old = customCapes.find((x) => x.png === png);
+    if (old) { made.set('c:' + old.id, { frames: [cv] }); old._cv = cv; return 'c:' + old.id; }
+    let id = 'ct' + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
+    while (customCapes.some((x) => x.id === id)) id += Math.floor(Math.random() * 10);
+    const cc = { id, name: cleanCapeName(name, '自定义披风 ' + (customCapes.length + 1)), png, _cv: cv };
+    customCapes.unshift(cc);
+    if (customCapes.length > MAX_CUSTOM) {
+      for (const gone of customCapes.splice(MAX_CUSTOM)) { made.delete('c:' + gone.id); }
+    }
+    writeCustom();
+    made.set('c:' + id, { frames: [cv] });
+    return 'c:' + id;
+  }
+  function removeCustomCape(id) {
+    const key = String(id || '').replace(/^c:/, '');
+    customCapes = customCapes.filter((x) => x.id !== key);
+    made.delete('c:' + key); writeCustom();
+  }
+  // 账号云端保存的自定义披风并回本机（换设备登录时自动恢复）
+  function absorbAccountCapes() {
+    const s = typeof Account !== 'undefined' && Account.data && Account.data.skin;
+    if (!s || typeof s !== 'object') return false;
+    let changed = false;
+    const put = (raw) => {
+      if (!raw || typeof raw !== 'object') return;
+      const id = String(raw.id || '').replace(/^c:/, '');
+      if (!/^[a-z0-9_]{1,40}$/.test(id) || !isCapePng(raw.png)) return;
+      const name = cleanCapeName(raw.name, '云端披风');
+      const old = customCapes.find((x) => x.id === id);
+      if (!old) { customCapes.unshift({ id, name, png: raw.png }); changed = true; made.delete('c:' + id); }
+      else if (old.png !== raw.png) { old.png = raw.png; old.name = name; delete old._cv; delete old._loading; made.delete('c:' + id); changed = true; }
+      else if (raw.name && old.name !== name) { old.name = name; changed = true; }
+    };
+    if (Array.isArray(s.capeCustoms)) for (const c of s.capeCustoms) put(c);
+    if (typeof s.cape === 'string' && s.cape.startsWith('c:') && isCapePng(s.capePng)) put({ id: s.cape.slice(2), name: s.capeName || '已保存的自定义披风', png: s.capePng });
+    if (customCapes.length > MAX_CUSTOM) customCapes.length = MAX_CUSTOM;
+    if (changed) { writeCustom(); preloadCustom(); }
+    return changed;
+  }
+  function accountCapeList() {
+    const arr = []; let total = 0;
+    for (const c of customCapes) {
+      if (arr.length >= 24 || total + c.png.length > 180000) continue;
+      total += c.png.length; arr.push({ id: c.id, name: c.name, png: c.png });
+    }
+    return arr;
+  }
   // (a design replaced by another: whoever wore it wears the new one)
   const ALIAS = { aurora: 'sunset' }, norm = (id) => ALIAS[id] || id;
   function get(id) {
     id = norm(id);
     let c = made.get(id);
     if (c) return c;
+    if (typeof id === 'string' && id.startsWith('c:')) {
+      const cc = customCapes.find((x) => x.id === id.slice(2));
+      if (!cc) return null;
+      if (cc._cv) { c = { frames: [cc._cv] }; made.set(id, c); return c; }
+      loadCapeEntry(cc); return null;
+    }
     if (ART[id]) c = { frames: [paint(artAt(ART[id]), false, WINGS[id], 0)] };
     else if (ANIM[id]) c = { frames: Array.from({ length: FRAMES }, (_, f) => paint((u, v) => ANIM[id](u, v, f / FRAMES), true, WINGS[id], f / FRAMES)) };
     else return null;
@@ -35520,7 +35684,7 @@ const Capes = (() => {
   // the renderer's texture key of a cape, its current frame uploaded
   function texKey(r, id) {
     id = norm(id); const c = get(id); if (!c) return null;
-    const key = 'cape_' + id, gl = r.gl, f = frameNow(c);
+    const key = 'cape_' + id.replace(/[^a-z0-9_]/gi, '_'), gl = r.gl, f = frameNow(c);
     if (!r.entityTex[key]) { r.entityTex[key] = r.tex2D(c.frames[f], false); c.shown = f; }
     else if (c.shown !== f) { gl.bindTexture(gl.TEXTURE_2D, r.entityTex[key]); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, c.frames[f]); c.shown = f; }
     return key;
@@ -35586,7 +35750,7 @@ const Capes = (() => {
     else if (e.look) id = e.look.cape;
     return id && get(id) ? norm(id) : null;
   }
-  const info = (id) => LIST.find((c) => c.id === norm(id));
+  const info = (id) => { const n = norm(id); return n && String(n).startsWith('c:') ? customInfo(n) : LIST.find((c) => c.id === n); };
   // (the event's capes: owned by the account - a super administrator owns them all, the room service says so)
   const evOwned = (id) => !!(Account.loggedIn && (typeof Cosmetics !== 'undefined' ? Cosmetics.owned() : (Account.data && Account.data.owned) || []).includes('cape:' + id));
   const unlocked = (id) => { const c = info(id); if (!c) return false; if (c.admin) return !!(typeof Account !== 'undefined' && Account.isAdmin); return true; };
@@ -35621,7 +35785,13 @@ const Capes = (() => {
     c.drawImage(cp.frames[f], 1, 1, 10, 16, x, y, 10 * s, 16 * s);
     if (locked) { c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(x, y, 10 * s, 16 * s); }
   }
-  return { list: LIST, get, texKey, draw, drawFlat, of, info, unlocked, shown, initModel, initWings, fx };
+  function all() {
+    return [...customCapes.map((c) => ({ id: 'c:' + c.id, name: c.name, anim: false, custom: true })), ...LIST];
+  }
+  try { preloadCustom(); } catch (e) { }
+  return { list: LIST, all, get, texKey, draw, drawFlat, of, info, unlocked, shown, initModel, initWings, fx,
+    customList() { return customCapes.map((c) => ({ id: c.id, name: c.name, png: c.png })); }, importCustom: importCustomCape,
+    removeCustom: removeCustomCape, customInfo, customPng, absorbAccount: absorbAccountCapes, accountList: accountCapeList, preloadCustom };
 })();
 
 // the player models draw their capes; an elytra worn by a caped player shows the cape (vanilla WingsLayer)
@@ -35639,7 +35809,8 @@ const Capes = (() => {
   if (dw) Game.prototype.drawWings = function (e, m, lt, env, overlay, vp) {
     // (a design hidden by the display setting: vanilla's elytra; the previews pass vp and always show it)
     const id = Capes.shown(this, e, vp ? { inv: true } : null) ? Capes.of(this, e) : null, r = this.renderer;
-    if (!id) return dw.call(this, e, m, lt, env, overlay, vp);
+    // 自定义披风没有鞘翅贴图：穿上鞘翅时回退到原版鞘翅，避免翅膀透明看不见
+    if (!id || String(id).startsWith('c:')) return dw.call(this, e, m, lt, env, overlay, vp);
     // the design's texture on its own thin wings (the vanilla ones stay for an elytra without a cape)
     const k = Capes.texKey(r, id), bt = r.beTex;
     r.initEquipModels(); Capes.initWings(r);
@@ -35716,6 +35887,7 @@ const Skins = (() => {
   }
   // 把账号云端保存的自定义皮肤并回本机列表：换设备登录后，皮肤库里所有已保存的皮肤都能选。
   function absorbAccount() {
+    try { if (typeof Capes !== 'undefined' && Capes.absorbAccount) Capes.absorbAccount(); } catch (e) { }
     const s = typeof Account !== 'undefined' && Account.data && Account.data.skin;
     if (!s || typeof s !== 'object') return false;
     const list = customList();
@@ -35727,10 +35899,13 @@ const Skins = (() => {
       const name = cleanName(raw.name, '云端皮肤 ' + (list.length + 1));
       const slim = !!raw.slim;
       const old = list.find((q) => q && q.id === id);
-      if (!old) { list.push({ id, name, png: raw.png, slim }); changed = true; }
+      const cape = typeof raw.cape === 'string' && raw.cape ? raw.cape : (old && old.cape) || null;
+      if (!old) { list.push({ id, name, png: raw.png, slim, ...(cape ? { cape } : {}) }); changed = true; }
       else {
         if (old.png !== raw.png) { old.png = raw.png; canv.delete('u:' + id); loading.delete('u:' + id); changed = true; }
         if (raw.name && old.name !== name) { old.name = name; changed = true; }
+        if (cape && old.cape !== cape) { old.cape = cape; changed = true; }
+        if (raw.slim !== undefined && !!old.slim !== slim) { old.slim = slim; changed = true; }
       }
     };
     // 旧版账号只在 skin 里带当前选中那一张 PNG；新版还带整个 customs 列表
@@ -35758,22 +35933,43 @@ const Skins = (() => {
       if (!q || seen.has(q.id) || arr.length >= MAX_SYNC_CUSTOMS) return;
       if (total + q.png.length > MAX_SYNC_CHARS) return;
       seen.add(q.id); total += q.png.length;
-      arr.push({ id: q.id, name: cleanName(q.name, '自定义皮肤'), png: q.png, slim: !!q.slim });
+      const item = { id: q.id, name: cleanName(q.name, '自定义皮肤'), png: q.png, slim: !!q.slim };
+      if (typeof q.cape === 'string' && q.cape) item.cape = q.cape;
+      arr.push(item);
     };
     if (selected) add(selected);
     for (const q of local) add(q);
     if (arr.length) out.customs = arr; else delete out.customs;
+    // 自定义披风（选中项带一份 PNG，另附整个自定义披风库），换设备登录后同样能恢复
+    if (typeof Capes !== 'undefined') {
+      try {
+        if (out.cape && String(out.cape).startsWith('c:') && Capes.customPng) {
+          const cp = Capes.customPng(out.cape), ci = Capes.customInfo(out.cape);
+          if (cp && isPng(cp)) { out.capePng = cp; if (ci) out.capeName = ci.name; }
+        }
+        const cc = Capes.accountList ? Capes.accountList() : [];
+        if (cc.length) out.capeCustoms = cc; else delete out.capeCustoms;
+      } catch (e) { }
+    }
     return out;
   }
-  function importCustom(img, slim, name) {
+  function importCustom(img, slim, name, cape) {
     const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
     if (!skinDimsOk(sw, sh)) throw new Error('不是标准皮肤展开图（支持 64×64、64×32 或对应高清尺寸）');
     const cv = normalize(img);
     const png = cv.toDataURL('image/png');
     const list = customList();
-    const id = 'custom_' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+    const old = list.find((q) => q && q.png === png && !!q.slim === !!slim);
+    const cp = typeof cape === 'string' && cape ? cape : null;
+    if (old) {
+      if (cp && old.cape !== cp) { old.cape = cp; saveCustomList(list); }
+      cv.slim = !!slim; canv.set('u:' + old.id, cv);
+      return 'u:' + old.id;
+    }
+    let id = 'custom_' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+    while (list.some((q) => q && q.id === id)) id += Math.floor(Math.random() * 10);
     const nm = String(name || '').replace(/[\\/:*?"<>|\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20) || ('自定义 ' + (list.length + 1));
-    list.push({ id, name: nm, png, slim: !!slim });
+    list.push({ id, name: nm, png, slim: !!slim, ...(cp ? { cape: cp } : {}) });
     saveCustomList(list);
     cv.slim = !!slim;
     canv.set('u:' + id, cv);
@@ -36020,9 +36216,275 @@ const Skins = (() => {
     r.models.arm_slim = P([{ name: 'arm', pivot: [0, 0, 0], boxes: [[40, 16, -1.5, -10, -2, 3, 12, 4], [40, 32, -1.5, -10, -2, 3, 12, 4, 0.25]] }]);
     r.models.arm_left_slim = P([{ name: 'arm', pivot: [0, 0, 0], boxes: [[32, 48, -1.5, -10, -2, 3, 12, 4], [48, 48, -1.5, -10, -2, 3, 12, 4, 0.25]] }]);
   }
+  // ---- 基岩版皮肤包导入（.mcpack / .mcaddon / .zip：skins.json + *.png + 可选 cape 与 .lang 名称）----
+  const u16 = (d, o) => d[o] | (d[o + 1] << 8);
+  const u32 = (d, o) => (d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (d[o + 3] << 24)) >>> 0;
+  // pure-JS inflate fallback for browsers without DecompressionStream('deflate-raw')
+  function inflateRawJS(data) {
+    let pos = 0, bitbuf = 0, bitcnt = 0, outBuf = new Uint8Array(65536), outLen = 0;
+    const ensure = (extra) => {
+      if (outLen + extra <= outBuf.length) return;
+      let cap = outBuf.length * 2; while (cap < outLen + extra) cap *= 2;
+      const nb = new Uint8Array(cap); nb.set(outBuf.subarray(0, outLen)); outBuf = nb;
+    };
+    const getBit = () => {
+      if (!bitcnt) { if (pos >= data.length) throw new Error('压缩数据不完整'); bitbuf = data[pos++]; bitcnt = 8; }
+      const b = bitbuf & 1; bitbuf >>= 1; bitcnt--; return b;
+    };
+    const getBits = (n) => { let v = 0; for (let i = 0; i < n; i++) v |= getBit() << i; return v; };
+    const huff = (lengths) => {
+      const count = new Array(16).fill(0);
+      for (const l of lengths) if (l > 0 && l <= 15) count[l]++;
+      const next = new Array(16).fill(0); count[0] = 0; let code = 0;
+      for (let bits = 1; bits <= 15; bits++) { code = (code + count[bits - 1]) << 1; next[bits] = code; }
+      const map = new Map();
+      for (let i = 0; i < lengths.length; i++) {
+        const l = lengths[i]; if (!l) continue;
+        map.set(l + ',' + next[l], i); next[l]++;
+      }
+      return map;
+    };
+    const decode = (map) => {
+      let code = 0;
+      for (let len = 1; len <= 15; len++) {
+        code = (code << 1) | getBit();
+        const v = map.get(len + ',' + code);
+        if (v !== undefined) return v;
+      }
+      throw new Error('压缩数据损坏');
+    };
+    const LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+    const LE = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+    const DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+    const DE = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+    const outByte = (b) => { ensure(1); outBuf[outLen++] = b; };
+    let final = 0;
+    while (!final) {
+      final = getBit();
+      const type = getBits(2);
+      if (type === 0) {
+        bitcnt = 0;
+        if (pos + 4 > data.length) throw new Error('压缩数据损坏');
+        const len = data[pos] | (data[pos + 1] << 8), nlen = data[pos + 2] | (data[pos + 3] << 8); pos += 4;
+        if (((len ^ 0xffff) & 0xffff) !== nlen) throw new Error('压缩数据损坏');
+        ensure(len);
+        for (let i = 0; i < len; i++) { if (pos >= data.length) throw new Error('压缩数据损坏'); outBuf[outLen++] = data[pos++]; }
+      } else if (type === 1 || type === 2) {
+        let lit, dist;
+        if (type === 1) {
+          const ll = new Array(288);
+          for (let i = 0; i < 144; i++) ll[i] = 8; for (let i = 144; i < 256; i++) ll[i] = 9;
+          for (let i = 256; i < 280; i++) ll[i] = 7; for (let i = 280; i < 288; i++) ll[i] = 8;
+          lit = huff(ll); dist = huff(new Array(32).fill(5));
+        } else {
+          const hlit = getBits(5) + 257, hdist = getBits(5) + 1, hclen = getBits(4) + 4;
+          const order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+          const clen = new Array(19).fill(0); for (let i = 0; i < hclen; i++) clen[order[i]] = getBits(3);
+          const ch = huff(clen), lens = [];
+          while (lens.length < hlit + hdist) {
+            const sym = decode(ch);
+            if (sym < 16) lens.push(sym);
+            else if (sym === 16) { const prev = lens.length ? lens[lens.length - 1] : 0, rep = getBits(2) + 3; for (let k = 0; k < rep; k++) lens.push(prev); }
+            else if (sym === 17) { const rep = getBits(3) + 3; for (let k = 0; k < rep; k++) lens.push(0); }
+            else { const rep = getBits(7) + 11; for (let k = 0; k < rep; k++) lens.push(0); }
+          }
+          lit = huff(lens.slice(0, hlit)); dist = huff(lens.slice(hlit));
+        }
+        for (;;) {
+          const sym = decode(lit);
+          if (sym < 256) outByte(sym);
+          else if (sym === 256) break;
+          else {
+            const li = sym - 257; if (li < 0 || li >= LB.length) throw new Error('压缩数据损坏');
+            const len = LB[li] + getBits(LE[li]), di = decode(dist);
+            if (di >= DB.length) throw new Error('压缩数据损坏');
+            const ds = DB[di] + getBits(DE[di]);
+            if (!ds || ds > outLen) throw new Error('压缩数据损坏');
+            ensure(len);
+            for (let k = 0; k < len; k++) { outBuf[outLen] = outBuf[outLen - ds]; outLen++; }
+          }
+        }
+      } else throw new Error('皮肤包使用了不支持的压缩方式');
+    }
+    return outBuf.subarray(0, outLen);
+  }
+  async function inflateRaw(data) {
+    if (typeof DecompressionStream === 'function') {
+      try {
+        const ds = new DecompressionStream('deflate-raw');
+        const ab = await new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer();
+        return new Uint8Array(ab);
+      } catch (e) { }
+    }
+    return inflateRawJS(data);
+  }
+  async function unzipEntries(ab) {
+    const d = new Uint8Array(ab);
+    let e = -1;
+    for (let i = d.length - 22; i >= Math.max(0, d.length - 65557); i--) {
+      if (d[i] === 0x50 && d[i + 1] === 0x4b && d[i + 2] === 0x05 && d[i + 3] === 0x06) { e = i; break; }
+    }
+    if (e < 0) throw new Error('不是有效的 ZIP / 基岩版皮肤包（需要 .mcpack、.mcaddon 或 .zip）');
+    const count = u16(d, e + 10), cdOff = u32(d, e + 16);
+    const td = new TextDecoder('utf-8');
+    const files = new Map(); let p = cdOff;
+    for (let n = 0; n < count; n++) {
+      if (p + 46 > d.length || u32(d, p) !== 0x02014b50) throw new Error('ZIP 目录损坏');
+      const method = u16(d, p + 10), csize = u32(d, p + 20), usize = u32(d, p + 24);
+      const nl = u16(d, p + 28), el = u16(d, p + 30), cl = u16(d, p + 32), lho = u32(d, p + 42);
+      let name = td.decode(d.subarray(p + 46, p + 46 + nl)).replace(/\\/g, '/').replace(/^\/+/, '');
+      p += 46 + nl + el + cl;
+      if (!name || name.endsWith('/')) continue;
+      if (csize === 0xffffffff || usize === 0xffffffff || lho === 0xffffffff) throw new Error('暂不支持 ZIP64 格式的皮肤包');
+      if (lho + 30 > d.length || u32(d, lho) !== 0x04034b50) throw new Error('ZIP 文件头损坏');
+      const lnl = u16(d, lho + 26), lel = u16(d, lho + 28), start = lho + 30 + lnl + lel;
+      const raw = d.subarray(start, start + csize);
+      if (method === 0) files.set(name, raw.slice());
+      else if (method === 8) files.set(name, await inflateRaw(raw));
+      else throw new Error('皮肤包使用了不支持的压缩方式');
+    }
+    return files;
+  }
+  async function collectPackFiles(ab, depth) {
+    const files = await unzipEntries(ab);
+    if (depth > 1) return files;
+    const hasSkin = [...files.keys()].some((n) => /(^|\/)skins\.json$/i.test(n));
+    if (hasSkin) return files;
+    const merged = new Map(files);
+    for (const [name, data] of files) {
+      if (/\.(mcpack|zip)$/i.test(name) && data.length > 4 && data[0] === 0x50 && data[1] === 0x4b) {
+        try {
+          const sub = await collectPackFiles(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), (depth || 0) + 1);
+          const pre = name.includes('/') ? name.slice(0, name.lastIndexOf('/') + 1) : '';
+          for (const [n, b] of sub) merged.set(pre + n, b);
+        } catch (e) { }
+      }
+    }
+    return merged;
+  }
+  function bytesImage(bytes) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+      const im = new Image();
+      im.onload = () => { URL.revokeObjectURL(url); res(im); };
+      im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('皮肤包里的图片读不出来')); };
+      im.src = url;
+    });
+  }
+  function blobImage(file) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file);
+      const im = new Image();
+      im.onload = () => { URL.revokeObjectURL(url); res(im); };
+      im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('图片读不出来，请换一张 PNG 图片')); };
+      im.src = url;
+    });
+  }
+  function findAsset(files, base, ref) {
+    const r = String(ref || '').replace(/\\/g, '/').replace(/^\.?\//, '');
+    if (!r) return null;
+    const tryNames = [base + r, r, base + 'textures/' + r, 'textures/' + r];
+    for (const n of tryNames) { const k = n.replace(/\/+/g, '/'); if (files.has(k)) return files.get(k); }
+    const baseName = r.split('/').pop().toLowerCase();
+    for (const [n, b] of files) if (n.toLowerCase().startsWith(base.toLowerCase()) && n.toLowerCase().endsWith('/' + baseName)) return b;
+    for (const [n, b] of files) if (n.toLowerCase().endsWith('/' + baseName) || n.toLowerCase() === baseName) return b;
+    return null;
+  }
+  function parseLang(txt) {
+    const m = {};
+    for (const line of String(txt || '').split(/\r?\n/)) {
+      const i = line.indexOf('='); if (i < 1 || /^\s*#/.test(line)) continue;
+      m[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    }
+    return m;
+  }
+  async function parseBedrockPack(files, sjPath, fileName) {
+    const src = files.get(sjPath);
+    let meta; try { meta = JSON.parse(new TextDecoder('utf-8').decode(src)); } catch (e) { throw new Error('皮肤包的 skins.json 格式有误'); }
+    const entries = meta && Array.isArray(meta.skins) ? meta.skins : [];
+    if (!entries.length) throw new Error('皮肤包里没有皮肤（skins.json 是空的）');
+    const base = sjPath.includes('/') ? sjPath.slice(0, sjPath.lastIndexOf('/') + 1) : '';
+    const paths = [...files.keys()];
+    const rank = (n) => /zh_cn\.lang$/i.test(n) ? 0 : /en_us\.lang$/i.test(n) ? 1 : 2;
+    const langMaps = paths.filter((n) => n.startsWith(base) && /(^|\/)texts\/[^/]+\.lang$/i.test(n))
+      .sort((a, b) => rank(a) - rank(b)).map((n) => parseLang(new TextDecoder('utf-8').decode(files.get(n))));
+    const langVal = (...keys) => { for (const m of langMaps) for (const k of keys) if (k && m[k]) return m[k]; return null; };
+    const packKeys = [meta.serialize_name, meta.localization_name].filter(Boolean);
+    const packName = (packKeys.length && langVal(...packKeys.map((k) => 'skinpack.' + k))) || meta.serialize_name || fileName.replace(/\.[^.]+$/, '') || '基岩版皮肤包';
+    const out = { packName, skins: [], capes: [], errors: [] };
+    for (const entry of entries.slice(0, 64)) {
+      if (!entry || typeof entry !== 'object' || !entry.texture) continue;
+      const texBytes = findAsset(files, base, entry.texture);
+      if (!texBytes) { out.errors.push('缺少皮肤图片：' + entry.texture); continue; }
+      const slim = /slim/i.test(String(entry.geometry || ''));
+      const locKey = entry.localization_name ? String(entry.localization_name) : '';
+      let nm = (locKey && langVal(...packKeys.map((k) => 'skin.' + k + '.' + locKey), 'skin.' + locKey)) || locKey || String(entry.texture).split('/').pop().replace(/\.[^.]+$/, '') || '基岩皮肤';
+      let capeId = null;
+      if (entry.cape) {
+        const cbytes = findAsset(files, base, entry.cape);
+        if (cbytes && typeof Capes !== 'undefined' && Capes.importCustom) {
+          try { const cim = await bytesImage(cbytes); capeId = Capes.importCustom(cim, nm + ' 披风'); if (!out.capes.some((c) => c.id === capeId)) out.capes.push({ id: capeId, name: nm + ' 披风' }); }
+          catch (e) { out.errors.push(String(e.message || e)); }
+        } else if (!cbytes) out.errors.push('缺少披风图片：' + entry.cape);
+      }
+      try {
+        const im = await bytesImage(texBytes);
+        const id = importCustom(im, slim, String(nm), capeId);
+        out.skins.push({ id, name: String(nm), slim, cape: capeId });
+      } catch (e) { out.errors.push(String(e.message || e)); }
+    }
+    return out;
+  }
+  async function importPackBuffer(ab, fileName) {
+    const files = await collectPackFiles(ab, 0);
+    const jsons = [...files.keys()].filter((n) => /(^|\/)skins\.json$/i.test(n)).sort((a, b) => a.length - b.length);
+    if (!jsons.length) throw new Error('压缩包里没有 skins.json，不是基岩版皮肤包（需要 .mcpack / .mcaddon）');
+    // 一个 .mcaddon 可以放多个皮肤包（各有一个 skins.json）：逐个导入
+    const skins = [], capes = [], errors = [], packNames = [];
+    let lastErr = null;
+    for (const sj of jsons) {
+      try { const r = await parseBedrockPack(files, sj, fileName); packNames.push(r.packName); skins.push(...r.skins); capes.push(...r.capes); errors.push(...r.errors); }
+      catch (e) { lastErr = e; }
+    }
+    if (!skins.length) throw new Error((lastErr && lastErr.message) || '皮肤包里没有可用的皮肤');
+    return { packName: [...new Set(packNames)].join(' + '), skins, capes, errors };
+  }
+  // 导入任意皮肤文件：PNG 皮肤，或基岩版皮肤包（.mcpack / .mcaddon / .zip，含披风）
+  async function importSkinFile(file, defaultSlim) {
+    const name = String((file && file.name) || '皮肤');
+    let head = new Uint8Array(0);
+    try { head = new Uint8Array(await file.slice(0, 4).arrayBuffer()); } catch (e) { }
+    const zip = (head[0] === 0x50 && head[1] === 0x4b) || /\.(mcpack|mcaddon|zip)$/i.test(name);
+    if (zip) {
+      const res = await importPackBuffer(await file.arrayBuffer(), name);
+      return res;
+    }
+    const im = await blobImage(file);
+    const id = importCustom(im, !!defaultSlim, name.replace(/\.[^.]+$/, ''));
+    const q = customList().find((c) => 'u:' + c.id === id);
+    return { packName: '', skins: [{ id, name: (q && q.name) || name, slim: !!defaultSlim, cape: null }], capes: [], errors: [] };
+  }
+  // 在「披风」页导入：PNG 当作独立披风；基岩包导入全部内容并返回其中的披风
+  async function importCapeFile(file) {
+    const name = String((file && file.name) || '披风');
+    let head = new Uint8Array(0);
+    try { head = new Uint8Array(await file.slice(0, 4).arrayBuffer()); } catch (e) { }
+    const zip = (head[0] === 0x50 && head[1] === 0x4b) || /\.(mcpack|mcaddon|zip)$/i.test(name);
+    if (zip) {
+      const res = await importPackBuffer(await file.arrayBuffer(), name);
+      if (!res.capes.length) throw new Error('这个皮肤包里没有披风（skins.json 里没有 cape 字段）');
+      return res;
+    }
+    if (typeof Capes === 'undefined' || !Capes.importCustom) throw new Error('披风功能没有加载');
+    const im = await blobImage(file);
+    const id = Capes.importCustom(im, name.replace(/\.[^.]+$/, ''));
+    const ci = Capes.customInfo(id);
+    return { packName: '', skins: [], capes: [{ id, name: (ci && ci.name) || name }], errors: [] };
+  }
+
   const api = {
     presets, load, normalize, customList, importCustom, removeCustom, javaSkin: jskin, loadUrlSkin, urlSkinName,
-    absorbAccount, accountLook,
+    absorbAccount, accountLook, importSkinFile, importCapeFile,
     javaId(name) { const k = String(name || '').trim().toLowerCase(); return k ? 'j:' + k : null; },
     modelOf(g, e) { const l = lookOf(g, e); const cv = l && l.skin && canv.get(l.skin); const slim = !!(l && l.slim) || !!(cv && cv.slim); if (slim) { initModels(g.renderer); return 'steve_slim'; } return 'steve'; },
     texOf(g, e) { const l = lookOf(g, e); return tex(g.renderer, l && l.skin); },
@@ -36030,10 +36492,16 @@ const Skins = (() => {
     setPreview(l) { preview = l; },
     preview() { return preview; },
     // what this player wears, for the others in a room (and the decorations it owns: cosmetics.js)
-    mine(g) { const l = lookOf(g, g.player) || {}; return { skin: l.skin || null, slim: !!l.slim, cape: Capes.of(g, g.player), ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) }; },
+    mine(g) {
+      const l = lookOf(g, g.player) || {}, cp0 = Capes.of(g, g.player);
+      // 自定义披风是本地导入的，联机协议只认识内置披风编号；发 null 防止对方的皮肤校验拒收整份外观
+      const cp = cp0 && !String(cp0).startsWith('c:') ? cp0 : null;
+      return { skin: l.skin || null, slim: !!l.slim, cape: cp, ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) };
+    },
     // a look another game can draw without this machine's custom-skin list: a custom skin becomes u:<hash> (official TinyMC)
     portable(g) {
-      const l = lookOf(g, g.player) || {}, base = { skin: l.skin || null, slim: !!l.slim, cape: Capes.of(g, g.player), ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) };
+      const cp0 = Capes.of(g, g.player), cp = cp0 && !String(cp0).startsWith('c:') ? cp0 : null;
+      const l = lookOf(g, g.player) || {}, base = { skin: l.skin || null, slim: !!l.slim, cape: cp, ...(typeof Cosmetics !== 'undefined' ? Cosmetics.mine(g) : {}) };
       if (base.skin && base.skin.startsWith('u:')) {
         const c = customSkin(base.skin);
         base.skin = c ? hashSkin(c.png) : null;
@@ -36151,7 +36619,7 @@ class WardrobeScreen extends FormScreen {
     if (s.skin && s.skin.startsWith('u:') && s.png && !this.customs.some((c) => 'u:' + c.id === s.skin)) {
       this.customs.push({ id: s.skin.slice(2), name: '已保存的自定义皮肤', png: s.png, slim: !!s.slim });
     }
-    this.fileInput = null;
+    this.fileInput = null; this.capeInput = null;
     this.yaw = 0.5; this.drag = null; this.busy = false;
     Skins.presets().then((l) => { this.list = l; for (const p of l) Skins.load('p:' + p.id).catch(() => { }); if (this.game.ui.screen === this) this.layout(); });
     Account.loadGate();
@@ -36200,23 +36668,26 @@ class WardrobeScreen extends FormScreen {
     const maxRows = mobile ? (this.tab === 'skin' ? (tiny ? 1 : 2) : this.tab === 'cape' ? (tiny ? 2 : 3) : (tiny ? 3 : 4))
       : (short || narrow || this.tab === 'skin' ? Math.max(1, Math.floor((u.h - 34 - y0 - controlH) / (cell + (this.tab === 'cape' ? 12 : 2)))) : 99);
     if (this.tab === 'skin') {
+      const cs = this.customs.slice().reverse();
+      const ciSel = cs.findIndex((c) => 'u:' + c.id === this.look.skin);
+      if (ciSel > 0) cs.unshift(cs.splice(ciSel, 1)[0]);
       const items = [
         { id: null, name: '默认（史蒂夫）', slim: false },
+        ...cs.map((c) => ({ id: 'u:' + c.id, name: c.name, slim: !!c.slim, custom: true, cape: c.cape || null })),
         ...this.list.filter((p) => p.own).map((p) => ({ id: 'p:' + p.id, name: p.name, slim: !!p.slim })),
-        ...this.customs.map((c) => ({ id: 'u:' + c.id, name: c.name, slim: !!c.slim, custom: true })),
       ];
       const shown = items.slice(0, cols * maxRows);
       shown.forEach((p, i) => {
         const cx = x0 + (i % cols) * cell, cy = y0 + Math.floor(i / cols) * (cell + 2);
         this.widgets.push({ x: cx, y: cy, w: cell - 2, h: cell - 2, label: '', skinIcon: p.id, sel: p.id === this.look.skin, tip: [p.name + (p.slim ? '（纤细）' : '（经典）')],
-          onClick: () => { this.look.skin = p.id; this.look.slim = !!p.slim; this.layout(); } });
+          onClick: () => { this.look.skin = p.id; this.look.slim = !!p.slim; if (p.cape && (typeof Capes === 'undefined' || Capes.info(p.cape))) this.look.cape = p.cape; this.layout(); } });
       });
       if (mobile) {
         const yy = tiny ? 61 : 90, gap = tiny ? 2 : 3, armH = tiny ? 16 : 18;
         const r2 = yy + armH + 3, r3 = r2 + (tiny ? 22 : 23);
         this.widgets.push({ x: x0, y: yy, w: W, h: armH, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
         const pngW = tiny ? (W >= 260 ? 116 : 100) : (W >= 270 ? 132 : 124), linkW = tiny ? (W >= 260 ? 54 : 48) : (W >= 270 ? 60 : 50), urlW = Math.max(44, W - pngW - linkW - gap * 2);
-        this.widgets.push({ x: x0, y: r2, w: pngW, h: 20, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
+        this.widgets.push({ x: x0, y: r2, w: pngW, h: 20, gold: true, label: () => (this.busy ? '正在导入…' : '导入皮肤/基岩包'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
         this.addField('skinUrl', x0 + pngW + gap, r2, urlW, '', 600, (v) => String(v || '').slice(0, 600));
         this.widgets.push({ x: x0 + W - linkW, y: r2, w: linkW, h: 20, label: () => (this.busy ? '导入中…' : '导入链接'), enabled: !this.busy, onClick: () => this.useSkinUrl() });
         const mBtnW = tiny ? 92 : 104, mojW = Math.max(56, W - mBtnW - gap);
@@ -36225,21 +36696,21 @@ class WardrobeScreen extends FormScreen {
       } else if (!short) {
         const yy = y0 + Math.ceil(shown.length / cols) * (cell + 2) + 6;
         this.widgets.push({ x: x0, y: yy, w: W, h: 18, label: () => '手臂：' + (this.look.slim ? '纤细（3 像素，Alex）' : '经典（4 像素，Steve）'), onClick: () => { this.look.slim = !this.look.slim; } });
-        this.widgets.push({ x: x0, y: yy + 24, w: W, h: 18, gold: true, label: () => (this.busy ? '正在导入…' : '导入本地皮肤 PNG'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
+        this.widgets.push({ x: x0, y: yy + 24, w: W, h: 18, gold: true, label: () => (this.busy ? '正在导入…' : '导入皮肤/基岩包'), enabled: !this.busy, onClick: () => this.pickLocalSkin() });
         this.addField('skinUrl', x0, yy + 50, Math.max(64, W - 68), '', 600, (v) => String(v || '').slice(0, 600));
         this.widgets.push({ x: x0 + W - 64, y: yy + 50, w: 64, h: 20, label: () => (this.busy ? '导入中…' : '导入链接'), enabled: !this.busy, onClick: () => this.useSkinUrl() });
         this.addField('mojang', x0, yy + 82, W - 96, '', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
         this.widgets.push({ x: x0 + W - 92, y: yy + 82, w: 92, h: 20, label: () => (this.busy ? '正在查找…' : '按正版名加载皮肤'), enabled: !this.busy, onClick: () => this.useMojang() });
       }
     } else if (this.tab === 'cape') {
-      const items = [{ id: null, name: '不穿披风' }, ...Capes.list.filter((c) => !c.admin || Capes.unlocked(c.id))];
+      const items = [{ id: null, name: '不穿披风' }, ...Capes.all().filter((c) => !c.admin || Capes.unlocked(c.id))];
       items.slice(0, cols * maxRows).forEach((c, i) => {
         const cx = x0 + (i % cols) * cell, cy = y0 + Math.floor(i / cols) * (cell + 12);
         const locked = c.id && !Capes.unlocked(c.id);
         // (the sign-in event's capes: owned once signed for, not unlocked by 三连 / following)
         const how = c.ev ? this.evHow('cape:' + c.id) : [c.anim ? '关注 UP 主解锁' : '给视频三连解锁', '点一下去解锁'];
         this.widgets.push({ x: cx, y: cy, w: cell - 2, h: cell + 8, label: '', capeIcon: c.id, locked, sel: c.id === this.look.cape,
-          tip: [c.name + (c.anim ? '（动态）' : ''), ...(locked ? how : [])],
+          tip: [c.name + (c.custom ? '（自定义）' : c.anim ? '（动态）' : ''), ...(locked ? how : [])],
           onClick: () => { if (locked && c.ev) this.toCheckin('cape:' + c.id); else if (locked) g.ui.open(new UnlockScreen(g, this, c.anim ? '关注 UP 主就能穿上动态披风' : '给视频三连就能穿上静态披风')); else { this.look.cape = c.id; this.layout(); } } });
       });
     } else {
@@ -36254,13 +36725,22 @@ class WardrobeScreen extends FormScreen {
           onClick: () => { if (locked) this.toCheckin(d.id); else { this.look[k] = v; this.layout(); } } });
       });
     }
-    const bw = mobile ? Math.floor((u.w - 12 - 6) / 2) : narrow ? Math.floor((u.w - 12 - 4) / 2) : 110;
-    const bx1 = mobile || narrow ? 6 : P.x, bx2 = mobile ? 12 + bw : narrow ? 10 + bw : P.x + 116;
+    const three = this.tab === 'cape', gapB = 4;
+    let bw, bx1, bx2, bx3;
+    if (mobile || narrow) {
+      bw = Math.floor((u.w - 12 - gapB * (three ? 2 : 1)) / (three ? 3 : 2));
+      bx1 = 6; bx2 = bx1 + bw + gapB; bx3 = bx2 + bw + gapB;
+    } else if (three) {
+      bw = 92; bx1 = P.x; bx2 = bx1 + bw + gapB; bx3 = bx2 + bw + gapB;
+    } else {
+      bw = 110; bx1 = P.x; bx2 = P.x + 116; bx3 = 0;
+    }
     const by = u.h - (tiny ? 26 : 28);
     this.widgets.push(
       { x: bx1, y: by, w: bw, h: 20, label: () => (this.busy ? '正在保存…' : this.dirty ? '保存' : '已保存'), gold: this.dirty, enabled: !this.busy && this.dirty, onClick: () => this.saveLook() },
       { x: bx2, y: by, w: bw, h: 20, label: '返回', onClick: () => this.back() },
     );
+    if (three) this.widgets.push({ x: bx3, y: by, w: bw, h: 20, gold: true, label: () => (this.busy ? '正在导入…' : '导入披风'), enabled: !this.busy, onClick: () => this.pickCapeFile() });
   }
   submit() { if (this.field === 'skinUrl') this.useSkinUrl(); else if (this.field === 'mojang') this.useMojang(); }
   async useSkinUrl() {
@@ -36288,24 +36768,60 @@ class WardrobeScreen extends FormScreen {
   pickLocalSkin() {
     if (!this.fileInput) {
       const inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = 'image/png,image/x-png'; inp.style.display = 'none';
+      inp.type = 'file'; inp.accept = '.png,image/png,image/x-png,.mcpack,.mcaddon,.zip'; inp.style.display = 'none';
       inp.onchange = () => this.onLocalSkin(inp.files && inp.files[0]);
       document.body.appendChild(inp); this.fileInput = inp;
     }
     this.fileInput.value = ''; this.fileInput.click();
   }
   async onLocalSkin(file) {
-    if (!file) return;
+    if (!file || this.busy) return;
     this.busy = true; this.layout();
     try {
-      const im = await new Promise((res, rej) => { const url = URL.createObjectURL(file), im = new Image(); im.onload = () => { URL.revokeObjectURL(url); res(im); }; im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('图片读不出来，请换一张 PNG 皮肤')); }; im.src = url; });
-      const id = Skins.importCustom(im, this.look.slim, String(file.name || '').replace(/\.[^.]+$/, ''));
+      const res = await Skins.importSkinFile(file, this.look.slim);
       this.customs = Skins.customList();
-      this.look.skin = id;
-      this.say('已导入皮肤');
+      if (res.skins && res.skins.length) {
+        const sk = res.skins[0];
+        this.look.skin = sk.id; this.look.slim = !!sk.slim;
+        if (sk.cape) this.look.cape = sk.cape;
+        const ns = res.skins.length, nc = res.capes ? res.capes.length : 0, err = res.errors ? res.errors.length : 0;
+        let msg = ns > 1 ? `已导入 ${ns} 个皮肤` : '已导入皮肤';
+        if (nc) msg += `和 ${nc} 个披风`;
+        if (err) msg += `（${err} 项跳过）`;
+        this.say(msg);
+      }
       // 登录玩家导入后直接上传到账号：换设备登录时不必再手动点保存
       if (Account.loggedIn && !Account.isLocal) await this.saveLook();
-    } catch (e) { this.say(e.message, true); }
+    } catch (e) { this.say((e && e.message) || '导入失败', true); }
+    this.busy = false; this.layout();
+  }
+  pickCapeFile() {
+    if (!this.capeInput) {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = '.png,image/png,.mcpack,.mcaddon,.zip'; inp.style.display = 'none';
+      inp.onchange = () => this.onCapeFile(inp.files && inp.files[0]);
+      document.body.appendChild(inp); this.capeInput = inp;
+    }
+    this.capeInput.value = ''; this.capeInput.click();
+  }
+  async onCapeFile(file) {
+    if (!file || this.busy) return;
+    this.busy = true; this.layout();
+    try {
+      const res = await Skins.importCapeFile(file);
+      this.customs = Skins.customList();
+      if (res.skins && res.skins.length) {
+        const sk = res.skins[0]; this.look.skin = sk.id; this.look.slim = !!sk.slim;
+        if (sk.cape) this.look.cape = sk.cape;
+      }
+      if (res.capes && res.capes.length) {
+        this.look.cape = res.capes[0].id;
+        let msg = '已导入披风：' + res.capes[0].name;
+        if (res.skins && res.skins.length) msg += `（同时导入 ${res.skins.length} 个皮肤）`;
+        this.say(msg);
+      }
+      if (Account.loggedIn && !Account.isLocal) await this.saveLook();
+    } catch (e) { this.say((e && e.message) || '披风导入失败', true); }
     this.busy = false; this.layout();
   }
   async saveLook() {
@@ -49086,7 +49602,7 @@ function devClearHostile(g, radius) {
     else if (key === 'vslab') this.settings.modVSlab = !!on;
     else this.settings.modOre = !!on;
     this.saveSettings();
-    if (on) this.ui.message(key === 'chain' ? '连锁挖掘已开启：挖矿或砍树会带掉附近同类方块' : key === 'vslab' ? '竖直半砖已开启：拿台阶点击方块侧面会竖着放半砖' : '矿透视已开启：附近的矿石会隔墙显示轮廓', '#55FF55');
+    if (on) this.ui.message(key === 'chain' ? '连锁挖掘已开启：挖矿或砍树会带掉附近同类方块' : key === 'vslab' ? '竖直半砖已开启：用「台阶（竖）」物品可四面放置，两块同材质可拼成完整方块' : '矿透视已开启：附近的矿石会隔墙显示轮廓', '#55FF55');
   };
   Game.prototype.applyDevState = function () {
     const p = this.player; if (!p) return;
@@ -49521,7 +50037,7 @@ function devClearHostile(g, radius) {
         bt(() => modLabel('chain', '连锁挖掘'), () => g.modSet('chain', !g.modUse('chain')), { enabled: canMod, tip: canMod ? ['挖矿石或原木时，把附近相连的同类方块一起挖掉', '模式、范围、上限和潜行开关在下面几行'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
         bt(() => '连锁模式：' + g.modChainModeName(), () => { s.modChainMode = (clamp(Math.round(Number(s.modChainMode) || 0), 0, 3) + 1) % 4; g.saveSettings(); }, { enabled: canMod, tip: ['矿石与原木：只连锁矿物和原木（旧版默认）', '同族：深板岩矿、去皮木头、各色羊毛陶瓦也算同一族', '同标签：按原版方块标签和 data/<命名空间>/tags/block 里的自定义标签连锁', '全部相连：碰到什么挖什么，适合清场地，小心使用'] }),
         bt(() => modLabel('ore', '矿透视'), () => g.modSet('ore', !g.modUse('ore')), { enabled: canMod, tip: canMod ? ['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
-        bt(() => modLabel('vslab', '竖直半砖'), () => g.modSet('vslab', !g.modUse('vslab')), { enabled: canMod, tip: canMod ? ['拿任意台阶点击方块侧面，会贴着那一面竖着放半砖', '点击竖半砖内侧的竖直面可以拼回完整方块；掉落仍是原台阶'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
+        bt(() => modLabel('vslab', '竖直半砖'), () => g.modSet('vslab', !g.modUse('vslab')), { enabled: canMod, tip: canMod ? ['用任意台阶合成对应的「台阶（竖）」，像普通方块一样放在地面或墙上', '同种竖半砖点一下会拼成完整方块；支持含水，每块可拆回 1 个竖直半砖'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
         { slider: true, wide: true, value: (clamp(Number(s.modChainR) || 4, 1, 8) - 1) / 7, label: () => '连锁范围：' + clamp(Math.round(Number(s.modChainR) || 4), 1, 8) + ' 格', enabled: canMod, onChange: (v) => { s.modChainR = Math.round(1 + v * 7); g.saveSettings(); }, tip: ['以挖掉的方块为中心，最多向外找这么多格'] },
         { slider: true, wide: true, value: (clamp(chainCap(s), 8, 512) - 8) / 504, label: () => '连锁上限：' + chainCap(s) + ' 个', enabled: canMod, onChange: (v) => { s.modChainMax = Math.round((8 + v * 504) / 8) * 8; g.saveSettings(); }, tip: ['一次最多带掉多少个方块', '手机上建议 32～64，电脑 64～128；512 会比较卡'] },
         bt(() => '潜行时不连锁：' + onoff(s.modChainSneak !== false), () => { s.modChainSneak = s.modChainSneak === false; g.saveSettings(); }, { enabled: canMod, wide: true, tip: ['按住潜行挖一格时只掉这一格，方便在原木墙里只开一个口'] }),
@@ -49825,7 +50341,7 @@ function devClearHostile(g, radius) {
         { label: () => '矿透视：' + onoff(g.modUse('ore')), onClick: () => g.modSet('ore', !g.modUse('ore')), wide: true, enabled: solo,
           tip: tip(['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿']) },
         { label: () => '竖直半砖：' + onoff(g.modUse('vslab')), onClick: () => g.modSet('vslab', !g.modUse('vslab')), wide: true, enabled: solo,
-          tip: tip(['拿任意台阶点击方块侧面，会贴着那一面竖着放半砖', '点击竖半砖内侧的竖直面可以拼回完整方块；掉落仍是原来的台阶']) },
+          tip: tip(['用任意台阶在合成栏可做成「台阶（竖）」，像普通方块一样放在地面或墙上', '同种竖半砖点一下会拼成完整方块；支持含水，每块可拆回 1 个竖直半砖']) },
         { label: '小地图设置…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true, gold: true,
           tip: ['小地图位置（四角/任意 XY）、大小、缩放、透明度、路标、方位、箭头、边框', '还能打开种子地图 / 3D 地图查看器'] },
         { label: () => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), onClick: () => { s.modAppleSkin = s.modAppleSkin === false; g.saveSettings(); }, wide: true,

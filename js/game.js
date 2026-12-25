@@ -2628,26 +2628,32 @@ class Game {
       const m = w.getMeta(x, y, z) & 3;
       if ((m === 0 && t.face === 3) || (m === 1 && t.face === 2)) { this.placeAt(x, y, z, placeId, 2, held, true); return; }
     }
-    // 模组：竖直半砖。拿任意台阶点击方块的四个侧面 → 在相邻格贴着那一面竖着放半格。
-    // 点击已有竖半砖露出的内侧竖直面 → 两块合并回完整方块。
-    if (pb.slab && typeof this.modUse === 'function' && this.modUse('vslab') && typeof VSLAB_OF !== 'undefined' && (t.face === 0 || t.face === 1 || t.face === 4 || t.face === 5)) {
-      const tvid = VSLAB_OF[placeId];
-      if (tvid) {
-        // 点击的是同一材质的竖半砖内侧竖直面：直接拼成完整方块
-        if (VSLAB_BASE[t.id] === placeId && w.getBlock(x, y, z) === t.id) {
-          const em = w.getMeta(x, y, z) & 3;
-          if (t.face === VSLAB_MERGE_FACE[em]) { this.placeAt(x, y, z, placeId, 2, held, true); return; }
-        }
-        let vx = x, vy = y, vz = z;
-        const tb2 = BLOCKS[t.id];
-        if (!(tb2.replaceable && !IS_FLUID[t.id] && t.id !== placeId)) { vx += D[0]; vy += D[1]; vz += D[2]; }
-        if (vy < 0 || vy >= HEIGHT) return;
-        const cur2 = w.getBlock(vx, vy, vz);
-        if (cur2 && !REPLACEABLE[cur2]) return;
-        const half = VSLAB_FACE_HALF[t.face];
-        this.placeAt(vx, vy, vz, tvid, half, held, false);
+    // 模组：竖直半砖（参照原版竖直半砖模组）。手持「台阶（竖）」物品：
+    //  - 点击同种未拼合的竖半砖 → 直接拼成完整方块（meta bit2）；
+    //  - 否则像普通方块一样放在点击面的相邻格，薄面朝向玩家所看的方向（东/西/南/北四种）；
+    //  - 放进水源时含水。
+    if (typeof VSLAB_BASE !== 'undefined' && VSLAB_BASE[placeId] && (typeof this.modUse !== 'function' || this.modUse('vslab'))) {
+      if (t.id === placeId && w.getBlock(x, y, z) === placeId && !(w.getMeta(x, y, z) & 4)) {
+        this.placeAt(x, y, z, placeId, w.getMeta(x, y, z) | 4, held, true);
         return;
       }
+      let vx = x, vy = y, vz = z;
+      const tbV = BLOCKS[t.id];
+      if (!(tbV && tbV.replaceable && !IS_FLUID[t.id] && t.id !== placeId)) { vx += D[0]; vy += D[1]; vz += D[2]; }
+      if (vy < 0 || vy >= HEIGHT) return;
+      const curV = w.getBlock(vx, vy, vz);
+      if (curV && !REPLACEABLE[curV]) return;
+      if (curV === placeId && !(w.getMeta(vx, vy, vz) & 4)) {
+        this.placeAt(vx, vy, vz, placeId, w.getMeta(vx, vy, vz) | 4, held, true);
+        return;
+      }
+      const lookV = this.lookDir();
+      const vm = verticalSlabPlaceMeta(Math.atan2(-lookV[0], -lookV[2]));
+      // 放进水源（不是流动水）时含水，和原版 LiquidBlockContainer 一致
+      const vWater = curV === WATER && w.getMeta(vx, vy, vz) === 0;
+      this.placeAt(vx, vy, vz, placeId, vm, held, false);
+      if (vWater && w.getBlock(vx, vy, vz) === placeId) { w.setWaterlogged(vx, vy, vz, true); this.flushMesh(); }
+      return;
     }
     let px = x, py = y, pz = z;
     const tb = BLOCKS[t.id];
@@ -2790,7 +2796,6 @@ class Game {
     const b = BLOCKS[id];
     const map = { 2: 2, 117: 20, 64: 'wheat_seeds', 69: 'oak_door', 38: 'sugar_cane', 63: 3 };
     if (map[id] !== undefined) id = typeof map[id] === 'string' ? item(map[id]) : map[id];
-    if (typeof VSLAB_BASE !== 'undefined' && VSLAB_BASE[id]) id = VSLAB_BASE[id];
     if (!ITEMS[id]) return;
     const inv = this.player.inv;
     for (let i = 0; i < 9; i++) if (inv.slots[i] && inv.slots[i].id === id) { inv.sel = i; return; }

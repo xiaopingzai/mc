@@ -431,12 +431,116 @@ const Capes = (() => {
   }
   const artAt = (a) => (u, v) => { const r = a.rows[Math.min(15, Math.floor(v * 16))], ch = r[Math.min(9, Math.floor(u * 10))]; return hex(a.pal[ch] || '#FF00FF'); };
   const made = new Map(); // id -> { frames: [canvas], tex, shown }
+  // ---- 自定义披风（导入基岩版皮肤包里的披风、或单独导入 64×32 披风 PNG）----
+  const CUSTOM_KEY = 'mcjs-custom-capes', MAX_CUSTOM = 32;
+  const cleanCapeName = (v, fb) => String(v || '').replace(/[\\/:*?"<>|\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20) || fb;
+  const isCapePng = (v) => typeof v === 'string' && v.length <= 300000 && /^data:image\/png;base64,/.test(v);
+  function readCustom() {
+    try {
+      const a = JSON.parse(localStorage.getItem(CUSTOM_KEY) || '[]');
+      if (!Array.isArray(a)) return [];
+      return a.filter((x) => x && typeof x.id === 'string' && /^[a-z0-9_]{1,40}$/.test(x.id) && isCapePng(x.png))
+        .slice(0, MAX_CUSTOM).map((x) => ({ id: x.id, name: cleanCapeName(x.name, '自定义披风'), png: x.png }));
+    } catch (e) { return []; }
+  }
+  function writeCustom() {
+    try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(customCapes.map((x) => ({ id: x.id, name: x.name, png: x.png })))); } catch (e) { }
+  }
+  let customCapes = readCustom();
+  function capeCanvas(img) {
+    const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
+    if (!sw || !sh || sw < 10 || sh < 16) throw new Error('不是有效的披风图片（需要至少 10×16 像素）');
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 32;
+    const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
+    x.drawImage(img, 0, 0, sw, sh, 0, 0, 64, 32);
+    return cv;
+  }
+  function loadCapeEntry(cc) {
+    if (!cc || cc._loading) return;
+    cc._loading = 1;
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const cv = capeCanvas(im), id = 'c:' + cc.id;
+        cc._cv = cv; made.set(id, { frames: [cv] });
+      } catch (e) { }
+      cc._loading = 0;
+    };
+    im.onerror = () => { cc._loading = 0; };
+    im.src = cc.png;
+  }
+  function preloadCustom() { for (const cc of customCapes) if (!made.has('c:' + cc.id) && !cc._cv) loadCapeEntry(cc); }
+  function customInfo(id) {
+    if (!id || !String(id).startsWith('c:')) return null;
+    const key = String(id).slice(2), cc = customCapes.find((x) => x.id === key);
+    return cc ? { id: 'c:' + cc.id, name: cc.name, anim: false, custom: true } : null;
+  }
+  function customPng(id) {
+    if (!id || !String(id).startsWith('c:')) return null;
+    const cc = customCapes.find((x) => x.id === String(id).slice(2));
+    return cc ? cc.png : null;
+  }
+  function importCustomCape(img, name) {
+    const cv = capeCanvas(img), png = cv.toDataURL('image/png');
+    const old = customCapes.find((x) => x.png === png);
+    if (old) { made.set('c:' + old.id, { frames: [cv] }); old._cv = cv; return 'c:' + old.id; }
+    let id = 'ct' + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
+    while (customCapes.some((x) => x.id === id)) id += Math.floor(Math.random() * 10);
+    const cc = { id, name: cleanCapeName(name, '自定义披风 ' + (customCapes.length + 1)), png, _cv: cv };
+    customCapes.unshift(cc);
+    if (customCapes.length > MAX_CUSTOM) {
+      for (const gone of customCapes.splice(MAX_CUSTOM)) { made.delete('c:' + gone.id); }
+    }
+    writeCustom();
+    made.set('c:' + id, { frames: [cv] });
+    return 'c:' + id;
+  }
+  function removeCustomCape(id) {
+    const key = String(id || '').replace(/^c:/, '');
+    customCapes = customCapes.filter((x) => x.id !== key);
+    made.delete('c:' + key); writeCustom();
+  }
+  // 账号云端保存的自定义披风并回本机（换设备登录时自动恢复）
+  function absorbAccountCapes() {
+    const s = typeof Account !== 'undefined' && Account.data && Account.data.skin;
+    if (!s || typeof s !== 'object') return false;
+    let changed = false;
+    const put = (raw) => {
+      if (!raw || typeof raw !== 'object') return;
+      const id = String(raw.id || '').replace(/^c:/, '');
+      if (!/^[a-z0-9_]{1,40}$/.test(id) || !isCapePng(raw.png)) return;
+      const name = cleanCapeName(raw.name, '云端披风');
+      const old = customCapes.find((x) => x.id === id);
+      if (!old) { customCapes.unshift({ id, name, png: raw.png }); changed = true; made.delete('c:' + id); }
+      else if (old.png !== raw.png) { old.png = raw.png; old.name = name; delete old._cv; delete old._loading; made.delete('c:' + id); changed = true; }
+      else if (raw.name && old.name !== name) { old.name = name; changed = true; }
+    };
+    if (Array.isArray(s.capeCustoms)) for (const c of s.capeCustoms) put(c);
+    if (typeof s.cape === 'string' && s.cape.startsWith('c:') && isCapePng(s.capePng)) put({ id: s.cape.slice(2), name: s.capeName || '已保存的自定义披风', png: s.capePng });
+    if (customCapes.length > MAX_CUSTOM) customCapes.length = MAX_CUSTOM;
+    if (changed) { writeCustom(); preloadCustom(); }
+    return changed;
+  }
+  function accountCapeList() {
+    const arr = []; let total = 0;
+    for (const c of customCapes) {
+      if (arr.length >= 24 || total + c.png.length > 180000) continue;
+      total += c.png.length; arr.push({ id: c.id, name: c.name, png: c.png });
+    }
+    return arr;
+  }
   // (a design replaced by another: whoever wore it wears the new one)
   const ALIAS = { aurora: 'sunset' }, norm = (id) => ALIAS[id] || id;
   function get(id) {
     id = norm(id);
     let c = made.get(id);
     if (c) return c;
+    if (typeof id === 'string' && id.startsWith('c:')) {
+      const cc = customCapes.find((x) => x.id === id.slice(2));
+      if (!cc) return null;
+      if (cc._cv) { c = { frames: [cc._cv] }; made.set(id, c); return c; }
+      loadCapeEntry(cc); return null;
+    }
     if (ART[id]) c = { frames: [paint(artAt(ART[id]), false, WINGS[id], 0)] };
     else if (ANIM[id]) c = { frames: Array.from({ length: FRAMES }, (_, f) => paint((u, v) => ANIM[id](u, v, f / FRAMES), true, WINGS[id], f / FRAMES)) };
     else return null;
@@ -447,7 +551,7 @@ const Capes = (() => {
   // the renderer's texture key of a cape, its current frame uploaded
   function texKey(r, id) {
     id = norm(id); const c = get(id); if (!c) return null;
-    const key = 'cape_' + id, gl = r.gl, f = frameNow(c);
+    const key = 'cape_' + id.replace(/[^a-z0-9_]/gi, '_'), gl = r.gl, f = frameNow(c);
     if (!r.entityTex[key]) { r.entityTex[key] = r.tex2D(c.frames[f], false); c.shown = f; }
     else if (c.shown !== f) { gl.bindTexture(gl.TEXTURE_2D, r.entityTex[key]); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, c.frames[f]); c.shown = f; }
     return key;
@@ -513,7 +617,7 @@ const Capes = (() => {
     else if (e.look) id = e.look.cape;
     return id && get(id) ? norm(id) : null;
   }
-  const info = (id) => LIST.find((c) => c.id === norm(id));
+  const info = (id) => { const n = norm(id); return n && String(n).startsWith('c:') ? customInfo(n) : LIST.find((c) => c.id === n); };
   // (the event's capes: owned by the account - a super administrator owns them all, the room service says so)
   const evOwned = (id) => !!(Account.loggedIn && (typeof Cosmetics !== 'undefined' ? Cosmetics.owned() : (Account.data && Account.data.owned) || []).includes('cape:' + id));
   const unlocked = (id) => { const c = info(id); if (!c) return false; if (c.admin) return !!(typeof Account !== 'undefined' && Account.isAdmin); return true; };
@@ -548,7 +652,13 @@ const Capes = (() => {
     c.drawImage(cp.frames[f], 1, 1, 10, 16, x, y, 10 * s, 16 * s);
     if (locked) { c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(x, y, 10 * s, 16 * s); }
   }
-  return { list: LIST, get, texKey, draw, drawFlat, of, info, unlocked, shown, initModel, initWings, fx };
+  function all() {
+    return [...customCapes.map((c) => ({ id: 'c:' + c.id, name: c.name, anim: false, custom: true })), ...LIST];
+  }
+  try { preloadCustom(); } catch (e) { }
+  return { list: LIST, all, get, texKey, draw, drawFlat, of, info, unlocked, shown, initModel, initWings, fx,
+    customList() { return customCapes.map((c) => ({ id: c.id, name: c.name, png: c.png })); }, importCustom: importCustomCape,
+    removeCustom: removeCustomCape, customInfo, customPng, absorbAccount: absorbAccountCapes, accountList: accountCapeList, preloadCustom };
 })();
 
 // the player models draw their capes; an elytra worn by a caped player shows the cape (vanilla WingsLayer)
@@ -566,7 +676,8 @@ const Capes = (() => {
   if (dw) Game.prototype.drawWings = function (e, m, lt, env, overlay, vp) {
     // (a design hidden by the display setting: vanilla's elytra; the previews pass vp and always show it)
     const id = Capes.shown(this, e, vp ? { inv: true } : null) ? Capes.of(this, e) : null, r = this.renderer;
-    if (!id) return dw.call(this, e, m, lt, env, overlay, vp);
+    // 自定义披风没有鞘翅贴图：穿上鞘翅时回退到原版鞘翅，避免翅膀透明看不见
+    if (!id || String(id).startsWith('c:')) return dw.call(this, e, m, lt, env, overlay, vp);
     // the design's texture on its own thin wings (the vanilla ones stay for an elytra without a cape)
     const k = Capes.texKey(r, id), bt = r.beTex;
     r.initEquipModels(); Capes.initWings(r);

@@ -74,7 +74,7 @@ function devClearHostile(g, radius) {
     else if (key === 'vslab') this.settings.modVSlab = !!on;
     else this.settings.modOre = !!on;
     this.saveSettings();
-    if (on) this.ui.message(key === 'chain' ? '连锁挖掘已开启：挖矿或砍树会带掉附近同类方块' : key === 'vslab' ? '竖直半砖已开启：拿台阶点击方块侧面会竖着放半砖' : '矿透视已开启：附近的矿石会隔墙显示轮廓', '#55FF55');
+    if (on) this.ui.message(key === 'chain' ? '连锁挖掘已开启：挖矿或砍树会带掉附近同类方块' : key === 'vslab' ? '竖直半砖已开启：用「台阶（竖）」物品可四面放置，两块同材质可拼成完整方块' : '矿透视已开启：附近的矿石会隔墙显示轮廓', '#55FF55');
   };
   Game.prototype.applyDevState = function () {
     const p = this.player; if (!p) return;
@@ -509,7 +509,7 @@ function devClearHostile(g, radius) {
         bt(() => modLabel('chain', '连锁挖掘'), () => g.modSet('chain', !g.modUse('chain')), { enabled: canMod, tip: canMod ? ['挖矿石或原木时，把附近相连的同类方块一起挖掉', '模式、范围、上限和潜行开关在下面几行'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
         bt(() => '连锁模式：' + g.modChainModeName(), () => { s.modChainMode = (clamp(Math.round(Number(s.modChainMode) || 0), 0, 3) + 1) % 4; g.saveSettings(); }, { enabled: canMod, tip: ['矿石与原木：只连锁矿物和原木（旧版默认）', '同族：深板岩矿、去皮木头、各色羊毛陶瓦也算同一族', '同标签：按原版方块标签和 data/<命名空间>/tags/block 里的自定义标签连锁', '全部相连：碰到什么挖什么，适合清场地，小心使用'] }),
         bt(() => modLabel('ore', '矿透视'), () => g.modSet('ore', !g.modUse('ore')), { enabled: canMod, tip: canMod ? ['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
-        bt(() => modLabel('vslab', '竖直半砖'), () => g.modSet('vslab', !g.modUse('vslab')), { enabled: canMod, tip: canMod ? ['拿任意台阶点击方块侧面，会贴着那一面竖着放半砖', '点击竖半砖内侧的竖直面可以拼回完整方块；掉落仍是原台阶'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
+        bt(() => modLabel('vslab', '竖直半砖'), () => g.modSet('vslab', !g.modUse('vslab')), { enabled: canMod, tip: canMod ? ['用任意台阶合成对应的「台阶（竖）」，像普通方块一样放在地面或墙上', '同种竖半砖点一下会拼成完整方块；支持含水，每块可拆回 1 个竖直半砖'] : ['房主可以在 暂停 → 房间 → 模组权限 里逐个允许'] }),
         { slider: true, wide: true, value: (clamp(Number(s.modChainR) || 4, 1, 8) - 1) / 7, label: () => '连锁范围：' + clamp(Math.round(Number(s.modChainR) || 4), 1, 8) + ' 格', enabled: canMod, onChange: (v) => { s.modChainR = Math.round(1 + v * 7); g.saveSettings(); }, tip: ['以挖掉的方块为中心，最多向外找这么多格'] },
         { slider: true, wide: true, value: (clamp(chainCap(s), 8, 512) - 8) / 504, label: () => '连锁上限：' + chainCap(s) + ' 个', enabled: canMod, onChange: (v) => { s.modChainMax = Math.round((8 + v * 504) / 8) * 8; g.saveSettings(); }, tip: ['一次最多带掉多少个方块', '手机上建议 32～64，电脑 64～128；512 会比较卡'] },
         bt(() => '潜行时不连锁：' + onoff(s.modChainSneak !== false), () => { s.modChainSneak = s.modChainSneak === false; g.saveSettings(); }, { enabled: canMod, wide: true, tip: ['按住潜行挖一格时只掉这一格，方便在原木墙里只开一个口'] }),
@@ -813,7 +813,7 @@ function devClearHostile(g, radius) {
         { label: () => '矿透视：' + onoff(g.modUse('ore')), onClick: () => g.modSet('ore', !g.modUse('ore')), wide: true, enabled: solo,
           tip: tip(['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿']) },
         { label: () => '竖直半砖：' + onoff(g.modUse('vslab')), onClick: () => g.modSet('vslab', !g.modUse('vslab')), wide: true, enabled: solo,
-          tip: tip(['拿任意台阶点击方块侧面，会贴着那一面竖着放半砖', '点击竖半砖内侧的竖直面可以拼回完整方块；掉落仍是原来的台阶']) },
+          tip: tip(['用任意台阶在合成栏可做成「台阶（竖）」，像普通方块一样放在地面或墙上', '同种竖半砖点一下会拼成完整方块；支持含水，每块可拆回 1 个竖直半砖']) },
         { label: '小地图设置…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true, gold: true,
           tip: ['小地图位置（四角/任意 XY）、大小、缩放、透明度、路标、方位、箭头、边框', '还能打开种子地图 / 3D 地图查看器'] },
         { label: () => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), onClick: () => { s.modAppleSkin = s.modAppleSkin === false; g.saveSettings(); }, wide: true,

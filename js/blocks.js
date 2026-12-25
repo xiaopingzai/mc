@@ -955,7 +955,11 @@ let WATERLOGGABLE = null;
 function canWaterlog(id, meta) {
   if (!WATERLOGGABLE) {
     WATERLOGGABLE = new Uint8Array(MAX_BLOCKS);
-    for (const b of BLOCKS) if (b && WATERLOGGABLE_RE.test(b.key) && !/^(jack_o|sea)_lantern$/.test(b.key)) WATERLOGGABLE[b.id] = 1;
+    for (const b of BLOCKS) if (b && (WATERLOGGABLE_RE.test(b.key) || b.vertical) && !/^(jack_o|sea)_lantern$/.test(b.key)) WATERLOGGABLE[b.id] = 1;
   }
-  return !!WATERLOGGABLE[id] && !(BLOCKS[id].slab && (meta & 3) === 2);
+  if (!WATERLOGGABLE[id]) return false;
+  const wb = BLOCKS[id];
+  if (wb.slab && (meta & 3) === 2) return false;
+  if (wb.vertical && (meta & 4)) return false;
+  return true;
 }
