@@ -18340,12 +18340,18 @@ function checkWitherBuild(g, x, y, z) {
   const NO_BRITTLE_CRACK = new Set(['frostbite', 'stray']);
   const TICKS_TO_FREEZE = 140;
 
+  // freeze_immune_wearables tag = every leather armour piece (26.4.1); works for players and mobs with armorItems
+  function isFreezeLeather(it) {
+    const d = it && ITEMS && ITEMS[it.id]; if (!d) return false;
+    const k = String(d.key || '');
+    return !!((d.armor && d.armor.mat === 'leather') || (k.indexOf('leather_') === 0 && k.indexOf('horse_armor') < 0));
+  }
   function leatherWorn(e) {
-    const sl = e && e.inv && e.inv.slots; if (!sl) return false;
-    for (let i = 36; i < 40; i++) {
-      const it = sl[i], d = it && ITEMS && ITEMS[it.id];
-      if (d && d.armor && (d.armor.mat === 'leather' || String(d.key || '').indexOf('leather_') === 0)) return true;
-    }
+    if (!e) return false;
+    const ai = e.armorItems;
+    if (Array.isArray(ai) && ai.some(isFreezeLeather)) return true;
+    const sl = e.inv && e.inv.slots; if (!sl) return false;
+    for (let i = 36; i < 40; i++) if (isFreezeLeather(sl[i])) return true;
     return false;
   }
   function canFreeze(e) {
@@ -18356,9 +18362,11 @@ function checkWitherBuild(g, x, y, z) {
       return !(e.fire > 0 || leatherWorn(e));
     }
     const t = String(e.type || '');
-    if (FREEZE_IMMUNE.has(t)) return false;
+    if (FREEZE_IMMUNE.has(t) || leatherWorn(e)) return false;
     return !(e.fire > 0);
   }
+  // exposed for the older powder-snow block in mobitems.js so it uses the exact 26.4.1 immune_to_freezing list
+  window.__frzImmune = (t) => FREEZE_IMMUNE.has(String(t || ''));
   function freezeTick(e) {
     if (!e || e.dead) return;
     const eff = e.effectAmp ? e.effectAmp('freezing') : -1;
@@ -18374,6 +18382,44 @@ function checkWitherBuild(g, x, y, z) {
         if (typeof e.hurt === 'function') e.hurt(dmg, { type: 'freeze', freeze: true });
       }
     } else e._frzCycle = 0;
+  }
+
+  // ---- Zombie freezing conversion (26.4.1 Zombie.freezingTracker: 140 ticks in powder snow, then 300 ticks) ----------
+  // Zombie -> Frostbite; Husk / Drowned -> Zombie (vanilla convertsToWhenFreezing overrides); ZombieVillager & ZombifiedPiglin never.
+  const FREEZE_CONVERT = { zombie: 'frostbite', husk: 'zombie', drowned: 'zombie' };
+  function convertMob(g, e, to) {
+    if (!g || !e || e.dead || typeof createMob !== 'function') return false;
+    const nb = createMob(g, to, e.pos[0], e.pos[1], e.pos[2]);
+    if (!nb) return false;
+    nb.yaw = e.yaw; nb.face = e.face; if (e.bodyYaw !== undefined) nb.bodyYaw = e.bodyYaw;
+    if (Array.isArray(e.armorItems) && Array.isArray(nb.armorItems)) nb.armorItems = e.armorItems.slice();
+    if (e.hand !== undefined) nb.hand = e.hand;
+    if (e.persistent) nb.persistent = e.persistent;
+    if (typeof g.addEntity === 'function') g.addEntity(nb); else g.entities.push(nb);
+    e.dead = true;
+    try {
+      if (to === 'frostbite') Sound.ev('entity.snowball.break', e.pos, 0.8, 0.6);
+      else if (e.type === 'husk') Sound.ev('entity.husk.converted_to_zombie', e.pos, 1, 1);
+      else Sound.ev('entity.zombie.converted_to_drowned', e.pos, 1, 1);
+    } catch (_) {}
+    return true;
+  }
+  function frzConvertTick(e) {
+    const to = FREEZE_CONVERT[String(e.type || '')]; if (!to || !BID || BID.powder_snow === undefined) return;
+    const g = e.game, w = g && g.world; if (!w) return;
+    const x = Math.floor(e.pos[0]), z = Math.floor(e.pos[2]);
+    const inSnow = w.getBlock(x, Math.floor(e.pos[1] + 0.1), z) === BID.powder_snow || w.getBlock(x, Math.floor(e.pos[1] + (e.h || 1.9) * 0.8), z) === BID.powder_snow;
+    const afflicted = inSnow && !leatherWorn(e);
+    if (afflicted) {
+      if (e._fbConv === undefined) e._fbConv = -1;
+      if (e._fbAff === undefined) e._fbAff = 0;
+      if (e._fbConv >= 0) {
+        if (--e._fbConv < 0) convertMob(g, e, to);
+      } else {
+        e._fbAff++;
+        if (e._fbAff >= 140) e._fbConv = 300;
+      }
+    } else { e._fbAff = -1; e._fbConv = -1; }
   }
 
   // ---- Brittle ice: CrackingIceBlock / BrittleIceBlock mechanics (age 0..3, stepOn, 24 tick cooldown, 6-neighbour) ----
@@ -18441,7 +18487,7 @@ function checkWitherBuild(g, x, y, z) {
     Game.prototype.tickEntity = function (e) {
       te.call(this, e);
       if (e && !e.dead && e !== this.player && typeof Living !== 'undefined' && e instanceof Living) {
-        try { freezeTick(e); brittleStep(e); } catch (err) {}
+        try { freezeTick(e); frzConvertTick(e); brittleStep(e); } catch (err) {}
       }
     };
     Game.prototype.tickEntity.__frz264 = true;
@@ -18478,9 +18524,14 @@ function checkWitherBuild(g, x, y, z) {
       }
       tick() {
         super.tick();
-        if (!this.dead && this.inWater && (this.age || 0) % 20 === 0 && this.game && this.game.addEntity) {
-          const g = this.game, z = createMob(g, 'zombie', this.pos[0], this.pos[1], this.pos[2]);
-          z.yaw = this.yaw; g.addEntity(z); this.dead = true; return;
+        if (!this.dead && this.game && this.game.addEntity) {
+          // vanilla Zombie.drowningTracker (Frostbite overrides convertsToWhenDrowning -> ZOMBIE): 600 ticks wet, then 300 ticks
+          if (this.inWater) {
+            if (this._fbWetT === undefined) this._fbWetT = 0;
+            if (this._fbWetConv === undefined) this._fbWetConv = -1;
+            if (this._fbWetConv >= 0) { if (--this._fbWetConv < 0) { convertMob(this.game, this, 'zombie'); return; } }
+            else if (++this._fbWetT >= 600) this._fbWetConv = 300;
+          } else { this._fbWetT = -1; this._fbWetConv = -1; }
         }
         if (this.game && this.game.particles && (this.age || 0) % 10 === 0 && this._ticksFrozen > 0) {
           this.game.particles.spawn('effect', this.pos[0], this.pos[1] + this.h * 0.7, this.pos[2], (Math.random() - 0.5) * 0.2, Math.random() * 0.1, (Math.random() - 0.5) * 0.2, { col: [150, 210, 255] });
@@ -19200,7 +19251,9 @@ const MOB_BUCKET = { cod_bucket: 'cod', salmon_bucket: 'salmon', pufferfish_buck
     const inSnow = this.world.getBlock(x, Math.floor(this.pos[1] + 0.1), z) === BID.powder_snow || this.world.getBlock(x, Math.floor(this.pos[1] + this.h * 0.8), z) === BID.powder_snow;
     if (inSnow) {
       this.vel[0] *= 0.9; this.vel[2] *= 0.9; if (this.vel[1] < -0.05) this.vel[1] = -0.05; this.fallDist = 0;
-      if (!/^(stray|polar_bear|snow_golem|wither|skeleton_horse|wither_skeleton)$/.test(this.type) && !(this.inv && this.inv.slots[36] && ITEMS[this.inv.slots[36].id].key === 'leather_boots')) this.frozenT = Math.min(140, (this.frozenT || 0) + 1);
+      const _frzImmune = (typeof window !== 'undefined' && typeof window.__frzImmune === 'function') ? window.__frzImmune(this.type) : /^(stray|polar_bear|snow_golem|wither|skeleton_horse|wither_skeleton)$/.test(this.type);
+      const _leather = (this.armorItems && this.armorItems.some(it => it && ITEMS[it.id] && String(ITEMS[it.id].key).indexOf('leather_') === 0)) || (this.inv && this.inv.slots[36] && ITEMS[this.inv.slots[36].id].key === 'leather_boots');
+      if (!_frzImmune && !_leather) this.frozenT = Math.min(140, (this.frozenT || 0) + 1);
       if (this.jumpHeld) this.vel[1] = 0.1;
     } else if (this.frozenT > 0) this.frozenT = Math.max(0, this.frozenT - 2);
     if (this.frozenT >= 140 && this.age % 40 === 0) this.hurt(this.type === 'blaze' || this.type === 'strider' || this.type === 'magma_cube' ? 5 : 1, { type: 'freeze' });

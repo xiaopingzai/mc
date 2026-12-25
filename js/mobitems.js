@@ -361,7 +361,9 @@ const MOB_BUCKET = { cod_bucket: 'cod', salmon_bucket: 'salmon', pufferfish_buck
     const inSnow = this.world.getBlock(x, Math.floor(this.pos[1] + 0.1), z) === BID.powder_snow || this.world.getBlock(x, Math.floor(this.pos[1] + this.h * 0.8), z) === BID.powder_snow;
     if (inSnow) {
       this.vel[0] *= 0.9; this.vel[2] *= 0.9; if (this.vel[1] < -0.05) this.vel[1] = -0.05; this.fallDist = 0;
-      if (!/^(stray|polar_bear|snow_golem|wither|skeleton_horse|wither_skeleton)$/.test(this.type) && !(this.inv && this.inv.slots[36] && ITEMS[this.inv.slots[36].id].key === 'leather_boots')) this.frozenT = Math.min(140, (this.frozenT || 0) + 1);
+      const _frzImmune = (typeof window !== 'undefined' && typeof window.__frzImmune === 'function') ? window.__frzImmune(this.type) : /^(stray|polar_bear|snow_golem|wither|skeleton_horse|wither_skeleton)$/.test(this.type);
+      const _leather = (this.armorItems && this.armorItems.some(it => it && ITEMS[it.id] && String(ITEMS[it.id].key).indexOf('leather_') === 0)) || (this.inv && this.inv.slots[36] && ITEMS[this.inv.slots[36].id].key === 'leather_boots');
+      if (!_frzImmune && !_leather) this.frozenT = Math.min(140, (this.frozenT || 0) + 1);
       if (this.jumpHeld) this.vel[1] = 0.1;
     } else if (this.frozenT > 0) this.frozenT = Math.max(0, this.frozenT - 2);
     if (this.frozenT >= 140 && this.age % 40 === 0) this.hurt(this.type === 'blaze' || this.type === 'strider' || this.type === 'magma_cube' ? 5 : 1, { type: 'freeze' });
