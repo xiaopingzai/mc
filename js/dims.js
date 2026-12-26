@@ -372,7 +372,7 @@ Game.prototype.travelToOuterIsland = function () {
   p.prev = [...p.pos];
   this.placeReturnGateway(dest);
   Sound.ev('block.portal.travel', null, 0.25, 0.8 + Math.random() * 0.4);
-  advFlag(this, 'endCity'); this.checkAdvancements();
+  // 折跃到外岛只是到了外岛，不是进了末地城：end/find_end_city 由 checkAdvancements 按末地城结构包围盒判定
   this.ui.message('已折跃到末地外岛…', '#AA55FF');
   if (this.flushMesh) this.flushMesh();
 };

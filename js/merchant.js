@@ -40,12 +40,19 @@ const TRADES = {
     [T_('coal', 15, E, 1, 12, 30)],
     [T_('sweet_berry_bush', 10, E, 1, 12, 30)],
   ],
+  // 26.4.1 原版 cartographer 交易表（制图师 2/3/5 级卖探索地图，4 级卖各色旗帜和物品展示框）
   cartographer: [
-    [T_('paper', 24, E, 1, 16, 2)],
-    [T_('glass_pane', 11, E, 1, 16, 10)],
-    [T_('paper', 24, E, 1, 12, 20)],
-    [T_(E, 7, 'white_carpet', 1, 12, 15)],
-    [T_(E, 8, 'book', 1, 12, 30)],
+    [T_('paper', 24, E, 1, 12, 2), T_(E, 7, 'map', 1, 12, 1)],
+    [
+      T_(E, 8, 'jungle_pyramid_map', 1, 12, 5, 'compass', 1), T_(E, 8, 'swamp_hut_map', 1, 12, 5, 'compass', 1),
+      T_(E, 8, 'desert_village_map', 1, 12, 5, 'compass', 1), T_(E, 8, 'plains_village_map', 1, 12, 5, 'compass', 1),
+      T_(E, 8, 'savanna_village_map', 1, 12, 5, 'compass', 1), T_(E, 8, 'snowy_village_map', 1, 12, 5, 'compass', 1),
+      T_(E, 8, 'taiga_village_map', 1, 12, 5, 'compass', 1), T_('glass_pane', 11, E, 1, 12, 10),
+    ],
+    [T_('compass', 1, E, 1, 12, 20), T_(E, 12, 'buried_trial_chambers_map', 1, 12, 10, 'compass', 1), T_(E, 13, 'ocean_monument_map', 1, 12, 10, 'compass', 1)],
+    ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']
+      .map((c) => T_(E, 2, c + '_banner', 1, 12, 15)).concat([T_(E, 7, 'item_frame', 1, 12, 15)]),
+    [T_(E, 14, 'woodland_mansion_map', 1, 12, 30, 'compass', 1), T_(E, 8, 'globe_banner_pattern', 1, 12, 30)],
   ],
   cleric: [
     [T_('rotten_flesh', 32, E, 1, 16, 2), T_(E, 1, 'redstone', 2, 12, 1)],

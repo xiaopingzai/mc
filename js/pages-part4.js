@@ -2777,8 +2777,17 @@ window.VF_DATA = {"states":["air","chest[facing=north,type=SINGLE,waterlogged=fa
       render: 'opaque', opaque: false, opacity: 0, solid: false, collide: () => [],
       hardness: 0.1, sound: 'wool', flammable: true, onUse: 'cushion', stack: 16, needsSupport: true,
     });
-    if (ITEM_DATA) ITEM_DATA.push({ key, tab: 'building_blocks', exp: 'c263_test', id: 3100 + i, cn: CN[c] + '坐垫' });
+    if (ITEM_DATA) ITEM_DATA.push({ key, tab: 'building_blocks', exp: 'c263_test', cn: CN[c] + '坐垫' });
     if (typeof shaped === 'function') shaped(key, 1, ['###'], { '#': c + '_wool_slab' });
+  }
+  // 16 色坐垫互相染色（原版 26.3 dye_<色>_cushion：染料 + 任意其它颜色坐垫 -> 该色坐垫）
+  if (typeof RECIPES !== 'undefined' && typeof ITEM_KEY !== 'undefined') {
+    for (const c of COLS) {
+      const out = ITEM_KEY[c + '_cushion'], dye = ITEM_KEY[c + '_dye'];
+      if (out === undefined || dye === undefined) continue;
+      const others = COLS.filter((x) => x !== c).map((x) => ITEM_KEY[x + '_cushion']).filter((x) => x !== undefined);
+      if (others.length) RECIPES.push({ type: 'shapeless', result: out, count: 1, ing: [[dye], others] });
+    }
   }
 
   // a small invisible seat entity, so the existing riding animation and the
@@ -2823,7 +2832,24 @@ window.VF_DATA = {"states":["air","chest[facing=north,type=SINGLE,waterlogged=fa
     ['jungle_pyramid_map', '丛林神庙地图', 'jungle_pyramid'],
     ['warm_ocean_ruins_map', '暖水海洋废墟地图', 'ocean_ruin_warm'],
     ['woodland_mansion_map', '林地府邸地图', 'mansion'],
+    // 26.4.1：藏宝图 / 村庄地图 / 海底神殿地图 / 沼泽小屋地图（原版 26.4.1 新增的物品与制图师交易）
+    ['buried_treasure_map', '藏宝图', 'buried_treasure'],
+    ['desert_village_map', '沙漠村庄地图', 'village_desert'],
+    ['ocean_monument_map', '海底神殿地图', 'monument'],
+    ['plains_village_map', '平原村庄地图', 'village_plains'],
+    ['savanna_village_map', '热带草原村庄地图', 'village_savanna'],
+    ['snowy_village_map', '雪原村庄地图', 'village_snowy'],
+    ['swamp_hut_map', '沼泽小屋地图', 'swamp_hut'],
+    ['taiga_village_map', '针叶林村庄地图', 'village_taiga'],
   ];
+  // 原版战利品箱里的“探险地图”（shipwreck_map 等）：按 exploration_map 的 destination 标签找目标结构
+  const EXPL_KIND = {
+    on_treasure_maps: 'buried_treasure', on_woodland_mansion_maps: 'mansion', on_ocean_monument_maps: 'monument',
+    on_jungle_pyramid_maps: 'jungle_pyramid', on_desert_pyramid_maps: 'desert_pyramid',
+    on_plains_village_maps: 'village_plains', on_desert_village_maps: 'village_desert', on_savanna_village_maps: 'village_savanna',
+    on_snowy_village_maps: 'village_snowy', on_taiga_village_maps: 'village_taiga', on_swamp_hut_maps: 'swamp_hut',
+    on_buried_trial_chambers_maps: 'trial_chambers',
+  };
   const MAP263 = {};
   MAPS263.forEach(([key, cn, kind], i) => {
     const id = 3600 + i;
@@ -2884,7 +2910,17 @@ window.VF_DATA = {"states":["air","chest[facing=north,type=SINGLE,waterlogged=fa
 
   const _use263 = Game.prototype.use;
   Game.prototype.use = function () {
-    const p = this.player, held = p && p.inv && p.inv.held, it = held && ITEMS[held.id], def = it && MAP263[it.key];
+    const p = this.player, held = p && p.inv && p.inv.held, it = held && ITEMS[held.id];
+    let def = it && MAP263[it.key];
+    if (!def && held && held.exploration) {
+      const tag = String(held.exploration.destination || '').replace(/^#?(minecraft:)?/, '');
+      const kind = EXPL_KIND[tag];
+      if (kind) {
+        let cn = '探险地图';
+        for (const k in MAP263) if (MAP263[k].kind === kind) { cn = MAP263[k].cn; break; }
+        def = { cn, kind };
+      }
+    }
     if (!def) return _use263.call(this);
     const id = this.makeExplorationMap(p.pos[0], p.pos[2], null, def.kind, def.cn);
     if (this.mode === 'creative') {

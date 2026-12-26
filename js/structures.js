@@ -36,7 +36,7 @@ const Loot = (function () {
   const itemId = (k) => {
     if (typeof k === 'string' && k[0] === '#') { const a = tagIds(k); return a.length ? a[0] : null; }
     k = strip(k);
-    return ITEM_KEY[k] !== undefined ? ITEM_KEY[k] : BID[k] !== undefined && ITEMS[BID[k]] ? BID[k] : null;
+    return ITEM_KEY[k] !== undefined ? ITEM_KEY[k] : (BID[k] !== undefined && ITEMS[BID[k]] && ITEMS[BID[k]].key === k ? BID[k] : null);
   };
   function applyFns(stack, fns, r, ctx) {
     for (const f of fns || []) {

@@ -154,6 +154,16 @@ const ADV_ALIASES = {
   'nether/use_lodestone': 'adventure/use_lodestone'
 };
 const advCanonical = (k) => ADV_ALIASES[k] || k;
+// 进度播报：用玩家自己的名字（原版聊天栏格式），挑战/目标/进度三种措辞
+function advKindWord(a) { return a && a.frame === 'challenge' ? '挑战' : a && a.frame === 'goal' ? '目标' : '进度'; }
+function advColor(a) { return a && a.frame === 'challenge' ? '#FF55FF' : '#55FF55'; }
+function advAnnounceText(name, a) { return `${name}取得了${advKindWord(a)} [${a.title}]`; }
+// 联机广播只收标题与类别，按表还原（防止别人伪造任意文字刷屏）
+function advFromMsg(title, frame) {
+  if (typeof title !== 'string' || !title) return null;
+  for (const id in ADVANCEMENTS) { const a = ADVANCEMENTS[id]; if (a && a.title === title && (frame === undefined || a.frame === frame)) return a; }
+  return null;
+}
 function advHasKey(g, key) {
   if (typeof ITEM_KEY === 'undefined') return false;
   const id = ITEM_KEY[key];

@@ -1987,7 +1987,7 @@ void main(){ vec4 t = texture(u_tex, v_uv); o = t * vec4(1.0, 1.0, 1.0, v_a); }`
       let mb;
       if (b && b.bed) mb = Mesher.multi([[it.block, 0, 0, 0, 0], [it.block, 4, 0, 0, -1]]);
       else if (model && model.elements && model.elements.length) mb = this.iconMesh(VM.bake(mi), R, tint, model.light);
-      else if (b) { let meta = 0; if (b.facing) meta = 4; if (b.stairs) meta = 0; mb = Mesher.single(id, meta); }
+      else if (b) { let meta = 0; if (b.facing) meta = 4; if (b.stairs) meta = 0; mb = Mesher.single(it.block, meta); }
       else { this.drawFlatIcon(actx, it.tex, cx, cy, S, null); continue; }
       this.useChunkProg(env);
       gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
@@ -9321,6 +9321,16 @@ const ADV_ALIASES = {
   'nether/use_lodestone': 'adventure/use_lodestone'
 };
 const advCanonical = (k) => ADV_ALIASES[k] || k;
+// 进度播报：用玩家自己的名字（原版聊天栏格式），挑战/目标/进度三种措辞
+function advKindWord(a) { return a && a.frame === 'challenge' ? '挑战' : a && a.frame === 'goal' ? '目标' : '进度'; }
+function advColor(a) { return a && a.frame === 'challenge' ? '#FF55FF' : '#55FF55'; }
+function advAnnounceText(name, a) { return `${name}取得了${advKindWord(a)} [${a.title}]`; }
+// 联机广播只收标题与类别，按表还原（防止别人伪造任意文字刷屏）
+function advFromMsg(title, frame) {
+  if (typeof title !== 'string' || !title) return null;
+  for (const id in ADVANCEMENTS) { const a = ADVANCEMENTS[id]; if (a && a.title === title && (frame === undefined || a.frame === frame)) return a; }
+  return null;
+}
 function advHasKey(g, key) {
   if (typeof ITEM_KEY === 'undefined') return false;
   const id = ITEM_KEY[key];
@@ -10690,9 +10700,17 @@ class Game {
     if (!icon) try { icon = item('paper'); } catch (e) { }
     const head = a.frame === 'challenge' ? '挑战完成！' : a.frame === 'goal' ? '目标完成！' : '进度达成！';
     this.ui.toast(head, a.title, icon);
-    this.ui.message(`玩家取得了${a.frame === 'challenge' ? '挑战' : a.frame === 'goal' ? '目标' : '进度'} [${a.title}]`, a.frame === 'challenge' ? '#FF55FF' : '#55FF55');
-    // 联机：房间里同步广播进度公告（原版联机的成就播报）
-    if (this.net) try { this.net.chat(`取得了${a.frame === 'challenge' ? '挑战' : a.frame === 'goal' ? '目标' : '进度'} [${a.title}]`); } catch (e) { }
+    const pname = this.playerName || (typeof Account !== 'undefined' && Account.loggedIn && Account.name) || '玩家';
+    this.ui.message(advAnnounceText(pname, a), advColor(a));
+    this.announceAdvancement(a, pname);
+  }
+  // 联机：房间里同步广播进度公告（原版联机的成就播报）——房主与房客、P2P 房间、TinyMC/服务器房间都同步
+  announceAdvancement(a, pname) {
+    if (!a) return;
+    const kind = advKindWord(a);
+    if (this.p2pHost) { try { this.p2pHost.toAll({ t: 'adv', name: pname, title: a.title, frame: a.frame }); } catch (e) { } }
+    else if (this.p2pGuest) { try { this.p2pGuest.send({ t: 'adv', title: a.title, frame: a.frame }); } catch (e) { } }
+    else if (this.net) { try { this.net.chat(`取得了${kind} [${a.title}]`); } catch (e) { } }
   }
   // 每 20 tick 检查一次库存/统计/结构条件；不等事件逐个补丁，也不会漏掉原版那些“拿到东西就算”的进度。
   checkAdvancements() {
@@ -10700,6 +10718,23 @@ class Game {
     const p = this.player, s = advStat(this);
     try { if (this.dim === 'nether' && this.world && this.world.inFortress(Math.floor(p.pos[0]), Math.floor(p.pos[1]), Math.floor(p.pos[2]))) s.fortress = 1; } catch (e) { }
     if (this.dim === 'overworld' && typeof biomeName === 'function') { try { s.biomes[biomeName(this, p.pos[0], p.pos[2])] = 1; } catch (e) { } }
+    // 26.4.1 原版 end/find_end_city 的条件是 location + structures: minecraft:end_city：
+    // 只有人真的站进末地城的结构范围（任意一座 piece 的包围盒）才解锁，折跃到外岛不算。
+    if (this.dim === 'end' && !s.endCity && this.world && this.world.endCityAnchor && this.world.endCityPlan) {
+      try {
+        const w = this.world, px = Math.floor(p.pos[0]), py = Math.floor(p.pos[1]), pz = Math.floor(p.pos[2]);
+        const cx = px >> 4, cz = pz >> 4;
+        for (let ox = -4; ox <= 4 && !s.endCity; ox++) for (let oz = -4; oz <= 4 && !s.endCity; oz++) {
+          const ax = cx + ox, az = cz + oz, an = w.endCityAnchor(ax, az);
+          if (!an) continue;
+          const plan = w.endCityPlan(ax, az, an);
+          for (const pc of plan) {
+            const b = pc.bx; if (!b) continue;
+            if (px >= b[0] - 1 && px <= b[3] + 1 && py >= b[1] - 1 && py <= b[4] + 2 && pz >= b[2] - 1 && pz <= b[5] + 1) { s.endCity = 1; break; }
+          }
+        }
+      } catch (e) { }
+    }
     if (this.dim === 'nether' && typeof biomeName === 'function') { try { s.netherBiomes[biomeName(this, p.pos[0], p.pos[2])] = 1; } catch (e) { } }
     if (this.beacons) for (const [, st] of this.beacons) { if (st.levels > 0) s.beacon = 1; if (st.levels >= 4) s.beaconLevel = 4; }
     for (const id in ADVANCEMENTS) if (!this.adv[id] && advRuleDone(this, id)) this.grant(id);
@@ -11464,14 +11499,16 @@ class Game {
   dropBlockLoot(x, y, z, id, meta, tool) {
     const b = BLOCKS[id];
     let drops;
-    if (tool && ITEMS[tool.id].key === 'shears' && (b.key.endsWith('leaves') || id === 39 || id === 40 || id === 45 || b.key === 'cobweb')) drops = [[id, 1]];
-    else if (b.drops && enchLevel(tool, 'silk_touch') && ITEMS[id] && !b.noItem && !NO_SILK.has(b.key)) drops = [[id, 1]];
+    // 掉落的 item id 不一定等于方块 id（26.4 实验方块避开了被原版物品占用的 item id），统一用 ITEM_KEY 换算
+    const dropId = ITEM_KEY[b.key] !== undefined ? ITEM_KEY[b.key] : (ITEMS[id] && ITEMS[id].key === b.key ? id : null);
+    if (tool && ITEMS[tool.id].key === 'shears' && (b.key.endsWith('leaves') || id === 39 || id === 40 || id === 45 || b.key === 'cobweb')) drops = dropId !== null ? [[dropId, 1]] : [];
+    else if (b.drops && enchLevel(tool, 'silk_touch') && dropId !== null && !b.noItem && !NO_SILK.has(b.key)) drops = [[dropId, 1]];
     else if (b.drops) {
       drops = b.drops(meta, Math.random, tool);
       const f = enchLevel(tool, 'fortune');
-      if (f && /_ore$/.test(b.key)) drops = drops.map(([k, n]) => [k, (k === id || k === b.key) ? n : fortuneCount(n, f)]);
+      if (f && /_ore$/.test(b.key)) drops = drops.map(([k, n]) => [k, (k === id || k === b.key || k === dropId) ? n : fortuneCount(n, f)]);
     }
-    else if (!b.noItem) drops = [[id, 1]];
+    else if (!b.noItem && dropId !== null) drops = [[dropId, 1]];
     else drops = [];
     for (const [k, n] of drops) if (n > 0) this.dropItem(x + 0.5 + (Math.random() - 0.5) * 0.3, y + 0.3, z + 0.5 + (Math.random() - 0.5) * 0.3, makeStack(k, n));
   }

@@ -1671,7 +1671,7 @@ void main(){ vec4 t = texture(u_tex, v_uv); o = t * vec4(1.0, 1.0, 1.0, v_a); }`
       let mb;
       if (b && b.bed) mb = Mesher.multi([[it.block, 0, 0, 0, 0], [it.block, 4, 0, 0, -1]]);
       else if (model && model.elements && model.elements.length) mb = this.iconMesh(VM.bake(mi), R, tint, model.light);
-      else if (b) { let meta = 0; if (b.facing) meta = 4; if (b.stairs) meta = 0; mb = Mesher.single(id, meta); }
+      else if (b) { let meta = 0; if (b.facing) meta = 4; if (b.stairs) meta = 0; mb = Mesher.single(it.block, meta); }
       else { this.drawFlatIcon(actx, it.tex, cx, cy, S, null); continue; }
       this.useChunkProg(env);
       gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);

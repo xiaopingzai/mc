@@ -192,6 +192,8 @@
     shaped('poplar_planks', 4, ['#'], { '#': 'poplar_wood' });
     shaped('poplar_planks', 4, ['#'], { '#': 'stripped_poplar_log' });
     shaped('poplar_planks', 4, ['#'], { '#': 'stripped_poplar_wood' });
+    shaped('poplar_wood', 3, ['##', '##'], { '#': 'poplar_log' });
+    shaped('stripped_poplar_wood', 3, ['##', '##'], { '#': 'stripped_poplar_log' });
     shaped('poplar_stairs', 4, ['#  ', '## ', '###'], { '#': 'poplar_planks' });
     shaped('poplar_slab', 6, ['###'], { '#': 'poplar_planks' });
     shaped('poplar_fence', 3, ['#S#', '#S#'], { '#': 'poplar_planks', S: 'stick' });

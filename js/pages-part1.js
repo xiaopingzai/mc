@@ -2149,10 +2149,19 @@ function defBlock(id, key, cn, o = {}) {
   }
   BLOCKS[id] = b; BID[key] = id;
   if (!b.noItem) {
-    ITEMS[id] = { id, key, cn, block: id, stack: o.stack || 64, fuel: b.fuel, flat: o.flatIcon || null };
-    ITEM_KEY[key] = id;
+    // 方块 id 不变（老存档里的方块继续有效），但如果这个 item id 已经被原版物品占着，
+    // 就另找一个空闲的 item id，绝对不能把旧物品覆盖掉（26.4 实验方块曾撞掉刷怪笼/门/染料等 43 个物品）
+    let iid = id;
+    if (ITEMS[iid] && ITEMS[iid].key !== key) iid = allocFreeItemId();
+    ITEMS[iid] = { id: iid, key, cn, block: id, stack: o.stack || 64, fuel: b.fuel, flat: o.flatIcon || null };
+    ITEM_KEY[key] = iid;
   }
   return b;
+}
+function allocFreeItemId() {
+  for (let i = 3806; i < 4096; i++) if (!ITEMS[i] && !BLOCKS[i]) return i;
+  let i = 4096; while (ITEMS[i] || BLOCKS[i]) i++;
+  return i;
 }
 
 // ---- helpers for drops -----------------------------------------------------
@@ -2731,7 +2740,7 @@ for (const k in BID) {
 // broke into nothing - players' feedback 2026-10-31)
 for (const k in WALL_FORM) {
   const wb = BLOCKS[BID[WALL_FORM[k]]], sb = BLOCKS[BID[k]];
-  if (wb.drops && !wb.drops(0, () => 0.5).length) wb.drops = (m, r, t) => sb.drops ? sb.drops(0, r, t) : sb.noItem ? [] : [[sb.id, 1]];
+  if (wb.drops && !wb.drops(0, () => 0.5).length) wb.drops = (m, r, t) => sb.drops ? sb.drops(0, r, t) : sb.noItem ? [] : [[ITEM_KEY[sb.key] !== undefined ? ITEM_KEY[sb.key] : sb.id, 1]];
 }
 // a saved stack of an item that no longer exists: the block items whose vanilla item has another name
 const LEGACY_ITEM = { cocoa: 'cocoa_beans', sweet_berry_bush: 'sweet_berries', cave_vines: 'glow_berries', cave_vines_plant: 'glow_berries',

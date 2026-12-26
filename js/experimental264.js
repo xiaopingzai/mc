@@ -29,17 +29,17 @@
   // soulshale: not a vanilla block (26.4 only has chiseled soulshale, which comes from ancient city chests).
   // Kept as a hidden legacy block so that older test worlds that placed it still load; no recipe, no creative tab.
   if (!has('soulshale')) {
-    defBlock(3200, 'soulshale', '灵魂页岩', { tex: 'deepslate', tintRGB: [126, 116, 132], hardness: 1.5, tool: 'pickaxe', needsTool: true, sound: 'deepslate', drops: (m, s) => [[BID.soulshale, 1]] });
+    defBlock(3200, 'soulshale', '灵魂页岩', { tex: 'deepslate', tintRGB: [126, 116, 132], hardness: 1.5, tool: 'pickaxe', needsTool: true, sound: 'deepslate', drops: (m, s) => [['soulshale', 1]] });
   }
   if (!has('chiseled_soulshale')) {
-    defBlock(3201, 'chiseled_soulshale', '雕纹灵魂页岩', { tex: 'chiseled_soulshale', hardness: 2.0, tool: 'pickaxe', sound: 'deepslate', drops: (m, s) => [[BID.chiseled_soulshale, 1]] });
+    defBlock(3201, 'chiseled_soulshale', '雕纹灵魂页岩', { tex: 'chiseled_soulshale', hardness: 2.0, tool: 'pickaxe', sound: 'deepslate', drops: (m, s) => [['chiseled_soulshale', 1]] });
   }
 
   // ice crystals: a cluster of pale blue shards on the floor / walls of the ice caves (vanilla ice_crystal.png)
   if (!has('ice_crystal')) {
     defBlock(3210, 'ice_crystal', '冰晶', {
       shape: SH_CROSS, tex: 'ice_crystal', flatIcon: 'i_ice_crystal', render: 'cutout', opaque: false, opacity: 1, solid: false, hardness: 1.5,
-      tool: 'pickaxe', sound: 'glass', needsSupport: true, light: 4, drops: (m, s) => [[BID.ice_crystal, 1]],
+      tool: 'pickaxe', sound: 'glass', needsSupport: true, light: 4, drops: (m, s) => [['ice_crystal', 1]],
       states: [{ facing: 'up' }, { facing: 'down' }, { facing: 'north' }, { facing: 'south' }, { facing: 'west' }, { facing: 'east' }],
     });
   }
@@ -60,7 +60,7 @@
       solid: false, hardness: 0.5, tool: 'pickaxe', sound: 'glass', needsSupport: true,
       states: ICICLE_STATES,
       texFn: (face, meta) => T((meta & 4) ? 'icicle_tip_merge' : ['icicle_tip', 'icicle_frustum', 'icicle_middle', 'icicle_base'][meta & 3]),
-      drops: (m, s) => [[BID.icicle, 1]],
+      drops: (m, s) => [['icicle', 1]],
     });
   }
 
@@ -70,7 +70,7 @@
       tex: 'brittle_ice_0', texFn: (face, meta) => T('brittle_ice_' + (meta & 3)),
       states: [{ age: '0' }, { age: '1' }, { age: '2' }, { age: '3' }],
       render: 'translucent', opaque: false, opacity: 2, cullSame: true, hardness: 0.5, tool: 'pickaxe', slip: 0.98,
-      sound: 'glass', drops: (m, s) => ((s && s.silk) ? [[BID.brittle_ice, 1]] : []),
+      sound: 'glass', drops: (m, s) => ((s && s.silk) ? [['brittle_ice', 1]] : []),
     });
   }
 
@@ -119,9 +119,9 @@
   const TAB_B = 'building_blocks', TAB_N = 'natural_blocks';
   PUSH('chiseled_soulshale', TAB_B, '雕纹灵魂页岩');
   PUSH('ice_crystal', TAB_N, '冰晶'); PUSH('icicle', TAB_N, '冰柱'); PUSH('brittle_ice', TAB_N, '脆冰');
-  ['packed_ice_bricks', 'chiseled_packed_ice', 'packed_ice_brick_slab', 'packed_ice_brick_stairs', 'packed_ice_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
-  ['snow_bricks', 'snow_brick_slab', 'snow_brick_stairs', 'snow_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
-  ['calcite_slab', 'calcite_stairs', 'calcite_wall', 'calcite_pillar', 'polished_calcite', 'polished_calcite_slab', 'polished_calcite_stairs', 'polished_calcite_wall', 'polished_calcite_bricks', 'polished_calcite_brick_slab', 'polished_calcite_brick_stairs', 'polished_calcite_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[BID[k]] ? ITEMS[BID[k]].cn : k));
+  ['packed_ice_bricks', 'chiseled_packed_ice', 'packed_ice_brick_slab', 'packed_ice_brick_stairs', 'packed_ice_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[ITEM_KEY[k]] ? ITEMS[ITEM_KEY[k]].cn : k));
+  ['snow_bricks', 'snow_brick_slab', 'snow_brick_stairs', 'snow_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[ITEM_KEY[k]] ? ITEMS[ITEM_KEY[k]].cn : k));
+  ['calcite_slab', 'calcite_stairs', 'calcite_wall', 'calcite_pillar', 'polished_calcite', 'polished_calcite_slab', 'polished_calcite_stairs', 'polished_calcite_wall', 'polished_calcite_bricks', 'polished_calcite_brick_slab', 'polished_calcite_brick_stairs', 'polished_calcite_brick_wall'].forEach((k) => PUSH(k, TAB_B, ITEMS[ITEM_KEY[k]] ? ITEMS[ITEM_KEY[k]].cn : k));
   // items that are not blocks go through defItem (it resolves the texture through the atlas and hands out an id)
   const MK = (key, cn, o) => { if (typeof defItem === 'function' && ITEM_KEY[key] === undefined) defItem(key, cn, o); PUSH(key, o.tab, cn); };
   MK('ice_ball', '冰球', { tab: 'misc', stack: 16, texKey: 'ice_ball' });

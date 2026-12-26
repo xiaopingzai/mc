@@ -29,6 +29,42 @@ function verticalSlabPlaceMeta(yaw) {
   if (Math.abs(dx) > Math.abs(dz)) return dx > 0 ? 1 : 0;
   return dz > 0 ? 3 : 2;
 }
+// 竖半砖的贴图：普通台阶走原版 VM 模型（它的 tex 数组是空的），竖半砖没有原版模型，
+// 所以要从基础台阶的方块状态模型里按朝向取 顶/底/侧 贴图层；取不到时再退回 base.tex。
+function vslabResolveTex(vb) {
+  if (vb._texDone) return vb.tex;
+  const base = BLOCKS[VSLAB_BASE[vb.id]];
+  if (!base) return vb.tex;
+  let side = 0, top = 0, bot = 0;
+  try {
+    const bs = (typeof VM !== 'undefined' && VM.ready) ? VM.data.blocks[base.key] : null;
+    if (bs) {
+      const quads = [];
+      if (bs.variants) {
+        for (const [cond, list] of bs.variants) {
+          const v = list && list[0]; if (!v) continue;
+          const q = VM.bake(v.m, v.x, v.y, v.uvlock); if (q && q.length) { quads.push(...q); break; }
+        }
+      } else if (bs.multipart) {
+        for (const [when, list] of bs.multipart) {
+          const v = list && list[0]; if (!v) continue;
+          const q = VM.bake(v.m, v.x, v.y, v.uvlock); if (q) quads.push(...q);
+        }
+      }
+      for (const q of quads) {
+        if (q.dir === 3) { if (!top) top = q.layer; } else if (q.dir === 2) { if (!bot) bot = q.layer; }
+        else if ((q.dir === 0 || q.dir === 4) && !side) side = q.layer;
+      }
+    }
+  } catch (e) { }
+  if (!side && base.tex && base.tex.some((x) => x)) {
+    const t = base.tex; side = t[0] || t[4] || t[2] || t[3]; top = t[3] || side; bot = t[2] || side;
+  }
+  if (!side) return vb.tex; // VM 数据还没就绪：先返回旧值，下次绘制/重绘图标时再解析
+  vb.tex = [side, side, bot, top, side, side];
+  vb._texDone = true;
+  return vb.tex;
+}
 (() => {
   // 方块和物品共用同一个数字 id 命名空间：必须避开 BLOCKS、ITEMS 以及后面 part4 才注册的 3600-3607 探险地图。
   // 3700-4080 是固定保留给动态方块的空段（4081-4095 是红石线能量档位）。
@@ -51,7 +87,8 @@ function verticalSlabPlaceMeta(yaw) {
     vb.tex = base.tex.slice();
     vb.overlay = (base.overlay || [0, 0, 0, 0, 0, 0]).slice();
     vb.particle = base.particle;
-    vb.texFn = base.texFn || null;
+    // 懒解析：绘制 / 重绘图标时才从基础台阶的 VM 模型取贴图层（此时 VM 可能还没初始化）
+    vb.texFn = function (face) { const t = vslabResolveTex(this); return t[face] !== undefined ? t[face] : t[0]; };
     vb.tint = base.tint || null;
     vb.tintRGB = base.tintRGB || null;
     vb.render = base.render;

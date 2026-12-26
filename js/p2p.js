@@ -1438,6 +1438,8 @@ class LocalHost {
         break;
       }
       case 'chat': { const t = String(m.text || '').slice(0, 256); if (!t) break; const ad = p.ad || (m.ad ? 1 : 0); const nm = (ad ? '[管理员] ' : '') + p.name; g.ui.message(`<${nm}> ${t}`); this.toAll({ t: 'chat', name: p.name, text: t, ad }, p); break; }
+      // 房客拿到了进度/挑战：原版联机的成就播报，房主和房间里其他人都要在聊天栏看到
+      case 'adv': { const a = advFromMsg(m.title, m.frame); if (!a || !p.joined) break; g.ui.message(advAnnounceText(p.name, a), advColor(a)); this.toAll({ t: 'adv', name: p.name, title: a.title, frame: a.frame }, p); break; }
       // 房客在开发者菜单改名字：只改显示名，不动它的存档（存档按原名字保存）
       case 'rename': {
         const n = String(m.name || '').trim().slice(0, 16); if (!n || !p.joined) break;
@@ -2207,6 +2209,7 @@ class LocalGuest {
       }
       case 'xp': g.addXp(m.n | 0); Sound.ev && Sound.ev('entity.experience_orb.pickup', null, 0.1, 1); break;
       case 'chat': { const adn = !m.sys && (m.ad || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(m.name))); g.ui.message(m.sys ? m.text : `<${adn ? '[管理员] ' : ''}${m.name}> ${m.text}`, m.sys ? '#FFFF55' : '#FFFFFF'); break; }
+      case 'adv': { const a = advFromMsg(m.title, m.frame); if (a) g.ui.message(advAnnounceText(String(m.name || '?').slice(0, 24), a), advColor(a)); break; }
       case 'mark': Marks.add(String(m.name).slice(0, 16), (m.pos || []).map((v) => v | 0)); g.ui.message(`${m.name} 标记了一个位置`, '#FFD24A'); break;
       case 'tp': {
         const p = g.player; if (!p || !Array.isArray(m.pos) || m.pos.length < 3) break;
