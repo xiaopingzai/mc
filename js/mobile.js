@@ -282,6 +282,7 @@ Object.assign(TOUCH_ICONS, {
       if (x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h && ![...this.t.values()].some((o) => o !== s && o.kind === 'stick')) {
         // the stick's centre where the thumb lands (kept whole on the screen)
         s.kind = 'stick';
+        this.ghostStick = null;
         if (stickFixed(g)) { s.bx = L.stickHome.x; s.by = L.stickHome.y; } else { s.bx = clamp(x, L.stickR, L.W - L.stickR); s.by = clamp(y, L.stickR, L.H - L.stickR); }
         this.stick(s); return;
       }
@@ -313,6 +314,10 @@ Object.assign(TOUCH_ICONS, {
     if (s.kind === 'abtn') { if (!s.turning) { s.turning = Math.hypot(s.cx - s.sx, s.cy - s.sy) > 8; if (!s.turning) return; } s.kind = 'look'; try { mp.call(this, s, dx, dy); } finally { s.kind = 'abtn'; } return; }
     mp.call(this, s, dx, dy);
   };
+  // 有些手机浏览器在第二根手指按下（拖视角、点跳跃等）时会把第一根手指的触点结束或取消掉。
+  // 这种情况不是玩家真的松手：只要屏幕上刚按下/还留着别的手指，就继续保持原来的移动；
+  // 真正松开摇杆/方向键（没有别的手指刚按下）仍然立刻停下——「松手不停」和「边走边转视角」都要成立。
+  const keepMove = (tc, cancel) => tc.t.size > 0 && (cancel || [...tc.t.values()].some((o) => performance.now() - o.t0 < 90));
   const ep = P.endPlay;
   P.endPlay = function (s, cancel) {
     const g = this.g, th = g.touchHeld;
@@ -320,14 +325,17 @@ Object.assign(TOUCH_ICONS, {
       // 松开摇杆/前进触点立刻停下：以前只要屏幕上还有别的手指（拖视角、跳跃）就直接 return，会一直往前走
       const other = [...this.t.values()].find((o) => o.kind === 'stick');
       if (other) { this.stick(other); return; }
+      if (keepMove(this, cancel)) { this.ghostStick = { x: s.x, y: s.y, bx: s.bx, by: s.by }; return; }
+      this.ghostStick = null;
       th.joy = null; th.joySprint = false; if (th.forward) { th.forward = false; releaseAction(g, 'forward'); }
       this.stickT = 0;
       return;
     }
     if (s.kind === 'dpad') {
       const other = [...this.t.values()].find((o) => o.kind === 'dpad');
-      this.setDir(other ? other.cell : null);
-      if (other) return;
+      if (other) { this.setDir(other.cell); return; }
+      if (keepMove(this, cancel)) return;
+      this.setDir(null);
     }
     if (s.kind === 'abtn') { g.mouseBtn[s.holdBtn] = false; return; }
     if (s.kind === 'button' && s.btn === 'f3') { if (!cancel && this.hitL(this.L.f3, s.x, s.y)) { g.ui.debug = !g.ui.debug; if (typeof PerfMon !== 'undefined') PerfMon.gpuOn = g.ui.debug; } return; }
@@ -342,6 +350,7 @@ Object.assign(TOUCH_ICONS, {
     const r = oe.call(this, e, cancel);
     if (!this.t.size) {
       const th = this.g.touchHeld;
+      this.ghostStick = null;
       th.joy = null; th.joySprint = false;
       th.back = th.left = th.right = false; th.jump = th.down = false;
       if (th.forward) { th.forward = false; releaseAction(this.g, 'forward'); }
@@ -402,8 +411,9 @@ Object.assign(TOUCH_ICONS, {
     if (L.stickHome) {
       // (pixel art like the buttons - the user 11-03: 原版的像素风，不要花哨颜色: a stepped disc with a black edge and a
       // bevel, four little arrows, a grey knob lit from the top left; sprinting it is a lighter grey)
-      const s = [...this.t.values()].find((q) => q.kind === 'stick'), bx = s ? s.bx : L.stickHome.x, by = s ? s.by : L.stickHome.y, R = L.stickR;
-      const kx = s ? bx + clamp(s.x - bx, -R, R) : bx, ky = s ? by + clamp(s.y - by, -R, R) : by, kl = Math.hypot(kx - bx, ky - by), kk = kl > R ? R / kl : 1;
+      const s = [...this.t.values()].find((q) => q.kind === 'stick'), gs = !s && this.ghostStick ? this.ghostStick : null;
+      const bx = s ? s.bx : gs ? gs.bx : L.stickHome.x, by = s ? s.by : gs ? gs.by : L.stickHome.y, R = L.stickR;
+      const kx = s ? bx + clamp(s.x - bx, -R, R) : gs ? bx + clamp(gs.x - bx, -R, R) : bx, ky = s ? by + clamp(s.y - by, -R, R) : gs ? by + clamp(gs.y - by, -R, R) : by, kl = Math.hypot(kx - bx, ky - by), kk = kl > R ? R / kl : 1;
       const nx = bx + (kx - bx) * kk, ny = by + (ky - by) * kk, sm = c.imageSmoothingEnabled;
       c.imageSmoothingEnabled = false;
       const B = pixDisc(R, 'base'), K = pixDisc(Math.round(R * 0.42), th.joySprint ? 'knobOn' : 'knob');
