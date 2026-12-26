@@ -326,15 +326,14 @@ CMD_RUN.schedule = function (ctx, a) {
   ctx.say('已计划在 ' + ticks + ' tick 后执行：/' + text); return;
 };
 
-// ---- /function：执行数据包里的函数（datapack.js），没有就找游戏里注册的旧函数表 ----
+// ---- /function：执行数据包里的函数（datapack.js），没有就找游戏里注册的旧函数表；支持 /return（返回值会写进 _cmdResult） ----
 CMD_RUN.function = function (ctx, a) {
   const g = this, raw = String(a[0] === undefined ? '' : a[0]).replace(/^minecraft:/, '');
   if (!raw) cmdFail('用法：/function <命名空间>:<路径>');
-  if (typeof DataPacks !== 'undefined' && DataPacks.run(g, raw, 0)) return;
-  const n = stripNs(raw), f = g.functions && g.functions[n];
-  if (!f) cmdFail('找不到函数「' + raw + '」（数据包里没有，或者不是启用状态）');
-  for (const c of (Array.isArray(f) ? f : [f])) cmdExec(g, '/' + c);
-  ctx.say('已执行函数 ' + n); return;
+  const r = exeRunFunction(g, raw, { pos: ctx.pos, rot: ctx.rot, entity: ctx.entity, name: ctx.name },
+    { say: (m, color, always) => ctx.say(m, color || '#AAAAAA', always), fail: (m) => ctx.say(m, '#FF5555') });
+  if (!r.ran) cmdFail(r.reason || ('找不到函数「' + raw + '」（数据包里没有，或者不是启用状态）'));
+  this._cmdResult = r.value || 0; this._cmdOk = true;
 };
 // ---- /save、/reload、/spreadplayers、/fillbiome、/kick、/op、/deop：补上原版常用但本版之前没有入口的命令 ----
 CMD_RUN.save = function (ctx) { this.saveWorld(true).then(() => ctx.say('世界已保存'), () => ctx.say('保存失败', '#FF5555')); };

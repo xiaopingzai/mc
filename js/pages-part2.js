@@ -9689,7 +9689,8 @@ class Game {
       // frame (a broken mob, a bad chunk) used to stop all three, and the game froze on its last picture
       try { this.frame(dt, now); } catch (e) { this.reportError('frame', e); }
       let n = 0;
-      while (acc >= 50 && n < 5) { try { this.tick(); } catch (e) { this.reportError('tick', e); } acc -= 50; n++; }
+      const tickMs = this.tickMs || 50; // 默认 50 毫秒一刻（20 TPS）；/tick rate 可以改
+      while (acc >= tickMs && n < 5) { try { this.tick(); } catch (e) { this.reportError('tick', e); } acc -= tickMs; n++; }
       if (n === 5) acc = 0;
       // while a pausing screen is open nothing ticks: freeze the interpolation too, or the view
       // keeps sliding between the last two tick positions. (In a room - a server's or a local one - the world goes on

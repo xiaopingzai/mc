@@ -745,53 +745,529 @@ const CMD_RUN = {
     if (a[0] === 'roll') this.ui.message(`${this.playerName || '玩家'} 掷出了 ${v}（从 ${lo} 到 ${hi}）`); else ctx.say('随机数：' + v, '#FFFFFF', true);
   },
 };
-// /execute：原版最常用的链式执行。支持 as / at / positioned / rotated / if / unless / run。
-// 选择器借用 cmdTargets，坐标借用 cmdPos；子命令用 cmdExec 递归执行，
-// 源实体、位置、朝向逐段传递（对应原版 execute 的 CommandSourceStack）。
+// ---- /execute 用到的原版辅助（26.4.1 ExecuteCommand）：数据路径、方块谓词、生物群系、高度图、物品/槽位、谓词、函数、秒表 ----
+const EXE_DIMS = { overworld: 'overworld', the_nether: 'nether', nether: 'nether', the_end: 'end', end: 'end' };
+const EXE_HEIGHT_KINDS = ['motion_blocking', 'motion_blocking_no_leaves', 'ocean_floor', 'world_surface'];
+const EXE_STORE_TYPES = ['byte', 'short', 'int', 'long', 'float', 'double'];
+const EXE_RELATIONS = ['attacker', 'controller', 'leasher', 'origin', 'owner', 'passengers', 'target', 'vehicle'];
+const exeObjName = (s) => String(s || '').replace(/^minecraft:/, '');
+const exeEye = (e) => (e && (e.eyeHeight || (e.type === 'player' ? 1.62 : 1.2))) || 1.62;
+
+function exePathParts(path) {
+  const out = [];
+  String(path || '').replace(/([^.[\]]+)|\[(\d+)\]/g, (m, k, n) => { if (n !== undefined) out.push(Number(n)); else out.push(k); return m; });
+  return out;
+}
+function exeGetPath(root, path) {
+  const parts = exePathParts(path); let v = root;
+  for (const k of parts) { if (v == null) return { found: false }; if (typeof v !== 'object' && typeof v !== 'function') return { found: false }; v = v[k]; if (v === undefined) return { found: false }; }
+  return { found: true, value: v };
+}
+function exeSetPath(root, path, val) {
+  const parts = exePathParts(path); if (!parts.length) return false;
+  let o = root;
+  for (let i = 0; i < parts.length - 1; i++) { const k = parts[i]; if (o[k] == null) o[k] = typeof parts[i + 1] === 'number' ? [] : {}; o = o[k]; }
+  o[parts[parts.length - 1]] = val; return true;
+}
+// 实体数据视图（和 /data get entity 保持一致，/execute if data entity … 也按这个路径判断）
+function exeEntityData(g, e) {
+  if (e === g.player) {
+    const p = g.player;
+    return {
+      Health: p.health, foodLevel: p.food ?? 20, XpLevel: p.xpLevel || 0, XpProgress: p.xp || 0,
+      Pos: p.pos.map((v, i) => i === 1 ? v + vanillaY(g) : v), Rotation: [p.yaw * 180 / Math.PI, -p.pitch * 180 / Math.PI],
+      SelectedItemSlot: p.inv.sel, CustomName: p.customName || g.playerName || '玩家',
+      Inventory: p.inv.slots.map((st, i) => st ? { Slot: i, id: 'minecraft:' + ITEMS[st.id].key, Count: st.count } : null).filter(Boolean),
+    };
+  }
+  return { CustomName: e.customName || e.type || 'entity', Health: e.health, Pos: [...e.pos], Rotation: [(e.yaw || 0) * 180 / Math.PI, -(e.pitch || 0) * 180 / Math.PI], UUID: e.uuid };
+}
+function exeBlockEntity(g, x, y, z) { return (g.blockEntities && g.blockEntities.get(x + ',' + y + ',' + z)) || null; }
+function exeHolderName(g, e) { return cmdName(g, e); }
+function exeScore(g, name, o) { const p = g.scoreboard && g.scoreboard.players && g.scoreboard.players[name]; return p && p[o] !== undefined ? p[o] : 0; }
+
+// 方块谓词：id 或 #标签，[] 里只写要检查的属性（不写的属性不比较）
+function exeBlockPred(w) {
+  let q = String(w || '').trim(), propsPart = '';
+  const br = q.indexOf('[');
+  if (br >= 0) { propsPart = q.slice(br); q = q.slice(0, br); if (!propsPart.endsWith(']')) propsPart += ']'; }
+  q = q.replace(/^minecraft:/, '');
+  const props = {};
+  if (propsPart) for (const kv of propsPart.slice(1, -1).split(',')) { const [k, v] = kv.split('=').map((s) => s.trim()); if (k && v !== undefined) props[k] = v; }
+  if (q[0] === '#') {
+    const tag = q.slice(1), ids = new Set();
+    const bt = self.BLOCK_TAGS && self.BLOCK_TAGS[tag];
+    if (bt) for (const k of [].concat(bt)) { const kk = String(k).replace(/^minecraft:/, ''); const id = kk === 'air' || kk === 'cave_air' || kk === 'void_air' ? 0 : BID[kk]; if (id !== undefined) ids.add(id); }
+    if (typeof DataPacks !== 'undefined' && DataPacks.enabled) for (const p of DataPacks.enabled()) {
+      const t = p.blockTags && (p.blockTags['minecraft:' + tag] || p.blockTags[tag]);
+      if (t) for (const k of [].concat(t)) { const kk = String(k).replace(/^minecraft:/, ''); if (kk[0] === '#') continue; const id = kk === 'air' ? 0 : BID[kk]; if (id !== undefined) ids.add(id); }
+    }
+    if (!ids.size) cmdFail('未知的方块标签：#' + tag);
+    return { ids, props };
+  }
+  const id = q === 'air' || q === 'cave_air' || q === 'void_air' ? 0 : (BID[q] ?? (typeof STATE_ALIAS !== 'undefined' ? BID[STATE_ALIAS[q]] : undefined));
+  if (id === undefined) cmdFail('未知的方块：' + q);
+  return { ids: new Set([id]), props };
+}
+function exeBlockMatch(g, x, y, z, pred) {
+  const w = g.world;
+  if (y < 0 || y >= HEIGHT) return false;
+  if (!w.isLoaded(x, z) && !cmdEnsureChunk(g, x, z)) return false;
+  const id = w.getBlock(x, y, z);
+  if (!pred.ids.has(id)) return false;
+  for (const k in pred.props) {
+    const b = BLOCKS[id], st = b && b.states && b.states[w.getMeta(x, y, z)];
+    if (!st || String(st[k]) !== pred.props[k]) return false;
+  }
+  return true;
+}
+// /execute if blocks：两个长方体逐个方块比 id 和方块状态
+function exeBlocksMatch(g, s, e, d, masked) {
+  const w = g.world;
+  const sx = e[0] - s[0] + 1, sy = e[1] - s[1] + 1, sz = e[2] - s[2] + 1;
+  if (sx <= 0 || sy <= 0 || sz <= 0) cmdFail('比较区域的结束坐标要在开始坐标之后');
+  const vol = sx * sy * sz;
+  if (vol > 32768) cmdFail(`比较区域太大：${vol} 格（最多 32768 格）`);
+  for (const p of [s, e, d, [d[0] + sx - 1, d[1] + sy - 1, d[2] + sz - 1], [s[0], s[1], e[2]], [d[0], d[1] + sy - 1, d[2] + sz - 1]]) cmdEnsureChunk(g, p[0], p[2]);
+  for (let dy = 0; dy < sy; dy++) for (let dz = 0; dz < sz; dz++) for (let dx = 0; dx < sx; dx++) {
+    const x1 = s[0] + dx, y1 = s[1] + dy, z1 = s[2] + dz;
+    const a1 = w.getBlock(x1, y1, z1);
+    if (masked && !a1) continue; // masked：源区域里的空气不比较
+    const x2 = d[0] + dx, y2 = d[1] + dy, z2 = d[2] + dz;
+    if (a1 !== w.getBlock(x2, y2, z2)) return false;
+    if (a1 && w.getMeta(x1, y1, z1) !== w.getMeta(x2, y2, z2)) return false;
+  }
+  return true;
+}
+// 生物群系：区块里的群系 id → VBIOME 名字；标签用 WG_DATA.biome_tags
+function exeBiomeName(g, x, z) {
+  const w = g.world;
+  let ch = w.getChunk ? w.getChunk(x >> 4, z >> 4) : null;
+  if (!ch) { if (!cmdEnsureChunk(g, x, z)) return null; ch = w.getChunk(x >> 4, z >> 4); }
+  if (!ch || !ch.biome) return null;
+  const idx = ch.biome[((z & 15) << 4) | (x & 15)];
+  // 原版地形（gen2）群系 id 从 VB_BASE(32) 起；经典/超平坦/单一群系/下界/末地用的是旧版 0..14 的 BI 编号
+  if (idx < 32) return EXE_LEGACY_BIOMES[idx] || null;
+  const vb = typeof VBIOME !== 'undefined' && VBIOME[idx];
+  if (vb) return vb.name;
+  const D = self.WG_DATA;
+  if (D && D.biome_order && typeof VB_BASE !== 'undefined' && D.biome_order[idx - VB_BASE]) return D.biome_order[idx - VB_BASE];
+  return null;
+}
+// 旧版群系编号（world.js 的 BI）：群系中文名不可用时也能被 /execute if biome 识别
+const EXE_LEGACY_BIOMES = ['ocean', 'beach', 'plains', 'forest', 'birch_forest', 'taiga', 'snowy_plains', 'desert', 'windswept_hills', 'river', 'frozen_peaks', 'frozen_ocean', 'nether_wastes', 'the_end', 'the_void'];
+function exeBiomeMatchName(name, want) {
+  if (!name) return false;
+  want = String(want || '').replace(/^minecraft:/, '');
+  if (want[0] === '#') {
+    const D = self.WG_DATA, out = new Set();
+    const add = (t, depth) => {
+      if (depth > 4) return;
+      t = String(t || '').replace(/^minecraft:/, '');
+      const v = D && D.biome_tags && D.biome_tags[t]; if (!v) return;
+      for (let x of [].concat(v)) { x = String(x).replace(/^minecraft:/, ''); if (x[0] === '#') add(x.slice(1), depth + 1); else out.add(x); }
+    };
+    add(want.slice(1), 0);
+    if (!out.size) {
+      // WG_DATA.biome_tags 还没加载时兜底：三个最常用的维度群系标签
+      const NETHER_B = ['nether_wastes', 'crimson_forest', 'warped_forest', 'soul_sand_valley', 'basalt_deltas'];
+      const END_B = ['the_end', 'end_highlands', 'end_midlands', 'small_end_islands', 'end_barrens'];
+      const tag = want.slice(1).replace(/^minecraft:/, '');
+      if (tag === 'is_nether') return NETHER_B.includes(name);
+      if (tag === 'is_end') return END_B.includes(name);
+      if (tag === 'is_overworld') return !NETHER_B.includes(name) && !END_B.includes(name) && name !== 'the_void';
+    }
+    return out.has(name);
+  }
+  return want === name;
+}
+// 高度图（内部 y；返回最上面那一格的上一格 y，和原版 getHeightmapPos 一致）
+function exeHeight(g, x, z, kind) {
+  const w = g.world;
+  if (!w.isLoaded(x, z) && !cmdEnsureChunk(g, x, z)) return null;
+  if (kind === 'world_surface') {
+    for (let y = HEIGHT - 1; y >= 0; y--) if (w.getBlock(x, y, z)) return y + 1;
+    return 0;
+  }
+  for (let y = HEIGHT - 1; y >= 0; y--) {
+    const id = w.getBlock(x, y, z); if (!id) continue;
+    const b = BLOCKS[id]; if (!b) continue;
+    const key = b.key || '';
+    if (kind === 'ocean_floor') { if (b.solid) return y + 1; continue; }
+    const fluid = key === 'water' || key === 'lava';
+    if (kind === 'motion_blocking') { if (b.solid || fluid) return y + 1; continue; }
+    if (kind === 'motion_blocking_no_leaves') { if ((b.solid || fluid) && !/leaves$/.test(key)) return y + 1; continue; }
+  }
+  return 0;
+}
+// 实体关系（/execute on）
+function exeRelation(g, e, rel) {
+  if (!e) return [];
+  let r = [];
+  if (rel === 'owner') r = e.owner ? [e.owner] : [];
+  else if (rel === 'leasher') r = e.leashHolder ? [e.leashHolder] : [];
+  else if (rel === 'target') r = e.target ? [e.target] : [];
+  else if (rel === 'attacker') r = [e.lastHurtBy || e.lastAttacker].filter(Boolean);
+  else if (rel === 'vehicle') r = e.vehicle ? [e.vehicle] : [];
+  else if (rel === 'passengers') r = e.rider ? [e.rider] : [];
+  else if (rel === 'controller') r = (e.isVehicle && e.rider) ? [e.rider] : [];
+  else if (rel === 'origin') r = e.origin ? [e.origin] : [];
+  return r.filter((x) => x && !x.dead && !(x.deathTime > 0));
+}
+// /execute summon：生成实体并把它当成新的执行者
+function exeSpawn(g, t, pos) {
+  let e = null;
+  if (t === 'tnt') e = new PrimedTNT(g, Math.floor(pos[0]), pos[1], Math.floor(pos[2]));
+  else if (t === 'ender_dragon') e = new EnderDragon(g, pos[0], pos[1], pos[2]);
+  else if (MOB_TYPES[t]) { e = createMob(g, t, pos[0], pos[1], pos[2]); if (e) e.persistent = true; }
+  if (e) g.addEntity(e);
+  return e;
+}
+// 槽位范围：0-8 / 0..8 / * / 单个数字
+function exeSlotRange(r, fn) {
+  if (r === '*') { const out = []; for (let i = 0; i < 64; i++) { const v = fn(i); if (v === undefined) break; out.push(v); } return out.length ? out : null; }
+  const m = /^(\d+)(?:-|\.\.)(\d+)$/.exec(r);
+  if (m) { const a = +m[1], b = +m[2]; if (b < a || b - a > 255) return null; const out = []; for (let i = a; i <= b; i++) { const v = fn(i); if (v === undefined) return null; out.push(v); } return out; }
+  if (/^\d+$/.test(r)) { const v = fn(+r); return v === undefined ? null : [v]; }
+  return null;
+}
+// 实体槽位（玩家：hotbar / inventory / armor / weapon；容器方块：container）
+function exeEntitySlots(g, e, spec) {
+  spec = String(spec || '').toLowerCase();
+  const inv = e && e.inv && e.inv.slots ? e.inv.slots : null;
+  if (!inv) return null;
+  const sel = e.inv.sel || 0;
+  const get = (i) => (i >= 0 && i < inv.length ? (inv[i] || null) : undefined);
+  let m;
+  if (spec === '*') return exeSlotRange('*', (i) => (i <= 40 ? (get(i) === undefined ? null : get(i)) : undefined));
+  if (spec === 'weapon.*') return [get(sel) === undefined ? null : get(sel), get(40) === undefined ? null : get(40)];
+  if (spec === 'armor.*') return [36, 37, 38, 39].map(get);
+  if (spec === 'weapon.mainhand') return [get(sel) === undefined ? null : get(sel)];
+  if (spec === 'weapon.offhand') { const v = get(40); return v === undefined ? null : [v]; }
+  if (spec === 'armor.head') { const v = get(36); return v === undefined ? null : [v]; }
+  if (spec === 'armor.chest') { const v = get(37); return v === undefined ? null : [v]; }
+  if (spec === 'armor.legs') { const v = get(38); return v === undefined ? null : [v]; }
+  if (spec === 'armor.feet') { const v = get(39); return v === undefined ? null : [v]; }
+  if (spec === 'armor.body') return null;
+  if ((m = /^hotbar\.(.+)$/.exec(spec))) return exeSlotRange(m[1], (i) => (i >= 0 && i <= 8 ? (get(i) === undefined ? null : get(i)) : undefined));
+  if ((m = /^inventory\.(.+)$/.exec(spec))) return exeSlotRange(m[1], (i) => (i >= 0 && i <= 26 ? (get(9 + i) === undefined ? null : get(9 + i)) : undefined));
+  if ((m = /^container\.(.+)$/.exec(spec))) return exeSlotRange(m[1], (i) => (i >= 0 && i <= 26 ? (get(i) === undefined ? null : get(i)) : undefined));
+  return null;
+}
+function exeBlockSlots(g, p, spec) {
+  spec = String(spec || '').toLowerCase();
+  const m = /^container\.(.+)$/.exec(spec); if (!m) return null;
+  const be = exeBlockEntity(g, p[0], p[1], p[2]); if (!be) return null;
+  const slots = be.slots || new Array(27).fill(null);
+  return exeSlotRange(m[1], (i) => (i >= 0 && i < slots.length ? (slots[i] || null) : undefined));
+}
+// 物品谓词：* / #标签 / minecraft:id，可带 [count=…] 和 [custom_name=…]
+function exeStackMatch(g, st, pred) {
+  if (!st) return false;
+  pred = String(pred || '').trim(); if (!pred) return false;
+  if (pred === '*') return true;
+  let filters = '';
+  const bi = pred.indexOf('[');
+  if (bi >= 0) { filters = pred.slice(bi); pred = pred.slice(0, bi); }
+  pred = pred.replace(/^minecraft:/, '');
+  const key = (ITEMS[st.id] && ITEMS[st.id].key) || st.key;
+  if (pred[0] === '#') {
+    const tag = pred.slice(1); let hit = false;
+    const T = (typeof TAGS !== 'undefined' && TAGS[tag]) || (self.BLOCK_TAGS && self.BLOCK_TAGS[tag]) || [];
+    for (const k of [].concat(T)) if (String(k).replace(/^minecraft:/, '') === key) { hit = true; break; }
+    if (!hit && typeof DataPacks !== 'undefined' && DataPacks.enabled) for (const p of DataPacks.enabled()) {
+      const t = p.tags && (p.tags['minecraft:' + tag] || p.tags[tag]);
+      if (t && [].concat(t).some((k) => String(k).replace(/^minecraft:/, '') === key)) { hit = true; break; }
+    }
+    if (!hit) return false;
+  } else if (key !== pred) return false;
+  if (filters) {
+    const cm = /(?:^|[,\[])count=(?:(\d+)(?:\.\.(\d*))?|\.\.(\d+))/.exec(filters);
+    if (cm) {
+      const c = st.count || 1;
+      const lo = cm[1] !== undefined ? +cm[1] : 1;
+      const hi = cm[2] !== undefined ? (cm[2] === '' ? Infinity : +cm[2]) : (cm[3] !== undefined ? +cm[3] : lo);
+      if (c < lo || c > hi) return false;
+    }
+    const nm = /custom_name=(?:"([^"]*)"|'([^']*)')/.exec(filters);
+    if (nm && (st.name || '') !== (nm[1] || nm[2])) return false;
+  }
+  return true;
+}
+function exeCountItems(g, slots, pred) {
+  let n = 0;
+  for (const st of slots) if (st && exeStackMatch(g, st, pred)) n += st.count || 1;
+  return n;
+}
+// 数据包谓词（predicates/*.json 的常用条件）
+function exeFindPred(g, id) {
+  if (typeof DataPacks === 'undefined' || !DataPacks.enabled) return null;
+  for (const p of DataPacks.enabled()) {
+    const pr = p.pred || {};
+    const hit = pr[id] || pr['minecraft:' + id] || pr[stripNs(id)];
+    if (hit) return hit;
+  }
+  return null;
+}
+function exeLocCheck(g, c, pred) {
+  if (!pred || typeof pred !== 'object') return true;
+  if (pred.position) {
+    const pos = [c.pos[0], c.pos[1] + vanillaY(g), c.pos[2]];
+    const ax = [['x', 0], ['y', 1], ['z', 2]];
+    for (const [k, i] of ax) {
+      const r = pred.position[k]; if (r === undefined) continue;
+      const mn = r.min ?? -Infinity, mx = r.max ?? Infinity;
+      if (!(pos[i] >= mn - 1e-9 && pos[i] <= mx + 1e-9)) return false;
+    }
+  }
+  if (pred.biomes !== undefined) {
+    const name = exeBiomeName(g, Math.floor(c.pos[0]), Math.floor(c.pos[2]));
+    if (![].concat(pred.biomes).some((b) => exeBiomeMatchName(name, b))) return false;
+  }
+  if (pred.dimension !== undefined) { const d = EXE_DIMS[stripNs(pred.dimension)]; if (d && d !== g.dim) return false; }
+  return true;
+}
+function exeEntityProps(g, c, a) {
+  const which = a.entity === undefined ? 'this' : String(a.entity);
+  const e = which === 'this' ? c.entity : null;
+  if (!e) return false;
+  const pr = a.predicate || {};
+  if (pr.type !== undefined && cmdType(e) !== stripNs(pr.type)) return false;
+  if (pr.type_specific) return false;
+  if (pr.nbt) return false; // 网页版不解析 NBT 条件（当不通过处理）
+  if (pr.flags) {
+    for (const f in pr.flags) {
+      const want = !!pr.flags[f]; let got;
+      if (f === 'is_on_fire') got = (e.fire || 0) > 0;
+      else if (f === 'is_sneaking') got = !!e.sneaking;
+      else if (f === 'is_sprinting') got = !!e.sprinting;
+      else if (f === 'is_in_water') got = !!e.inWater;
+      else if (f === 'is_baby') got = !!e.baby;
+      else return false;
+      if (got !== want) return false;
+    }
+  }
+  return true;
+}
+function exeEntityScores(g, c, a) {
+  const e = a.entity === 'this' || a.entity === undefined ? c.entity : null;
+  if (!e || !a.scores) return false;
+  const name = cmdName(g, e);
+  for (const o in a.scores) {
+    const rg = a.scores[o], v = exeScore(g, name, o.replace(/^minecraft:/, ''));
+    const mn = typeof rg === 'number' ? rg : (rg.min ?? -Infinity), mx = typeof rg === 'number' ? rg : (rg.max ?? Infinity);
+    if (v < mn || v > mx) return false;
+  }
+  return true;
+}
+function exePredCond(g, c, type, a) {
+  switch (type) {
+    case 'inverted': return !exePredJson(g, c, a.term);
+    case 'any_of': return Array.isArray(a.terms) && a.terms.some((q) => exePredJson(g, c, q));
+    case 'all_of': return Array.isArray(a.terms) && a.terms.every((q) => exePredJson(g, c, q));
+    case 'random_chance': return Math.random() < Number(a.chance);
+    case 'location_check': return exeLocCheck(g, c, a.predicate || {});
+    case 'entity_properties': return exeEntityProps(g, c, a);
+    case 'time_check': {
+      let t = g.worldTime % 24000; if (t < 0) t += 24000;
+      if (a.period) t %= a.period;
+      const rg = a.value || {};
+      const mn = typeof rg === 'number' ? rg : (rg.min ?? -Infinity), mx = typeof rg === 'number' ? rg : (rg.max ?? Infinity);
+      return t >= mn && t <= mx;
+    }
+    case 'weather_check':
+      return (a.raining === undefined || ((g.weather || 0) > 0) === !!a.raining) && (a.thundering === undefined || !!g.thunder === !!a.thundering);
+    case 'value_check': {
+      const n = Number(a.value); const rg = a.range || {};
+      return !isNaN(n) && n >= (rg.min ?? -Infinity) && n <= (rg.max ?? Infinity);
+    }
+    case 'entity_scores': return exeEntityScores(g, c, a);
+    default: return false;
+  }
+}
+function exePredJson(g, c, p) {
+  if (p == null) return false;
+  if (Array.isArray(p)) return p.every((q) => exePredJson(g, c, q));
+  if (typeof p !== 'object') return false;
+  if (p.condition !== undefined) {
+    const a = { ...p }; delete a.condition;
+    return exePredCond(g, c, stripNs(p.condition), a);
+  }
+  for (const k in p) if (!exePredCond(g, c, k, p[k])) return false;
+  return true;
+}
+// 数据包函数：支持 /return（返回栈），位置/朝向/执行者跟着 /execute 分支走
+const exeFnFrames = [];
+function exeFindFn(g, raw) {
+  const key = String(raw || '').replace(/^minecraft:/, '');
+  if (!key) return null;
+  if (typeof DataPacks !== 'undefined' && DataPacks.enabled) {
+    for (const p of DataPacks.enabled()) if (p.fns && p.fns[key]) return { lines: p.fns[key], key };
+    for (const p of DataPacks.enabled()) if (p.fns && p.fns['minecraft:' + key]) return { lines: p.fns['minecraft:' + key], key };
+  }
+  const n = stripNs(key), f = g.functions && g.functions[n];
+  if (f) return { lines: Array.isArray(f) ? f : [f], key: n };
+  return null;
+}
+function exeRunFunction(g, raw, c, io) {
+  const f = exeFindFn(g, raw);
+  if (!f) return { ran: false, value: 0, reason: '找不到函数「' + raw + '」（数据包里没有，或者不是启用状态）' };
+  if (exeFnFrames.length >= 32) { io.say('函数调用太深（超过 32 层），已停下', '#FF5555', true); return { ran: true, value: 0 }; }
+  const frame = { returned: false, value: 0 };
+  exeFnFrames.push(frame);
+  try {
+    const src = {
+      pos: [...c.pos], rot: [...c.rot], entity: c.entity, name: c.name, fn: f.key,
+      say: (m, always) => io.say(m, '#AAAAAA', always),
+      fail: (m) => io.fail(m),
+    };
+    for (const line of f.lines) {
+      cmdExec(g, line[0] === '/' ? line : '/' + line, src);
+      if (frame.returned) break;
+    }
+  } finally { exeFnFrames.pop(); }
+  return { ran: true, value: frame.returned ? frame.value : 0, returned: frame.returned };
+}
+// /execute store 写回：计分板 / Boss 条 / storage / 方块实体 / 实体
+function exeCastNum(v, t) {
+  if (t === 'float') return Math.fround(v);
+  if (t === 'double') return v;
+  let n = Math.trunc(v);
+  if (t === 'byte') n = (n << 24) >> 24;
+  else if (t === 'short') n = (n << 16) >> 16;
+  return n;
+}
+function exeSetEntity(g, e, path, v) {
+  const isP = e === g.player || e.type === 'player';
+  if (path === 'Health') { if ('health' in e) { e.health = Math.max(0, Math.min(e.maxHealth || 20, v)); return; } }
+  if (path === 'CustomName') { e.customName = String(v); return; }
+  if (isP) {
+    if (path === 'foodLevel') { e.food = Math.max(0, Math.min(20, Math.trunc(v))); return; }
+    if (path === 'XpLevel') { e.xpLevel = Math.max(0, Math.trunc(v)); return; }
+    if (path === 'SelectedItemSlot') { if (e.inv) e.inv.sel = Math.max(0, Math.min(8, Math.trunc(v))); return; }
+    const pm = /^Pos\[([012])\]$/.exec(path);
+    if (pm && e.pos) { const i = +pm[1]; e.pos[i] = i === 1 ? v - vanillaY(g) : v; if (e.prev) e.prev[i] = e.pos[i]; return; }
+  }
+  cmdFail('网页端暂不支持写入实体数据路径「' + path + '」');
+}
+
+// /execute：按原版 26.4.1 ExecuteCommand 补齐全部子命令：
+//   as / at / positioned (坐标 | as | over) / rotated (角度 | as) / facing (坐标 | entity) / align / anchored / in /
+//   on / summon / if|unless (block biome blocks data dimension entity function items loaded predicate score stopwatch) /
+//   store (result|success) score|bossbar|block|entity|storage / run；也支持只写条件不接 run 的 /execute if …
 CMD_RUN.execute = function (ctx, a) {
-  let i = 0, list = [{ pos: [...ctx.pos], rot: [...ctx.rot], entity: ctx.entity, name: ctx.name, anchor: 'feet' }];
-  const fail = (m) => cmdFail(m);
-  // 每一段都按“当前分支”自己的位置/朝向解析 ~ 和 ^（原来一律用执行者的坐标，
-  // 于是 /execute as @e at @s if block ~ ~-1 ~ … 实际检测的是玩家脚下）
-  const at = (c) => ({ ...ctx, pos: c.pos, rot: c.rot, entity: c.entity, name: c.name });
-  const eyeOf = (e) => (e && (e.eyeHeight || (e.type === 'player' ? 1.62 : 1.2))) || 1.62;
+  const g = this;
+  const say = (m, color, always) => ctx.say(m, color, always);
+  const bctx = (c) => ({ g, pos: c.pos, rot: c.rot, entity: c.entity, name: c.name, src: ctx.src, say });
+  const targetsOf = (c, sel) => { try { return cmdTargets(bctx(c), sel); } catch (e) { if (e instanceof CmdError) return []; throw e; } };
+  // 每个分支：位置 pos、朝向 rot、执行者 entity、锚点 anchor、待应用的 store 列表
+  let list = [{ pos: [...ctx.pos], rot: [...ctx.rot], entity: ctx.entity, name: ctx.name, anchor: 'feet', stores: [] }];
+  let i = 0, hasTest = false;
+  const dropIfNone = () => { if (!list.length && i < a.length) { g._cmdResult = 0; g._cmdOk = false; return true; } return false; };
+  // 把 store 的值按原版规则写回
+  const applyStore = (st, c, ok, result) => {
+    const raw = st.kind === 'success' ? (ok ? 1 : 0) : result;
+    const val = raw * (st.scale === undefined ? 1 : st.scale);
+    if (st.type === 'score') {
+      const S = g.scoreboard || (g.scoreboard = { objectives: {}, players: {}, display: {} });
+      const o = exeObjName(st.obj);
+      if (!S.objectives[o]) cmdFail('未知的计分项：' + st.obj);
+      const names = st.sel[0] === '@' ? targetsOf(c, st.sel).map((e) => exeHolderName(g, e)) : [st.sel];
+      for (const n of names) { (S.players[n] || (S.players[n] = {}))[o] = Math.trunc(val); }
+      return;
+    }
+    if (st.type === 'bossbar') {
+      const b = g.bossBars && g.bossBars[st.id];
+      if (!b) cmdFail('未知的 Boss 条：' + st.id);
+      if (st.what === 'value') b.value = Math.max(0, Math.min(b.max || 100, Math.trunc(val)));
+      else { b.max = Math.max(1, Math.trunc(val)); if (b.value > b.max) b.value = b.max; }
+      return;
+    }
+    const v = exeCastNum(val, st.dtype);
+    if (st.type === 'storage') {
+      const D = g.dataStorage || (g.dataStorage = {});
+      exeSetPath(D[st.id] || (D[st.id] = {}), st.path, v);
+      return;
+    }
+    if (st.type === 'block') {
+      const p = cmdBlockPos(bctx(c), st.pos[0], st.pos[1], st.pos[2]);
+      const be = exeBlockEntity(g, p[0], p[1], p[2]);
+      if (!be) cmdFail('这个位置没有方块实体数据（不是箱子、命令方块之类）');
+      exeSetPath(be, st.path, v);
+      return;
+    }
+    if (st.type === 'entity') {
+      const e = targetsOf(c, st.sel)[0];
+      if (!e) cmdFail('未找到实体：' + st.sel);
+      exeSetEntity(g, e, st.path, v);
+      return;
+    }
+  };
   while (i < a.length) {
     const w = a[i];
-    if (w === 'as' || w === 'at') {
-      const sel = a[i + 1];
-      if (!sel) fail('/execute ' + w + ' 缺少目标');
-      const es = cmdTargets(ctx, sel);
-      if (!es.length) return; // 原版：没有目标就什么都不执行
-      if (w === 'as') list = list.flatMap((c) => es.map((e) => ({ pos: c.pos, rot: c.rot, entity: e, name: cmdName(this, e), anchor: c.anchor, store: c.store })));
-      else list = list.flatMap((c) => es.map((e) => {
-        const pos = [...e.pos]; if (c.anchor === 'eyes') pos[1] += eyeOf(e);
-        return { pos, rot: [e.yaw || 0, e.pitch || 0], entity: e, name: cmdName(this, e), anchor: c.anchor, store: c.store };
+    if (w === 'as') {
+      const sel = a[i + 1]; if (!sel) cmdFail('/execute as 缺少目标');
+      list = list.flatMap((c) => targetsOf(c, sel).map((e) => ({ ...c, entity: e, name: cmdName(g, e) })));
+      if (!list.length) return;
+      i += 2;
+    } else if (w === 'at') {
+      const sel = a[i + 1]; if (!sel) cmdFail('/execute at 缺少目标');
+      // 原版：at 只改位置/朝向，不改执行者（@s 还是原来的实体）
+      list = list.flatMap((c) => targetsOf(c, sel).map((e) => {
+        const pos = [...e.pos]; if (c.anchor === 'eyes') pos[1] += exeEye(e);
+        return { ...c, pos, rot: [e.yaw || 0, e.pitch || 0] };
       }));
+      if (!list.length) return;
       i += 2;
     } else if (w === 'positioned') {
-      if (i + 3 >= a.length) fail('/execute positioned 需要 x y z');
-      const xs = [a[i + 1], a[i + 2], a[i + 3]];
-      list = list.map((c) => ({ ...c, pos: cmdPos(at(c), xs[0], xs[1], xs[2]) }));
-      i += 4;
+      const sub = a[i + 1];
+      if (sub === 'as') {
+        const sel = a[i + 2]; if (!sel) cmdFail('/execute positioned as 缺少目标');
+        list = list.flatMap((c) => targetsOf(c, sel).map((e) => ({ ...c, pos: [...e.pos] })));
+        if (!list.length) return;
+        i += 3;
+      } else if (sub === 'over') {
+        const hm = a[i + 2];
+        if (!EXE_HEIGHT_KINDS.includes(hm)) cmdFail('/execute positioned over 需要高度图：' + EXE_HEIGHT_KINDS.join(' / '));
+        list = list.flatMap((c) => { const h = exeHeight(g, Math.floor(c.pos[0]), Math.floor(c.pos[2]), hm); if (h === null) return []; const pos = [...c.pos]; pos[1] = h; return [{ ...c, pos }]; });
+        if (!list.length) return;
+        i += 3;
+      } else {
+        if (i + 3 >= a.length) cmdFail('/execute positioned 需要 x y z');
+        const xs = [a[i + 1], a[i + 2], a[i + 3]];
+        list = list.map((c) => ({ ...c, pos: cmdPos(bctx(c), xs[0], xs[1], xs[2]) }));
+        i += 4;
+      }
     } else if (w === 'rotated') {
-      if (i + 2 >= a.length) fail('/execute rotated 需要 yaw pitch');
-      const y = parseFloat(a[i + 1]), pr = parseFloat(a[i + 2]);
-      if (isNaN(y) || isNaN(pr)) fail('/execute rotated 的角度无效');
-      // 原版这里写的是角度（0 = 南、90 = 西），内部用的是弧度，要做和 /tp 一样的换算
-      list = list.map((c) => ({ ...c, rot: [Math.PI - y * Math.PI / 180, -pr * Math.PI / 180] }));
-      i += 3;
+      const sub = a[i + 1];
+      if (sub === 'as') {
+        const sel = a[i + 2]; if (!sel) cmdFail('/execute rotated as 缺少目标');
+        list = list.flatMap((c) => targetsOf(c, sel).map((e) => ({ ...c, rot: [e.yaw || 0, e.pitch || 0] })));
+        if (!list.length) return;
+        i += 3;
+      } else {
+        if (i + 2 >= a.length) cmdFail('/execute rotated 需要 yaw pitch');
+        const rw = [a[i + 1], a[i + 2]];
+        list = list.map((c) => {
+          const cur = [180 - c.rot[0] * 180 / Math.PI, -c.rot[1] * 180 / Math.PI]; // 当前朝向的原版角度
+          const vals = rw.map((t, k) => (t[0] === '~' ? cur[k] + (parseFloat(t.slice(1)) || 0) : parseFloat(t)));
+          if (vals.some((v) => isNaN(v))) cmdFail('/execute rotated 的角度无效');
+          return { ...c, rot: [Math.PI - vals[0] * Math.PI / 180, -vals[1] * Math.PI / 180] };
+        });
+        i += 3;
+      }
     } else if (w === 'anchored') {
       const k = a[i + 1];
-      if (k !== 'eyes' && k !== 'feet') fail('/execute anchored 需要 eyes 或 feet');
+      if (k !== 'eyes' && k !== 'feet') cmdFail('/execute anchored 需要 eyes 或 feet');
       list = list.map((c) => {
         const d = (k === 'eyes' ? 1 : 0) - (c.anchor === 'eyes' ? 1 : 0);
-        const pos = [...c.pos]; if (d) pos[1] += d * eyeOf(c.entity);
+        const pos = [...c.pos]; if (d) pos[1] += d * exeEye(c.entity);
         return { ...c, pos, anchor: k };
       });
       i += 2;
     } else if (w === 'align') {
       const axes = String(a[i + 1] || '');
-      if (!/^[xyz]+$/.test(axes)) fail('/execute align 需要 xz / xyz 这样的轴');
+      if (!/^[xyz]+$/.test(axes)) cmdFail('/execute align 需要 x / y / z / xz 这样的轴');
       list = list.map((c) => {
         const pos = [...c.pos];
         for (const ax of axes) { const n = ax === 'x' ? 0 : ax === 'y' ? 1 : 2; pos[n] = Math.floor(pos[n]); }
@@ -799,82 +1275,355 @@ CMD_RUN.execute = function (ctx, a) {
       });
       i += 2;
     } else if (w === 'facing') {
-      let tx, ty, tz, j = i + 1;
-      if (a[j] === 'entity') {
-        const sel = a[j + 1];
-        if (!sel) fail('/execute facing entity 缺少目标');
-        const e = cmdTargets(ctx, sel)[0];
-        if (!e) return;
-        const part = a[j + 2] === 'eyes' ? eyeOf(e) : 0;
-        tx = e.pos[0]; ty = e.pos[1] + part; tz = e.pos[2]; j += 3;
+      const j0 = i + 1;
+      if (a[j0] === 'entity') {
+        const sel = a[j0 + 1]; if (!sel) cmdFail('/execute facing entity 缺少目标');
+        const anchor = a[j0 + 2];
+        if (anchor !== undefined && anchor !== 'eyes' && anchor !== 'feet') cmdFail('/execute facing entity 的目标锚点只能是 eyes 或 feet');
+        const end = anchor !== undefined ? j0 + 3 : j0 + 2;
+        list = list.flatMap((c) => targetsOf(c, sel).map((e) => {
+          const tx = e.pos[0], ty = e.pos[1] + (anchor === 'eyes' ? exeEye(e) : 0), tz = e.pos[2];
+          const dx = tx - c.pos[0], dy = ty - c.pos[1], dz = tz - c.pos[2];
+          return { ...c, rot: [Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz) || 1e-6)] };
+        }));
+        if (!list.length) return;
+        i = end;
       } else {
-        if (j + 2 >= a.length) fail('/execute facing 需要坐标');
-        const p = cmdPos(at(list[0]), a[j], a[j + 1], a[j + 2]);
-        tx = p[0]; ty = p[1]; tz = p[2]; j += 3;
+        if (j0 + 2 >= a.length) cmdFail('/execute facing 需要坐标');
+        const xs = [a[j0], a[j0 + 1], a[j0 + 2]];
+        list = list.map((c) => {
+          const p = cmdPos(bctx(c), xs[0], xs[1], xs[2]);
+          const dx = p[0] - c.pos[0], dy = p[1] - c.pos[1], dz = p[2] - c.pos[2];
+          return { ...c, rot: [Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz) || 1e-6)] };
+        });
+        i = j0 + 3;
       }
-      list = list.map((c) => {
-        const dx = tx - c.pos[0], dy = ty - c.pos[1], dz = tz - c.pos[2], h = Math.hypot(dx, dz);
-        return { ...c, rot: [Math.atan2(-dx, -dz), Math.atan2(dy, h || 1e-6)] };
-      });
-      i = j;
     } else if (w === 'in') {
-      const d = { overworld: 'overworld', nether: 'nether', the_nether: 'nether', end: 'end', the_end: 'end' }[String(a[i + 1] || '').replace(/^minecraft:/, '')];
-      if (!d) fail('/execute in 需要维度名');
-      if (d !== this.dim) fail('网页版暂不支持 execute in 跨维度执行：先用 /tpdim 切换维度');
+      const d = EXE_DIMS[exeObjName(a[i + 1])];
+      if (!d) cmdFail('/execute in 需要维度名：overworld / the_nether / the_end');
+      if (d !== g.dim) cmdFail('网页版暂不支持 execute in 跨维度执行：先用 /tpdim 切换到' + ({ overworld: '主世界', nether: '下界', end: '末地' }[d]));
+      i += 2;
+    } else if (w === 'on') {
+      const rel = a[i + 1];
+      if (!EXE_RELATIONS.includes(rel)) cmdFail('/execute on 需要关系：' + EXE_RELATIONS.join(' / '));
+      list = list.flatMap((c) => exeRelation(g, c.entity, rel).map((e) => ({ ...c, entity: e, name: cmdName(g, e) })));
+      if (!list.length) return;
+      i += 2;
+    } else if (w === 'summon') {
+      const t = exeObjName(a[i + 1]); if (!t) cmdFail('/execute summon 需要实体名');
+      list = list.map((c) => {
+        const e = exeSpawn(g, t, c.pos);
+        if (!e) cmdFail('无法召唤实体：' + t);
+        return { ...c, entity: e, name: cmdName(g, e) };
+      });
       i += 2;
     } else if (w === 'store') {
-      const k = a[i + 1];
-      if (k !== 'result' && k !== 'success') fail('/execute store 需要 result 或 success');
-      if (a[i + 2] !== 'score') fail('/execute store 目前只支持 score（写进计分板）');
-      const sel = a[i + 3], obj = a[i + 4];
-      if (!sel || !obj) fail('/execute store score 需要 目标 和 计分项');
-      list = list.map((c) => ({ ...c, store: { kind: k, sel, obj } }));
-      i += 5;
+      const kind = a[i + 1];
+      if (kind !== 'result' && kind !== 'success') cmdFail('/execute store 需要 result 或 success');
+      const type = a[i + 2];
+      let st = null, j = i + 3;
+      if (type === 'score') {
+        const sel = a[j], obj = a[j + 1]; if (!sel || !obj) cmdFail('/execute store ' + kind + ' score 需要 目标 和 计分项');
+        st = { kind, type, sel, obj }; j += 2;
+      } else if (type === 'bossbar') {
+        const id = exeObjName(a[j]), what = a[j + 1];
+        if (!id || (what !== 'value' && what !== 'max')) cmdFail('/execute store ' + kind + ' bossbar 需要 <id> value 或 max');
+        st = { kind, type, id, what }; j += 2;
+      } else if (type === 'block') {
+        const path = a[j + 3], dt = a[j + 4], scale = parseFloat(a[j + 5]);
+        if (a[j] === undefined || a[j + 1] === undefined || a[j + 2] === undefined || !path || !EXE_STORE_TYPES.includes(dt) || isNaN(scale))
+          cmdFail('/execute store ' + kind + ' block <x> <y> <z> <路径> <byte|short|int|long|float|double> <倍率>');
+        st = { kind, type, pos: [a[j], a[j + 1], a[j + 2]], path, dtype: dt, scale }; j += 6;
+      } else if (type === 'entity') {
+        const sel = a[j], path = a[j + 1], dt = a[j + 2], scale = parseFloat(a[j + 3]);
+        if (!sel || !path || !EXE_STORE_TYPES.includes(dt) || isNaN(scale))
+          cmdFail('/execute store ' + kind + ' entity <目标> <路径> <byte|short|int|long|float|double> <倍率>');
+        st = { kind, type, sel, path, dtype: dt, scale }; j += 4;
+      } else if (type === 'storage') {
+        const id = exeObjName(a[j]), path = a[j + 1], dt = a[j + 2], scale = parseFloat(a[j + 3]);
+        if (!id || !path || !EXE_STORE_TYPES.includes(dt) || isNaN(scale))
+          cmdFail('/execute store ' + kind + ' storage <名称> <路径> <byte|short|int|long|float|double> <倍率>');
+        st = { kind, type, id, path, dtype: dt, scale }; j += 4;
+      } else cmdFail('/execute store 需要 score / bossbar / block / entity / storage');
+      list = list.map((c) => ({ ...c, stores: [...c.stores, st] }));
+      i = j;
     } else if (w === 'if' || w === 'unless') {
       const neg = w === 'unless', kind = a[i + 1];
+      hasTest = true;
       if (kind === 'block') {
-        if (i + 4 >= a.length) fail('/execute ' + w + ' block 需要坐标和方块');
-        const xs = [a[i + 2], a[i + 3], a[i + 4]], id = cmdBlock(a[i + 5])[0];
-        list = list.filter((c) => {
-          const p = cmdBlockPos(at(c), xs[0], xs[1], xs[2]);
-          return (this.world.getBlock(p[0], p[1], p[2]) === id) !== neg;
-        });
-        if (!list.length) return;
-        i += 6;
-      } else if (kind === 'entity') {
-        const sel = a[i + 2];
-        if (!sel) fail('/execute ' + w + ' entity 缺少目标');
-        const es = cmdTargets(ctx, sel), ok = es.length > 0;
-        if (ok === neg) return;
+        i += 2;
+        if (i + 3 >= a.length) cmdFail('/execute ' + w + ' block 需要坐标和方块');
+        const xs = [a[i], a[i + 1], a[i + 2]], pred = exeBlockPred(a[i + 3]); i += 4;
+        list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); const ok = exeBlockMatch(g, p[0], p[1], p[2], pred); return neg ? !ok : ok; });
+      } else if (kind === 'biome') {
+        i += 2;
+        if (i + 3 >= a.length) cmdFail('/execute ' + w + ' biome 需要坐标和生物群系');
+        const xs = [a[i], a[i + 1], a[i + 2]], want = a[i + 3]; i += 4;
+        list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); const ok = exeBiomeMatchName(exeBiomeName(g, p[0], p[2]), want); return neg ? !ok : ok; });
+      } else if (kind === 'loaded') {
+        i += 2;
+        if (i + 2 >= a.length) cmdFail('/execute ' + w + ' loaded 需要坐标');
+        const xs = [a[i], a[i + 1], a[i + 2]]; i += 3;
+        list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); const ok = g.world.isLoaded(p[0], p[2]) && p[1] >= 0 && p[1] < HEIGHT; return neg ? !ok : ok; });
+      } else if (kind === 'dimension') {
+        const d = EXE_DIMS[exeObjName(a[i + 2])];
+        if (!d) cmdFail('/execute ' + w + ' dimension 需要维度名：overworld / the_nether / the_end');
         i += 3;
-      } else fail('/execute ' + w + ' 目前只支持 block / entity');
+        const ok = d === g.dim;
+        if (neg ? ok : !ok) list = [];
+      } else if (kind === 'score') {
+        i += 2;
+        const sel = a[i], obj = a[i + 1], op = a[i + 2];
+        if (!sel || !obj || !op) cmdFail('/execute ' + w + ' score <目标> <计分项> <比较符> …');
+        const S = g.scoreboard || {};
+        const o = exeObjName(obj);
+        if (!S.objectives || !S.objectives[o]) cmdFail('未知的计分项：' + obj);
+        const holder = (c, wsel) => { if (wsel[0] !== '@') return wsel; const es = targetsOf(c, wsel); return es.length ? exeHolderName(g, es[0]) : null; };
+        if (op === 'matches') {
+          if (a[i + 3] === undefined) cmdFail('/execute ' + w + ' score … matches 需要范围，例如 1..5');
+          const rng = cmdRange(a[i + 3]); i += 4;
+          list = list.filter((c) => { const n = holder(c, sel); if (n === null) return false; const v = exeScore(g, n, o); const ok = v >= rng[0] && v <= rng[1]; return neg ? !ok : ok; });
+        } else {
+          if (!['=', '<', '<=', '>', '>='].includes(op)) cmdFail('无效的比较符：' + op + '（可用 = < <= > >= matches）');
+          const ssrc = a[i + 3], sobj = a[i + 4];
+          if (!ssrc || !sobj) cmdFail('用法：/execute ' + w + ' score … <比较符> <来源> <来源计分项>');
+          const so = exeObjName(sobj);
+          if (!S.objectives[so]) cmdFail('未知的计分项：' + sobj);
+          i += 5;
+          list = list.filter((c) => {
+            const n1 = holder(c, sel), n2 = holder(c, ssrc); if (n1 === null || n2 === null) return false;
+            const a1 = exeScore(g, n1, o), b1 = exeScore(g, n2, so);
+            const ok = op === '=' ? a1 === b1 : op === '<' ? a1 < b1 : op === '<=' ? a1 <= b1 : op === '>' ? a1 > b1 : a1 >= b1;
+            return neg ? !ok : ok;
+          });
+        }
+      } else if (kind === 'blocks') {
+        i += 2;
+        if (i + 9 >= a.length) cmdFail('/execute ' + w + ' blocks <开始 x y z> <结束 x y z> <目标 x y z> <all|masked>');
+        const xs = a.slice(i, i + 9), mode = a[i + 9]; i += 10;
+        if (mode !== 'all' && mode !== 'masked') cmdFail('/execute ' + w + ' blocks 最后需要写 all 或 masked');
+        list = list.filter((c) => {
+          const bc = bctx(c);
+          const s = cmdBlockPos(bc, xs[0], xs[1], xs[2]), e2 = cmdBlockPos(bc, xs[3], xs[4], xs[5]), d = cmdBlockPos(bc, xs[6], xs[7], xs[8]);
+          const ok = exeBlocksMatch(g, s, e2, d, mode === 'masked');
+          return neg ? !ok : ok;
+        });
+      } else if (kind === 'entity') {
+        const sel = a[i + 2]; if (!sel) cmdFail('/execute ' + w + ' entity 缺少目标');
+        i += 3;
+        list = list.filter((c) => { const ok = targetsOf(c, sel).length > 0; return neg ? !ok : ok; });
+      } else if (kind === 'data') {
+        i += 2;
+        const src = a[i];
+        if (src === 'block') {
+          if (a[i + 4] === undefined) cmdFail('/execute ' + w + ' data block <x> <y> <z> <路径>');
+          const xs = [a[i + 1], a[i + 2], a[i + 3]], path = a[i + 4]; i += 5;
+          list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); const root = exeBlockEntity(g, p[0], p[1], p[2]); const ok = !!root && exeGetPath(root, path).found; return neg ? !ok : ok; });
+        } else if (src === 'entity') {
+          const sel = a[i + 1], path = a[i + 2]; if (!sel || !path) cmdFail('/execute ' + w + ' data entity <目标> <路径>'); i += 3;
+          list = list.filter((c) => { const e = targetsOf(c, sel)[0]; if (!e) return false; const ok = exeGetPath(exeEntityData(g, e), path).found; return neg ? !ok : ok; });
+        } else if (src === 'storage') {
+          const id = exeObjName(a[i + 1]), path = a[i + 2]; if (!id || !path) cmdFail('/execute ' + w + ' data storage <名称> <路径>'); i += 3;
+          list = list.filter(() => { const root = g.dataStorage && g.dataStorage[id]; const ok = !!root && exeGetPath(root, path).found; return neg ? !ok : ok; });
+        } else cmdFail('/execute ' + w + ' data 需要 block / entity / storage');
+      } else if (kind === 'predicate') {
+        const id = stripNs(a[i + 2] || ''); if (!id) cmdFail('/execute ' + w + ' predicate 需要谓词名');
+        i += 3;
+        const pred = exeFindPred(g, id);
+        if (!pred) cmdFail('找不到谓词：' + id + '（把 predicates/*.json 放进数据包并启用）');
+        list = list.filter((c) => { const ok = exePredJson(g, c, pred); return neg ? !ok : ok; });
+      } else if (kind === 'function') {
+        const name = a[i + 2]; if (!name) cmdFail('/execute ' + w + ' function 需要函数名');
+        i += 3;
+        list = list.filter((c) => {
+          const r = exeRunFunction(g, name, c, { say, fail: (m) => say(m, '#FF5555', true) });
+          if (!r.ran) cmdFail(r.reason || ('找不到函数：' + name));
+          const ok = (r.value || 0) !== 0;
+          return neg ? !ok : ok;
+        });
+      } else if (kind === 'stopwatch') {
+        const id = exeObjName(a[i + 2]);
+        if (!id || a[i + 3] === undefined) cmdFail('/execute ' + w + ' stopwatch <秒表名> <秒数范围>');
+        const rng = cmdRange(a[i + 3]); i += 4;
+        list = list.filter(() => {
+          const sw = g.stopwatches && g.stopwatches[id];
+          if (!sw) cmdFail('秒表 ' + id + ' 不存在（先用 /stopwatch create ' + id + '）');
+          const sec = (g.tickCount - sw.start) / 20;
+          const ok = sec >= rng[0] && sec <= rng[1]; return neg ? !ok : ok;
+        });
+      } else if (kind === 'items' || kind === 'slots') {
+        i += 2;
+        const ssrc = a[i];
+        if (ssrc === 'block') {
+          if (a[i + 4] === undefined) cmdFail('/execute ' + w + ' ' + kind + ' block <x> <y> <z> <槽位>' + (kind === 'items' ? ' <物品>' : ''));
+          const xs = [a[i + 1], a[i + 2], a[i + 3]], spec = a[i + 4]; i += 5;
+          if (kind === 'items') {
+            const pred = a[i]; if (!pred) cmdFail('/execute ' + w + ' items block … 需要物品谓词（* / #标签 / 物品名）');
+            i++;
+            list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); const slots = exeBlockSlots(g, p, spec); const ok = !!slots && exeCountItems(g, slots, pred) > 0; return neg ? !ok : ok; });
+          } else list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); const slots = exeBlockSlots(g, p, spec); const ok = !!slots && slots.some(Boolean); return neg ? !ok : ok; });
+        } else if (ssrc === 'entity') {
+          const sel = a[i + 1], spec = a[i + 2];
+          if (!sel || !spec) cmdFail('/execute ' + w + ' ' + kind + ' entity <目标> <槽位>' + (kind === 'items' ? ' <物品>' : ''));
+          i += 3;
+          if (kind === 'items') {
+            const pred = a[i]; if (!pred) cmdFail('/execute ' + w + ' items entity … 需要物品谓词（* / #标签 / 物品名）');
+            i++;
+            list = list.filter((c) => { const e = targetsOf(c, sel)[0]; if (!e) return false; const slots = exeEntitySlots(g, e, spec); const ok = !!slots && exeCountItems(g, slots, pred) > 0; return neg ? !ok : ok; });
+          } else list = list.filter((c) => { const e = targetsOf(c, sel)[0]; if (!e) return false; const slots = exeEntitySlots(g, e, spec); const ok = !!slots && slots.some(Boolean); return neg ? !ok : ok; });
+        } else cmdFail('/execute ' + w + ' ' + kind + ' 需要 block 或 entity');
+      } else cmdFail('/execute ' + w + ' 不支持「' + kind + '」，可用：biome / block / blocks / data / dimension / entity / function / items / loaded / predicate / score / slots / stopwatch');
+      if (dropIfNone()) return;
+      if (!list.length) break;
     } else if (w === 'run') {
       const sub = a.slice(i + 1);
-      if (!sub.length) fail('/execute run 后面缺少命令');
+      if (!sub.length) cmdFail('/execute run 后面缺少命令');
+      let okCount = 0;
       for (const c of list) {
         const fake = {
-          pos: c.pos, rot: c.rot, entity: c.entity, name: c.name,
-          say: (m, color, always) => ctx.say(m, color, always),
-          fail: (m) => ctx.say(m, '#FF5555'),
+          pos: [...c.pos], rot: [...c.rot], entity: c.entity, name: c.name,
+          say: (m, colorOrAlways, always) => { if (typeof colorOrAlways === 'boolean' || colorOrAlways === undefined) return say(m, '#AAAAAA', !!colorOrAlways); return say(m, colorOrAlways, always); },
+          fail: (m) => say(m, '#FF5555', true),
         };
-        this._cmdResult = 0;
-        const ok = cmdExec(this, '/' + sub.join(' '), fake) !== false;
-        if (c.store) {
-          const val = c.store.kind === 'success' ? (ok ? 1 : 0) : (this._cmdResult || (ok ? 1 : 0));
-          const sctx = {
-            pos: c.pos, rot: c.rot, entity: c.entity, name: c.name,
-            say: (m, color, always) => ctx.say(m, color, always),
-            fail: (m) => ctx.say(m, '#FF5555'),
-          };
-          cmdExec(this, `/scoreboard players set ${c.store.sel} ${c.store.obj} ${Math.round(val)}`, sctx);
-        }
+        g._cmdResult = 0;
+        const ok = cmdExec(g, '/' + sub.join(' '), fake) !== false;
+        const result = ok ? (g._cmdResult || 0) : 0;
+        if (ok) okCount++;
+        for (const st of c.stores) applyStore(st, c, ok, result);
       }
+      g._cmdResult = okCount;
       return;
-    } else fail('未知的 /execute 子命令「' + w + '」');
+    } else cmdFail('未知的 /execute 子命令「' + w + '」');
   }
-  fail('/execute 缺少 run <命令>');
+  // 只写了条件、没接 run：/execute if … / unless …
+  if (hasTest) { g._cmdResult = list.length; if (!list.length) g._cmdOk = false; say(list.length ? '测试通过' : '测试失败', list.length ? '#55FF55' : '#FF5555'); return; }
+  cmdFail('/execute 缺少 run <命令>');
 };
-CMD_RUN.teleport = CMD_RUN.tp; CMD_RUN.dimension = CMD_RUN.tpdim; CMD_RUN.tell = CMD_RUN.w = CMD_RUN.msg; CMD_RUN.experience = CMD_RUN.xp; CMD_RUN.gm = CMD_RUN.gamemode;
+
+// ---- 26.3 / 26.4 的其它命令：/return /rotate /swing /stopwatch /tick /stopsound /teammsg ----
+// /return（26.3）：只能在函数里用；/return <整数> | fail | run <命令>
+CMD_RUN.return = function (ctx, a) {
+  const frame = exeFnFrames[exeFnFrames.length - 1];
+  if (!frame) cmdFail('/return 只能在函数（数据包的 .mcfunction 或 /function）里使用');
+  const w = a[0]; let val = 0;
+  if (w === undefined) cmdFail('用法：/return <整数> | fail | run <命令>');
+  if (w === 'fail') val = 0;
+  else if (w === 'run') {
+    const sub = a.slice(1); if (!sub.length) cmdFail('用法：/return run <命令>');
+    const fake = {
+      pos: [...ctx.pos], rot: [...ctx.rot], entity: ctx.entity, name: ctx.name,
+      say: (m, colorOrAlways, always) => { if (typeof colorOrAlways === 'boolean' || colorOrAlways === undefined) return ctx.say(m, '#AAAAAA', !!colorOrAlways); return ctx.say(m, colorOrAlways, always); },
+      fail: (m) => ctx.say(m, '#FF5555', true),
+    };
+    const ok = cmdExec(this, '/' + sub.join(' '), fake) !== false;
+    val = ok ? (this._cmdResult || 0) : 0;
+  } else val = cmdInt(w, '返回值');
+  frame.returned = true; frame.value = val;
+  this._cmdResult = val;
+  ctx.say(`函数已返回 ${val}`, '#AAAAAA', true);
+};
+// /rotate <目标> facing <坐标> | facing entity <实体> [eyes|feet] | <偏航> <俯仰>
+CMD_RUN.rotate = function (ctx, a) {
+  const g = this, ts = needTargets(cmdTargets(ctx, a[0])), mode = a[1];
+  if (!mode) cmdFail('用法：/rotate <目标> facing <坐标> | facing entity <实体> [eyes|feet] | <偏航> <俯仰>');
+  let n = 0;
+  if (mode === 'facing') {
+    let tx, ty, tz;
+    if (a[2] === 'entity') {
+      const te = cmdTargets(ctx, a[3])[0]; if (!te) cmdFail('未找到实体');
+      tx = te.pos[0]; ty = te.pos[1] + (a[4] === 'eyes' ? exeEye(te) : 0); tz = te.pos[2];
+    } else {
+      if (a[4] === undefined) cmdFail('用法：/rotate <目标> facing <x> <y> <z>');
+      const p = cmdPos(ctx, a[2], a[3], a[4], true); tx = p[0]; ty = p[1]; tz = p[2];
+    }
+    for (const e of ts) {
+      const dx = tx - e.pos[0], dy = ty - (e.pos[1] + exeEye(e)), dz = tz - e.pos[2];
+      e.yaw = Math.atan2(-dx, -dz); e.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, Math.atan2(dy, Math.hypot(dx, dz) || 1e-6))); n++;
+    }
+  } else {
+    const yaw = parseFloat(a[1]), pitch = parseFloat(a[2]);
+    if (isNaN(yaw) || isNaN(pitch)) cmdFail('用法：/rotate <目标> <偏航> <俯仰>');
+    for (const e of ts) { e.yaw = Math.PI - yaw * Math.PI / 180; e.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, -pitch * Math.PI / 180)); n++; }
+  }
+  g._cmdResult = n;
+  ctx.say(`已旋转 ${n} 个实体`);
+};
+// /swing [目标] [mainhand|offhand] [none|stab|whack] [时长]
+CMD_RUN.swing = function (ctx, a) {
+  const g = this;
+  const ts = a[0] ? needTargets(cmdTargets(ctx, a[0])) : [ctx.entity || g.player];
+  const dur = a[3] !== undefined ? Math.max(1, Math.min(120, Math.round(cmdTime(a[3])))) : 6;
+  let n = 0;
+  for (const e of ts) { if (typeof e.swing === 'function') { if (!(e.swingT > 0)) e.swing(); e.swingT = Math.max(e.swingT || 0, dur); e.swingDur = dur; n++; } }
+  g._cmdResult = n;
+  ctx.say(`已让 ${n} 个实体挥手`);
+};
+// /stopwatch create|query|remove|restart <名字> [倍率]
+CMD_RUN.stopwatch = function (ctx, a) {
+  const g = this, act = a[0], id = exeObjName(a[1]);
+  const S = g.stopwatches || (g.stopwatches = {});
+  if (!act || !id) cmdFail('用法：/stopwatch create|query|remove|restart <名字>');
+  const secOf = (w) => (g.tickCount - w.start) / 20;
+  if (act === 'create') { if (S[id]) cmdFail(`秒表 ${id} 已经存在`); S[id] = { start: g.tickCount }; g._cmdResult = 1; ctx.say(`已创建秒表 ${id}`); return; }
+  if (act === 'remove') { if (!S[id]) cmdFail(`秒表 ${id} 不存在`); delete S[id]; g._cmdResult = 1; ctx.say(`已删除秒表 ${id}`); return; }
+  if (act === 'restart') { if (!S[id]) cmdFail(`秒表 ${id} 不存在`); S[id].start = g.tickCount; g._cmdResult = 1; ctx.say(`秒表 ${id} 已重新计时`); return; }
+  if (act === 'query') {
+    if (!S[id]) cmdFail(`秒表 ${id} 不存在`);
+    const sec = secOf(S[id]), scale = a[2] !== undefined ? parseFloat(a[2]) : 1;
+    g._cmdResult = Math.trunc(sec * (isNaN(scale) ? 1 : scale));
+    ctx.say(`秒表 ${id}：${sec.toFixed(3)} 秒`, '#FFFFFF', true); return;
+  }
+  cmdFail('用法：/stopwatch create|query|remove|restart <名字>');
+};
+// /tick freeze|unfreeze|query|rate <每秒刻数>|step <时间|stop>|sprint <时间|stop>
+CMD_RUN.tick = function (ctx, a) {
+  const g = this, act = a[0];
+  const rate = 1000 / (g.tickMs || 50);
+  if (!act || act === 'query') {
+    ctx.say(`游戏刻：${g.tickFrozen ? '已冻结' : '运行中'}，速度 ${Math.round(rate * 100) / 100} TPS（每刻 ${(g.tickMs || 50).toFixed(2)} 毫秒）`, '#FFFFFF', true);
+    g._cmdResult = Math.round(rate); return;
+  }
+  if (act === 'freeze') { g.tickFrozen = true; g.tickStep = 0; g._cmdResult = 1; ctx.say('游戏刻已冻结'); return; }
+  if (act === 'unfreeze') { g.tickFrozen = false; g.tickStep = 0; g._cmdResult = 1; ctx.say('游戏刻已恢复'); return; }
+  if (act === 'step') {
+    if (a[1] === 'stop') { g.tickStep = 0; g._cmdResult = 1; ctx.say('已取消排队中的单步执行'); return; }
+    const n = Math.max(1, Math.min(10000, cmdTime(a[1] === undefined ? '1t' : a[1])));
+    g.tickFrozen = true; g.tickStep = n; g._cmdResult = n;
+    ctx.say(`游戏刻已冻结，接下来执行 ${n} 刻后继续保持冻结`); return;
+  }
+  if (act === 'sprint') {
+    if (a[1] === 'stop') { g._cmdResult = 0; ctx.say('网页版的 /tick sprint 是一次性快进，没有正在进行的加速'); return; }
+    const n = Math.max(1, Math.min(10000, cmdTime(a[1] === undefined ? '20t' : a[1])));
+    if (g.state !== 'play') cmdFail('只能在游戏进行中使用');
+    for (let k = 0; k < n; k++) g.tick();
+    g._cmdResult = n; ctx.say(`已快进执行 ${n} 刻`); return;
+  }
+  if (act === 'rate') {
+    const n = parseFloat(a[1]);
+    if (!(n >= 1 && n <= 10000)) cmdFail('用法：/tick rate <每秒刻数>，范围 1 到 10000');
+    g.tickMs = 1000 / n; g._cmdResult = 1; ctx.say(`游戏刻速度已设为 ${n} TPS`); return;
+  }
+  cmdFail('用法：/tick freeze|unfreeze|query|rate <每秒刻数>|step <时间|stop>|sprint <时间|stop>');
+};
+// /stopsound <目标> [来源] [声音]：网页版的循环音效可以立刻停掉；一次性音效没法单独掐断
+CMD_RUN.stopsound = function (ctx, a) {
+  if (a[0] && a[0][0] === '@') needTargets(cmdTargets(ctx, a[0]));
+  let n = 0;
+  if (typeof Sound !== 'undefined' && Sound.loops) for (const h of [...Sound.loops]) { try { h.stop(); n++; } catch (e) { } }
+  this._cmdResult = n;
+  ctx.say(n ? `已停止 ${n} 个循环音效` : '已停止播放声音（网页版的一次性音效无法单独掐断）');
+};
+// /teammsg <消息>（别名 /tm）
+CMD_RUN.teammsg = function (ctx, a) {
+  const g = this, msg = a.join(' ');
+  if (!msg) cmdFail('用法：/teammsg <消息>');
+  const name = g.playerName || (g.p2pGuest && g.p2pGuest.name) || '玩家';
+  const teams = g.teams || {}; let team = null;
+  for (const k in teams) if ((teams[k].players || []).includes(name)) { team = teams[k]; break; }
+  if (!team) cmdFail('你不在任何队伍里（先用 /team join <队伍>）');
+  ctx.say(`[${team.displayName || team.name}] <${name}> ${msg}`, CMD_COLORS[team.color] || '#FFFFFF', true);
+};
+CMD_RUN.teleport = CMD_RUN.tp; CMD_RUN.dimension = CMD_RUN.tpdim; CMD_RUN.tell = CMD_RUN.w = CMD_RUN.msg; CMD_RUN.experience = CMD_RUN.xp; CMD_RUN.gm = CMD_RUN.gamemode; CMD_RUN.tm = CMD_RUN.teammsg;
 const CMD_COLORS = { black: '#000000', dark_blue: '#0000AA', dark_green: '#00AA00', dark_aqua: '#00AAAA', dark_red: '#AA0000', dark_purple: '#AA00AA', gold: '#FFAA00', gray: '#AAAAAA',
   dark_gray: '#555555', blue: '#5555FF', green: '#55FF55', aqua: '#55FFFF', red: '#FF5555', light_purple: '#FF55FF', yellow: '#FFFF55', white: '#FFFFFF' };
 // vanilla particle names -> this game's
@@ -899,7 +1648,8 @@ function cmdExec(g, text, src) {
     return err('这个世界没有开启“允许命令”。请在创建世界时打开“允许命令”，或使用已开启命令的存档。');
   const fn = CMD_RUN[cmd];
   if (!fn) return err(`未知或不完整的命令「${cmd}」。输入 /help 查看命令`);
-  try { fn.call(g, ctx, a); return true; } catch (e) { if (e instanceof CmdError) return err(e.message); err('执行命令时出现意外错误：' + e.message); console.error(e); return false; }
+  g._cmdOk = true;
+  try { fn.call(g, ctx, a); return g._cmdOk !== false; } catch (e) { if (e instanceof CmdError) return err(e.message); err('执行命令时出现意外错误：' + e.message); console.error(e); return false; }
 }
 
 // ---- what the game rules do ---------------------------------------------------------------------------------------------------
@@ -907,6 +1657,8 @@ function cmdExec(g, text, src) {
   // advance_time / advance_weather
   const _tick = Game.prototype.tick;
   Game.prototype.tick = function () {
+    // /tick freeze / tick step：冻结时直接跳过整个游戏刻；step 排队的那几刻照常跑
+    if (this.tickFrozen && !this.net && this.state === 'play') { if (this.tickStep > 0) this.tickStep--; else return; }
     const t0 = this.worldTime, w0 = this.weatherTimer;
     const r = _tick.call(this);
     if (!this.net && this.state === 'play') {
