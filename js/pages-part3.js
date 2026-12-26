@@ -43639,14 +43639,15 @@ const p2pModeShort = (m) => { m = m || p2pMode(); return m === 'classic' ? '经�
 const p2pModeTip = (m) => {
   m = m || p2pMode();
   return m === 'auto'
-    ? ['自动：房间在 TinyMC 就用 TinyMC（WebSocket 信令 + 打洞失败自动中转）', '不在 TinyMC 时回退公共 MQTT / HTTP 信令', '点一下切换：仅 TinyMC / 仅经典']
+    ? ['自动：优先用 TinyMC 服务器（和 B站官方 TinyMC 页互通，打洞失败自动中转）', 'TinyMC 官方服务器连不上时自动回退公共 MQTT / HTTP 备用通道（OpusMC 之间照常联机）', '点一下切换：仅 TinyMC / 仅经典']
     : m === 'tinymc'
-      ? ['仅 TinyMC：使用 TinyMC 的 WebSocket /p2p 信令', '打洞失败自动走同一条连接中转，不连公共 MQTT / HTTP', '点一下切换：仅经典']
+      ? ['TinyMC：优先用 TinyMC 服务器（和 B站官方 TinyMC 页互通）', '官方服务器抽风 / 连不上时自动改用备用联机通道，OpusMC 玩家之间照常联机（邀请码不变）', '点一下切换：仅经典']
       : ['仅经典：只用公共 MQTT + 旧版 HTTP 信令', '不连接 TinyMC 服务器；B站官方 TinyMC 页面无法加入经典房间', '要邀请官方 TinyMC 玩家，请切成 自动 或 TinyMC', '点一下切换：自动（TinyMC 优先）'];
 };
 const p2pTinyEnabled = () => p2pMode() !== 'classic' && !!p2pTinyWsUrl();
 // TinyMC 信令服务器在部分网络下握手会慢、偶尔断开：短暂重试后再决定是否回退，避免把 TinyMC 房间误开成经典房间。
 const p2pTinyRetryable = (e) => !(e && e.permanent);
+const P2PTINY_OPEN_TO = 7000; // 官方 TinyMC 信令握手超时（崩溃循环的服务器冷启动要 2~5 秒，7 秒等不到就换路）
 async function p2pTinyRetry(fn, tries, onRetry) {
   let last = null;
   for (let i = 1; i <= tries; i++) {
@@ -43738,7 +43739,7 @@ class P2PTinyHostSig {
       let done = false;
       const ws = this.ws = new WebSocket(url);
       const fail = (why, permanent) => { if (done) return; done = true; clearTimeout(timer); try { ws.close(); } catch (e) { } const err = new Error(why || '连不上 TinyMC 联机服务器'); if (permanent) err.permanent = true; rej(err); };
-      const timer = setTimeout(() => fail('TinyMC 联机服务器连接超时'), 12000);
+      const timer = setTimeout(() => fail('TinyMC 联机服务器连接超时'), P2PTINY_OPEN_TO);
       ws.onopen = () => {
         try {
           ws.send(JSON.stringify({ t: 'host', code: code || '', token: (typeof Account !== 'undefined' && Account.loggedIn && !Account.isLocal && Account.token) || undefined, name: name || 'Host' }));
@@ -43746,6 +43747,7 @@ class P2PTinyHostSig {
       };
       ws.onerror = () => { if (!done) fail('连不上 TinyMC 联机服务器'); };
       ws.onclose = () => {
+        this.dead = true;
         if (!done) { fail('TinyMC 联机服务器关闭了连接'); return; }
         if (!this.closed && this.onClosed) this.onClosed('联机信令连接断开');
       };
@@ -43778,13 +43780,14 @@ class P2PTinyGuestSig {
       let done = false;
       const ws = this.ws = new WebSocket(url);
       const fail = (why, permanent) => { if (done) return; done = true; clearTimeout(timer); try { ws.close(); } catch (e) { } const err = new Error(why || '连不上 TinyMC 联机服务器'); if (permanent) err.permanent = true; rej(err); };
-      const timer = setTimeout(() => fail('TinyMC 联机服务器连接超时'), 12000);
+      const timer = setTimeout(() => fail('TinyMC 联机服务器连接超时'), P2PTINY_OPEN_TO);
       ws.onopen = () => {
         try { ws.send(JSON.stringify({ t: 'join', code, token: (typeof Account !== 'undefined' && Account.loggedIn && !Account.isLocal && Account.token) || undefined, name })); }
         catch (e) { fail(e && e.message); }
       };
       ws.onerror = () => { if (!done) fail('连不上 TinyMC 联机服务器'); };
       ws.onclose = () => {
+        this.dead = true;
         if (!done) { fail('TinyMC 联机服务器关闭了连接'); return; }
         if (!this.closed && this.onClosed) this.onClosed('联机信令连接断开', true);
       };
@@ -44051,6 +44054,9 @@ class LocalHost {
     sig.onClosed = (why) => {
       if (this.state === 'closed' || this._tinyClosing || this.sigMode !== 'ws' || this.tinySig !== sig) return;
       sig.closed = true;
+      // 官方 TinyMC 服务器现在经常崩溃循环（刚 hosted 一两秒就被断开）：还没有房客真正连进来时，直接切备用联机通道（邀请码不变）
+      const anyLive = [...this.peers.values()].some((p) => p.joined || (p.link && !p.link.isRelay && p.link.dc && p.link.dc.readyState === 'open'));
+      if (!anyLive && p2pTinyEnabled()) { this.switchToClassicSignal(why || '联机信令连接断开').catch(() => { }); return; }
       if (this._tinyReconnectTO) return;
       if (!this._tinyReconnectStart) this._tinyReconnectStart = performance.now();
       p2pEv('TinyMC 信令连接断开，正在重连…');
@@ -44069,6 +44075,7 @@ class LocalHost {
     if (performance.now() - this._tinyReconnectStart > 22000) {
       this._tinyReconnectStart = 0;
       p2pEv('TinyMC 信令重连超时');
+      if (![...this.peers.values()].some((p) => p.joined) && p2pTinyEnabled()) { this.switchToClassicSignal('TinyMC 信令重连超时').catch(() => { }); return; }
       try { this.g.ui.message('联机信令断开，新玩家暂时无法加入；已在房间里的直连朋友不受影响', '#FFAA00'); } catch (e) { }
       return;
     }
@@ -44088,31 +44095,44 @@ class LocalHost {
       this.scheduleTinyReconnect(1000 + Math.floor(Math.random() * 600));
     }
   }
-  // 房间信令：方式可选 auto（TinyMC 优先、不行回退 MQTT/HTTP）、tinymc（仅 TinyMC）、classic（仅经典）。
+  // 房间信令：方式可选 auto（TinyMC 优先、不行回退 MQTT/HTTP）、tinymc（优先 TinyMC；官方服务器连不上或刚开好就掉线时自动改用备用联机通道）、classic（仅经典）。
   async openSignal() {
     const pmode = p2pMode(), tinyWs = p2pTinyWsUrl();
+    this._tinyFallback = false;
     if (tinyWs && pmode !== 'classic') {
-      try {
-        const code = (String(this.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || p2pMakeCode()).slice(0, 8); // 官方 TinyMC 邀请码最多 8 位
+      const code = (String(this.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || p2pMakeCode()).slice(0, 8); // 官方 TinyMC 邀请码最多 8 位
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
         const sig = new P2PTinyHostSig(); this.bindTinyHostSig(sig);
-        const tries = pmode === 'tinymc' ? 3 : 2;
-        const m = await p2pTinyRetry(() => sig.open(code, this.hostName()), tries, (e, i, n) => {
-          p2pEv('TinyMC 联机服务器没响应，正在重试（' + (i + 1) + '/' + n + '）：' + (e && e.message || e));
-          try { this.g.ui.message('TinyMC 联机服务器响应慢，正在重试…', '#FFD24A'); } catch (_) { }
-        });
-        this.tinySig = sig; this.sigMode = 'ws'; this.code = sig.code || code;
-        this.ice = p2pTinyIce(m.ice); this.state = 'open'; this.g.cheats = true;
-        p2pEv('开房成功：' + this.code + '（TinyMC WebSocket 信令）');
-        return;
-      } catch (e) {
-        console.warn('p2p tinymc ws signaling:', e && e.message || e); this.tinySig = null; if (this.sigMode === 'ws') this.sigMode = '';
-        if (pmode === 'tinymc') { this.state = 'closed'; throw new Error('TinyMC 联机服务器连接失败：' + (e && e.message || e)); }
-        p2pEv('TinyMC 联机服务器连不上，已回退经典联机（B 站官方 TinyMC 页面进不来这个房间）');
+        try {
+          const m = await p2pTinyRetry(() => sig.open(code, this.hostName()), attempt === 0 ? 2 : 1, (e, i, n) => {
+            p2pEv('TinyMC 联机服务器没响应，正在重试（' + (i + 1) + '/' + n + '）：' + (e && e.message || e));
+            try { this.g.ui.message('TinyMC 联机服务器响应慢，正在重试…', '#FFD24A'); } catch (_) { }
+          });
+          if (sig.dead || (sig.ws && sig.ws.readyState > 1)) throw new Error('TinyMC 联机服务器刚连上就断开了');
+          this.tinySig = sig; this.sigMode = 'ws'; this.code = sig.code || code;
+          this.ice = p2pTinyIce(m.ice); this.state = 'open'; this.g.cheats = true;
+          p2pEv('开房成功：' + this.code + '（TinyMC WebSocket 信令）');
+          return;
+        } catch (e) {
+          lastErr = e;
+          console.warn('p2p tinymc ws signaling:', e && e.message || e); this.tinySig = null; if (this.sigMode === 'ws') this.sigMode = '';
+          if (this.state === 'closed') break;
+          // 只有“连上了又被踢”才立刻再试一次；直接超时就别再耗时间，马上切备用通道
+          if (!/刚连上就断/.test(e && e.message || '')) break;
+        }
       }
+      p2pEv('TinyMC 联机服务器连不上，已改用备用联机通道（公共 MQTT / HTTP 信令）：' + (lastErr && lastErr.message || lastErr));
+      this._tinyFallback = true;
+      try { this.g.ui.message('TinyMC 官方服务器暂时不可用，已自动改用备用联机通道（邀请码不变，OpusMC 玩家照常加入）', '#FFD24A'); } catch (_) { }
     }
-    if (pmode === 'tinymc') { this.state = 'closed'; throw new Error(tinyWs ? 'TinyMC 联机服务器连接失败' : '没有配置 TinyMC 联机地址'); }
+    this.state = 'connecting';
+    await this.startClassicSignal(this.code);
+  }
+  // 备用联机通道 / 经典模式：公共 MQTT 信令，不行再旧版 HTTP 信令。邀请码不变，房客自动切过来也能用同一个码
+  async startClassicSignal(codeIn) {
+    const code = (String(codeIn || this.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || p2pMakeCode()).slice(0, 8);
     try {
-      const code = (String(this.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || p2pMakeCode()).slice(0, 8);
       const sig = new MqttHostSig();
       sig.playersFn = () => 1 + [...this.peers.values()].filter((p) => p.joined).length;
       sig.peerIds = () => [...this.peers.keys()];
@@ -44121,18 +44141,38 @@ class LocalHost {
       this.msig = sig; this.sigMode = 'mqtt'; this.code = code; this.pid = 'host';
       this.ice = p2pIceNow(); this.state = 'open'; this.g.cheats = true;
       p2pEv('开房成功：' + code + '（公共 MQTT 信令）');
-      return;
+      return 'mqtt';
     } catch (e) { console.warn('p2p mqtt signaling:', e && e.message || e); this.msig = null; this.sigMode = ''; }
     return new Promise((res, rej) => {
-      p2pApi('host', Object.assign({ code: this.code || '', name: this.hostName() }, this.opts || {}))
+      p2pApi('host', Object.assign({ code: codeIn || this.code || '', name: this.hostName() }, this.opts || {}))
         .then((j) => {
           this.code = j.code; this.pid = j.peerId; this.ice = j.ice; this.state = 'open'; this.sigMode = 'http';
           this.g.cheats = true;
           p2pEv('开房成功：' + this.code + '（HTTP 信令，公共 MQTT 不可用）');
-          this.startPoll(); res();
+          this.startPoll(); res('http');
         })
         .catch((e) => { this.state = 'closed'; rej(new Error(e.message || '连不上游戏服务器')); });
     });
+  }
+  // TinyMC 信令刚连上就断（官方服务器重启 / 崩溃循环）且还没房客连上：把房间原地迁到备用通道，邀请码不变
+  async switchToClassicSignal(reason) {
+    if (this.state === 'closed' || this._tinyClosing || this._swClassic || this.sigMode !== 'ws') return;
+    this._swClassic = true; this._tinyClosing = true;
+    clearTimeout(this._tinyReconnectTO); this._tinyReconnectTO = null; this._tinyReconnectStart = 0;
+    const old = this.tinySig; this.tinySig = null;
+    if (old) { old.onClosed = null; old.onPeer = null; old.onSignal = null; old.onGone = null; old.onRelayReq = null; old.onRelayData = null; try { old.close(); } catch (e) { } }
+    for (const [id, p] of [...this.peers]) if (!(p.joined && p.link && !p.link.isRelay && p.link.dc && p.link.dc.readyState === 'open')) this.dropPeer(id, '重新连接中', true);
+    this.sigMode = ''; this.ice = p2pIceNow(); this._tinyFallback = true;
+    p2pEv('TinyMC 信令中断（' + (reason || '连接断开') + '），自动切换到备用联机通道（邀请码不变：' + this.code + '）');
+    try { this.g.ui.message('TinyMC 官方服务器暂时不可用，已自动改用备用联机通道（邀请码不变，OpusMC 玩家照常加入）', '#FFD24A'); } catch (_) { }
+    try {
+      await this.startClassicSignal(this.code);
+      p2pEv('备用联机通道已开启：' + this.code + '（' + this.sigMode + ' 信令）');
+    } catch (e) {
+      p2pEv('备用联机通道也连不上：' + (e && e.message || e));
+      try { this.g.ui.message('TinyMC 官方服务器和备用联机通道都连不上，请稍后重开房间', '#FF8080'); } catch (_) { }
+    }
+    this._swClassic = false; this._tinyClosing = false;
   }
   startPoll() {
     clearInterval(this.pollTimer); clearTimeout(this.pollTO);
@@ -44899,11 +44939,11 @@ class LocalGuest {
         .catch((e) => { this.state = 'left'; rej(new Error(e.message || '连不上中继服务器')); });
     });
   }
-  // 信令：先走 TinyMC WebSocket /p2p（可中转），连不上再回退公共 MQTT，最后旧版 HTTP 信令
+  // 信令：优先 TinyMC WebSocket /p2p（可中转）；官方服务器连不上 / 刚连上就断时，自动改用备用通道（公共 MQTT → 旧版 HTTP 信令），邀请码不变
   async joinSignal() {
     this.state = 'connecting';
     const pmode = p2pMode(), tinyWs = p2pTinyWsUrl();
-    this._tinyTried = false;
+    this._tinyTried = false; this._tinyFallback = false; this._swClassic = false;
     if (tinyWs && pmode !== 'classic') {
       this._tinyTried = true;
       try {
@@ -44912,37 +44952,49 @@ class LocalGuest {
         sig.onSignal = (data) => { if (this.link && this.link.signal) this.link.signal(data, (d) => this.sig(d)).catch((err) => console.warn('p2p', err)); };
         sig.onRelayData = (m) => { if (this.link && this.link.deliver) this.link.deliver(m); };
         sig.onClosed = (why, netDrop) => {
-          if (!tinyJoined || this.tinySig !== sig || this.state === 'left') return;
+          if (!tinyJoined || this.tinySig !== sig || this.state === 'left' || this._swClassic) return;
           // 直连已经通了就不因为信令服务器断线踢人：WebRTC 数据仍在点对点走
           if (this.link && !this.link.isRelay && this.connOK) {
             p2pEv('TinyMC 信令连接断开，现有 WebRTC 直连不受影响');
             return;
           }
+          // 还没连上房主就断了（官方服务器崩溃循环）：自动改用备用联机通道加入同一个邀请码
+          if (this.state === 'connecting') { this.switchToClassicJoin(sig, why || '联机信令连接断开'); return; }
           this.lost(why || '房主关闭了房间', !!netDrop);
         };
-        const tries = pmode === 'tinymc' ? 3 : 2;
-        const j = await p2pTinyRetry(() => sig.join(this.code, this.name), tries, (e, i, n) => {
+        const j = await p2pTinyRetry(() => sig.join(this.code, this.name), 2, (e, i, n) => {
           p2pEv('TinyMC 联机服务器没响应，正在重试（' + (i + 1) + '/' + n + '）：' + (e && e.message || e));
           try { this.g.ui.message('TinyMC 联机服务器响应慢，正在重试…', '#FFD24A'); } catch (_) { }
         });
+        if (sig.dead) throw new Error('TinyMC 联机服务器刚连上就断开了');
         this.pid = 'ws-' + p2pGenPid(); this.hostName = j.host || 'Host';
         this.tinySig = sig; this.sigMode = 'ws'; this.ice = p2pTinyIce(j.ice); tinyJoined = true;
         p2pEv('已通过 TinyMC WebSocket 信令找到房间，等待房主握手');
         return await new Promise((res, rej) => { this.res = res; this.rej = rej; this.setupLink(this.ice, 'ws'); res(); });
       } catch (e) {
-        console.warn('p2p tinymc ws guest:', e && e.message || e); this.tinySig = null; if (this.sigMode === 'ws') this.sigMode = '';
-        if (pmode === 'tinymc') { this.state = 'left'; throw new Error('TinyMC 联机失败：' + (e && e.message || e)); }
+        console.warn('p2p tinymc ws guest:', e && e.message || e);
+        if (this.tinySig) { try { this.tinySig.onClosed = null; this.tinySig.close(); } catch (_) { } }
+        this.tinySig = null; if (this.sigMode === 'ws') this.sigMode = '';
+        if (this.state === 'left') throw new Error('TinyMC 联机失败：' + (e && e.message || e));
+        p2pEv('TinyMC 联机服务器连不上（' + (e && e.message || e) + '），改用备用联机通道加入同一邀请码');
+        this._tinyFallback = true;
+        try { this.g.ui.message('TinyMC 官方服务器暂时不可用，已自动改用备用联机通道…', '#FFD24A'); } catch (_) { }
       }
     }
-    if (pmode === 'tinymc') { this.state = 'left'; throw new Error(tinyWs ? 'TinyMC 联机服务器连接失败' : '没有配置 TinyMC 联机地址'); }
+    return await this.joinClassicSignal();
+  }
+  // 备用联机通道 / 经典模式：公共 MQTT 信令，不行再旧版 HTTP 信令（邀请码不变）
+  async joinClassicSignal() {
+    this.state = 'connecting';
     try {
       const pid = p2pGenPid(), sig = new MqttGuestSig();
       sig.onMsg = (m) => this.onSignal(m);
       await sig.join(this.code, this.name, pid);
+      if (this.state === 'left') { try { sig.leave(); } catch (e) { } return; }
       this.pid = pid; this.msig = sig; this.sigMode = 'mqtt'; this.ice = p2pIceNow();
       p2pEv('已通过公共 MQTT 信令找到房间层，等待房主握手');
       return await new Promise((res, rej) => { this.res = res; this.rej = rej; this.setupLink(this.ice, 'mqtt'); res(); });
-    } catch (e) { console.warn('p2p mqtt guest:', e && e.message || e); this.msig = null; this.sigMode = ''; }
+    } catch (e) { console.warn('p2p mqtt guest:', e && e.message || e); this.msig = null; if (this.sigMode === 'mqtt') this.sigMode = ''; }
     return new Promise((res, rej) => {
       this.res = res; this.rej = rej;
       p2pApi('join', { code: this.code, name: this.name })
@@ -44953,6 +45005,20 @@ class LocalGuest {
         })
         .catch((e) => { this.state = 'left'; rej(new Error(e.message || '连不上游戏服务器')); });
     });
+  }
+  // TinyMC 信令在还没连上房主前断了（官方服务器崩溃循环）：关掉旧的，改用备用通道加入同一个邀请码
+  switchToClassicJoin(sig, why) {
+    if (this.state !== 'connecting' || this._swClassic) return;
+    this._swClassic = true;
+    p2pEv('TinyMC 信令中断（' + (why || '连接断开') + '），改用备用联机通道加入同一邀请码：' + this.code);
+    if (sig) { sig.onClosed = null; sig.onSignal = null; sig.onRelayData = null; sig.closed = true; try { sig.close(); } catch (e) { } }
+    if (this.tinySig === sig) this.tinySig = null;
+    if (this.sigMode === 'ws') this.sigMode = '';
+    clearTimeout(this.conTimer); clearTimeout(this.relayTimer); this.relayTimer = null; clearTimeout(this.discTimer); this.discTimer = null;
+    const old = this.link; this.link = null; try { old && old.close(); } catch (e) { }
+    this._tinyFallback = true;
+    try { this.g.ui.message('TinyMC 官方服务器暂时不可用，已自动改用备用联机通道…', '#FFD24A'); } catch (_) { }
+    this.joinClassicSignal().catch((e) => { if (this.state === 'connecting') this.lost('TinyMC 官方服务器和备用联机通道都连不上：' + (e && e.message || e), false); });
   }
   setupLink(ice, mode) {
     this.connOK = false;
@@ -44986,7 +45052,7 @@ class LocalGuest {
     if (mode === 'mqtt') {
       clearTimeout(this.noHostTimer);
       this.noHostTimer = setTimeout(() => {
-        if (this.state === 'connecting' && !(this.msig && this.msig.gotHost)) this.lost(this._tinyTried ? 'TinyMC 联机服务器暂时连不上，请检查网络后重试（邀请码和房间都是 TinyMC 的）' : '没有找到这个房间：检查邀请码，或房主还没开好房间');
+        if (this.state === 'connecting' && !(this.msig && this.msig.gotHost)) this.lost('没有找到这个房间：检查邀请码，或房主还没开好房间' + (this._tinyFallback ? '（TinyMC 官方服务器暂时不可用，已自动走备用通道）' : ''));
       }, 9000);
     }
   }
@@ -45862,7 +45928,7 @@ class LocalRoomStatusScreen extends MenuScreen {
   }
   layoutNarrowLRS() {
     const u = this.game.ui, w = u.w, h = u.h, H = this.H, W = w - 8, hw = Math.floor((W - 4) / 2);
-    if (H && H.sigMode !== 'ws' && !this.note) this.note = '经典房间：B站官方 TinyMC 页面进不来；请把联机方式切到 自动/TinyMC 重开';
+    if (H && H.sigMode !== 'ws' && !this.note) this.note = H._tinyFallback ? 'TinyMC 官方服务器暂时不可用，已自动改用备用联机通道（邀请码不变，OpusMC 之间照常联机）' : '经典房间：B站官方 TinyMC 页面进不来；请把联机方式切到 自动/TinyMC 重开';
     this.widgets = [];
     const compact = h < 260;
     if (H) {
@@ -45881,7 +45947,7 @@ class LocalRoomStatusScreen extends MenuScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2, H = this.H;
     this.fetchLan();
-    if (H && H.sigMode !== 'ws' && !this.note) this.note = '经典房间：B站官方 TinyMC 页面进不来；请把联机方式切到 自动/TinyMC 重开';
+    if (H && H.sigMode !== 'ws' && !this.note) this.note = H._tinyFallback ? 'TinyMC 官方服务器暂时不可用，已自动改用备用联机通道（邀请码不变，OpusMC 之间照常联机）' : '经典房间：B站官方 TinyMC 页面进不来；请把联机方式切到 自动/TinyMC 重开';
     if (u.w < 320) { this.layoutNarrowLRS(); return; }
     this.widgets = [];
     const compact = u.h < 220;
@@ -45905,7 +45971,7 @@ class LocalRoomStatusScreen extends MenuScreen {
     if (!H) { Font.center(c, '没有开联机房间', cx, 50, '#A0A0A0'); return; }
     if (ui.w < 320) {
       const w = ui.w, ps0 = [...H.peers.values()].filter((p) => p.joined);
-      Font.draw(c, fitText(`邀请码 ${H.code}　${ps0.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}　${H.sigMode === 'ws' ? 'TinyMC' : '经典'}`, w - 8), 4, 68, '#FFFF55');
+      Font.draw(c, fitText(`邀请码 ${H.code}　${ps0.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}　${H.sigMode === 'ws' ? 'TinyMC' : (H._tinyFallback ? '备用通道' : '经典')}`, w - 8), 4, 68, '#FFFF55');
       if (H.sigMode === 'ws') Font.draw(c, fitText('TinyMC 专属：世界大厅 / 房间收音机 / 房间语音 · 定位栏：' + (H.locatorBar !== false ? '开' : '关'), w - 8), 4, 81, '#80FF80');
       else Font.draw(c, fitText(this.lan && this.lan.length ? '同一 Wi-Fi：' + this.lan[0].url : '同一 Wi-Fi：正在读取本机地址…', w - 8), 4, 81, '#80FF80');
       const rw = [{ name: ((Account.loggedIn && Account.name) || '你'), host: true }, ...ps0];
@@ -45919,12 +45985,12 @@ class LocalRoomStatusScreen extends MenuScreen {
         Font.draw(c, txt, w - 58 - Font.width(txt) - 2, y + 4, typeof p.latency === 'number' && p.latency > 300 ? '#FF8080' : '#80FF80');
       });
       if (!ps0.length) Font.draw(c, fitText('把邀请码发给朋友；同一 Wi-Fi 可直接打开上面的局域网地址', w - 8), 4, 116, '#A0A0A0');
-      if (this.note) Font.center(c, fitText(this.note, w - 8), cx, ui.h - 56, H.sigMode !== 'ws' && /经典房间/.test(this.note) ? '#FFD24A' : '#80FF80');
+      if (this.note) Font.center(c, fitText(this.note, w - 8), cx, ui.h - 56, H.sigMode !== 'ws' && /经典房间|备用联机通道/.test(this.note) ? '#FFD24A' : '#80FF80');
       return;
     }
     const compact = ui.h < 220;
     const ps = [...H.peers.values()].filter((p) => p.joined);
-    Font.draw(c, `邀请码 ${H.code}　${ps.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}　${H.sigMode === 'ws' ? 'TinyMC' : '经典'}`, cx - 152, compact ? 46 : 54, '#FFFF55');
+    Font.draw(c, `邀请码 ${H.code}　${ps.length + 1}/${H.max} 人　${H.public ? '公开' : '不公开'}　${H.sigMode === 'ws' ? 'TinyMC' : (H._tinyFallback ? '备用通道' : '经典')}`, cx - 152, compact ? 46 : 54, '#FFFF55');
     if (H.sigMode === 'ws') Font.draw(c, fitText('TinyMC 专属：世界大厅 / 房间收音机 / 房间语音 · 定位栏：' + (H.locatorBar !== false ? '开' : '关'), 290), cx - 152, compact ? 60 : 66, '#80FF80');
     else Font.draw(c, this.lan && this.lan.length ? '同一 Wi-Fi：' + this.lan[0].url : '同一 Wi-Fi：正在读取本机地址…', cx - 152, compact ? 60 : 66, '#80FF80');
     const rows = [{ name: ((Account.loggedIn && Account.name) || '你'), host: true }, ...ps];
@@ -45938,7 +46004,7 @@ class LocalRoomStatusScreen extends MenuScreen {
       Font.draw(c, txt, cx + 50, y + (compact ? 3 : 4), typeof p.latency === 'number' && p.latency > 300 ? '#FF8080' : '#80FF80');
     });
     if (!ps.length) Font.draw(c, '把邀请码发给朋友；同一 Wi-Fi 可直接打开上面的局域网地址', cx - 152, (compact ? 76 : 80) + (compact ? 20 : 24), '#A0A0A0');
-    if (this.note) Font.center(c, this.note, cx, ui.h - (compact ? 32 : 38), H.sigMode !== 'ws' && /经典房间/.test(this.note) ? '#FFD24A' : '#80FF80');
+    if (this.note) Font.center(c, this.note, cx, ui.h - (compact ? 32 : 38), H.sigMode !== 'ws' && /经典房间|备用联机通道/.test(this.note) ? '#FFD24A' : '#80FF80');
   }
   onEsc() { this.game.ui.open(this.parent); }
 }
@@ -46067,9 +46133,18 @@ class RoomSettingsScreen extends FormScreen {
       })();
       if (pmode === 'tinymc') {
         if (!p2pTinyHttpBase()) throw new Error('没有配置 TinyMC 联机地址');
-        const tr = await p2pWithTO(tinyP, 8000, { err: true });
-        if (!tr || tr.err) throw new Error('TinyMC 房间列表服务器暂时连不上（服务器没响应，稍后再试）');
-        return { rooms: dedupe([tr.rooms || []]), capacity: null, staleNote: tinyStaleNote(tr) };
+        // 备用联机通道（公共 MQTT 大厅）的公开房间也一起列出来：官方 TinyMC 服务器崩溃循环时，备用通道开的房间照样能看到 / 进入
+        let mq = [], mqOk = false;
+        const mqP = (async () => { if (typeof p2pMqttPublicRooms === 'function') { try { mq = ((await p2pMqttPublicRooms(1500)) || []).map((r) => Object.assign({}, r, { src: 'classic' })); mqOk = true; } catch (e) { mqOk = false; } } })();
+        const tr = await p2pWithTO(Promise.all([tinyP, mqP]).then((a) => a[0]), 8000, { err: true });
+        const trRooms = (tr && !tr.err && tr.rooms) || [];
+        if (tr && tr.err && !trRooms.length) {
+          if (mq.length) return { rooms: dedupe([mq]), capacity: null, staleNote: 'TinyMC 官方服务器暂时连不上，下面是备用通道的公开房间（OpusMC 之间照常联机）' };
+          if (mqOk) return { rooms: [], capacity: null, staleNote: 'TinyMC 官方服务器暂时连不上，备用通道现在没有公开房间，可以自己创建一个' };
+          throw new Error('TinyMC 房间列表服务器暂时连不上（服务器没响应，稍后再试）');
+        }
+        const note = tinyStaleNote(tr) || (mq.length && !trRooms.length ? 'TinyMC 官方服务器暂时不可用，下面是备用通道的公开房间（OpusMC 之间照常联机）' : '');
+        return { rooms: dedupe([trRooms, mq]), capacity: null, staleNote: note };
       }
       // MQTT 大厅（retained 公告）优先：不用碰后端配额、1.5 秒内出结果；大厅没有房间时再问旧版 HTTP 接口
       let mq = [], mqOk = false;
@@ -46225,7 +46300,7 @@ class RoomSettingsScreen extends FormScreen {
   MultiplayerScreen.prototype.cycleP2PMode = function () {
     const m = p2pCycleMode();
     this.noteColor = '#A0A0A0';
-    this.note = '联机方式：' + p2pModeLabel(m) + (m === 'auto' ? '（TinyMC 优先，不行回退经典）' : m === 'tinymc' ? '（仅 TinyMC WebSocket 信令）' : '（仅公共 MQTT / HTTP 信令）');
+    this.note = '联机方式：' + p2pModeLabel(m) + (m === 'auto' ? '（TinyMC 优先，不行回退经典）' : m === 'tinymc' ? '（TinyMC 优先；官方服务器连不上时自动走备用通道）' : '（仅公共 MQTT / HTTP 信令）');
     this.list = null; this.loadErr = null; this.page = 0;
     this.layout(); this.load();
   };
@@ -46270,7 +46345,21 @@ class RoomSettingsScreen extends FormScreen {
       Font.draw(c, fitText(r.name, 248), cx - 149, y + 2, '#FFFFFF');
       Font.draw(c, fitText(`${r.src === 'tinymc' ? 'TinyMC · ' : ''}房主 ${r.owner} · ${r.players}/${r.max} 人 · ${this.modeCn(r.gamemode)}${r.flat ? ' · 超平坦' : ''}`, 248), cx - 149, y + 11, full ? '#FF9090' : '#90C890');
     });
-    if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, ui.h - 60, this.noteColor);
+    if (this.note) {
+      // 提示画在房间列表正下方（居中最多两行），别压到底部按钮上
+      const shown = list.length ? Math.min(list.length - this.page * n, n) : 0;
+      const mw = ui.w - 16, maxL = 2, lines = []; let cur = '';
+      for (const ch of String(this.note)) {
+        if (Font.width(cur + ch) > mw) {
+          lines.push(cur); cur = '';
+          if (lines.length === maxL) { lines[maxL - 1] = lines[maxL - 1].slice(0, -1) + '…'; break; }
+        }
+        cur += ch;
+      }
+      if (lines.length < maxL && cur) lines.push(cur);
+      const ny = 84 + shown * 24 + 8;
+      lines.forEach((l, i) => Font.center(c, l, cx, ny + i * 12, this.noteColor));
+    }
   };
   // 联机服务地址（房间列表 / 账号 / 云存档）：自己的 Paper 服务器装了 OpusBridge 就有 http://IP:25565/api
   class ApiServerScreen extends MenuScreen {
