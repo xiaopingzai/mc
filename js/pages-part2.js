@@ -11771,7 +11771,9 @@ class Game {
     if (half === 'upper' || half === 'lower') { const oy = half === 'upper' ? y - 1 : y + 1; if (w.getBlock(x, oy, z) === id) pair(oy, WLOG[id] ? WATER : 0); }
     // water fills in when breaking next to water? (handled by fluid ticks via notify); waterlogged plants leave their water
     w.setBlock(x, y, z, WLOG[id] ? WATER : 0, 0);
-    if (id === 35 && w.getBlock(x, y - 1, z) !== 0 && this.mode !== 'creative' && !natural) w.setBlock(x, y, z, WATER, 0);
+    // (26.4.1 ice → water is handled by the IceBlock.playerDestroy rule in experimental264.js: silk touch skips it,
+    //  and only when the block below is in #ice_melts_when_destroyed_above — the old unconditional id === 35 line here
+    //  ignored silk touch, so breaking ice with Silk Touch still turned it into water)
     if (id === 1556 || id === 1557 || BLOCKS[id].key === 'end_stone') this.chorusNeighbors(x, y, z);
     if (!natural && !this._chainFast) this.flushMesh();
     // 连锁挖掘：只在玩家主动挖掉一个方块时触发；连锁子方块用 chainCall 标记，避免递归

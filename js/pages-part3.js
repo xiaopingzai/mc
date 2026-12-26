@@ -18776,7 +18776,10 @@ function checkWitherBuild(g, x, y, z) {
         const below = w && y > 0 ? w.getBlock(x, y - 1, z) : 0;
         const r = baseBreak.apply(this, arguments);
         try {
-          if (!natural && BID.ice !== undefined && id === BID.ice && !silk && w.getBlock(x, y, z) === 0 && !(typeof this.dryAt === 'function' && this.dryAt(x, z))) {
+          // IceBlock.playerDestroy (26.4.1): only in survival-like play (creative returns before playerDestroy),
+          //  Silk Touch (#prevents_ice_melting) skips the melt, dry biomes (water_evaporates) leave air,
+          //  and the block below must be in #ice_melts_when_destroyed_above (#blocks_motion) or a liquid.
+          if (!natural && this.mode !== 'creative' && BID.ice !== undefined && id === BID.ice && !silk && w.getBlock(x, y, z) === 0 && !(typeof this.dryAt === 'function' && this.dryAt(x, z))) {
             // #ice_melts_when_destroyed_above is #blocks_motion (nearly every pushable solid block) plus liquids
             const under = below !== 0 && ((BLOCKS[below] && BLOCKS[below].solid) || (typeof IS_FLUID !== 'undefined' && IS_FLUID[below]));
             if (under) { w.setBlock(x, y, z, typeof WATER !== 'undefined' ? WATER : 9, 0, 1); if (this.flushMesh) this.flushMesh(); }
