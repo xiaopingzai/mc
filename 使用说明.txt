@@ -1,9 +1,23 @@
-OpusMC 合并更新包（20261226k，已合并 20261226j 及之前全部更新）
+OpusMC 合并更新包（20261226l，已合并 20261226k 及之前全部更新）
 ================================================
-这次把 20261226j 及更早的更新和这次的新修复合在一个更新包里，只装这一个就能获得全部更新。
+这次把 20261226k 及更早的更新和这次的新修复合在一个更新包里，只装这一个就能获得全部更新。
 
 
-本次更新（20261226k）：
+本次更新（20261226l）：
+1. /recipe 配方书命令：/recipe give/take <玩家> <*|配方名> 真正生效了——take 会把配方从合成配方书里拿走（书里不再显示），give 再学会；* 是全部 2019 个配方。以前配方书永远显示全部配方，现在会跟着学习情况变化（错误配方名会提示未知配方）。
+2. /compute 计算命令：按原版 26.4.1 的全部 30 个数据提供器计算，写法 /compute default|block <x y z>|entity <目标> float|integer <提供器> [倍率]。例如烟熏炉/高炉所在位置烧炼时间减半（煤矿 1600→800 刻）、空堆肥桶堆肥必成（compostable/low → 1）、浮点结果按倍率放大后向下取整。
+3. /waypoint 路径点命令：/waypoint list 列出当前维度的玩家路径点；/waypoint modify <实体> color <队伍颜色|hex <#RRGGBB>|reset> 改颜色，style <default|bowtie|reset> 改样式；联机时定位栏会按改后的颜色显示。
+4. /posteffect 后处理效果：/posteffect add|remove|clear|list <玩家> [效果]，支持 blur（模糊）、creeper（苦力怕绿）、entity_outline（发光轮廓）、invert（反色）、spider（蜘蛛暗角）五种，加上后整个游戏画面相应变化；回到主菜单会自动清掉。
+5. /dialog 对话框：/dialog show <玩家> <custom_options|quick_actions|server_links> 打开游戏内对话框界面，/dialog clear <玩家> 关闭。
+6. /fetchprofile 查档案：entity <实体> 显示该玩家的名称/UUID/皮肤；name <正版玩家名> 或 id <UUID> 会联网查询 Mojang 档案并把结果发到聊天栏（查不到或没网会提示失败）。
+7. /publish 与 /unpublish：在单人存档里执行 /publish 会直接把这个世界发布成联机房间，聊天栏给出邀请码（最多 4 人，朋友用邀请码加入）；/unpublish 停止发布。已经在联机中会提示已发布。
+8. /debug：/debug start 与 /debug stop 做刻性能分析，停止时报告运行秒数、执行刻数和平均刻/秒（TPS）；/debug function <函数名> 跟踪执行数据包函数。
+9. /test：原版的 GameTest 自动化测试框架，网页版没有这个框架，/test 执行时会明确提示原因（而不是“未知命令”）。
+10. 上一版说明里“还没做”的 10 个命令现在只剩 /test 这一个没做；参数写错时都会给出明确的中文用法提示，不再只报“未知或不完整的命令”。
+11. 本次都在浏览器里实测通过：/recipe 解锁/遗忘并实时反映到配方书（1155 条显示 → 0 条 → 恢复）、/compute 的烟熏炉/普通方块/堆肥桶/实体/倍率/错误提示、/waypoint 列表与改色改样式、/posteffect 画面滤镜和叠加层与清理、/dialog 打开与关闭、/fetchprofile、/debug 计时、/publish 开房→重复发布提示→/unpublish→开房失败提示（用模拟开房验证）、/test 提示，全程页面无报错。
+
+
+上一次更新（20261226k，已包含在这个包里）：
 1. 连锁执行命令 /execute 这次按原版 26.4.1 全面补齐了：以前只支持一小部分写法，现在位置、朝向、执行者这些常用写法都能用——as（换成别的生物来执行）、at（在别的生物/位置那里执行，但不换执行者）、positioned（指定坐标或高度图）、rotated（指定朝向）、facing（面向某个坐标或某个生物的眼睛/脚）、align（对齐到方块格子）、anchored（以眼睛或脚为基准）、in（同一个维度内）、on（顺着攻击者/骑手/主人/乘客/目标等关系找生物）、summon（先生成一只生物再对它接着执行）。
 2. /execute if / unless（条件判断）基本补全：能判断某个方块（支持 #标签 和方块状态）、两块区域方块是否一模一样（blocks）、生物群系（支持 #minecraft:is_overworld / is_nether / is_end 标签）、区块有没有加载、当前是哪个维度、计分板分数（= < <= > >= matches）、有没有某个实体、方块/实体/数据存储里的数据（data）、数据包里的谓词（predicate）、背包/容器里的物品和槽位（items / slots，支持 *、weapon.*、armor.*、hotbar.*、inventory.* 写法）、函数有没有执行成功（function）、秒表时间（stopwatch）。
 3. /execute store（把结果存起来）补齐了：result 和 success 都能存进计分板、Boss 血条、方块数据、实体数据、数据存储；success 按原版来——执行成功存 1、失败存 0（之前失败也存 1，这次修好了）。
@@ -11,9 +25,8 @@ OpusMC 合并更新包（20261226k，已合并 20261226j 及之前全部更新�
 5. 新增命令：/return（函数里提前返回一个数 / fail / return run）、/rotate（改朝向：面向坐标、面向某个生物的眼睛或脚、或直接给偏航和俯仰）、/swing（让生物挥手）、/stopwatch（秒表：create / query / remove / restart，可配合 /execute if stopwatch 判断经过了多少秒）、/tick（游戏刻冻结 freeze / 恢复 unfreeze / 查询 query / 改速度 rate / 单步 step / 快进 sprint）、/stopsound（停止循环音效）、/teammsg（给队伍发消息，也能用简写 /tm）。
 6. 数据包里的 /function 现在支持 /return 提前结束，也支持 /return run <命令> 把命令的结果当返回值；函数返回值可以用 /execute store result score ... run function 存进计分板。
 7. 顺手修了 /execute 的两个老问题：anchored（以眼睛/脚为基准）之前算错参数位置；at 现在按原版只改位置和朝向、不换执行者。
-8. 这些命令还没做（输入会明确提示暂不支持）：/compute、/debug、/dialog、/fetchprofile、/posteffect、/publish、/recipe、/unpublish、/waypoint、/test；/execute in 跨维度执行也还不支持，会提示先用 /tpdim 切换维度。
+8. 当时还没做的 9 个命令（/compute、/debug、/dialog、/fetchprofile、/posteffect、/publish、/recipe、/unpublish、/waypoint）已在 20261226l 全部补上；/test 需要原版 GameTest 框架，网页版没有；/execute in 跨维度执行当时也还不支持，会先提示用 /tpdim 切换维度
 9. 本次都在浏览器里实测通过：/execute 的各种条件和链式写法、对齐/旋转/朝向、召唤、存结果、物品判断、谓词、函数返回，还有 /tick 冻结与步进、/rotate、/swing、/stopsound、/tm 队伍消息，全部正常、无报错。
-
 上一次更新（20261226j，已包含在这个包里）：
 1. 官方 TinyMC 联机服务器这两天自己出故障了（一直重启，官方页面自己也开不了房），所以「方式：Tiny」以前会红字「TinyMC 联机服务器连接超时」连不上。现在改成「TinyMC 优先」：先照常连官方 TinyMC，官方连不上或刚连上就断时，会在几秒内自动改用备用联机通道（公共 MQTT），邀请码完全不变，OpusMC 玩家之间照常开房、进房。
 2. 房主创建房间：官方 TinyMC 用不了时会自动切到备用通道，聊天栏黄字提示，房间面板的联机方式显示「备用通道」；房客用同一个邀请码加入，也会自动跟着改走备用通道进房，不用重新输邀请码。
@@ -143,8 +156,8 @@ OpusMC 合并更新包（20261226k，已合并 20261226j 及之前全部更新�
 使用方法：
 1. 解压本压缩包。
 2. 把里面的 index.html 和 js 文件夹整体上传到网站根目录（例如 xpz1.fwh.is 的 htdocs），覆盖同名文件。
-3. 刷新网站（建议强刷或清缓存），地址栏版本会显示 ?v=20261226j。
+3. 刷新网站（建议强刷或清缓存），地址栏版本会显示 ?v=20261226l。
 
 说明：
-- index.html 已指向 20261226j，包内包含 part1～part6 全部 20261226j 压缩分片（.js 与 .dat），以及 js/tinysocial.js。
+- index.html 已指向 20261226l，包内包含 part1～part6 全部 20261226l 压缩分片（.js 与 .dat），以及 js/tinysocial.js。
 - 只覆盖同名文件，不会删除你的存档和其他旧文件。

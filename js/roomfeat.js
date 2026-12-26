@@ -135,7 +135,7 @@
           const ws = g.worldMeta && g.worldMeta.guests && g.worldMeta.guests[String(pr.name || '').toLowerCase()];
           const pos = (av && av.pos) || (ws && ws.pos);
           const d = (av && av.dim) !== undefined ? av.dim : ws && ws.dim;
-          add(pr.name || '玩家', pr.color, pos, d, { host: false, seed: pr.name || pr.id });
+          add(pr.name || '玩家', pr.waypointColor || (av && av.waypointColor) || pr.color, pos, d, { host: false, seed: pr.name || pr.id });
         }
       }
       if (G) {
@@ -146,10 +146,10 @@
           if (!e || e.dead) continue;
           if (e.type === 'player') {
             if (e.isHost || e.p2pPeer === 'host' || e.name === hostName) { hostAv = e; continue; }
-            add(e.name || '玩家', e.color, e.pos, e.dim !== undefined ? e.dim : dim, { seed: e.name || e.p2pPeer });
+            add(e.name || '玩家', e.waypointColor || e.color, e.pos, e.dim !== undefined ? e.dim : dim, { seed: e.name || e.p2pPeer });
           }
         }
-        if (hostAv) add(hostName, hostAv.color, hostAv.pos, hostAv.dim !== undefined ? hostAv.dim : dim, { host: true, seed: hostName });
+        if (hostAv) add(hostName, hostAv.waypointColor || hostAv.color, hostAv.pos, hostAv.dim !== undefined ? hostAv.dim : dim, { host: true, seed: hostName });
       }
       if (N && N.connected) {
         const map = N.ents || N.players || null;
@@ -162,7 +162,7 @@
           seen.add(nm);
           if (g.playerName && nm === g.playerName) return;
           const pos = e.pos || e.pps;
-          add(nm, e.color, pos, e.dim !== undefined ? e.dim : dim, { seed: e.name || e.uuid || nm });
+          add(nm, e.waypointColor || e.color, pos, e.dim !== undefined ? e.dim : dim, { seed: e.name || e.uuid || nm });
         };
         if (Array.isArray(map)) map.forEach(each);
         else if (map && typeof map.values === 'function') for (const e of map.values()) each(e);

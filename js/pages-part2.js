@@ -8430,10 +8430,15 @@ class CraftingScreen extends ContainerScreen {
     for (let i = 0; i < 36; i++) { const s = inv.slots[i]; if (s) avail.set(s.id, (avail.get(s.id) || 0) + s.count); }
     for (const s of this.grid) if (s) avail.set(s.id, (avail.get(s.id) || 0) + s.count);
     const q = this.search.trim().toLowerCase();
+    // 26l: /recipe 学到的配方（knownRecipes 是 Set 时只显示其中配方对应的结果物品；未设置＝全部显示）
+    const kr = this.game && this.game.knownRecipes;
+    let knownRes = null;
+    if (kr instanceof Set) { knownRes = new Set(); for (const id of kr) knownRes.add(String(id).split('_from_')[0]); }
     // one entry per result item (vanilla groups alternative recipes into one "many" button)
     const byResult = new Map();
     for (const r of RECIPES) {
       if (!ITEMS[r.result]) continue; // (a data pack's result this version doesn't know: not shown, never thrown)
+      if (knownRes && !knownRes.has(String(ITEMS[r.result].key || ''))) continue;
       if (r.type === 'shaped' ? (r.w > this.size || r.h > this.size) : r.ing.length > n) continue;
       if (this.tab > 0 && CraftingScreen.category(r.result) !== this.tab) continue;
       if (q && !ITEMS[r.result].cn.toLowerCase().includes(q) && !ITEMS[r.result].key.includes(q)) continue;
@@ -8454,7 +8459,7 @@ class CraftingScreen extends ContainerScreen {
   // (it ran every frame - about 950 recipes planned against the inventory: 「图鉴太卡点不动」「翻页卡顿」, worse in rooms)
   bookList() {
     const inv = this.game.player.inv, sig = (st) => (st ? st.id + ':' + st.count : '-');
-    let key = this.size + '|' + this.tab + '|' + this.search + '|' + !!this.onlyCraftable + '|' + !!this.net + '|';
+    let key = this.size + '|' + this.tab + '|' + this.search + '|' + !!this.onlyCraftable + '|' + !!this.net + '|' + (this.game.recipeVer || 0) + '|';
     for (let i = 0; i < 36; i++) key += sig(inv.slots[i]) + ',';
     for (const st of this.grid) key += sig(st) + ',';
     // (in a room the grid is the server's window, not this.grid: there, also at most every half second)

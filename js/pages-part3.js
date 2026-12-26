@@ -25049,6 +25049,473 @@ Game.prototype.createWorld = function (...a) {
 };
 })();
 
+// ===== 26l: /recipe /compute /waypoint /posteffect /dialog /fetchprofile /publish /unpublish /debug /test =====
+(() => {
+const norm = (s) => String(s || '').replace(/^minecraft:/, '');
+const isPlayerEnt = (g, e) => !!e && (e === g.player || (e.type === 'player' && !e.dead));
+const playerTargets = (ctx, w, usage) => {
+  if (!w) cmdFail('用法：' + usage);
+  const list = cmdTargets(ctx, w).filter((e) => isPlayerEnt(ctx.g, e));
+  if (!list.length) cmdFail('未找到玩家：' + w);
+  return list;
+};
+const whoOf = (g, list) => (list.length === 1 ? cmdName(g, list[0]) : `${list.length} 名玩家`);
+
+// ---- /recipe give|take <目标> <*|配方> ----
+// g.knownRecipes：未设置（null）＝ 全部配方已知（配方书显示全部，和以前一样）；是一个 Set 时只显示这些 id 对应的结果。
+CMD_RUN.recipe = function (ctx, a) {
+  const g = this, act = a[0];
+  if (act !== 'give' && act !== 'take') cmdFail('用法：/recipe give|take <目标> <*|配方>');
+  if (!a[1] || !a[2]) cmdFail('用法：/recipe ' + act + ' <目标> <*|配方>');
+  const targets = playerTargets(ctx, a[1], '/recipe ' + act + ' <目标> <*|配方>');
+  const ids = (typeof CMD_RECIPES_IDS !== 'undefined' && CMD_RECIPES_IDS) || [];
+  const id = norm(a[2]);
+  if (id !== '*' && !ids.includes(id)) cmdFail('未知的配方：' + a[2]);
+  const set = g.knownRecipes instanceof Set ? g.knownRecipes : null; // null = 全部已知
+  const who = whoOf(g, targets);
+  const bump = () => {
+    g.recipeVer = (g.recipeVer || 0) + 1;
+    const scr = g.ui && g.ui.screen;
+    if (scr && scr.bookKey !== undefined) scr.bookKey = '';
+  };
+  if (act === 'give') {
+    if (id === '*') {
+      if (!set) cmdFail('没有学会任何新配方（已经学会全部配方）');
+      const n = ids.reduce((c, x) => c + (set.has(x) ? 0 : 1), 0);
+      if (!n) cmdFail('没有学会任何新配方（已经学会全部配方）');
+      g.knownRecipes = null; bump();
+      ctx.say(`已为 ${who} 解锁 ${n} 个配方`, '#55FF55', true);
+      g._cmdResult = n; return;
+    }
+    if (!set || set.has(id)) cmdFail('没有学会任何新配方');
+    set.add(id); bump();
+    ctx.say(`已为 ${who} 解锁 1 个配方（${id}）`, '#55FF55', true);
+    g._cmdResult = 1; return;
+  }
+  // take
+  if (id === '*') {
+    const n = set ? set.size : ids.length;
+    if (!n) cmdFail('没有可以遗忘的配方');
+    g.knownRecipes = new Set(); bump();
+    ctx.say(`已从 ${who} 移除 ${n} 个配方`, '#FFFF55', true);
+    g._cmdResult = n; return;
+  }
+  const cur = set || new Set(ids);
+  if (!set) g.knownRecipes = cur;
+  if (!cur.has(id)) cmdFail('没有可以遗忘的配方');
+  cur.delete(id); bump();
+  ctx.say(`已从 ${who} 移除 1 个配方（${id}）`, '#FFFF55', true);
+  g._cmdResult = 1;
+};
+
+// ---- /compute <default|block|entity> <float|integer> <提供器> [倍率] ----
+// 26.4.1 原版数据 data/minecraft/context_{int,float}_provider/*.json（共 30 个）
+const EXE_COMPUTE = {"int":{"brewing/uses_default":20,"compostable/always_add_one":1,"compostable/low":{"type":"minecraft:number_dispatcher","cases":[{"condition":{"type":"minecraft:match_block","blocks":"minecraft:composter","state":{"level":"0"}},"value":1}],"default":{"type":"minecraft:weighted_list","distribution":[{"data":1,"weight":30},{"data":0,"weight":70}]}},"compostable/low_medium":{"type":"minecraft:number_dispatcher","cases":[{"condition":{"type":"minecraft:match_block","blocks":"minecraft:composter","state":{"level":"0"}},"value":1}],"default":{"type":"minecraft:weighted_list","distribution":[{"data":1,"weight":50},{"data":0,"weight":50}]}},"compostable/medium":{"type":"minecraft:number_dispatcher","cases":[{"condition":{"type":"minecraft:match_block","blocks":"minecraft:composter","state":{"level":"0"}},"value":1}],"default":{"type":"minecraft:weighted_list","distribution":[{"data":1,"weight":65},{"data":0,"weight":35}]}},"compostable/medium_high":{"type":"minecraft:number_dispatcher","cases":[{"condition":{"type":"minecraft:match_block","blocks":"minecraft:composter","state":{"level":"0"}},"value":1}],"default":{"type":"minecraft:weighted_list","distribution":[{"data":1,"weight":85},{"data":0,"weight":15}]}},"cooking/fast_burn_time_reduction_factor":2,"cooking/normal_burn_time_reduction_factor":1,"cooking/time_bamboo":{"type":"minecraft:div","left":50,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_blaze_rod":{"type":"minecraft:div","left":2400,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_boats":{"type":"minecraft:div","left":1200,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_coal":{"type":"minecraft:div","left":1600,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_coal_block":{"type":"minecraft:div","left":16000,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_dried_kelp_block":{"type":"minecraft:div","left":4001,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_dry_plants":{"type":"minecraft:div","left":100,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_hanging_signs":{"type":"minecraft:div","left":800,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_lava_bucket":{"type":"minecraft:div","left":20000,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_roots":{"type":"minecraft:div","left":300,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_wood_blocks":{"type":"minecraft:div","left":300,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_wood_items_extra_small":{"type":"minecraft:div","left":100,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_wood_items_large":{"type":"minecraft:div","left":200,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_wood_items_small":{"type":"minecraft:div","left":300,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_wood_slabs":{"type":"minecraft:div","left":150,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_wool":{"type":"minecraft:div","left":100,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_wool_carpets":{"type":"minecraft:div","left":67,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}},"cooking/time_wool_slabs":{"type":"minecraft:div","left":50,"right":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_burn_time_reduction_factor","on_true":"minecraft:cooking/fast_burn_time_reduction_factor"}}},"float":{"brewing/speed_default":1.0,"cooking/fast_speed_multiplier":2.0,"cooking/normal_speed_multiplier":1.0,"cooking/speed_default":{"type":"minecraft:conditional","condition":"minecraft:block/fast_cooking","on_false":"minecraft:cooking/normal_speed_multiplier","on_true":"minecraft:cooking/fast_speed_multiplier"}}};
+const exeCtxBlock = (g, pos) => {
+  const w = g.world, x = Math.floor(pos[0]), y = Math.floor(pos[1]), z = Math.floor(pos[2]);
+  let id = 0, meta = 0;
+  try { id = w.getBlock(x, y, z); meta = w.getMeta(x, y, z) || 0; } catch (e) { }
+  const b = BLOCKS[id];
+  return { x, y, z, id, meta, key: b ? b.key : '' };
+};
+const exeFastCooking = (blk) => !!blk && (blk.key === 'smoker' || blk.key === 'blast_furnace');
+const exePropOf = (blk, k) => {
+  try { if (typeof Features !== 'undefined' && Features.propOf) { const v = Features.propOf(blk.id, blk.meta, k); if (v !== undefined && v !== null) return v; } } catch (e) { }
+  try { if (typeof vanillaState === 'function' && BLOCKS[blk.id]) { const p = vanillaState(BLOCKS[blk.id], blk.meta, null).p || {}; return p[k]; } } catch (e) { }
+  return undefined;
+};
+const exeTagHas = (tag, key) => {
+  try {
+    if (typeof BLOCK_TAGS !== 'undefined' && BLOCK_TAGS) {
+      const t = BLOCK_TAGS[tag];
+      if (Array.isArray(t)) return t.includes(key);
+      if (t && Array.isArray(t.values)) return t.values.includes(key);
+    }
+  } catch (e) { }
+  return false;
+};
+const exeMatchBlock = (blk, cond) => {
+  if (!blk || !blk.key || !cond || !cond.blocks) return false;
+  let list = cond.blocks;
+  if (typeof list === 'string') list = list.trim().split(/\s+/);
+  if (!Array.isArray(list)) return false;
+  const ok = list.some((raw) => {
+    const s = String(raw || '');
+    if (s.startsWith('#')) return exeTagHas(norm(s.slice(1)), blk.key);
+    return norm(s) === blk.key;
+  });
+  if (!ok) return false;
+  const st = cond.state || {};
+  for (const k in st) {
+    const want = (Array.isArray(st[k]) ? st[k] : String(st[k]).split('|')).map(String);
+    const cur = exePropOf(blk, k);
+    if (cur === undefined || !want.includes(String(cur))) return false;
+  }
+  return true;
+};
+const exeComputeResolve = (node, blk, kind, depth) => {
+  if (depth > 32) cmdFail('计算提供器嵌套过深');
+  if (typeof node === 'number') return node;
+  if (typeof node === 'string') {
+    const id = norm(node), tbl = kind === 'float' ? EXE_COMPUTE.float : EXE_COMPUTE.int;
+    if (!(id in tbl)) cmdFail('未知的计算提供器：' + node);
+    return exeComputeResolve(tbl[id], blk, kind, depth + 1);
+  }
+  if (!node || typeof node !== 'object') cmdFail('无效的计算提供器数据');
+  const t = norm(node.type || '');
+  if (t === 'div') {
+    const right = Number(exeComputeResolve(node.right, blk, kind, depth + 1));
+    if (!right) cmdFail('计算时除以 0');
+    return Number(exeComputeResolve(node.left, blk, kind, depth + 1)) / right;
+  }
+  if (t === 'conditional') {
+    const cond = norm(node.condition);
+    if (cond !== 'block/fast_cooking') cmdFail('不支持的条件：' + node.condition);
+    return exeComputeResolve(exeFastCooking(blk) ? node.on_true : node.on_false, blk, kind, depth + 1);
+  }
+  if (t === 'number_dispatcher') {
+    for (const c of node.cases || []) {
+      const cc = c && c.condition, ct = norm(cc && cc.type);
+      let ok = false;
+      if (ct === 'match_block') ok = exeMatchBlock(blk, cc);
+      else if (ct === 'all_of' || ct === 'any_of') {
+        const terms = (cc && (cc.terms || cc.conditions)) || [];
+        const res = terms.map((x) => norm(x && x.type) === 'match_block' && exeMatchBlock(blk, x));
+        ok = ct === 'all_of' ? res.every(Boolean) : res.some(Boolean);
+      } else cmdFail('不支持的调度条件：' + (cc && cc.type));
+      if (ok) return exeComputeResolve(c && c.value, blk, kind, depth + 1);
+    }
+    return exeComputeResolve(node.default, blk, kind, depth + 1);
+  }
+  if (t === 'weighted_list') {
+    const dist = (node.distribution || []).filter(Boolean);
+    let total = 0; for (const d of dist) total += Number(d.weight) || 0;
+    if (!(total > 0) || !dist.length) cmdFail('加权列表为空');
+    let r = Math.random() * total, pick = dist[dist.length - 1];
+    for (const d of dist) { r -= Number(d.weight) || 0; if (r < 0) { pick = d; break; } }
+    return exeComputeResolve(pick.data, blk, kind, depth + 1);
+  }
+  cmdFail('不支持的提供器类型：' + node.type);
+};
+CMD_RUN.compute = function (ctx, a) {
+  const g = this, src = a[0];
+  let rest, targets = null, blk = null;
+  if (src === 'default') { rest = a.slice(1); blk = exeCtxBlock(g, ctx.pos); }
+  else if (src === 'block') {
+    if (a[1] === undefined || a[2] === undefined || a[3] === undefined) cmdFail('用法：/compute block <x> <y> <z> <float|integer> <提供器>');
+    const pos = cmdBlockPos(ctx, a[1], a[2], a[3]); rest = a.slice(4); blk = exeCtxBlock(g, pos);
+  } else if (src === 'entity') {
+    targets = cmdTargets(ctx, a[1] === undefined ? '' : a[1]); if (!targets.length) cmdFail('未找到实体'); rest = a.slice(2);
+  } else cmdFail('用法：/compute <default|block <x> <y> <z>|entity <目标>> <float|integer> <提供器> [倍率]');
+  const kind = rest[0];
+  if (kind !== 'float' && kind !== 'integer') cmdFail('用法：/compute … <float|integer> <提供器> [倍率]');
+  const pid = norm(rest[1]);
+  if (!pid) cmdFail('缺少计算提供器');
+  const tbl = kind === 'float' ? EXE_COMPUTE.float : EXE_COMPUTE.int;
+  if (!(pid in tbl)) cmdFail('未知的' + (kind === 'float' ? '浮点' : '整数') + '计算提供器：' + rest[1]);
+  let scale = 1;
+  if (kind === 'float' && rest[2] !== undefined) {
+    scale = Number(rest[2]);
+    if (!Number.isFinite(scale)) cmdFail('无效的倍率：' + rest[2]);
+  }
+  let out = 0;
+  const calc = (b, label) => {
+    const raw = Number(exeComputeResolve(tbl[pid], b, kind, 0));
+    const val = kind === 'float' ? Math.floor(raw * scale) : Math.trunc(raw);
+    const note = kind === 'float' ? `（${raw}${scale !== 1 ? ' × ' + scale : ''}，向下取整）` : `（${raw}）`;
+    ctx.say(`${label ? label + ' 的 ' : ''}计算结果（${pid}）：${val}${note}`, '#FFFFFF', true);
+    out = val;
+  };
+  if (targets) for (const e of targets) calc(exeCtxBlock(g, e.pos), cmdName(g, e));
+  else calc(blk, '');
+  g._cmdResult = out;
+};
+
+// ---- /waypoint list | modify <实体> color|style … ----
+const EXE_WAYPOINT_STYLES = ['default', 'bowtie'];
+CMD_RUN.waypoint = function (ctx, a) {
+  const g = this, act = a[0];
+  if (act === 'list') {
+    const p = g.player, dim = p ? p.dim : 0;
+    const pts = [], seen = new Set();
+    const add = (name, e) => {
+      const k = (e && e.id) || name; if (seen.has(k)) return; seen.add(k);
+      pts.push(name);
+    };
+    if (p && isPlayerEnt(g, p)) add(cmdName(g, p), p);
+    for (const e of g.entities || []) if (isPlayerEnt(g, e) && (e.dim === undefined || e.dim === dim)) add(cmdName(g, e), e);
+    const H = g.p2pHost;
+    if (H && H.peers && typeof H.peers.values === 'function') for (const pr of H.peers.values()) {
+      if (pr && pr.joined && (pr.dim === undefined || pr.dim === dim)) add(pr.name || '玩家', pr);
+    }
+    if (!pts.length) { ctx.say('当前维度没有路径点', '#AAAAAA', true); g._cmdResult = 0; return; }
+    ctx.say(`当前维度有 ${pts.length} 个路径点：${pts.join(', ')}`, '#FFFFFF', true);
+    g._cmdResult = pts.length; return;
+  }
+  if (act !== 'modify') cmdFail('用法：/waypoint list | /waypoint modify <实体> <color|style> …');
+  if (!a[1] || !a[2]) cmdFail('用法：/waypoint modify <实体> color <颜色|hex <#RRGGBB>|reset> | style <样式|reset>');
+  const tgt = cmdTargets(ctx, a[1])[0];
+  if (!tgt) cmdFail('未找到实体：' + a[1]);
+  const nm = cmdName(g, tgt);
+  if (a[2] === 'color') {
+    const c = a[3];
+    if (!c) cmdFail('用法：/waypoint modify <实体> color <颜色|hex <#RRGGBB>|reset>');
+    if (c === 'reset') { delete tgt.waypointColor; ctx.say(`已重置 ${nm} 的路径点颜色`, '#FFFFFF', true); return; }
+    if (c === 'hex') {
+      let h = String(a[4] || '').replace(/^#/, '');
+      if (!/^[0-9a-fA-F]{6}$/.test(h)) cmdFail('无效的十六进制颜色：' + (a[4] || ''));
+      h = '#' + h.toLowerCase();
+      tgt.waypointColor = h;
+      ctx.say(`路径点颜色已改为 ${h}`, '#FFFFFF', true); return;
+    }
+    const key = norm(c);
+    if (typeof CMD_TEAM_COLORS === 'undefined' || !CMD_TEAM_COLORS.includes(key)) cmdFail('未知的颜色：' + c + '（可用：' + ((typeof CMD_TEAM_COLORS !== 'undefined' && CMD_TEAM_COLORS.join(', ')) || '') + '，或 hex <#RRGGBB>）');
+    tgt.waypointColor = (typeof CMD_COLORS !== 'undefined' && CMD_COLORS[key]) || key;
+    ctx.say(`路径点颜色已改为 ${key}`, '#FFFFFF', true); return;
+  }
+  if (a[2] === 'style') {
+    const s = a[3];
+    if (!s) cmdFail('用法：/waypoint modify <实体> style <样式|reset>');
+    if (s === 'reset') { delete tgt.waypointStyle; ctx.say(`已重置 ${nm} 的路径点样式`, '#FFFFFF', true); return; }
+    const k = norm(s);
+    if (!EXE_WAYPOINT_STYLES.includes(k)) cmdFail('未知的路径点样式：' + s + '（可用：' + EXE_WAYPOINT_STYLES.join(', ') + '）');
+    tgt.waypointStyle = k;
+    ctx.say(`路径点样式已修改（${k}）`, '#FFFFFF', true); return;
+  }
+  cmdFail('用法：/waypoint modify <实体> <color|style> …');
+};
+
+// ---- /posteffect add|remove|clear|list ----
+const EXE_POSTFX = { blur: 1, creeper: 1, entity_outline: 1, invert: 1, spider: 1 };
+function exePostFxApply(g, none) {
+  try { if (typeof document === 'undefined') return; } catch (e) { return; }
+  try {
+    const fx = (!none && g.player && Array.isArray(g.player.postEffects)) ? g.player.postEffects : [];
+    let f = '';
+    if (fx.includes('invert')) f += 'invert(1) ';
+    if (fx.includes('blur')) f += 'blur(3px) ';
+    if (fx.includes('spider')) f += 'sepia(1) hue-rotate(55deg) saturate(1.8) ';
+    if (fx.includes('creeper')) f += 'grayscale(0.55) contrast(1.5) ';
+    if (fx.includes('entity_outline')) f += 'contrast(1.3) brightness(1.15) ';
+    const cv = g.canvas || document.getElementById('gl');
+    if (cv && cv.style) cv.style.filter = f.trim();
+    let ov = document.getElementById('exe-postfx');
+    if (!ov && document.body) {
+      ov = document.createElement('div'); ov.id = 'exe-postfx';
+      ov.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:1;display:none;';
+      if (cv && cv.parentNode) cv.parentNode.insertBefore(ov, cv.nextSibling); else document.body.appendChild(ov);
+    }
+    if (ov && ov.style) {
+      const bg = fx.includes('creeper') ? 'rgba(40,150,40,0.30)' : fx.includes('spider') ? 'radial-gradient(ellipse at center, rgba(0,0,0,0) 40%, rgba(25,60,15,0.72) 100%)' : '';
+      ov.style.display = bg ? 'block' : 'none';
+      ov.style.background = bg;
+    }
+  } catch (e) { }
+}
+CMD_RUN.posteffect = function (ctx, a) {
+  const g = this, act = a[0];
+  if (act === 'list') {
+    const targets = playerTargets(ctx, a[1], '/posteffect list <目标>');
+    for (const e of targets) {
+      const fx = (e.postEffects || []).slice(), nm = cmdName(g, e);
+      if (!fx.length) ctx.say(`${nm} 没有任何后处理效果`, '#AAAAAA', true);
+      else ctx.say(`${nm} 有 ${fx.length} 个后处理效果：${fx.join(', ')}`, '#FFFFFF', true);
+    }
+    g._cmdResult = (targets[0].postEffects || []).length; return;
+  }
+  if (act !== 'add' && act !== 'remove' && act !== 'clear') cmdFail('用法：/posteffect <add|remove|clear|list> <目标> [效果]');
+  const targets = playerTargets(ctx, a[1], '/posteffect ' + act + ' <目标> [效果]');
+  const who = whoOf(g, targets);
+  if (act === 'clear') {
+    let any = false;
+    for (const e of targets) { if (e.postEffects && e.postEffects.length) any = true; e.postEffects = []; }
+    if (!any) cmdFail('玩家没有任何可以移除的后处理效果');
+    exePostFxApply(g);
+    ctx.say(`已移除 ${who} 的全部后处理效果`, '#FFFFFF', true);
+    g._cmdResult = targets.length; return;
+  }
+  const id = norm(a[2]);
+  if (!id) cmdFail('用法：/posteffect ' + act + ' <目标> <效果>');
+  if (!EXE_POSTFX[id]) cmdFail('未知的后处理效果：' + a[2] + '（可用：' + Object.keys(EXE_POSTFX).join(', ') + '）');
+  if (act === 'add') {
+    let n = 0;
+    for (const e of targets) { const fx = e.postEffects || (e.postEffects = []); if (!fx.includes(id)) { fx.push(id); n++; } }
+    if (!n) cmdFail('玩家已经拥有该后处理效果');
+    exePostFxApply(g);
+    ctx.say(`已为 ${who} 添加后处理效果 ${id}`, '#FFFFFF', true);
+    g._cmdResult = n; return;
+  }
+  let n = 0;
+  for (const e of targets) { const fx = e.postEffects || []; const i = fx.indexOf(id); if (i >= 0) { fx.splice(i, 1); n++; } }
+  if (!n) cmdFail('玩家没有该后处理效果');
+  exePostFxApply(g);
+  ctx.say(`已从 ${who} 移除后处理效果 ${id}`, '#FFFFFF', true);
+  g._cmdResult = n;
+};
+// 回到主菜单时把后处理滤镜清掉
+if (typeof Game !== 'undefined' && Game.prototype.startTitle) {
+  const _exeStartTitle = Game.prototype.startTitle;
+  Game.prototype.startTitle = function (...args) { try { exePostFxApply(this, true); } catch (e) { } return _exeStartTitle.apply(this, args); };
+}
+
+// ---- /dialog show|clear <目标> [对话框] ----
+const EXE_DIALOG_INFO = {
+  custom_options: { title: '自定义选项', lines: ['自定义选项列表是空的', '（数据包可以向这里加入按钮）'] },
+  quick_actions: { title: '快捷操作', lines: ['快捷操作列表是空的', '（数据包可以向这里加入动作）'] },
+  server_links: { title: '服务器链接', lines: ['没有可用的服务器链接'] },
+};
+class ExeDialogScreen extends MenuScreen {
+  constructor(game, id, parent) {
+    super(game, null);
+    this.dialog = id; this.parent = parent || null; this.pauses = true; this.bgDim = 0.6; this.blurBg = false; this.isExeDialog = true;
+    this.info = EXE_DIALOG_INFO[id] || { title: '对话框', lines: [] };
+    this.title = this.info.title; this.titleY = 36;
+  }
+  layout() {
+    const u = this.game.ui, bw = Math.min(160, u.w - 16);
+    this.widgets = [{ x: Math.floor(u.w / 2 - bw / 2), y: u.h - 36, w: bw, h: 20, label: '返回', onClick: () => this.back() }];
+  }
+  back() { const ui = this.game.ui; if (this.parent) ui.open(this.parent); else ui.close(); }
+  onEsc() { this.back(); }
+  drawExtra(ui) {
+    const c = ui.ctx;
+    let y = this.titleY + 26;
+    for (const ln of this.info.lines || []) { Font.center(c, ln, ui.w / 2, y, '#CCCCCC'); y += 16; }
+    Font.center(c, '（' + this.dialog + '）', ui.w / 2, y + 6, '#888888');
+  }
+}
+CMD_RUN.dialog = function (ctx, a) {
+  const g = this, act = a[0];
+  if (act !== 'show' && act !== 'clear') cmdFail('用法：/dialog show|clear <目标> [对话框]');
+  const targets = playerTargets(ctx, a[1], '/dialog ' + act + ' <目标> [对话框]');
+  const who = whoOf(g, targets);
+  const me = targets.includes(g.player);
+  if (act === 'show') {
+    const id = norm(a[2]);
+    if (!id) cmdFail('用法：/dialog show <目标> <对话框>');
+    if (!EXE_DIALOG_INFO[id]) cmdFail('未知的对话框：' + a[2] + '（可用：' + Object.keys(EXE_DIALOG_INFO).join(', ') + '）');
+    if (me && g.ui) {
+      const prev = g.ui.screen && !g.ui.screen.isExeDialog ? g.ui.screen : null;
+      g.ui.open(new ExeDialogScreen(g, id, prev));
+    }
+    ctx.say(`已向 ${who} 显示对话框 ${id}`, '#FFFFFF', true);
+    g._cmdResult = targets.length; return;
+  }
+  if (me && g.ui && g.ui.screen && g.ui.screen.isExeDialog) {
+    const scr = g.ui.screen;
+    if (scr.parent) g.ui.open(scr.parent); else g.ui.close();
+  }
+  ctx.say(`已关闭 ${who} 的对话框`, '#FFFFFF', true);
+  g._cmdResult = targets.length;
+};
+
+// ---- /fetchprofile entity|name|id ----
+CMD_RUN.fetchprofile = function (ctx, a) {
+  const g = this, kind = a[0];
+  if (kind === 'entity') {
+    if (!a[1]) cmdFail('用法：/fetchprofile entity <实体>');
+    const tgt = cmdTargets(ctx, a[1])[0];
+    if (!tgt) cmdFail('未找到实体：' + a[1]);
+    if (!isPlayerEnt(g, tgt)) cmdFail(`实体 ${cmdName(g, tgt)} 没有游戏档案`);
+    const nm = cmdName(g, tgt);
+    const acc = (typeof Account !== 'undefined' && Account.loggedIn && !Account.isLocal && Account.data) ? Account.data : null;
+    const uuid = acc && acc.id && acc.id !== 'local' ? String(acc.id) : '本地玩家（无正版 UUID）';
+    const skin = (g.settings && g.settings.skin) || '';
+    const skinTxt = /^m:/i.test(skin) ? '正版皮肤（' + skin.slice(2) + '）' : (skin ? '自定义皮肤' : '默认皮肤');
+    ctx.say(`已解析实体 ${nm} 的档案：名称=${(acc && acc.name) || nm}，UUID=${uuid}，皮肤=${skinTxt}`, '#FFFFFF', true);
+    g._cmdResult = 1; return;
+  }
+  if (kind === 'name' || kind === 'id') {
+    const q = String(a[1] || '').trim();
+    if (!q) cmdFail('用法：/fetchprofile entity <实体> | name <玩家名> | id <UUID>');
+    const clean = q.replace(/-/g, '');
+    if (kind === 'id' && !/^[0-9a-fA-F]{32}$/.test(clean)) cmdFail('无法解析 ID ' + q + ' 的档案（UUID 应为 32 位十六进制）');
+    const url = kind === 'name'
+      ? 'https://api.mojang.com/users/profiles/minecraft/' + encodeURIComponent(q)
+      : 'https://sessionserver.mojang.com/session/minecraft/profile/' + encodeURIComponent(clean);
+    ctx.say('正在查询 Mojang 档案：' + q + ' …', '#AAAAAA', true);
+    g._cmdResult = 1;
+    fetch(url, { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then((j) => {
+      if (!j || !j.id) throw new Error('empty');
+      const id = String(j.id), nm = j.name || q;
+      const fmt = id.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+      (g.profiles || (g.profiles = {}))[nm.toLowerCase()] = { id, name: nm };
+      g.ui.message(`已解析${kind === 'name' ? '玩家名 ' + q : ' ID ' + q} 的档案：名称=${nm}，UUID=${fmt}`, '#55FF55');
+    }).catch(() => {
+      g.ui.message((kind === 'name' ? `无法解析玩家名 ${q} 的档案` : `无法解析 ID ${q} 的档案`) + '（找不到该玩家，或网络不可用）', '#FF5555');
+    });
+    return;
+  }
+  cmdFail('用法：/fetchprofile entity <实体> | name <玩家名> | id <UUID>');
+};
+
+// ---- /publish [allowCommands] [port] | /unpublish ----
+CMD_RUN.publish = function (ctx, a) {
+  const g = this;
+  if (g.p2pHost || g.p2pGuest || (g.net && g.net.connected)) cmdFail('当前世界已经在联机发布中');
+  if (typeof LocalHost === 'undefined') cmdFail('无法发布：联机模块不可用');
+  const wm = g.worldMeta || {};
+  const diff = ['peaceful', 'easy', 'normal', 'hard'][g.difficulty == null ? (wm.difficulty || 2) : g.difficulty] || 'normal';
+  let h;
+  try {
+    h = new LocalHost(g, '', { public: true, title: (wm.name || '我的世界') + '的房间', max: 4, mode: g.mode || wm.mode || 'survival', difficulty: diff, flat: !!wm.flat });
+  } catch (e) { cmdFail('发布局域网世界失败：' + ((e && e.message) || e)); }
+  ctx.say('正在发布局域网世界（打开联机房间）…', '#AAAAAA', true);
+  g._cmdResult = 1;
+  Promise.resolve().then(() => h.open()).then(() => {
+    g.p2pHost = h;
+    g.ui.message('局域网世界已发布：邀请码 ' + h.code + '（最多 4 人，朋友用邀请码加入）', '#55FF55');
+  }).catch((e) => {
+    try { h.close && h.close(); } catch (_) { }
+    g.ui.message('发布局域网世界失败：' + ((e && e.message) || '联机服务不可用'), '#FF5555');
+  });
+};
+CMD_RUN.unpublish = function (ctx) {
+  const g = this;
+  if (!g.p2pHost) cmdFail('当前没有已发布的联机世界');
+  try { g.p2pHost.close(); } catch (e) { }
+  g.p2pHost = null;
+  ctx.say('已停止发布局域网世界', '#FFFFFF', true);
+  g._cmdResult = 1;
+};
+
+// ---- /debug start|stop|function ----
+CMD_RUN.debug = function (ctx, a) {
+  const g = this, sub = a[0];
+  if (sub === 'start') {
+    if (g.debugProf && g.debugProf.on) cmdFail('刻性能分析已经在运行中');
+    g.debugProf = { on: true, t0: performance.now(), tick0: g.tickCount || 0 };
+    ctx.say('已开始刻性能分析', '#FFFFFF', true); return;
+  }
+  if (sub === 'stop') {
+    const d = g.debugProf;
+    if (!d || !d.on) cmdFail('刻性能分析还没有开始');
+    const sec = Math.max(0.001, (performance.now() - d.t0) / 1000);
+    const ticks = Math.max(0, (g.tickCount || 0) - d.tick0);
+    const tps = ticks / sec;
+    d.on = false;
+    ctx.say(`刻性能分析已停止：运行 ${sec.toFixed(2)} 秒，共 ${ticks} 刻（平均 ${tps.toFixed(2)} 刻/秒）`, '#FFFFFF', true);
+    g._cmdResult = Math.floor(tps); return;
+  }
+  if (sub === 'function') {
+    const name = norm(a[1]);
+    if (!name) cmdFail('用法：/debug function <函数名>');
+    ctx.say('开始跟踪函数 ' + name + '（网页版直接在聊天框显示执行结果，不生成跟踪文件）', '#AAAAAA', true);
+    const r = exeRunFunction(g, name, { pos: ctx.pos, rot: ctx.rot, entity: ctx.entity, name: ctx.name },
+      { say: (m, color, always) => ctx.say(m, color || '#AAAAAA', always), fail: (m) => ctx.say(m, '#FF5555', true) });
+    if (!r.ran) cmdFail(r.reason || ('找不到函数「' + name + '」（数据包里没有，或者不是启用状态）'));
+    ctx.say('函数 ' + name + ' 跟踪结束', '#55FF55', true);
+    g._cmdResult = r.value || 0; return;
+  }
+  cmdFail('用法：/debug start | stop | function <函数名>');
+};
+
+// ---- /test：原版 GameTest 自动化测试框架，网页版没有对应框架 ----
+CMD_RUN.test = function (ctx) {
+  cmdFail('网页版没有原版的 GameTest 测试框架，/test（create/run/locate/…）不能在这里运行');
+};
+})();
+
 
 ;
 
@@ -53296,7 +53763,7 @@ function devClearHostile(g, radius) {
           const ws = g.worldMeta && g.worldMeta.guests && g.worldMeta.guests[String(pr.name || '').toLowerCase()];
           const pos = (av && av.pos) || (ws && ws.pos);
           const d = (av && av.dim) !== undefined ? av.dim : ws && ws.dim;
-          add(pr.name || '玩家', pr.color, pos, d, { host: false, seed: pr.name || pr.id });
+          add(pr.name || '玩家', pr.waypointColor || (av && av.waypointColor) || pr.color, pos, d, { host: false, seed: pr.name || pr.id });
         }
       }
       if (G) {
@@ -53307,10 +53774,10 @@ function devClearHostile(g, radius) {
           if (!e || e.dead) continue;
           if (e.type === 'player') {
             if (e.isHost || e.p2pPeer === 'host' || e.name === hostName) { hostAv = e; continue; }
-            add(e.name || '玩家', e.color, e.pos, e.dim !== undefined ? e.dim : dim, { seed: e.name || e.p2pPeer });
+            add(e.name || '玩家', e.waypointColor || e.color, e.pos, e.dim !== undefined ? e.dim : dim, { seed: e.name || e.p2pPeer });
           }
         }
-        if (hostAv) add(hostName, hostAv.color, hostAv.pos, hostAv.dim !== undefined ? hostAv.dim : dim, { host: true, seed: hostName });
+        if (hostAv) add(hostName, hostAv.waypointColor || hostAv.color, hostAv.pos, hostAv.dim !== undefined ? hostAv.dim : dim, { host: true, seed: hostName });
       }
       if (N && N.connected) {
         const map = N.ents || N.players || null;
@@ -53323,7 +53790,7 @@ function devClearHostile(g, radius) {
           seen.add(nm);
           if (g.playerName && nm === g.playerName) return;
           const pos = e.pos || e.pps;
-          add(nm, e.color, pos, e.dim !== undefined ? e.dim : dim, { seed: e.name || e.uuid || nm });
+          add(nm, e.waypointColor || e.color, pos, e.dim !== undefined ? e.dim : dim, { seed: e.name || e.uuid || nm });
         };
         if (Array.isArray(map)) map.forEach(each);
         else if (map && typeof map.values === 'function') for (const e of map.values()) each(e);
