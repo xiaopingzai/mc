@@ -2595,7 +2595,7 @@ function teleportSuggest(g, ctx) {
     const n = Math.min(10, st.list.length);
     const offset = Math.max(0, Math.min(st.offset, st.list.length - n));
     const shown = st.list.slice(offset, offset + n);
-    const w = Math.min(maxW, Math.max(...shown.map((t) => Font.width(t))) + 1);
+    const w = Math.min(maxW, Math.max(...shown.map((t) => Font.width(t))) + 4); // 文字两侧留 1/3 像素，不能被 fitSuggestion 截成 “…”)
     // vanilla: x = clamp(input.getScreenX(range.start), 0, input.getScreenX(0)+innerWidth-maxWidth)
     const textX = b.x + 2 + Font.width(v.slice(0, st.at));
     const right = (b.x + 2) + Math.max(0, b.w - 4) - w;
@@ -2613,11 +2613,11 @@ function teleportSuggest(g, ctx) {
     if (!st || !st.list.length) {
       // usage line only when there is no suggestion window (vanilla)
       if (this.sug && this.sug.usage && !st) {
-        const u = this.sug.usage, w = Math.min(ui.w - 6, Font.width(u) + 2);
+        const u = this.sug.usage, w = Math.min(ui.w - 6, Font.width(u) + 5);
         const x = Math.max(2, Math.min(ui.w - w - 3, 2 + Font.width(v.slice(0, this.sug.at))));
         const yy = ui.h - 27;
         c.fillStyle = 'rgba(0,0,0,0.8)'; c.fillRect(x - 1, yy - 2, w, 12);
-        Font.draw(c, this.fitSuggestion(u, w - 4), x + 1, yy, '#AAAAAA');
+        Font.draw(c, this.fitSuggestion(u, w - 3), x + 1, yy, '#AAAAAA');
       }
       return;
     }

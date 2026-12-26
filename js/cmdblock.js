@@ -267,6 +267,148 @@ class CommandBlockScreen extends MenuScreen {
   }
 }
 
+// ---- 命令方块的命令输入：和聊天框一样的命令补全（原版 AbstractCommandBlockEditScreen 给 commandEdit 挂了
+// CommandSuggestions：commandsOnly，不带 / 也按命令解析，最多显示 7 行，列表紧贴命令输入框下方，
+// Tab / 方向键 / 点选候选 / 滚轮翻页都能用） ----
+(() => {
+  // cmdSuggest 只认带 / 的文字；命令方块里的命令可以不带 /（和原版一样），这里补上 / 再调用，返回的位置再减 1
+  function cbSuggest(g, v, caret) {
+    if (v.startsWith('/')) return cmdSuggest(g, v, 0, caret);
+    const r = cmdSuggest(g, '/' + v, 0, caret + 1);
+    if (!r) return null;
+    return { list: r.list, at: Math.max(0, r.at - 1), end: Math.max(0, r.end - 1), usage: r.usage };
+  }
+  // 聊天框那边已经写好的补全动作（应用候选 / 灰字后缀 / 翻页 / 滚列表）直接复用
+  for (const k of ['closeSug', 'sugApplyText', 'updateGhost', 'sugCycle', 'sugUse', 'fitSuggestion']) CommandBlockScreen.prototype[k] = ChatScreen.prototype[k];
+  const _sugUse = ChatScreen.prototype.sugUse;
+  CommandBlockScreen.prototype.sugUse = function () {
+    _sugUse.call(this);
+    const el = this.game.ui.input; if (el) this.command = el.value || '';   // 程序改 el.value 不触发 oninput，命令要同步
+  };
+  const _cbLayout = CommandBlockScreen.prototype.layout;
+  CommandBlockScreen.prototype.layout = function () {
+    _cbLayout.call(this);
+    const el = this.game.ui.input, prev = el.onkeydown;
+    this.sug = null; this.sugState = null; this.sugKey = null; this.sugGhost = ''; this.sugDismissed = null; this.sugRect = null;
+    const self = this;
+    this._origInput = el.oninput;
+    el.oninput = () => { self.sugDismissed = null; if (self._origInput) self._origInput(); self.sugKey = null; self.syncSug(); };
+    el.onkeydown = (e) => {
+      self.syncSug();
+      const st = self.sugState;
+      if (st && st.list.length) {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault(); e.stopPropagation();
+          self.sugCycle(e.key === 'ArrowUp' ? -1 : 1); st.tabCycles = false; return;
+        }
+        if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault(); e.stopPropagation();
+          if (st.tabCycles) self.sugCycle(e.shiftKey ? -1 : 1);
+          self.sugUse(); return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault(); e.stopPropagation();
+          self.sugDismissed = el.value || '';
+          self.closeSug(); return;
+        }
+      }
+      if (e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); return; }
+      prev(e);
+    };
+    this.sugKey = null;
+    this.syncSug();
+  };
+  CommandBlockScreen.prototype.syncSug = function () {
+    const ui = this.game.ui, el = ui.input;
+    if (!el || el.style.display === 'none' || !this.ready) { this.closeSug(); return; }
+    const v = el.value || '';
+    if (this.sugDismissed === v) { this.sugState = null; this.sug = null; this.sugGhost = ''; return; }
+    const caret = el.selectionStart == null ? v.length : el.selectionStart;
+    const key = v + '\u0000' + caret;
+    if (key === this.sugKey) return;
+    this.sugKey = key;
+    const r = cbSuggest(this.game, v, caret);
+    if (!r || (!r.list.length && !r.usage)) { this.closeSug(); this.sugKey = key; return; }
+    this.sug = r;
+    if (r.list.length) {
+      this.sugState = { list: r.list, at: r.at, end: r.end, base: v, sel: 0, offset: 0, tabCycles: false, originalBase: v };
+      this.updateGhost();
+    } else { this.sugState = null; this.sugGhost = ''; }
+  };
+  CommandBlockScreen.prototype.sugBox = function (ui) {
+    const st = this.sugState; if (!st || !st.list.length) return null;
+    const el = ui.input, f = this.field || { x: 2, y: 0, w: ui.w - 4, h: 20 };
+    const v = el.value || '';
+    const maxW = Math.max(24, ui.w - 4);
+    const n = Math.min(7, st.list.length);          // 原版命令方块：suggestionLineLimit = 7
+    const offset = Math.max(0, Math.min(st.offset, st.list.length - n));
+    const shown = st.list.slice(offset, offset + n);
+    const w = Math.min(maxW, Math.max(...shown.map((t) => Font.width(t))) + 4); // 文字两侧留空，避免被截成 “…”
+    const textX = f.x + 4 + Font.width(v.slice(0, st.at));
+    const right = (f.x + 4) + Math.max(0, f.w - 8) - w;
+    const x = Math.max(f.x + 2, Math.min(Math.max(f.x + 4, textX), Math.max(f.x + 4, right)));
+    const y = f.y + f.h + 2;                         // 原版：列表从命令输入框正下方开始（y = 72）
+    return { n, offset, shown, w, x, y, bottom: y + n * 12, rowH: 12 };
+  };
+  CommandBlockScreen.prototype.drawSug = function (ui) {
+    const st = this.sugState, el = ui.input, v = el.value || '', c = ui.ctx;
+    const f = this.field || { x: 2, y: 0, w: ui.w - 4, h: 20 };
+    if (!st || !st.list.length) {
+      if (this.sug && this.sug.usage && !st) {
+        const u = this.sug.usage, w = Math.min(f.w, Font.width(u) + 5);
+        const x = Math.max(f.x + 2, Math.min(f.x + f.w - w - 2, f.x + 4 + Font.width(v.slice(0, this.sug.at))));
+        const yy = f.y + f.h + 2;
+        c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(x - 1, yy - 1, w + 2, 12);
+        Font.draw(c, this.fitSuggestion(u, w - 3), x + 1, yy, '#AAAAAA');
+      }
+      return;
+    }
+    const box = this.sugBox(ui); if (!box) return;
+    this.sugRect = box;
+    const listX = box.x - 1;
+    if (box.offset > 0) { c.fillStyle = '#000000'; c.fillRect(listX, box.y - 1, box.w, 1); c.fillStyle = '#FFFFFF'; for (let k = 0; k < box.w; k += 2) c.fillRect(listX + k, box.y - 1, 1, 1); }
+    if (box.offset + box.n < st.list.length) { c.fillStyle = '#000000'; c.fillRect(listX, box.y + box.n * 12, box.w, 1); c.fillStyle = '#FFFFFF'; for (let k = 0; k < box.w; k += 2) c.fillRect(listX + k, box.y + box.n * 12, 1, 1); }
+    const mouse = ui.mouse || { x: -1, y: -1 };
+    if (mouse.x > listX && mouse.x < listX + box.w && mouse.y > box.y && mouse.y < box.y + box.n * 12) {
+      const line = Math.floor((mouse.y - box.y) / 12) + box.offset;
+      if (line >= 0 && line < st.list.length && line !== st.sel) { st.sel = line; st.tabCycles = false; this.updateGhost(); }
+    }
+    for (let k = 0; k < box.n; k++) {
+      const yy = box.y + k * 12;
+      c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(listX, yy, box.w, 12);
+      const idx = box.offset + k, text = this.fitSuggestion(st.list[idx], box.w - 3);
+      Font.draw(c, text, box.x + 1, yy + 2, idx === st.sel ? '#FFFF00' : '#AAAAAA');
+    }
+  };
+  const _cbDrawExtra = CommandBlockScreen.prototype.drawExtra;
+  CommandBlockScreen.prototype.drawExtra = function (ui) {
+    _cbDrawExtra.call(this, ui);
+    if (ui.screen !== this || (this.v.valid && !this.v.valid())) return;
+    this.syncSug();
+    this.drawSug(ui);
+  };
+  CommandBlockScreen.prototype.wheel = function (ui, dy) {
+    const st = this.sugState, box = this.sugRect;
+    if (st && box && st.list.length > 7) {
+      const m = ui.mouse || { x: -1, y: -1 };
+      if (m.x > box.x - 1 && m.x < box.x - 1 + box.w && m.y > box.y && m.y < box.y + box.n * 12) {
+        const maxOff = Math.max(0, st.list.length - 7);
+        st.offset = Math.max(0, Math.min(maxOff, st.offset - Math.sign(dy)));
+        return;
+      }
+    }
+  };
+  CommandBlockScreen.prototype.mouseDown = function (ui, mx, my, button, shift) {
+    const st = this.sugState, box = this.sugRect;
+    if (st && st.list.length && button === 0 && box && mx > box.x - 1 && mx < box.x - 1 + box.w && my > box.y && my < box.y + box.n * 12) {
+      const line = Math.floor((my - box.y) / 12) + box.offset;
+      if (line >= 0 && line < st.list.length) { st.sel = line; this.updateGhost(); this.sugUse(); ui.input.focus(); }
+      return;
+    }
+    return MenuScreen.prototype.mouseDown.call(this, ui, mx, my, button, shift);
+  };
+})();
+
 // ---- /setblock with the block's data: command_block{Command:"say hi",auto:1b} ----
 // a small SNBT reader: compounds, lists, quoted or plain strings, numbers with their suffixes, true / false
 function cmdSnbt(s) {

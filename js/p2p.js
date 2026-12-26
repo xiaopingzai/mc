@@ -2918,6 +2918,57 @@ class RoomSettingsScreen extends FormScreen {
   };
   // 公开房间：server.js 的 /api/public、PHP 的 p2p.php?action=public，再并上大厅 MQTT 公告（房主每 15 秒刷新）。
   const p2pWithTO = (p, ms, fb) => Promise.race([Promise.resolve(p).catch((e) => ({ err: e })), new Promise((r) => setTimeout(() => r(fb), ms))]);
+  // TinyMC 官方服务器（api.catmeowgo.top/tinymc，B 站官方 TinyMC 页面也用这台）的公网隧道会间歇性 502 / 超时，
+  // 单次请求常常正好撞上失败：并排发 2 个、失败就再来一轮，总时限内拿到一次成功即可；拿到了就记到 localStorage，
+  // 之后哪怕服务器暂时又断了，也先把上次的房间列出来，而不是整页红字。
+  const TINY_PUB_CACHE = 'opusmc-tinymc-public-v1';
+  const tinyPubCacheGet = () => { try { const j = JSON.parse(localStorage.getItem(TINY_PUB_CACHE) || 'null'); if (j && Array.isArray(j.rooms) && j.at) return j; } catch (e) { } return null; };
+  const tinyPubCacheSet = (rooms) => { try { localStorage.setItem(TINY_PUB_CACHE, JSON.stringify({ at: Date.now(), rooms: rooms || [] })); } catch (e) { } };
+  const tinyPubOnce = (b, ms) => new Promise((res) => {
+    let done = false, ctl = null;
+    const fin = (v) => { if (done) return; done = true; clearTimeout(timer); res(v); };
+    const timer = setTimeout(() => { try { ctl && ctl.abort(); } catch (e) { } fin({ err: true, to: true }); }, ms || 3200);
+    try { ctl = typeof AbortController !== 'undefined' ? new AbortController() : null; } catch (e) { ctl = null; }
+    try {
+      fetch(b + '/api/public', ctl ? { cache: 'no-store', signal: ctl.signal } : { cache: 'no-store' }).then((r) => {
+        if (done) return;
+        if (!r.ok) return fin({ err: true, status: r.status });
+        r.json().then((j) => {
+          if (!j || !Array.isArray(j.rooms)) return fin({ err: true });
+          fin({ rooms: j.rooms.map((x) => Object.assign({}, x, { src: 'tinymc' })) });
+        }).catch(() => fin({ err: true }));
+      }).catch(() => fin({ err: true }));
+    } catch (e) { fin({ err: true }); }
+  });
+  const tinyPubPair = (b, ms) => new Promise((res) => {
+    let left = 2, best = { err: true };
+    const one = () => tinyPubOnce(b, ms).then((r) => {
+      if (r && r.rooms) return res(r);
+      best = r || best;
+      if (--left <= 0) res(best);
+    });
+    one(); one();
+  });
+  async function tinyPublicRooms(b) {
+    const deadline = performance.now() + 7000;
+    let last = { err: true };
+    for (let round = 0; round < 4; round++) {
+      if (round) await new Promise((r) => setTimeout(r, 250));
+      const left = deadline - performance.now();
+      if (left < 900) break;
+      const r = await tinyPubPair(b, Math.min(3800, left));
+      if (r && r.rooms) { tinyPubCacheSet(r.rooms); return r; }
+      last = r || last;
+    }
+    return last;
+  }
+  const tinyStaleResult = () => {
+    const c = tinyPubCacheGet();
+    if (!c) return { err: true };
+    return { rooms: c.rooms, stale: 'cache', ageMin: Math.max(0, Math.round((Date.now() - c.at) / 60000)) };
+  };
+  const tinyStaleNote = (tr) => (tr && tr.stale === 'cache')
+    ? `TinyMC 服务器暂时连不上，显示的是${tr.ageMin >= 1 ? ' ' + tr.ageMin + ' 分钟前' : '上次'}的房间；点“刷新列表”重试` : '';
   const PublicRooms = {
     async list() {
       const pmode = p2pMode();
@@ -2930,29 +2981,24 @@ class RoomSettingsScreen extends FormScreen {
         return out;
       };
       // TinyMC 信令服务器的本地房间（/api/public）；经典模式下完全不请求。
-      const tinyP = (async () => {
-        if (pmode === 'classic') return { rooms: [] };
+      const tinyP = (pmode === 'classic') ? Promise.resolve({ rooms: [] }) : (async () => {
         const b = p2pTinyHttpBase(); if (!b) return { rooms: [] };
-        try {
-          const r = await fetch(b + '/api/public', { cache: 'no-store' });
-          if (!r.ok) return { err: true };
-          const j = await r.json();
-          const rooms = Array.isArray(j.rooms) ? j.rooms.map((x) => Object.assign({}, x, { src: 'tinymc' })) : [];
-          return { rooms };
-        } catch (e) { return { err: true }; }
+        const r = await tinyPublicRooms(b);
+        if (r && r.rooms) return r;
+        return tinyStaleResult();
       })();
       if (pmode === 'tinymc') {
         if (!p2pTinyHttpBase()) throw new Error('没有配置 TinyMC 联机地址');
-        const tr = await p2pWithTO(tinyP, 2500, { err: true });
-        if (!tr || tr.err) throw new Error('TinyMC 房间列表暂时连不上');
-        return { rooms: dedupe([tr.rooms || []]), capacity: null };
+        const tr = await p2pWithTO(tinyP, 8000, { err: true });
+        if (!tr || tr.err) throw new Error('TinyMC 房间列表服务器暂时连不上（服务器没响应，稍后再试）');
+        return { rooms: dedupe([tr.rooms || []]), capacity: null, staleNote: tinyStaleNote(tr) };
       }
       // MQTT 大厅（retained 公告）优先：不用碰后端配额、1.5 秒内出结果；大厅没有房间时再问旧版 HTTP 接口
       let mq = [], mqOk = false;
       if (typeof p2pMqttPublicRooms === 'function') { try { mq = ((await p2pMqttPublicRooms(1500)) || []).map((r) => Object.assign({}, r, { src: 'classic' })); mqOk = true; } catch (e) { mqOk = false; } }
-      const tr = await p2pWithTO(tinyP, 1800, { err: true });
-      const tiny = (tr && tr.rooms) || [];
-      if (mq.length) return { rooms: dedupe([tiny, mq]), capacity: null };
+      let tr = await p2pWithTO(tinyP, 1800, { to: true });
+      let tiny = (tr && tr.rooms) || [];
+      if (mq.length) return { rooms: dedupe([tiny, mq]), capacity: null, staleNote: tinyStaleNote(tr) };
       const httpP = (async () => {
         try {
           if (location.protocol === 'http:' || location.protocol === 'https:') {
@@ -2964,9 +3010,11 @@ class RoomSettingsScreen extends FormScreen {
         catch (e) { return { err: e }; }
       })();
       const hr = await p2pWithTO(httpP, 3500, { to: true });
-      if (hr && !hr.err && !hr.to) return { rooms: dedupe([tiny, hr.rooms, mq]), capacity: hr.capacity };
-      if (tiny.length) return { rooms: dedupe([tiny]), capacity: null };
-      if (mqOk) return { rooms: [], capacity: null }; // 大厅查询成功、只是现在没人在开公开房：这是空列表，不是错误
+      if (hr && !hr.err && !hr.to) return { rooms: dedupe([tiny, hr.rooms, mq]), capacity: hr.capacity, staleNote: tinyStaleNote(tr) };
+      // 经典这边暂时没结果：还在路上的 TinyMC 列表再等一会儿（TinyMC 服务器忙时经常 2~4 秒才回）
+      if (tr && tr.to) { tr = await p2pWithTO(tinyP, 4200, tr); tiny = (tr && tr.rooms) || []; }
+      if (tiny.length) return { rooms: dedupe([tiny]), capacity: null, staleNote: tinyStaleNote(tr) };
+      if (mqOk) return { rooms: [], capacity: null, staleNote: tinyStaleNote(tr) }; // 大厅查询成功、只是现在没人在开公开房：这是空列表，不是错误
       if (hr && hr.err && hr.err.fromServer) return { rooms: [], capacity: null, noList: true };
       throw new Error('公开房间列表暂时连不上');
     },
@@ -2984,13 +3032,22 @@ class RoomSettingsScreen extends FormScreen {
   }
   MultiplayerScreen.prototype.load = async function () {
     this.loading = true;
-    try { const r = await PublicRooms.list(); this.list = r.rooms; this.cap = r.capacity; this.noList = !!r.noList; this.loadErr = null; }
+    const setStaleNote = (sn) => {
+      if (this._noteStale && this.note === this._noteStale) { this.note = ''; this._noteStale = ''; }
+      if (sn) { this.note = sn; this.noteColor = '#FFD24A'; this._noteStale = sn; }
+    };
+    try {
+      const r = await PublicRooms.list(); this.list = r.rooms; this.cap = r.capacity; this.noList = !!r.noList; this.loadErr = null;
+      setStaleNote(r.staleNote || '');
+    }
     catch (e) {
       this.list = [];
       this.noList = false;
+      setStaleNote('');
+      const msg = String(e && e.message || '');
       this.loadErr = location.protocol === 'file:'
         ? '公开房间列表暂时连不上；请从网站地址打开，或用邀请码加入'
-        : '公开房间列表暂时连不上；点“刷新列表”再试，或用邀请码加入';
+        : (msg && msg !== '公开房间列表暂时连不上' ? msg : '公开房间列表暂时连不上') + '；点“刷新列表”再试，或用邀请码加入';
     }
     this.loading = false;
     if (this.game.ui.screen === this) this.layout();

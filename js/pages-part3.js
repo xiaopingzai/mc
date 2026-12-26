@@ -6947,7 +6947,7 @@ function teleportSuggest(g, ctx) {
     const n = Math.min(10, st.list.length);
     const offset = Math.max(0, Math.min(st.offset, st.list.length - n));
     const shown = st.list.slice(offset, offset + n);
-    const w = Math.min(maxW, Math.max(...shown.map((t) => Font.width(t))) + 1);
+    const w = Math.min(maxW, Math.max(...shown.map((t) => Font.width(t))) + 4); // 文字两侧留 1/3 像素，不能被 fitSuggestion 截成 “…”)
     // vanilla: x = clamp(input.getScreenX(range.start), 0, input.getScreenX(0)+innerWidth-maxWidth)
     const textX = b.x + 2 + Font.width(v.slice(0, st.at));
     const right = (b.x + 2) + Math.max(0, b.w - 4) - w;
@@ -6965,11 +6965,11 @@ function teleportSuggest(g, ctx) {
     if (!st || !st.list.length) {
       // usage line only when there is no suggestion window (vanilla)
       if (this.sug && this.sug.usage && !st) {
-        const u = this.sug.usage, w = Math.min(ui.w - 6, Font.width(u) + 2);
+        const u = this.sug.usage, w = Math.min(ui.w - 6, Font.width(u) + 5);
         const x = Math.max(2, Math.min(ui.w - w - 3, 2 + Font.width(v.slice(0, this.sug.at))));
         const yy = ui.h - 27;
         c.fillStyle = 'rgba(0,0,0,0.8)'; c.fillRect(x - 1, yy - 2, w, 12);
-        Font.draw(c, this.fitSuggestion(u, w - 4), x + 1, yy, '#AAAAAA');
+        Font.draw(c, this.fitSuggestion(u, w - 3), x + 1, yy, '#AAAAAA');
       }
       return;
     }
@@ -21916,7 +21916,8 @@ function vslabResolveTex(vb) {
     vb.slab = false;
     vb.stairs = false;
     vb.vertical = true;
-    vb.waterlogged = true;
+    // 注意：不要设 vb.waterlogged —— 那个标志是「方块自带水」（海草/海带），会让 WLOG=1，
+    // 每个竖半砖都被当成里面有水（渲染/物理都按水算）。竖半砖只是「可以含水」（canWaterlog 按 b.vertical 认）。
     vb.soundGroup = base.soundGroup;
     vb.slow = base.slow || 0;
     vb.damage = base.damage || 0;
@@ -33170,6 +33171,148 @@ class CommandBlockScreen extends MenuScreen {
     }
   }
 }
+
+// ---- 命令方块的命令输入：和聊天框一样的命令补全（原版 AbstractCommandBlockEditScreen 给 commandEdit 挂了
+// CommandSuggestions：commandsOnly，不带 / 也按命令解析，最多显示 7 行，列表紧贴命令输入框下方，
+// Tab / 方向键 / 点选候选 / 滚轮翻页都能用） ----
+(() => {
+  // cmdSuggest 只认带 / 的文字；命令方块里的命令可以不带 /（和原版一样），这里补上 / 再调用，返回的位置再减 1
+  function cbSuggest(g, v, caret) {
+    if (v.startsWith('/')) return cmdSuggest(g, v, 0, caret);
+    const r = cmdSuggest(g, '/' + v, 0, caret + 1);
+    if (!r) return null;
+    return { list: r.list, at: Math.max(0, r.at - 1), end: Math.max(0, r.end - 1), usage: r.usage };
+  }
+  // 聊天框那边已经写好的补全动作（应用候选 / 灰字后缀 / 翻页 / 滚列表）直接复用
+  for (const k of ['closeSug', 'sugApplyText', 'updateGhost', 'sugCycle', 'sugUse', 'fitSuggestion']) CommandBlockScreen.prototype[k] = ChatScreen.prototype[k];
+  const _sugUse = ChatScreen.prototype.sugUse;
+  CommandBlockScreen.prototype.sugUse = function () {
+    _sugUse.call(this);
+    const el = this.game.ui.input; if (el) this.command = el.value || '';   // 程序改 el.value 不触发 oninput，命令要同步
+  };
+  const _cbLayout = CommandBlockScreen.prototype.layout;
+  CommandBlockScreen.prototype.layout = function () {
+    _cbLayout.call(this);
+    const el = this.game.ui.input, prev = el.onkeydown;
+    this.sug = null; this.sugState = null; this.sugKey = null; this.sugGhost = ''; this.sugDismissed = null; this.sugRect = null;
+    const self = this;
+    this._origInput = el.oninput;
+    el.oninput = () => { self.sugDismissed = null; if (self._origInput) self._origInput(); self.sugKey = null; self.syncSug(); };
+    el.onkeydown = (e) => {
+      self.syncSug();
+      const st = self.sugState;
+      if (st && st.list.length) {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault(); e.stopPropagation();
+          self.sugCycle(e.key === 'ArrowUp' ? -1 : 1); st.tabCycles = false; return;
+        }
+        if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault(); e.stopPropagation();
+          if (st.tabCycles) self.sugCycle(e.shiftKey ? -1 : 1);
+          self.sugUse(); return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault(); e.stopPropagation();
+          self.sugDismissed = el.value || '';
+          self.closeSug(); return;
+        }
+      }
+      if (e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); return; }
+      prev(e);
+    };
+    this.sugKey = null;
+    this.syncSug();
+  };
+  CommandBlockScreen.prototype.syncSug = function () {
+    const ui = this.game.ui, el = ui.input;
+    if (!el || el.style.display === 'none' || !this.ready) { this.closeSug(); return; }
+    const v = el.value || '';
+    if (this.sugDismissed === v) { this.sugState = null; this.sug = null; this.sugGhost = ''; return; }
+    const caret = el.selectionStart == null ? v.length : el.selectionStart;
+    const key = v + '\u0000' + caret;
+    if (key === this.sugKey) return;
+    this.sugKey = key;
+    const r = cbSuggest(this.game, v, caret);
+    if (!r || (!r.list.length && !r.usage)) { this.closeSug(); this.sugKey = key; return; }
+    this.sug = r;
+    if (r.list.length) {
+      this.sugState = { list: r.list, at: r.at, end: r.end, base: v, sel: 0, offset: 0, tabCycles: false, originalBase: v };
+      this.updateGhost();
+    } else { this.sugState = null; this.sugGhost = ''; }
+  };
+  CommandBlockScreen.prototype.sugBox = function (ui) {
+    const st = this.sugState; if (!st || !st.list.length) return null;
+    const el = ui.input, f = this.field || { x: 2, y: 0, w: ui.w - 4, h: 20 };
+    const v = el.value || '';
+    const maxW = Math.max(24, ui.w - 4);
+    const n = Math.min(7, st.list.length);          // 原版命令方块：suggestionLineLimit = 7
+    const offset = Math.max(0, Math.min(st.offset, st.list.length - n));
+    const shown = st.list.slice(offset, offset + n);
+    const w = Math.min(maxW, Math.max(...shown.map((t) => Font.width(t))) + 4); // 文字两侧留空，避免被截成 “…”
+    const textX = f.x + 4 + Font.width(v.slice(0, st.at));
+    const right = (f.x + 4) + Math.max(0, f.w - 8) - w;
+    const x = Math.max(f.x + 2, Math.min(Math.max(f.x + 4, textX), Math.max(f.x + 4, right)));
+    const y = f.y + f.h + 2;                         // 原版：列表从命令输入框正下方开始（y = 72）
+    return { n, offset, shown, w, x, y, bottom: y + n * 12, rowH: 12 };
+  };
+  CommandBlockScreen.prototype.drawSug = function (ui) {
+    const st = this.sugState, el = ui.input, v = el.value || '', c = ui.ctx;
+    const f = this.field || { x: 2, y: 0, w: ui.w - 4, h: 20 };
+    if (!st || !st.list.length) {
+      if (this.sug && this.sug.usage && !st) {
+        const u = this.sug.usage, w = Math.min(f.w, Font.width(u) + 5);
+        const x = Math.max(f.x + 2, Math.min(f.x + f.w - w - 2, f.x + 4 + Font.width(v.slice(0, this.sug.at))));
+        const yy = f.y + f.h + 2;
+        c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(x - 1, yy - 1, w + 2, 12);
+        Font.draw(c, this.fitSuggestion(u, w - 3), x + 1, yy, '#AAAAAA');
+      }
+      return;
+    }
+    const box = this.sugBox(ui); if (!box) return;
+    this.sugRect = box;
+    const listX = box.x - 1;
+    if (box.offset > 0) { c.fillStyle = '#000000'; c.fillRect(listX, box.y - 1, box.w, 1); c.fillStyle = '#FFFFFF'; for (let k = 0; k < box.w; k += 2) c.fillRect(listX + k, box.y - 1, 1, 1); }
+    if (box.offset + box.n < st.list.length) { c.fillStyle = '#000000'; c.fillRect(listX, box.y + box.n * 12, box.w, 1); c.fillStyle = '#FFFFFF'; for (let k = 0; k < box.w; k += 2) c.fillRect(listX + k, box.y + box.n * 12, 1, 1); }
+    const mouse = ui.mouse || { x: -1, y: -1 };
+    if (mouse.x > listX && mouse.x < listX + box.w && mouse.y > box.y && mouse.y < box.y + box.n * 12) {
+      const line = Math.floor((mouse.y - box.y) / 12) + box.offset;
+      if (line >= 0 && line < st.list.length && line !== st.sel) { st.sel = line; st.tabCycles = false; this.updateGhost(); }
+    }
+    for (let k = 0; k < box.n; k++) {
+      const yy = box.y + k * 12;
+      c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(listX, yy, box.w, 12);
+      const idx = box.offset + k, text = this.fitSuggestion(st.list[idx], box.w - 3);
+      Font.draw(c, text, box.x + 1, yy + 2, idx === st.sel ? '#FFFF00' : '#AAAAAA');
+    }
+  };
+  const _cbDrawExtra = CommandBlockScreen.prototype.drawExtra;
+  CommandBlockScreen.prototype.drawExtra = function (ui) {
+    _cbDrawExtra.call(this, ui);
+    if (ui.screen !== this || (this.v.valid && !this.v.valid())) return;
+    this.syncSug();
+    this.drawSug(ui);
+  };
+  CommandBlockScreen.prototype.wheel = function (ui, dy) {
+    const st = this.sugState, box = this.sugRect;
+    if (st && box && st.list.length > 7) {
+      const m = ui.mouse || { x: -1, y: -1 };
+      if (m.x > box.x - 1 && m.x < box.x - 1 + box.w && m.y > box.y && m.y < box.y + box.n * 12) {
+        const maxOff = Math.max(0, st.list.length - 7);
+        st.offset = Math.max(0, Math.min(maxOff, st.offset - Math.sign(dy)));
+        return;
+      }
+    }
+  };
+  CommandBlockScreen.prototype.mouseDown = function (ui, mx, my, button, shift) {
+    const st = this.sugState, box = this.sugRect;
+    if (st && st.list.length && button === 0 && box && mx > box.x - 1 && mx < box.x - 1 + box.w && my > box.y && my < box.y + box.n * 12) {
+      const line = Math.floor((my - box.y) / 12) + box.offset;
+      if (line >= 0 && line < st.list.length) { st.sel = line; this.updateGhost(); this.sugUse(); ui.input.focus(); }
+      return;
+    }
+    return MenuScreen.prototype.mouseDown.call(this, ui, mx, my, button, shift);
+  };
+})();
 
 // ---- /setblock with the block's data: command_block{Command:"say hi",auto:1b} ----
 // a small SNBT reader: compounds, lists, quoted or plain strings, numbers with their suffixes, true / false
@@ -45853,6 +45996,57 @@ class RoomSettingsScreen extends FormScreen {
   };
   // 公开房间：server.js 的 /api/public、PHP 的 p2p.php?action=public，再并上大厅 MQTT 公告（房主每 15 秒刷新）。
   const p2pWithTO = (p, ms, fb) => Promise.race([Promise.resolve(p).catch((e) => ({ err: e })), new Promise((r) => setTimeout(() => r(fb), ms))]);
+  // TinyMC 官方服务器（api.catmeowgo.top/tinymc，B 站官方 TinyMC 页面也用这台）的公网隧道会间歇性 502 / 超时，
+  // 单次请求常常正好撞上失败：并排发 2 个、失败就再来一轮，总时限内拿到一次成功即可；拿到了就记到 localStorage，
+  // 之后哪怕服务器暂时又断了，也先把上次的房间列出来，而不是整页红字。
+  const TINY_PUB_CACHE = 'opusmc-tinymc-public-v1';
+  const tinyPubCacheGet = () => { try { const j = JSON.parse(localStorage.getItem(TINY_PUB_CACHE) || 'null'); if (j && Array.isArray(j.rooms) && j.at) return j; } catch (e) { } return null; };
+  const tinyPubCacheSet = (rooms) => { try { localStorage.setItem(TINY_PUB_CACHE, JSON.stringify({ at: Date.now(), rooms: rooms || [] })); } catch (e) { } };
+  const tinyPubOnce = (b, ms) => new Promise((res) => {
+    let done = false, ctl = null;
+    const fin = (v) => { if (done) return; done = true; clearTimeout(timer); res(v); };
+    const timer = setTimeout(() => { try { ctl && ctl.abort(); } catch (e) { } fin({ err: true, to: true }); }, ms || 3200);
+    try { ctl = typeof AbortController !== 'undefined' ? new AbortController() : null; } catch (e) { ctl = null; }
+    try {
+      fetch(b + '/api/public', ctl ? { cache: 'no-store', signal: ctl.signal } : { cache: 'no-store' }).then((r) => {
+        if (done) return;
+        if (!r.ok) return fin({ err: true, status: r.status });
+        r.json().then((j) => {
+          if (!j || !Array.isArray(j.rooms)) return fin({ err: true });
+          fin({ rooms: j.rooms.map((x) => Object.assign({}, x, { src: 'tinymc' })) });
+        }).catch(() => fin({ err: true }));
+      }).catch(() => fin({ err: true }));
+    } catch (e) { fin({ err: true }); }
+  });
+  const tinyPubPair = (b, ms) => new Promise((res) => {
+    let left = 2, best = { err: true };
+    const one = () => tinyPubOnce(b, ms).then((r) => {
+      if (r && r.rooms) return res(r);
+      best = r || best;
+      if (--left <= 0) res(best);
+    });
+    one(); one();
+  });
+  async function tinyPublicRooms(b) {
+    const deadline = performance.now() + 7000;
+    let last = { err: true };
+    for (let round = 0; round < 4; round++) {
+      if (round) await new Promise((r) => setTimeout(r, 250));
+      const left = deadline - performance.now();
+      if (left < 900) break;
+      const r = await tinyPubPair(b, Math.min(3800, left));
+      if (r && r.rooms) { tinyPubCacheSet(r.rooms); return r; }
+      last = r || last;
+    }
+    return last;
+  }
+  const tinyStaleResult = () => {
+    const c = tinyPubCacheGet();
+    if (!c) return { err: true };
+    return { rooms: c.rooms, stale: 'cache', ageMin: Math.max(0, Math.round((Date.now() - c.at) / 60000)) };
+  };
+  const tinyStaleNote = (tr) => (tr && tr.stale === 'cache')
+    ? `TinyMC 服务器暂时连不上，显示的是${tr.ageMin >= 1 ? ' ' + tr.ageMin + ' 分钟前' : '上次'}的房间；点“刷新列表”重试` : '';
   const PublicRooms = {
     async list() {
       const pmode = p2pMode();
@@ -45865,29 +46059,24 @@ class RoomSettingsScreen extends FormScreen {
         return out;
       };
       // TinyMC 信令服务器的本地房间（/api/public）；经典模式下完全不请求。
-      const tinyP = (async () => {
-        if (pmode === 'classic') return { rooms: [] };
+      const tinyP = (pmode === 'classic') ? Promise.resolve({ rooms: [] }) : (async () => {
         const b = p2pTinyHttpBase(); if (!b) return { rooms: [] };
-        try {
-          const r = await fetch(b + '/api/public', { cache: 'no-store' });
-          if (!r.ok) return { err: true };
-          const j = await r.json();
-          const rooms = Array.isArray(j.rooms) ? j.rooms.map((x) => Object.assign({}, x, { src: 'tinymc' })) : [];
-          return { rooms };
-        } catch (e) { return { err: true }; }
+        const r = await tinyPublicRooms(b);
+        if (r && r.rooms) return r;
+        return tinyStaleResult();
       })();
       if (pmode === 'tinymc') {
         if (!p2pTinyHttpBase()) throw new Error('没有配置 TinyMC 联机地址');
-        const tr = await p2pWithTO(tinyP, 2500, { err: true });
-        if (!tr || tr.err) throw new Error('TinyMC 房间列表暂时连不上');
-        return { rooms: dedupe([tr.rooms || []]), capacity: null };
+        const tr = await p2pWithTO(tinyP, 8000, { err: true });
+        if (!tr || tr.err) throw new Error('TinyMC 房间列表服务器暂时连不上（服务器没响应，稍后再试）');
+        return { rooms: dedupe([tr.rooms || []]), capacity: null, staleNote: tinyStaleNote(tr) };
       }
       // MQTT 大厅（retained 公告）优先：不用碰后端配额、1.5 秒内出结果；大厅没有房间时再问旧版 HTTP 接口
       let mq = [], mqOk = false;
       if (typeof p2pMqttPublicRooms === 'function') { try { mq = ((await p2pMqttPublicRooms(1500)) || []).map((r) => Object.assign({}, r, { src: 'classic' })); mqOk = true; } catch (e) { mqOk = false; } }
-      const tr = await p2pWithTO(tinyP, 1800, { err: true });
-      const tiny = (tr && tr.rooms) || [];
-      if (mq.length) return { rooms: dedupe([tiny, mq]), capacity: null };
+      let tr = await p2pWithTO(tinyP, 1800, { to: true });
+      let tiny = (tr && tr.rooms) || [];
+      if (mq.length) return { rooms: dedupe([tiny, mq]), capacity: null, staleNote: tinyStaleNote(tr) };
       const httpP = (async () => {
         try {
           if (location.protocol === 'http:' || location.protocol === 'https:') {
@@ -45899,9 +46088,11 @@ class RoomSettingsScreen extends FormScreen {
         catch (e) { return { err: e }; }
       })();
       const hr = await p2pWithTO(httpP, 3500, { to: true });
-      if (hr && !hr.err && !hr.to) return { rooms: dedupe([tiny, hr.rooms, mq]), capacity: hr.capacity };
-      if (tiny.length) return { rooms: dedupe([tiny]), capacity: null };
-      if (mqOk) return { rooms: [], capacity: null }; // 大厅查询成功、只是现在没人在开公开房：这是空列表，不是错误
+      if (hr && !hr.err && !hr.to) return { rooms: dedupe([tiny, hr.rooms, mq]), capacity: hr.capacity, staleNote: tinyStaleNote(tr) };
+      // 经典这边暂时没结果：还在路上的 TinyMC 列表再等一会儿（TinyMC 服务器忙时经常 2~4 秒才回）
+      if (tr && tr.to) { tr = await p2pWithTO(tinyP, 4200, tr); tiny = (tr && tr.rooms) || []; }
+      if (tiny.length) return { rooms: dedupe([tiny]), capacity: null, staleNote: tinyStaleNote(tr) };
+      if (mqOk) return { rooms: [], capacity: null, staleNote: tinyStaleNote(tr) }; // 大厅查询成功、只是现在没人在开公开房：这是空列表，不是错误
       if (hr && hr.err && hr.err.fromServer) return { rooms: [], capacity: null, noList: true };
       throw new Error('公开房间列表暂时连不上');
     },
@@ -45919,13 +46110,22 @@ class RoomSettingsScreen extends FormScreen {
   }
   MultiplayerScreen.prototype.load = async function () {
     this.loading = true;
-    try { const r = await PublicRooms.list(); this.list = r.rooms; this.cap = r.capacity; this.noList = !!r.noList; this.loadErr = null; }
+    const setStaleNote = (sn) => {
+      if (this._noteStale && this.note === this._noteStale) { this.note = ''; this._noteStale = ''; }
+      if (sn) { this.note = sn; this.noteColor = '#FFD24A'; this._noteStale = sn; }
+    };
+    try {
+      const r = await PublicRooms.list(); this.list = r.rooms; this.cap = r.capacity; this.noList = !!r.noList; this.loadErr = null;
+      setStaleNote(r.staleNote || '');
+    }
     catch (e) {
       this.list = [];
       this.noList = false;
+      setStaleNote('');
+      const msg = String(e && e.message || '');
       this.loadErr = location.protocol === 'file:'
         ? '公开房间列表暂时连不上；请从网站地址打开，或用邀请码加入'
-        : '公开房间列表暂时连不上；点“刷新列表”再试，或用邀请码加入';
+        : (msg && msg !== '公开房间列表暂时连不上' ? msg : '公开房间列表暂时连不上') + '；点“刷新列表”再试，或用邀请码加入';
     }
     this.loading = false;
     if (this.game.ui.screen === this) this.layout();

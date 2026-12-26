@@ -99,7 +99,8 @@ function vslabResolveTex(vb) {
     vb.slab = false;
     vb.stairs = false;
     vb.vertical = true;
-    vb.waterlogged = true;
+    // 注意：不要设 vb.waterlogged —— 那个标志是「方块自带水」（海草/海带），会让 WLOG=1，
+    // 每个竖半砖都被当成里面有水（渲染/物理都按水算）。竖半砖只是「可以含水」（canWaterlog 按 b.vertical 认）。
     vb.soundGroup = base.soundGroup;
     vb.slow = base.slow || 0;
     vb.damage = base.damage || 0;

@@ -12290,7 +12290,9 @@ class Game {
     //  - 点击同种未拼合的竖半砖 → 直接拼成完整方块（meta bit2）；
     //  - 否则像普通方块一样放在点击面的相邻格，薄面朝向玩家所看的方向（东/西/南/北四种）；
     //  - 放进水源时含水。
-    if (typeof VSLAB_BASE !== 'undefined' && VSLAB_BASE[placeId] && (typeof this.modUse !== 'function' || this.modUse('vslab'))) {
+    // 竖直半砖的摆法按玩家朝向决定（东/西/南/北四种），放进水源时含水；这是方块本身的行为，
+    // 不受「竖直半砖」模组开关影响（之前受开关限制，没开模组时总是放在西半边）。
+    if (typeof VSLAB_BASE !== 'undefined' && VSLAB_BASE[placeId]) {
       if (t.id === placeId && w.getBlock(x, y, z) === placeId && !(w.getMeta(x, y, z) & 4)) {
         this.placeAt(x, y, z, placeId, w.getMeta(x, y, z) | 4, held, true);
         return;
