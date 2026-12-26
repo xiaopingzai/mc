@@ -1,9 +1,20 @@
-OpusMC 合并更新包（20261226l，已合并 20261226k 及之前全部更新）
+OpusMC 合并更新包（20261226m，已合并 20261226l 及之前全部更新）
 ================================================
-这次把 20261226k 及更早的更新和这次的新修复合在一个更新包里，只装这一个就能获得全部更新。
+这次把 20261226l 及更早的更新和这次的新修复合在一个更新包里，只装这一个就能获得全部更新。
 
 
-本次更新（20261226l）：
+本次更新（20261226m）：
+1. /test 测试命令真正可用了（原版 26.4.1 的 GameTest 命令，网页版做了一套内置自测用例）：/test run all 一次跑完 8 个内置测试，/test run <测试名> 跑单个，/test runmultiple <测试名|all> [次数] 重复跑，/test verify <测试名> 做校验，/test runfailed 重跑上次失败的测试。
+2. 8 个内置测试：block_set_get（放方块再读回）、give_and_clear（/give 给出物品再 /clear 清掉）、summon_and_kill（/summon 生成猪再清理）、scoreboard_objective（/scoreboard 建计分项、设分加分）、team_command（/team 建队、改颜色、加入玩家）、recipe_give_take（/recipe 锁定全部配方再解锁）、time_and_weather（/time 与 /weather 改时间和天气）、execute_if_block（/execute if block 判断金块）。每个测试跑完都会自己把改动还原，不会弄乱存档。
+3. /test create <测试名> [宽 [高 [深]]]：在你面前 2 格放一个测试实例方块（test_instance_block），默认尺寸 5×3×5（最大 48）；/test locate [测试名|all] 在 250 格内找测试实例；/test pos [变量名] 显示你相对最近测试实例的位置。
+4. /test runclosest、/test runthat、/test runthese 就近运行测试实例方块里的测试；/test resetclosest、/test resetthese、/test resetthat 重置测试结构；/test clearthat、/test clearthese、/test clearall [半径] 清除测试实例方块。
+5. 测试是排队一项一项跑的（每项间隔 60 毫秒，像原版那样逐项进行）：/test stop 可以中途停下，停下后不再输出完成汇总；正在跑时再执行 /test run 会提示已有测试在运行。
+6. 输出格式照原版来：通过的显示绿色 ✔「xxx 通过（n 毫秒）：说明」，失败的显示红色 ✘「xxx 失败：原因」，最后一行汇总「GameTest 完成！共运行 N 个测试（n 毫秒），全部通过 :)」或「M 个失败 :(」；失败过的测试会被记下来，修好后用 /test runfailed 重跑，全部通过后自动清掉失败记录。
+7. 命令方块和手机聊天框的 /test 补全也一起更新了：/test 后面补全 17 个子命令，/test run、runmultiple、verify、locate、create 后面补全 all 和 8 个内置测试名，clearall 后面补全 10/50/250/1024，runfailed 后面补全 true/false。
+8. 还有一项原版没做：/execute in <其他维度> 跨维度执行。网页版只有当前维度的区块在内存里（切换维度时旧维度的区块会先收起来），跨维度读写方块做不到，所以 /execute in 其他维度仍会提示先用 /tpdim 切换维度——这是有意保留的限制，不是报错。
+9. 本次都在浏览器里实测通过：/test run all 8 个全过（约 500 毫秒）、runmultiple give_and_clear 3 次全过、verify time_and_weather、create 7×2×9 放出的测试实例方块与尺寸都对、locate/pos/runclosest/runthat/runthese、resetclosest→1、clearthese→1、stop 中断 runmultiple（完成 4/12 后停止且不出汇总）、runfailed 重跑失败用例通过；错误分支（没写子命令、未知子命令、未知测试名、尺寸 0、没在跑时 stop、附近没实例时 runclosest/locate/clear）都给出中文提示。
+
+上一次更新（20261226l，已包含在这个包里）：
 1. /recipe 配方书命令：/recipe give/take <玩家> <*|配方名> 真正生效了——take 会把配方从合成配方书里拿走（书里不再显示），give 再学会；* 是全部 2019 个配方。以前配方书永远显示全部配方，现在会跟着学习情况变化（错误配方名会提示未知配方）。
 2. /compute 计算命令：按原版 26.4.1 的全部 30 个数据提供器计算，写法 /compute default|block <x y z>|entity <目标> float|integer <提供器> [倍率]。例如烟熏炉/高炉所在位置烧炼时间减半（煤矿 1600→800 刻）、空堆肥桶堆肥必成（compostable/low → 1）、浮点结果按倍率放大后向下取整。
 3. /waypoint 路径点命令：/waypoint list 列出当前维度的玩家路径点；/waypoint modify <实体> color <队伍颜色|hex <#RRGGBB>|reset> 改颜色，style <default|bowtie|reset> 改样式；联机时定位栏会按改后的颜色显示。
@@ -156,8 +167,8 @@ OpusMC 合并更新包（20261226l，已合并 20261226k 及之前全部更新�
 使用方法：
 1. 解压本压缩包。
 2. 把里面的 index.html 和 js 文件夹整体上传到网站根目录（例如 xpz1.fwh.is 的 htdocs），覆盖同名文件。
-3. 刷新网站（建议强刷或清缓存），地址栏版本会显示 ?v=20261226l。
+3. 刷新网站（建议强刷或清缓存），地址栏版本会显示 ?v=20261226m。
 
 说明：
-- index.html 已指向 20261226l，包内包含 part1～part6 全部 20261226l 压缩分片（.js 与 .dat），以及 js/tinysocial.js。
+- index.html 已指向 20261226m，包内包含 part1～part6 全部 20261226m 压缩分片（.js 与 .dat），以及 js/tinysocial.js。
 - 只覆盖同名文件，不会删除你的存档和其他旧文件。

@@ -922,8 +922,371 @@ CMD_RUN.debug = function (ctx, a) {
   cmdFail('用法：/debug start | stop | function <函数名>');
 };
 
-// ---- /test：原版 GameTest 自动化测试框架，网页版没有对应框架 ----
-CMD_RUN.test = function (ctx) {
-  cmdFail('网页版没有原版的 GameTest 测试框架，/test（create/run/locate/…）不能在这里运行');
-};
+// ---- /test：26.4.1 GameTest 测试命令（网页版 GameTest-lite：内置自测用例 + test_instance_block 测试实例方块） ----
+(() => {
+  const TEST_INSTANCE = () => (typeof BID !== 'undefined' && BID.test_instance_block !== undefined) ? BID.test_instance_block : -1;
+  const testKey = (x, y, z) => x + ',' + y + ',' + z;
+  const fmtPos = (g, x, y, z) => `${x}, ${y + ((g.world && g.world.minY) || 0)}, ${z}`;
+
+  // 一组网页版自测用例：每个用例自己负责清理，返回 { ok, msg }
+  const EXE_TEST_LIST = [
+    {
+      id: 'block_set_get', desc: 'setBlock 放置方块后读回',
+      run(g, o) {
+        const w = g.world, x = o.x + 1, y = o.y, z = o.z;
+        if (!w || BID.gold_block === undefined) return { ok: false, msg: '方块数据不可用' };
+        const prev = w.getBlock(x, y, z), pm = w.getMeta(x, y, z);
+        w.setBlock(x, y, z, BID.gold_block, 0);
+        const got = w.getBlock(x, y, z);
+        w.setBlock(x, y, z, prev, pm);
+        if (typeof g.flushMesh === 'function') g.flushMesh();
+        return got === BID.gold_block ? { ok: true, msg: '金块写入后可读回' }
+          : { ok: false, msg: '写入金块后读回的是 ' + ((BLOCKS[got] && BLOCKS[got].key) || got) };
+      },
+    },
+    {
+      id: 'give_and_clear', desc: '/give 给出物品再 /clear 清掉',
+      run(g) {
+        const inv = g.player.inv;
+        let iid;
+        try { iid = item('structure_void'); } catch (_) { iid = undefined; }
+        if (iid === undefined) return { ok: false, msg: '缺少物品 structure_void' };
+        const snap = inv.slots.map((s) => (s ? Object.assign({}, s) : null));
+        try {
+          const before = inv.count(iid);
+          const g1 = cmdExec(g, '/give @s structure_void 3');
+          const mid = inv.count(iid);
+          const c1 = cmdExec(g, '/clear @s structure_void');
+          const left = inv.count(iid);
+          if (!g1 || mid !== before + 3) return { ok: false, msg: `/give 后数量不对（期望 ${before + 3}，实际 ${mid}）` };
+          if (!c1 || left !== 0) return { ok: false, msg: `/clear 后还剩 ${left} 个` };
+          return { ok: true, msg: '/give 加 3 个后 /clear 归零' };
+        } finally { for (let i = 0; i < snap.length; i++) inv.slots[i] = snap[i]; }
+      },
+    },
+    {
+      id: 'summon_and_kill', desc: '/summon 生成生物再清理',
+      run(g) {
+        const es = g.entities || (g.entities = []);
+        const n0 = es.length;
+        let ok = true;
+        try { ok = cmdExec(g, '/summon pig ~ ~ ~'); } catch (e) { ok = false; }
+        let pig = null;
+        for (let i = es.length - 1; i >= n0; i--) if (es[i] && es[i].type === 'pig') { pig = es[i]; break; }
+        if (pig) {
+          pig.dead = true;
+          if (typeof pig.remove === 'function') { try { pig.remove(); } catch (_) { } }
+          const i = es.indexOf(pig);
+          if (i >= 0) es.splice(i, 1);
+        }
+        if (!ok) return { ok: false, msg: '/summon pig 执行失败' };
+        if (!pig) return { ok: false, msg: '没有找到新生成的猪' };
+        return { ok: true, msg: '/summon pig 生成了 1 只猪并已清理' };
+      },
+    },
+    {
+      id: 'scoreboard_objective', desc: '/scoreboard 建计分项、设分加分并读取',
+      run(g) {
+        const name = cmdName(g, g.player), obj = 'test_' + Math.floor(Math.random() * 1e6);
+        cmdExec(g, '/scoreboard objectives add ' + obj + ' dummy');
+        const S = g.scoreboard || {};
+        if (!S.objectives || !S.objectives[obj]) return { ok: false, msg: '计分项没有创建成功' };
+        try {
+          cmdExec(g, '/scoreboard players set @s ' + obj + ' 42');
+          const got = S.players && S.players[name] ? S.players[name][obj] : undefined;
+          if (got !== 42) return { ok: false, msg: `设置 42 分后读回 ${got}` };
+          cmdExec(g, '/scoreboard players add @s ' + obj + ' 8');
+          const got2 = S.players[name][obj];
+          if (got2 !== 50) return { ok: false, msg: `加 8 分后读回 ${got2}` };
+          return { ok: true, msg: '设置 42 分、加 8 分读到 50' };
+        } finally { cmdExec(g, '/scoreboard objectives remove ' + obj); }
+      },
+    },
+    {
+      id: 'team_command', desc: '/team 建队、改颜色、加入玩家',
+      run(g) {
+        const name = cmdName(g, g.player), tn = 'tp_' + Math.floor(Math.random() * 1e6);
+        cmdExec(g, '/team add ' + tn);
+        const T = g.teams && g.teams[tn];
+        if (!T) return { ok: false, msg: '队伍没有创建成功' };
+        try {
+          cmdExec(g, '/team modify ' + tn + ' color gold');
+          cmdExec(g, '/team join ' + tn + ' @s');
+          if (T.color !== 'gold') return { ok: false, msg: '颜色应为 gold，实际 ' + T.color };
+          if (!(T.players || []).includes(name)) return { ok: false, msg: '玩家没有加入队伍' };
+          return { ok: true, msg: '建队、gold 颜色、加入玩家都正常' };
+        } finally { cmdExec(g, '/team remove ' + tn); }
+      },
+    },
+    {
+      id: 'recipe_give_take', desc: '/recipe 锁定全部配方再解锁',
+      run(g) {
+        const prev = g.knownRecipes, prevVer = g.recipeVer || 0;
+        try {
+          cmdExec(g, '/recipe take @s *');
+          const tookAll = (g.knownRecipes instanceof Set) && g.knownRecipes.size === 0;
+          cmdExec(g, '/recipe give @s *');
+          const gaveAll = !(g.knownRecipes instanceof Set);
+          if (!tookAll) return { ok: false, msg: '/recipe take @s * 后没有清空已知配方' };
+          if (!gaveAll) return { ok: false, msg: '/recipe give @s * 后没有恢复为全部配方' };
+          return { ok: true, msg: 'take * 清空、give * 恢复全部配方' };
+        } finally {
+          g.knownRecipes = prev;
+          g.recipeVer = prevVer + 1;
+          if (g.scr) g.scr.bookKey = null;
+        }
+      },
+    },
+    {
+      id: 'time_and_weather', desc: '/time 与 /weather 修改世界时间与天气',
+      run(g) {
+        const wt0 = g.worldTime, w0 = g.weather, r0 = g.rainTarget, th0 = g.thunder, tim0 = g.weatherTimer;
+        try {
+          cmdExec(g, '/time set day');
+          const tmod = ((g.worldTime % 24000) + 24000) % 24000;
+          cmdExec(g, '/weather clear');
+          if (tmod !== 1000) return { ok: false, msg: '/time set day 后时间应为 1000，实际 ' + tmod };
+          if (g.weather !== 0) return { ok: false, msg: '/weather clear 后天气应为晴，实际 ' + g.weather };
+          return { ok: true, msg: '时间设为 1000，天气设为晴天' };
+        } finally { g.worldTime = wt0; g.weather = w0; g.rainTarget = r0; g.thunder = th0; g.weatherTimer = tim0; }
+      },
+    },
+    {
+      id: 'execute_if_block', desc: '/execute if block 判定金块，条件不满足时不执行',
+      run(g, o) {
+        const w = g.world, x = o.x + 1, y = o.y, z = o.z + 1;
+        if (!w || BID.gold_block === undefined) return { ok: false, msg: '方块数据不可用' };
+        const prev = w.getBlock(x, y, z), pm = w.getMeta(x, y, z);
+        const name = cmdName(g, g.player), obj = 'test_' + Math.floor(Math.random() * 1e6);
+        cmdExec(g, '/scoreboard objectives add ' + obj + ' dummy');
+        const S = g.scoreboard || {};
+        if (!S.objectives || !S.objectives[obj]) return { ok: false, msg: '计分项没有创建成功' };
+        try {
+          w.setBlock(x, y, z, BID.gold_block, 0);
+          const vx = x, vy = testVanYOf(g, y), vz = z;
+          cmdExec(g, `/execute if block ${vx} ${vy} ${vz} gold_block run scoreboard players set @s ${obj} 1`);
+          const v1 = S.players && S.players[name] ? S.players[name][obj] : undefined;
+          if (v1 !== 1) return { ok: false, msg: '/execute if block 金块没有触发（读到 ' + v1 + '）' };
+          cmdExec(g, `/execute if block ${vx} ${vy} ${vz} stone run scoreboard players set @s ${obj} 2`);
+          const v2 = S.players[name][obj];
+          if (v2 !== 1) return { ok: false, msg: '方块是金块时 if block stone 也触发了' };
+          return { ok: true, msg: 'if block gold_block 触发、if block stone 不触发' };
+        } finally {
+          w.setBlock(x, y, z, prev, pm);
+          cmdExec(g, '/scoreboard objectives remove ' + obj);
+          if (typeof g.flushMesh === 'function') g.flushMesh();
+        }
+      },
+    },
+  ];
+  const testVanYOf = (g, y) => y + ((g.world && g.world.minY) || 0);
+  window.EXE_TEST_IDS = () => EXE_TEST_LIST.map((t) => t.id);
+  const testFind = (id) => EXE_TEST_LIST.find((t) => t.id === id) || null;
+
+  // 读取当前维度里所有 test_instance_block 方块实体
+  function testInstances(g) {
+    const out = [], bid = TEST_INSTANCE();
+    if (!g.blockEntities || typeof g.blockEntities.forEach !== 'function') return out;
+    g.blockEntities.forEach((be, k) => {
+      if (!be || be.type !== 'test_instance_block') return;
+      const p = Array.isArray(be.pos) ? be.pos : String(k).split(',').map(Number);
+      if (p.length < 3 || p.some((v) => !isFinite(v))) return;
+      const x = p[0] | 0, y = p[1] | 0, z = p[2] | 0;
+      if (bid >= 0 && g.world && g.world.getBlock(x, y, z) !== bid) return;
+      out.push({ x, y, z, key: k, be, test: String(be.test || be.testName || '') });
+    });
+    return out;
+  }
+  function testDist(ctx, it) { const p = ctx.pos || [0, 0, 0]; return Math.hypot(it.x + 0.5 - p[0], it.y + 0.5 - p[1], it.z + 0.5 - p[2]); }
+  function testNear(g, ctx, radius) {
+    const p = ctx.pos || [0, 0, 0];
+    return testInstances(g).filter((it) => Math.hypot(it.x - p[0], it.y - p[1], it.z - p[2]) <= radius)
+      .sort((a, b) => Math.hypot(a.x - p[0], a.y - p[1], a.z - p[2]) - Math.hypot(b.x - p[0], b.y - p[1], b.z - p[2]));
+  }
+  function testRemove(g, list) {
+    let n = 0;
+    const bid = TEST_INSTANCE();
+    for (const it of list) {
+      if (bid >= 0 && g.world && g.world.getBlock(it.x, it.y, it.z) === bid) g.world.setBlock(it.x, it.y, it.z, 0, 0);
+      g.blockEntities.delete(it.key);
+      n++;
+    }
+    if (n && typeof g.flushMesh === 'function') g.flushMesh();
+    return n;
+  }
+
+  function testParseIds(rest) {
+    const toks = [];
+    for (const r of rest) for (const part of String(r).split(',')) { const s = part.trim(); if (s) toks.push(s); }
+    if (!toks.length) cmdFail('请指定测试名：all 表示全部，或写测试名（可用：' + EXE_TEST_IDS().join('、') + '）');
+    const out = [];
+    for (const raw of toks) {
+      const id = raw.replace(/^minecraft:/, '');
+      if (id === 'all' || id === '*') { for (const t of EXE_TEST_LIST) out.push(t.id); continue; }
+      if (!testFind(id)) cmdFail('找不到测试：' + raw + '（可用：' + EXE_TEST_IDS().join('、') + '，或 all）');
+      out.push(id);
+    }
+    return out;
+  }
+
+  // 把一个测试队列逐项跑完（每项间隔 60 毫秒，可用 /test stop 中途停下）
+  function testStart(g, ctx, jobs, opts) {
+    opts = opts || {};
+    if (g.testRun) cmdFail('已有测试正在运行（用 /test stop 可以停止）');
+    if (!jobs.length) cmdFail('没有可运行的测试');
+    const st = { jobs: jobs.slice(), idx: 0, total: jobs.length, passed: 0, failed: 0, verify: !!opts.verify, timer: null, t0: performance.now() };
+    g.testRun = st;
+    ctx.say('开始运行 ' + st.total + ' 个测试…', '#FFFFFF', true);
+    const step = () => {
+      if (g.testRun !== st) return;
+      st.timer = null;
+      if (st.idx >= st.jobs.length) {
+        g.testRun = null;
+        const ms = Math.max(0, Math.round(performance.now() - st.t0));
+        const word = st.verify ? '校验' : 'GameTest';
+        if (st.failed === 0) ctx.say(`${word} 完成！共运行 ${st.total} 个测试（${ms} 毫秒），全部通过 :)`, '#55FF55', true);
+        else ctx.say(`${word} 完成！共运行 ${st.total} 个测试（${ms} 毫秒），${st.failed} 个失败 :(`, '#FF5555', true);
+        g._cmdResult = st.passed;
+        return;
+      }
+      const job = st.jobs[st.idx++];
+      const t = testFind(job.id);
+      const o = job.origin || { x: Math.floor(ctx.pos[0]), y: Math.floor(ctx.pos[1]), z: Math.floor(ctx.pos[2]) };
+      let res;
+      const t0 = performance.now();
+      if (!t) res = { ok: false, msg: '找不到测试「' + job.id + '」' };
+      else { try { res = t.run(g, o, ctx) || { ok: true, msg: '' }; } catch (e) { res = { ok: false, msg: (e && e.message) || String(e) }; } }
+      const ms = Math.round(performance.now() - t0);
+      const fails = g.testFailed || (g.testFailed = {});
+      if (res.ok) {
+        st.passed++;
+        delete fails[job.id];
+        ctx.say(`✔ ${job.id} 通过（${ms} 毫秒）${res.msg ? '：' + res.msg : ''}`, '#55FF55', true);
+      } else {
+        st.failed++;
+        fails[job.id] = res.msg || '失败';
+        ctx.say(`✘ ${job.id} 失败：${res.msg || '未知原因'}`, '#FF5555', true);
+      }
+      st.timer = setTimeout(step, 60);
+    };
+    st.timer = setTimeout(step, 1);
+    g._cmdResult = st.total;
+    return st;
+  }
+
+  CMD_RUN.test = function (ctx, a) {
+    const g = this;
+    let sub = String(a[0] || '').toLowerCase();
+    const rest = a.slice(1);
+    if (!sub || sub === 'help') cmdFail('用法：/test <run|runmultiple|runthese|runclosest|runthat|runfailed|verify|locate|resetclosest|resetthese|resetthat|clearthat|clearthese|clearall|stop|pos|create> …');
+    if (sub === 'runthis') sub = 'runclosest';
+    if (sub === 'run' || sub === 'verify') {
+      const ids = testParseIds(rest);
+      testStart(g, ctx, ids.map((id) => ({ id })), { verify: sub === 'verify' });
+      return;
+    }
+    if (sub === 'runmultiple') {
+      if (!rest.length) cmdFail('用法：/test runmultiple <测试名|all> [次数]');
+      const ids = testParseIds(rest.slice(0, 1));
+      const n = rest[1] !== undefined ? cmdInt(rest[1], '运行次数') : 1;
+      if (!(n >= 1) || n > 256) cmdFail('运行次数要在 1 到 256 之间');
+      const jobs = [];
+      for (let i = 0; i < n; i++) for (const id of ids) jobs.push({ id });
+      testStart(g, ctx, jobs, {});
+      return;
+    }
+    if (sub === 'runfailed') {
+      const f = g.testFailed || {}, ids = Object.keys(f);
+      if (!ids.length) cmdFail('没有上次失败的测试（先运行 /test run all）');
+      testStart(g, ctx, ids.map((id) => ({ id })), {});
+      return;
+    }
+    if (sub === 'runclosest' || sub === 'runthat') {
+      const near = testNear(g, ctx, sub === 'runthat' ? 16 : 250);
+      if (!near.length) cmdFail('附近没有测试实例方块（先用 /test create <测试名> 在你面前放一个）');
+      const it = near[0];
+      if (!it.test) cmdFail('最近的测试实例方块没有记录测试名');
+      testStart(g, ctx, [{ id: it.test, origin: { x: it.x, y: it.y, z: it.z } }], {});
+      return;
+    }
+    if (sub === 'runthese') {
+      const near = testNear(g, ctx, 250).filter((it) => it.test);
+      if (!near.length) cmdFail('附近 250 格内没有测试实例方块（先用 /test create <测试名> 创建）');
+      testStart(g, ctx, near.map((it) => ({ id: it.test, origin: { x: it.x, y: it.y, z: it.z } })), {});
+      return;
+    }
+    if (sub === 'locate') {
+      const ids = rest.length ? testParseIds(rest) : null;
+      let list = testNear(g, ctx, 250);
+      if (ids && ids.length) list = list.filter((it) => ids.includes(it.test));
+      if (!list.length) cmdFail('250 格内没有找到匹配的测试实例方块');
+      for (const it of list.slice(0, 10)) ctx.say(`找到测试结构：${fmtPos(g, it.x, it.y, it.z)}（测试 ${it.test || '未命名'}，距离 ${testDist(ctx, it).toFixed(1)} 格）`, '#55FF55', true);
+      ctx.say(`共找到 ${list.length} 个测试实例`, '#FFFFFF', true);
+      g._cmdResult = list.length;
+      return;
+    }
+    if (sub === 'resetclosest' || sub === 'resetthese' || sub === 'resetthat') {
+      const near = testNear(g, ctx, sub === 'resetthat' ? 16 : 250);
+      const list = (sub === 'resetclosest' || sub === 'resetthat') ? near.slice(0, 1) : near;
+      if (!list.length) cmdFail('附近没有可以重置的测试实例方块');
+      const n = testRemove(g, list);
+      ctx.say(`已重置 ${n} 个测试结构`, '#FFFFFF', true);
+      g._cmdResult = n;
+      return;
+    }
+    if (sub === 'clearthat' || sub === 'clearthese' || sub === 'clearall') {
+      let radius = 250;
+      if (sub === 'clearall' && rest[0] !== undefined) radius = cmdInt(rest[0], '半径');
+      if (sub === 'clearthat') radius = 16;
+      if (!(radius >= 0)) cmdFail('半径不能是负数');
+      const near = testNear(g, ctx, radius);
+      const list = sub === 'clearthat' ? near.slice(0, 1) : near;
+      if (!list.length) cmdFail(`附近 ${radius} 格内没有可以清除的测试实例方块`);
+      const n = testRemove(g, list);
+      ctx.say(`已清除 ${n} 个测试结构`, '#FFFFFF', true);
+      g._cmdResult = n;
+      return;
+    }
+    if (sub === 'stop') {
+      const st = g.testRun;
+      if (!st) cmdFail('当前没有正在运行的测试');
+      if (st.timer) clearTimeout(st.timer);
+      g.testRun = null;
+      ctx.say(`已停止测试（已完成 ${Math.max(0, st.idx - 1)}/${st.total} 个）`, '#FFFFFF', true);
+      g._cmdResult = 1;
+      return;
+    }
+    if (sub === 'pos') {
+      const near = testNear(g, ctx, 250);
+      if (!near.length) cmdFail('250 格内没有测试实例方块');
+      const it = near[0], p = ctx.pos || [0, 0, 0];
+      const dx = Math.round((p[0] - (it.x + 0.5)) * 100) / 100, dy = Math.round((p[1] - (it.y + 1)) * 100) / 100, dz = Math.round((p[2] - (it.z + 0.5)) * 100) / 100;
+      const varName = rest[0];
+      const v = `相对位置：x=${dx}, y=${dy}, z=${dz}（测试实例 ${fmtPos(g, it.x, it.y, it.z)}）`;
+      ctx.say(varName ? `${varName}：${v}` : v, '#FFFFFF', true);
+      return;
+    }
+    if (sub === 'create') {
+      const id = (rest[0] || '').replace(/^minecraft:/, '');
+      if (!id || id === 'all' || id === '*') cmdFail('用法：/test create <测试名> [宽 [高 [深]]]');
+      if (!testFind(id)) cmdFail('找不到测试：' + id + '（可用：' + EXE_TEST_IDS().join('、') + '）');
+      const bid = TEST_INSTANCE();
+      if (bid < 0) cmdFail('当前方块数据里没有 test_instance_block，无法创建测试结构');
+      const w = rest[1] !== undefined ? cmdInt(rest[1], '宽度') : 5, h = rest[2] !== undefined ? cmdInt(rest[2], '高度') : 3, d = rest[3] !== undefined ? cmdInt(rest[3], '深度') : 5;
+      if (w < 1 || h < 1 || d < 1 || w > 48 || h > 48 || d > 48) cmdFail('测试结构尺寸要在 1 到 48 之间');
+      // 像原版一样把测试实例方块放在命令来源面前 2 格
+      const yaw = (ctx.rot && ctx.rot[0]) || 0;
+      const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+      const bx = Math.floor(ctx.pos[0] + fx * 2), by = Math.floor(ctx.pos[1]), bz = Math.floor(ctx.pos[2] + fz * 2);
+      g.world.setBlock(bx, by, bz, bid, 0);
+      if (g.world.getBlock(bx, by, bz) !== bid) cmdFail('这里放不下测试实例方块（区块未加载或超出世界高度）');
+      g.blockEntities.set(testKey(bx, by, bz), { type: 'test_instance_block', pos: [bx, by, bz], test: id, size: [w, h, d], rotation: 'NONE' });
+      if (typeof g.flushMesh === 'function') g.flushMesh();
+      ctx.say(`已为测试 ${id} 创建测试结构：${fmtPos(g, bx, by, bz)}（尺寸 ${w}×${h}×${d}）`, '#55FF55', true);
+      g._cmdResult = 1;
+      return;
+    }
+    cmdFail('未知的 /test 子命令：' + a[0] + '（可用：run、runmultiple、runthese、runclosest、runthat、runfailed、verify、locate、resetclosest、resetthese、resetthat、clearthat、clearthese、clearall、stop、pos、create）');
+  };
+})();
 })();

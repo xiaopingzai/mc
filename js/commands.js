@@ -818,7 +818,7 @@ const localSpecs = [
         : a[0] === 'modify' && a[2] === 'collisionRule' ? ['always', 'never', 'pushOtherTeams', 'pushOwnTeam'] : [],
       NONE]],
   ['tellraw', '/tellraw <目标> <JSON 文本>', '发送 JSON 格式的消息', [SEL, NONE]],
-  ['test', '/test <run|runthis|runmultiple|locate|clearall|resetall|pos|stop> …', '原版测试命令（26.3）', [['clearall', 'locate', 'pos', 'resetall', 'run', 'runmultiple', 'runthis', 'stop']]],
+  ['test', '/test <run|runmultiple|runthese|runclosest|runthat|runfailed|verify|locate|resetclosest|resetthese|resetthat|clearthat|clearthese|clearall|stop|pos|create> …', '原版 GameTest 测试命令（26.4.1，网页版内置自测用例）', [], (g, ctx) => testSuggest(g, ctx)],
   ['tick', '/tick <freeze|query|rate|sprint|step|unfreeze> …', '控制游戏刻', [], (g, ctx) => tickSuggest(g, ctx)],
   ['time', '/time <set|add|query|pause|resume|rate|of> …', '设置或查询世界时间', []],
   ['title', '/title <目标> <title|subtitle|actionbar|clear|reset|times> …', '在屏幕上显示标题',
@@ -2059,6 +2059,20 @@ function fetchprofileSuggest(g, ctx) {
   const a = ctx.argsDone.map((t) => t.w), idx = ctx.argIndex;
   if (idx === 0) return ctxChoice(g, ctx, ['entity', 'id', 'name']);
   if (idx === 1 && a[0] === 'entity') return entityArgSuggest(g, ctx, ctx.usage);
+  return _ctxEmpty(ctx);
+}
+
+// /test 26.4.1 GameTest 子命令
+function testSuggest(g, ctx) {
+  const a = ctx.argsDone.map((t) => t.w), idx = ctx.argIndex;
+  const subs = ['clearall', 'clearthat', 'clearthese', 'create', 'locate', 'pos', 'resetclosest', 'resetthese', 'resetthat', 'run', 'runclosest', 'runfailed', 'runmultiple', 'runthat', 'runthese', 'stop', 'verify'];
+  const ids = (typeof window !== 'undefined' && typeof window.EXE_TEST_IDS === 'function') ? window.EXE_TEST_IDS() : [];
+  if (idx === 0) return ctxChoice(g, ctx, subs);
+  const s = a[0];
+  if ((s === 'run' || s === 'verify' || s === 'locate' || s === 'runmultiple') && idx === 1) return ctxRes(g, ctx, ['all', ...ids]);
+  if (s === 'create' && idx === 1) return ctxRes(g, ctx, ids);
+  if (s === 'runfailed' && idx === 1) return ctxChoice(g, ctx, ['true', 'false']);
+  if (s === 'clearall' && idx === 1) return ctxChoice(g, ctx, ['10', '50', '250', '1024']);
   return _ctxEmpty(ctx);
 }
 
