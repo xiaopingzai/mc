@@ -4517,11 +4517,18 @@ function blockBy(w, c, fx, fz, x, y, z) { return ((x ^ fx) | (z ^ fz)) >> 4 ? w.
 // instead of sinking into it (vanilla PowderSnowBlock.getCollisionShape / canEntityWalkOnPowderSnow). blockBoxes takes
 // a flag so only their collision / movement sees the block as solid; every other entity still sinks.
 const POWDER_SNOW_WALKABLE = new Set(['rabbit', 'endermite', 'silverfish', 'fox', 'frostbite']);
+// inventory armour slots 36..39 are helmet, chestplate, leggings, boots (vanilla EquipmentSlot.FEET = 39; 36 is the
+// helmet - checking 36 here made leather boots sink and a leather helmet float); mobs / remote players keep the four
+// pieces in armorItems = [helmet, chestplate, leggings, boots]
+function isLeatherBoots(b) {
+  return !!(b && typeof ITEMS !== 'undefined' && ITEMS[b.id] && ITEMS[b.id].key === 'leather_boots');
+}
 function canStandOnPowderSnow(e) {
   if (!e) return false;
   if (e.type && POWDER_SNOW_WALKABLE.has(e.type)) return true;
   const inv = e.inv;
-  if (inv && inv.slots) { const b = inv.slots[36]; if (b && typeof ITEMS !== 'undefined' && ITEMS[b.id] && ITEMS[b.id].key === 'leather_boots') return true; }
+  if (inv && inv.slots && isLeatherBoots(inv.slots[39])) return true;
+  if (Array.isArray(e.armorItems) && isLeatherBoots(e.armorItems[3])) return true;
   return false;
 }
 // The collision boxes of the blocks in a region (a wall for a column not loaded) into out. The box arrays are out's
@@ -10454,7 +10461,7 @@ class Game {
     if (this.tickCount % 20 === 0 && !this.adv['story/obtain_armor'] && p.inv.slots.slice(36).some(s => s && ITEMS[s.id].key.startsWith('iron_'))) this.grant('story/obtain_armor');
     // 26.4.1 advancement walk_on_powder_snow_with_leather_boots: location trigger while stepping on powder snow in leather boots
     if (this.tickCount % 20 === 0 && !this.adv['adventure/walk_on_powder_snow_with_leather_boots'] && BID.powder_snow !== undefined && p.onGround && typeof canStandOnPowderSnow === 'function' && canStandOnPowderSnow(p)) {
-      const bs = p.inv.slots[36];
+      const bs = p.inv.slots[39];
       if (bs && ITEMS[bs.id] && ITEMS[bs.id].key === 'leather_boots' && this.world.getBlock(Math.floor(p.pos[0]), Math.floor(p.pos[1] - 0.01), Math.floor(p.pos[2])) === BID.powder_snow) advFlag(this, 'snowBoots');
     }
     if (this.tickCount % 20 === 0) this.guard('advancements', () => this.checkAdvancements());

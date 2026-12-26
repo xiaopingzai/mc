@@ -14,11 +14,18 @@ function blockBy(w, c, fx, fz, x, y, z) { return ((x ^ fx) | (z ^ fz)) >> 4 ? w.
 // instead of sinking into it (vanilla PowderSnowBlock.getCollisionShape / canEntityWalkOnPowderSnow). blockBoxes takes
 // a flag so only their collision / movement sees the block as solid; every other entity still sinks.
 const POWDER_SNOW_WALKABLE = new Set(['rabbit', 'endermite', 'silverfish', 'fox', 'frostbite']);
+// inventory armour slots 36..39 are helmet, chestplate, leggings, boots (vanilla EquipmentSlot.FEET = 39; 36 is the
+// helmet - checking 36 here made leather boots sink and a leather helmet float); mobs / remote players keep the four
+// pieces in armorItems = [helmet, chestplate, leggings, boots]
+function isLeatherBoots(b) {
+  return !!(b && typeof ITEMS !== 'undefined' && ITEMS[b.id] && ITEMS[b.id].key === 'leather_boots');
+}
 function canStandOnPowderSnow(e) {
   if (!e) return false;
   if (e.type && POWDER_SNOW_WALKABLE.has(e.type)) return true;
   const inv = e.inv;
-  if (inv && inv.slots) { const b = inv.slots[36]; if (b && typeof ITEMS !== 'undefined' && ITEMS[b.id] && ITEMS[b.id].key === 'leather_boots') return true; }
+  if (inv && inv.slots && isLeatherBoots(inv.slots[39])) return true;
+  if (Array.isArray(e.armorItems) && isLeatherBoots(e.armorItems[3])) return true;
   return false;
 }
 // The collision boxes of the blocks in a region (a wall for a column not loaded) into out. The box arrays are out's

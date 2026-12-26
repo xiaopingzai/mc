@@ -922,7 +922,7 @@ class Game {
     if (this.tickCount % 20 === 0 && !this.adv['story/obtain_armor'] && p.inv.slots.slice(36).some(s => s && ITEMS[s.id].key.startsWith('iron_'))) this.grant('story/obtain_armor');
     // 26.4.1 advancement walk_on_powder_snow_with_leather_boots: location trigger while stepping on powder snow in leather boots
     if (this.tickCount % 20 === 0 && !this.adv['adventure/walk_on_powder_snow_with_leather_boots'] && BID.powder_snow !== undefined && p.onGround && typeof canStandOnPowderSnow === 'function' && canStandOnPowderSnow(p)) {
-      const bs = p.inv.slots[36];
+      const bs = p.inv.slots[39];
       if (bs && ITEMS[bs.id] && ITEMS[bs.id].key === 'leather_boots' && this.world.getBlock(Math.floor(p.pos[0]), Math.floor(p.pos[1] - 0.01), Math.floor(p.pos[2])) === BID.powder_snow) advFlag(this, 'snowBoots');
     }
     if (this.tickCount % 20 === 0) this.guard('advancements', () => this.checkAdvancements());
