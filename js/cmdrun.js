@@ -454,6 +454,8 @@ const CMD_RUN = {
     for (const e of ts) {
       if (e.vehicle && e.dismount) e.dismount();
       e.pos = [...to]; e.prev = [...to]; if (e.vel) e.vel = [0, 0, 0]; e.fallDist = 0;
+      // /execute in <别的维度> run tp @s …：切回来以后要真的把玩家送进那个维度
+      if (e === this.player && this._exeDimStack && this._exeDimStack.length) { const fr = this._exeDimStack[this._exeDimStack.length - 1]; if (fr.dim !== fr.saved.dim) fr.tp = true; }
       if (!Array.isArray(dest)) { e.yaw = dest.yaw; e.pitch = dest.pitch; }
       if (rot) {
         const ry = (w, cur) => w === undefined ? cur : w[0] === '~' ? cur + (parseFloat(w.slice(1)) || 0) : parseFloat(w);
@@ -750,6 +752,61 @@ const EXE_DIMS = { overworld: 'overworld', the_nether: 'nether', nether: 'nether
 const EXE_HEIGHT_KINDS = ['motion_blocking', 'motion_blocking_no_leaves', 'ocean_floor', 'world_surface'];
 const EXE_STORE_TYPES = ['byte', 'short', 'int', 'long', 'float', 'double'];
 const EXE_RELATIONS = ['attacker', 'controller', 'leasher', 'origin', 'owner', 'passengers', 'target', 'vehicle'];
+// /execute in <维度>：网页版同一时刻只有当前维度的区块在内存里，所以先同步把游戏临时切到目标维度执行，
+// 执行完立刻切回来。目标维度的世界数据还没载入过（dimData 里没有）时，/execute 会先异步 loadDimData 再重跑这条命令。
+// 用栈记录每一层临时切换（嵌套的 execute in 也能正确恢复）；栈不空时 flushMesh 不重建网格，免得把别的维度的方块画进当前世界。
+function exeDimEnter(g, dim) {
+  const d = g.dimData && g.dimData[dim];
+  if (!d) return null;
+  const stack = g._exeDimStack || (g._exeDimStack = []);
+  const sw = {
+    dim, tp: false,
+    saved: { dim: g.dim, world: g.world, entities: g.entities, blockEntities: g.blockEntities, pendingMobs: g.pendingMobs, dirtySaved: g.dirtySaved, genQueue: g.genQueue, lastCC: g._lastCC },
+    ppos0: g.player ? [...g.player.pos] : null,
+  };
+  stack.push(sw);
+  g.dim = dim; g.world = d.world; g.entities = d.entities; g.blockEntities = d.blockEntities;
+  g.pendingMobs = d.pendingMobs; g.dirtySaved = d.dirtySaved; g.genQueue = []; g._lastCC = null;
+  return sw;
+}
+function exeDimFinishPlayerTp(g, dim, dest) {
+  if (g.state !== 'play' || typeof g.changeDimension !== 'function') return false;
+  const place = dim === 'end' ? () => {
+    try {
+      if (typeof g.grant === 'function') { g.grant('story/enter_the_end'); g.grant('end/root'); }
+      if (typeof g.checkAdvancements === 'function') g.checkAdvancements();
+      if (typeof g.setupDragonFight === 'function') g.setupDragonFight();
+    } catch (_) { }
+  } : null;
+  try { g.changeDimension(dim, [...dest], place); return true; } catch (e) { return false; }
+}
+function exeDimLeave(g, sw) {
+  if (!sw) return;
+  const stack = g._exeDimStack || [];
+  const i = stack.indexOf(sw);
+  if (i >= 0) stack.splice(i, 1);
+  // 把临时切换期间改动的实体 / 方块实体 / 待生成生物写回目标维度自己的存档数据
+  const d = g.dimData && g.dimData[sw.dim];
+  if (d) { d.entities = g.entities; d.blockEntities = g.blockEntities; d.pendingMobs = g.pendingMobs; d.dirtySaved = g.dirtySaved; }
+  const s = sw.saved;
+  g.dim = s.dim; g.world = s.world; g.entities = s.entities; g.blockEntities = s.blockEntities;
+  g.pendingMobs = s.pendingMobs; g.dirtySaved = s.dirtySaved; g.genQueue = s.genQueue; g._lastCC = s.lastCC;
+  const p = g.player;
+  const moved = !!(p && sw.ppos0 && (Math.abs(p.pos[0] - sw.ppos0[0]) > 1e-6 || Math.abs(p.pos[1] - sw.ppos0[1]) > 1e-6 || Math.abs(p.pos[2] - sw.ppos0[2]) > 1e-6));
+  const wantTp = sw.tp || (moved && sw.dim !== s.dim);
+  const dest = p ? [...p.pos] : null;
+  if (wantTp && p && sw.ppos0) { p.pos = [...sw.ppos0]; if (p.prev) p.prev = [...sw.ppos0]; if (p.vel) p.vel = [0, 0, 0]; }
+  if (stack.length) {
+    // 外层还在别的维度里执行：把「把玩家送去 sw.dim」的请求交给最外层恢复完再处理
+    if (wantTp && dest) { g._exeDimTpReq = { dim: sw.dim, pos: dest }; }
+    return;
+  }
+  const req = g._exeDimTpReq || (wantTp && dest ? { dim: sw.dim, pos: dest } : null);
+  g._exeDimTpReq = null;
+  if (req && req.dim !== g.dim) {
+    if (!exeDimFinishPlayerTp(g, req.dim, req.pos)) { if (p) p.pos = [...req.pos]; }
+  }
+}
 const exeObjName = (s) => String(s || '').replace(/^minecraft:/, '');
 const exeEye = (e) => (e && (e.eyeHeight || (e.type === 'player' ? 1.62 : 1.2))) || 1.62;
 
@@ -1162,7 +1219,7 @@ CMD_RUN.execute = function (ctx, a) {
   const targetsOf = (c, sel) => { try { return cmdTargets(bctx(c), sel); } catch (e) { if (e instanceof CmdError) return []; throw e; } };
   // 每个分支：位置 pos、朝向 rot、执行者 entity、锚点 anchor、待应用的 store 列表
   let list = [{ pos: [...ctx.pos], rot: [...ctx.rot], entity: ctx.entity, name: ctx.name, anchor: 'feet', stores: [] }];
-  let i = 0, hasTest = false;
+  let i = 0, hasTest = false, swapDim = null; // swapDim：/execute in 临时切换到的维度（见 exeDimEnter）
   const dropIfNone = () => { if (!list.length && i < a.length) { g._cmdResult = 0; g._cmdOk = false; return true; } return false; };
   // 把 store 的值按原版规则写回
   const applyStore = (st, c, ok, result) => {
@@ -1203,6 +1260,7 @@ CMD_RUN.execute = function (ctx, a) {
       return;
     }
   };
+  try {
   while (i < a.length) {
     const w = a[i];
     if (w === 'as') {
@@ -1301,7 +1359,39 @@ CMD_RUN.execute = function (ctx, a) {
     } else if (w === 'in') {
       const d = EXE_DIMS[exeObjName(a[i + 1])];
       if (!d) cmdFail('/execute in 需要维度名：overworld / the_nether / the_end');
-      if (d !== g.dim) cmdFail('网页版暂不支持 execute in 跨维度执行：先用 /tpdim 切换到' + ({ overworld: '主世界', nether: '下界', end: '末地' }[d]));
+      if (!g.dimData || !g.dimData[d]) {
+        // 这个维度的世界数据还没载入过：先异步载入，载入好了按同样的参数重跑整条 /execute
+        const cn = ({ overworld: '主世界', nether: '下界', end: '末地' }[d]);
+        if ((g._exeInLoading || {})[d]) cmdFail('正在载入' + cn + '，请稍候再试');
+        (g._exeInLoading || (g._exeInLoading = {}))[d] = true;
+        const requote = (t) => /\s/.test(t) ? '"' + String(t).replace(/"/g, '\\"') + '"' : t;
+        const full = a.map(requote).join(' ');
+        const src2 = {
+          pos: [...ctx.pos], rot: [...ctx.rot], entity: ctx.entity, name: ctx.name,
+          say: (m, always) => ctx.say(m, '#AAAAAA', !!always),
+          fail: (m) => ctx.say(m, '#FF5555', true),
+        };
+        say('正在载入' + cn + '并执行…', '#AAAAAA', true);
+        g.loadDimData(d).then(() => {
+          delete g._exeInLoading[d];
+          g._cmdOk = true;
+          cmdExec(g, '/execute ' + full, src2);
+        }, (e) => {
+          delete g._exeInLoading[d];
+          src2.fail('载入' + cn + '失败：' + ((e && e.message) || e));
+        });
+        g._cmdResult = 0; g._cmdOk = true;
+        return;
+      }
+      if (swapDim) {
+        if (d !== swapDim.dim) {
+          const real = swapDim.saved.dim;
+          exeDimLeave(g, swapDim); swapDim = null;
+          if (d !== real) swapDim = exeDimEnter(g, d);
+        }
+      } else if (d !== g.dim) {
+        swapDim = exeDimEnter(g, d);
+      }
       i += 2;
     } else if (w === 'on') {
       const rel = a[i + 1];
@@ -1498,6 +1588,7 @@ CMD_RUN.execute = function (ctx, a) {
   // 只写了条件、没接 run：/execute if … / unless …
   if (hasTest) { g._cmdResult = list.length; if (!list.length) g._cmdOk = false; say(list.length ? '测试通过' : '测试失败', list.length ? '#55FF55' : '#FF5555'); return; }
   cmdFail('/execute 缺少 run <命令>');
+  } finally { if (swapDim) exeDimLeave(g, swapDim); }
 };
 
 // ---- 26.3 / 26.4 的其它命令：/return /rotate /swing /stopwatch /tick /stopsound /teammsg ----

@@ -11889,6 +11889,8 @@ class Game {
     return n;
   }
   flushMesh() {
+    // /execute in 临时切到别的维度执行时不重建网格：否则会把那个维度的方块画进当前世界
+    if (this._exeDimStack && this._exeDimStack.length) return;
     // remesh dirty sections near the player immediately for responsive edits
     const p = this.player, pcx = Math.floor(p.pos[0]) >> 4, pcz = Math.floor(p.pos[2]) >> 4;
     for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) {

@@ -1,9 +1,19 @@
-OpusMC 合并更新包（20261226m，已合并 20261226l 及之前全部更新）
+OpusMC 合并更新包（20261226n，已合并 20261226m 及之前全部更新）
 ================================================
-这次把 20261226l 及更早的更新和这次的新修复合在一个更新包里，只装这一个就能获得全部更新。
+这次把 20261226m 及更早的更新和这次的新修复合在一个更新包里，只装这一个就能获得全部更新。
 
 
-本次更新（20261226m）：
+本次更新（20261226n）：
+1. /execute in <维度> 跨维度执行能用了：/execute in the_nether run setblock 3 70 3 gold_block 就会在下界放方块，不会把你传过去；目标维度可以写 overworld（主世界）、the_nether（下界）、the_end（末地）。
+2. 目标维度还没载入过（例如开档后第一次 /execute in the_nether）：聊天栏会先显示“正在载入下界并执行…”，自动载入好以后把这条命令补跑完；载入期间再发同维度的命令会提示“正在载入…请稍候再试”。
+3. 在目标维度里能做的事和当前维度一样：if block / if dimension 条件、run 后面接任何命令、store 存结果、/summon 召唤的生物会生成在那个维度、/kill 只清那个维度的实体、/scoreboard 计分、/setblock /fill 改的是那个维度的方块——你站的这个世界不会被动到（实测在主世界执行 /execute in the_nether run setblock 4 71 4 gold_block，主世界同一位置仍是空气）。
+4. 链式写法也行：/execute in the_nether in the_end run say 你好、/execute in the_nether run execute in the_nether if block … run … 都会正确切过去、执行完再切回来。
+5. 在 /execute in 里对玩家执行 tp 会真的把玩家送进那个维度：/execute in the_nether run tp @s 2 70 2 会走“正在进入下界…”的加载界面传送到下界 (2, 70, 2)，坐标写 ~ ~ ~（原地）同样会切维度；tp 的如果不是玩家（比如生物），不会把你带走。
+6. 用 /execute in 在别的维度放的方块、召唤的生物、改的方块实体都会留在那个维度，存档时三个维度改过的区块都会一起保存（以前只保存当前维度的改动）。
+7. 维度名按原版写：overworld / the_nether / the_end（前面可加 minecraft:），写错会提示“/execute in 需要维度名：overworld / the_nether / the_end”。
+8. 本次都在浏览器里实测通过：首次自动载入下界再 setblock、已载入时同步切换且不影响当前世界、if block 在正确维度成立/在别的维度不成立、下界召唤并清理猪、计分板写入、the_nether in the_end 链式、末地 setblock 与条件、跨维度 tp 进下界→进末地→回主世界（含原地 ~ ~ ~ 切维度）、存档收集带上三个维度改过的区块，全程零报错。
+
+上一次更新（20261226m，已包含在这个包里）：
 1. /test 测试命令真正可用了（原版 26.4.1 的 GameTest 命令，网页版做了一套内置自测用例）：/test run all 一次跑完 8 个内置测试，/test run <测试名> 跑单个，/test runmultiple <测试名|all> [次数] 重复跑，/test verify <测试名> 做校验，/test runfailed 重跑上次失败的测试。
 2. 8 个内置测试：block_set_get（放方块再读回）、give_and_clear（/give 给出物品再 /clear 清掉）、summon_and_kill（/summon 生成猪再清理）、scoreboard_objective（/scoreboard 建计分项、设分加分）、team_command（/team 建队、改颜色、加入玩家）、recipe_give_take（/recipe 锁定全部配方再解锁）、time_and_weather（/time 与 /weather 改时间和天气）、execute_if_block（/execute if block 判断金块）。每个测试跑完都会自己把改动还原，不会弄乱存档。
 3. /test create <测试名> [宽 [高 [深]]]：在你面前 2 格放一个测试实例方块（test_instance_block），默认尺寸 5×3×5（最大 48）；/test locate [测试名|all] 在 250 格内找测试实例；/test pos [变量名] 显示你相对最近测试实例的位置。
@@ -167,8 +177,8 @@ OpusMC 合并更新包（20261226m，已合并 20261226l 及之前全部更新�
 使用方法：
 1. 解压本压缩包。
 2. 把里面的 index.html 和 js 文件夹整体上传到网站根目录（例如 xpz1.fwh.is 的 htdocs），覆盖同名文件。
-3. 刷新网站（建议强刷或清缓存），地址栏版本会显示 ?v=20261226m。
+3. 刷新网站（建议强刷或清缓存），地址栏版本会显示 ?v=20261226n。
 
 说明：
-- index.html 已指向 20261226m，包内包含 part1～part6 全部 20261226m 压缩分片（.js 与 .dat），以及 js/tinysocial.js。
+- index.html 已指向 20261226n，包内包含 part1～part6 全部 20261226n 压缩分片（.js 与 .dat），以及 js/tinysocial.js。
 - 只覆盖同名文件，不会删除你的存档和其他旧文件。

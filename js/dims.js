@@ -97,7 +97,8 @@ Game.prototype.collectDimSave = function () {
   cur.entities = this.entities; cur.pendingMobs = this.pendingMobs;
   for (const [dim, d] of Object.entries(this.dimData)) {
     const w = d.world, list = [];
-    if (dim === this.dim) for (const ch of w.chunks.values()) if (ch.modified) { const rec = encodeChunk(ch), k = ckey(ch.cx, ch.cz); w.savedChunks.set(k, rec); if (w.savedIndex) w.savedIndex.add(k); list.push([ch.cx, ch.cz, rec]); ch.modified = false; }
+    // （不只当前维度：/execute in 会在别的维度留下还留在内存里的改动区块）
+    for (const ch of w.chunks.values()) if (ch.modified) { const rec = encodeChunk(ch), k = ckey(ch.cx, ch.cz); w.savedChunks.set(k, rec); if (w.savedIndex) w.savedIndex.add(k); list.push([ch.cx, ch.cz, rec]); ch.modified = false; }
     for (const k of d.dirtySaved) { const rec = w.savedChunks.get(k); if (rec) list.push([Math.floor(k / 65536) - 32768, (k % 65536) - 32768, rec]); }
     d.dirtySaved.clear();
     const ents = (dim === this.dim ? this.entities : d.entities);
