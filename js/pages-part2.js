@@ -4513,10 +4513,21 @@ function cellB(w, c, x, y, z) { return y < 0 ? 0 : y >= HEIGHT ? 0 : c ? c.getB(
 function cellWet(c, x, y, z) { return y >= 0 && y < HEIGHT && !!(c && c.wl && c.wl.has((y << 8) | ((z & 15) << 4) | (x & 15))); }
 // World.getBlock with the chunk of column (fx, fz) in hand: from it for a block in the same chunk, else looked up
 function blockBy(w, c, fx, fz, x, y, z) { return ((x ^ fx) | (z ^ fz)) >> 4 ? w.getBlock(x, y, z) : cellB(w, c, x, y, z); }
+// 26.4.1 powder_snow_walkable_mobs: these mob types (and any living thing in leather boots) stand on powder snow
+// instead of sinking into it (vanilla PowderSnowBlock.getCollisionShape / canEntityWalkOnPowderSnow). blockBoxes takes
+// a flag so only their collision / movement sees the block as solid; every other entity still sinks.
+const POWDER_SNOW_WALKABLE = new Set(['rabbit', 'endermite', 'silverfish', 'fox', 'frostbite']);
+function canStandOnPowderSnow(e) {
+  if (!e) return false;
+  if (e.type && POWDER_SNOW_WALKABLE.has(e.type)) return true;
+  const inv = e.inv;
+  if (inv && inv.slots) { const b = inv.slots[36]; if (b && typeof ITEMS !== 'undefined' && ITEMS[b.id] && ITEMS[b.id].key === 'leather_boots') return true; }
+  return false;
+}
 // The collision boxes of the blocks in a region (a wall for a column not loaded) into out. The box arrays are out's
 // own (out.pool), filled again by its next call: each move made 10-30 new arrays and copied the list - with ~100
 // mobs about a third of the entity tick went to allocating and to the map lookups (profiled 2026-11-03)
-function blockBoxes(world, x0, y0, z0, x1, y1, z1, out) {
+function blockBoxes(world, x0, y0, z0, x1, y1, z1, out, powderSolid) {
   const pool = out.pool || (out.pool = []);
   let n = 0;
   const ix0 = Math.floor(x0), iy0 = Math.floor(y0) - 1, iz0 = Math.floor(z0);
@@ -4528,7 +4539,10 @@ function blockBoxes(world, x0, y0, z0, x1, y1, z1, out) {
       const id = cellB(world, c, x, y, z);
       if (!id) continue;
       const b = BLOCKS[id];
-      if (!b.solid) continue;
+      if (!b.solid) {
+        if (powderSolid && b.key === 'powder_snow') n = boxPut(out, pool, n, x, y, z, x + 1, y + 1, z + 1);
+        continue;
+      }
       if (b.shape === SH_BOXES || b.shape === SH_MODEL) {
         // (the meta from the chunk in hand: World.getMeta looked the chunk up again for every stair, slab, door ...)
         const m = b.fence ? world.fenceMeta(x, y, z, b) : y >= 0 && y < HEIGHT ? c.getM((y << 8) | ((z & 15) << 4) | (x & 15)) : 0;
@@ -4563,7 +4577,7 @@ class Entity {
   ipos(a) { return [lerp(this.prev[0], this.pos[0], a), lerp(this.prev[1], this.pos[1], a), lerp(this.prev[2], this.pos[2], a)]; }
 
   collides(bb) {
-    blockBoxes(this.world, bb[0], bb[1], bb[2], bb[3], bb[4], bb[5], _boxes);
+    blockBoxes(this.world, bb[0], bb[1], bb[2], bb[3], bb[4], bb[5], _boxes, canStandOnPowderSnow(this));
     for (const b of _boxes) if (bb[0] < b[3] && bb[3] > b[0] && bb[1] < b[4] && bb[4] > b[1] && bb[2] < b[5] && bb[5] > b[2]) return true;
     return false;
   }
@@ -4580,6 +4594,7 @@ class Entity {
 
   move(dx, dy, dz) {
     if (this.noClip) { this.pos[0] += dx; this.pos[1] += dy; this.pos[2] += dz; return; }
+    const powderSolid = canStandOnPowderSnow(this);
     // sneaking: don't walk off edges
     if (this.sneakEdge && this.onGround && !this.flying) {
       const step = 0.05, dx0 = dx, dz0 = dz;
@@ -4597,7 +4612,7 @@ class Entity {
     const ox = dx, oy = dy, oz = dz;
     const bb = this.box();
     const boxes = blockBoxes(this.world, Math.min(bb[0], bb[0] + dx) - 0.01, Math.min(bb[1], bb[1] + dy) - 0.01, Math.min(bb[2], bb[2] + dz) - 0.01,
-      Math.max(bb[3], bb[3] + dx) + 0.01, Math.max(bb[4], bb[4] + dy) + 0.01, Math.max(bb[5], bb[5] + dz) + 0.01, _moveBoxes);
+      Math.max(bb[3], bb[3] + dx) + 0.01, Math.max(bb[4], bb[4] + dy) + 0.01, Math.max(bb[5], bb[5] + dz) + 0.01, _moveBoxes, powderSolid);
     // boats and minecarts are solid to the player, as vanilla (canBeCollidedWith): one can stand on one - it went through them into
     // the water, "船没有碰撞箱，站上去会沉下去" (feedback 2026-11-01/02). Not to its own rider; a box already overlapped
     // doesn't hold anyone back (clip only stops what comes from outside)
@@ -4610,7 +4625,7 @@ class Entity {
     if (this.stepHeight > 0 && grounded && (dx !== ox || dz !== oz)) {
       const sb = this.box();
       const b2 = blockBoxes(this.world, Math.min(sb[0], sb[0] + ox) - 0.01, sb[1] - 0.01, Math.min(sb[2], sb[2] + oz) - 0.01,
-        Math.max(sb[3], sb[3] + ox) + 0.01, sb[4] + this.stepHeight + 0.01, Math.max(sb[5], sb[5] + oz) + 0.01, _stepBoxes);
+        Math.max(sb[3], sb[3] + ox) + 0.01, sb[4] + this.stepHeight + 0.01, Math.max(sb[5], sb[5] + oz) + 0.01, _stepBoxes, powderSolid);
       let sy = Entity.clip(sb, b2, this.stepHeight, 1); sb[1] += sy; sb[4] += sy;
       let sx = Entity.clip(sb, b2, ox, 0); sb[0] += sx; sb[3] += sx;
       let sz = Entity.clip(sb, b2, oz, 2); sb[2] += sz; sb[5] += sz;
@@ -4813,6 +4828,11 @@ class Living extends Entity {
   onLand(d) {
     if (this.slowFall) return;
     const id = this.world.getBlock(Math.floor(this.pos[0]), Math.floor(this.pos[1] - 0.2), Math.floor(this.pos[2]));
+    // PowderSnowBlock.fallOn: only the fall sound, no fall damage, no block debris
+    if (id && BLOCKS[id] && BLOCKS[id].key === 'powder_snow') {
+      if (d >= 4) Sound.ev((this === this.game.player ? 'entity.player.' : 'entity.generic.') + (d < 7 ? 'small_fall' : 'big_fall'), this.pos, 1, 1);
+      return;
+    }
     if (d > 1.5 && id && BLOCKS[id].shape !== SH_LIQUID) {
       const n = Math.min(30, Math.floor(d * 3));
       for (let i = 0; i < n; i++) this.game.particles.spawn('block', this.pos[0] + (Math.random() - 0.5) * this.w, this.pos[1] + 0.1, this.pos[2] + (Math.random() - 0.5) * this.w, (Math.random() - 0.5) * 0.3, 0.1 + Math.random() * 0.1, (Math.random() - 0.5) * 0.3, { id, meta: 0, tint: BLOCKS[id].tint ? this.game.tintAt(Math.floor(this.pos[0]), Math.floor(this.pos[2]), BLOCKS[id].tint) : null });
@@ -5708,6 +5728,28 @@ class Arrow extends Entity {
     if (ITEMS[this.snowball].key === 'egg' && Math.random() < 0.125) { const c = new Mob(this.game, 'chicken', this.pos[0], this.pos[1], this.pos[2]).makeBaby(); c.persistent = true; this.game.addEntity(c); }
   }
   updateRot() { const v = this.vel; this.yaw = Math.atan2(-v[0], -v[2]); this.pitch = Math.atan2(v[1], Math.hypot(v[0], v[2])); }
+  // 26.4.1 Projectile.mayBreak + the blocks' onProjectileHit: an impact projectile (arrow, snowball, egg, ice ball,
+  // trident) shatters decorated pots and chorus flowers; a hanging/full speleothem (icicle, pointed dripstone, sulfur
+  // spike) only breaks to a trident moving faster than 0.6. Gated by the projectiles_can_break_blocks game rule.
+  projectileBreak(x, y, z) {
+    const w = this.world, g = this.game, id = w.getBlock(x, y, z);
+    if (!id) return false;
+    const kind = this.trident ? 'trident' : this.snowball ? ITEMS[this.snowball].key : (this.kind ? null : 'arrow');
+    if (!kind || kind === 'experience_bottle' || kind === 'wind_charge') return false;
+    const key = BLOCKS[id].key;
+    let hit = false;
+    if ((BID.decorated_pot !== undefined && id === BID.decorated_pot) || (BID.chorus_flower !== undefined && id === BID.chorus_flower)) hit = true;
+    else if (typeof BID !== 'undefined' && (id === BID.icicle || key === 'pointed_dripstone' || key === 'sulfur_spike')) {
+      const v = this.vel;
+      hit = !!this.trident && Math.hypot(v[0], v[1], v[2]) > 0.6;
+    }
+    if (!hit) return false;
+    if (typeof g.rule === 'function' && !g.rule('projectiles_can_break_blocks')) return false;
+    if (typeof g.breakBlock === 'function') { g.breakBlock(x, y, z, true, false); if (g.flushMesh) g.flushMesh(); }
+    else { w.setBlock(x, y, z, 0, 0, 1); }
+    if (!this.trident) this.dead = true; // a trident keeps flying through what it smashed
+    return true;
+  }
   tick() {
     this.savePrev(); this.age++;
     if (this.stuck) {
@@ -5747,11 +5789,14 @@ class Arrow extends Entity {
         for (const b of _boxes) if (nx > b[0] && nx < b[3] && ny > b[1] && ny < b[4] && nz > b[2] && nz < b[5]) { inBox = true; break; }
         const bid = this.world.getBlock(Math.floor(nx), Math.floor(ny), Math.floor(nz));
         if (inBox && bid && !IS_FLUID[bid]) {
+          if (this.projectileBreak(Math.floor(nx), Math.floor(ny), Math.floor(nz))) return;
           if (this.snowball) { this.breakSnowball(); this.dead = true; return; }
           this.stuck = true; this.stuckAt = [Math.floor(nx), Math.floor(ny), Math.floor(nz)];
           Sound.arrowHit(this.pos);
           return;
         }
+        // fragile decorations may have no full collision box (pot / chorus flower / a thin icicle): check the cell too
+        if (this.projectileBreak(Math.floor(nx), Math.floor(ny), Math.floor(nz))) return;
       }
       // entity hit
       const inB = (b) => nx > b[0] - 0.15 && nx < b[3] + 0.15 && ny > b[1] && ny < b[4] && nz > b[2] - 0.15 && nz < b[5] + 0.15;
@@ -5785,6 +5830,7 @@ class Arrow extends Entity {
       const bx = Math.floor(nx), by = Math.floor(ny), bz = Math.floor(nz);
       const id = this.world.getBlock(bx, by, bz);
       if (id && BLOCKS[id].solid) {
+        if (this.projectileBreak(bx, by, bz)) return;
         if (this.snowball) { this.breakSnowball(); this.dead = true; return; }
         this.stuck = true; this.stuckAt = [bx, by, bz];
         if (id === 26 && this.shooter && this.shooter.fire > 0) { }
@@ -10394,6 +10440,11 @@ class Game {
     }
     this.armorSounds();
     if (this.tickCount % 20 === 0 && !this.adv['story/obtain_armor'] && p.inv.slots.slice(36).some(s => s && ITEMS[s.id].key.startsWith('iron_'))) this.grant('story/obtain_armor');
+    // 26.4.1 advancement walk_on_powder_snow_with_leather_boots: location trigger while stepping on powder snow in leather boots
+    if (this.tickCount % 20 === 0 && !this.adv['adventure/walk_on_powder_snow_with_leather_boots'] && BID.powder_snow !== undefined && p.onGround && typeof canStandOnPowderSnow === 'function' && canStandOnPowderSnow(p)) {
+      const bs = p.inv.slots[36];
+      if (bs && ITEMS[bs.id] && ITEMS[bs.id].key === 'leather_boots' && this.world.getBlock(Math.floor(p.pos[0]), Math.floor(p.pos[1] - 0.01), Math.floor(p.pos[2])) === BID.powder_snow) advFlag(this, 'snowBoots');
+    }
     if (this.tickCount % 20 === 0) this.guard('advancements', () => this.checkAdvancements());
     // rain splashes
     if (this.dim === 'overworld' && this.weather > 0.2 && this.tickCount % 2 === 0) this.rainParticles();

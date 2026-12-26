@@ -18604,20 +18604,8 @@ function checkWitherBuild(g, x, y, z) {
       }
       if (!Sound.ev('entity.ice_ball.break', this.pos, 0.9, 0.95)) Sound.ev('entity.snowball.break', this.pos, 0.9, 0.95);
       for (let i = 0; i < 10; i++) g.particles.spawn('effect', x, y, z, (Math.random() - 0.5) * 0.35, (Math.random() - 0.3) * 0.3, (Math.random() - 0.5) * 0.35, { col: [170, 220, 255] });
-      // projectiles knock fragile decorations off: icicles, decorated pots, chorus flowers
-      const w = g.world;
-      if (w) {
-        const bx = Math.floor(x), by = Math.floor(y), bz = Math.floor(z);
-        for (const [ox, oy, oz] of [[0, 0, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]]) {
-          const id = w.getBlock(bx + ox, by + oy, bz + oz);
-          if (id === BID.icicle || (BID.decorated_pot !== undefined && id === BID.decorated_pot) || (BID.chorus_flower !== undefined && id === BID.chorus_flower)) {
-            w.setBlock(bx + ox, by + oy, bz + oz, 0, 0, 1);
-            if (g.flushMesh) g.flushMesh();
-            if (id !== BID.chorus_flower) brittleParticles(g, bx + ox, by + oy, bz + oz, 4);
-            break;
-          }
-        }
-      }
+      // (fragile decorations are broken by Arrow.projectileBreak on a direct hit, like vanilla onProjectileHit;
+      // an ice ball no longer knocks them off from a nearby miss, and never breaks an icicle - only a fast trident does)
     };
     const useEq = Game.prototype.useEquipment;
     Game.prototype.useEquipment = function (held, def) {
@@ -18789,7 +18777,9 @@ function checkWitherBuild(g, x, y, z) {
         const r = baseBreak.apply(this, arguments);
         try {
           if (!natural && BID.ice !== undefined && id === BID.ice && !silk && w.getBlock(x, y, z) === 0 && !(typeof this.dryAt === 'function' && this.dryAt(x, z))) {
-            if (below === (typeof WATER !== 'undefined' ? WATER : 9) || below === 10) { w.setBlock(x, y, z, typeof WATER !== 'undefined' ? WATER : 9, 0, 1); if (this.flushMesh) this.flushMesh(); }
+            // #ice_melts_when_destroyed_above is #blocks_motion (nearly every pushable solid block) plus liquids
+            const under = below !== 0 && ((BLOCKS[below] && BLOCKS[below].solid) || (typeof IS_FLUID !== 'undefined' && IS_FLUID[below]));
+            if (under) { w.setBlock(x, y, z, typeof WATER !== 'undefined' ? WATER : 9, 0, 1); if (this.flushMesh) this.flushMesh(); }
           }
         } catch (e) { }
         return r;
@@ -19290,6 +19280,8 @@ const MOB_BUCKET = { cod_bucket: 'cod', salmon_bucket: 'salmon', pufferfish_buck
     const x = Math.floor(this.pos[0]), z = Math.floor(this.pos[2]);
     const inSnow = this.world.getBlock(x, Math.floor(this.pos[1] + 0.1), z) === BID.powder_snow || this.world.getBlock(x, Math.floor(this.pos[1] + this.h * 0.8), z) === BID.powder_snow;
     if (inSnow) {
+      if (this.fire > 0) this.fire = 0; // powder snow extinguishes burning entities (PowderSnowBlock.entityInside)
+      if (typeof canStandOnPowderSnow === 'function' && canStandOnPowderSnow(this)) return;
       this.vel[0] *= 0.9; this.vel[2] *= 0.9; if (this.vel[1] < -0.05) this.vel[1] = -0.05; this.fallDist = 0;
       if (this.jumpHeld) this.vel[1] = 0.1;
     }

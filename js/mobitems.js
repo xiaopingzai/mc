@@ -361,6 +361,8 @@ const MOB_BUCKET = { cod_bucket: 'cod', salmon_bucket: 'salmon', pufferfish_buck
     const x = Math.floor(this.pos[0]), z = Math.floor(this.pos[2]);
     const inSnow = this.world.getBlock(x, Math.floor(this.pos[1] + 0.1), z) === BID.powder_snow || this.world.getBlock(x, Math.floor(this.pos[1] + this.h * 0.8), z) === BID.powder_snow;
     if (inSnow) {
+      if (this.fire > 0) this.fire = 0; // powder snow extinguishes burning entities (PowderSnowBlock.entityInside)
+      if (typeof canStandOnPowderSnow === 'function' && canStandOnPowderSnow(this)) return;
       this.vel[0] *= 0.9; this.vel[2] *= 0.9; if (this.vel[1] < -0.05) this.vel[1] = -0.05; this.fallDist = 0;
       if (this.jumpHeld) this.vel[1] = 0.1;
     }
