@@ -562,11 +562,10 @@ Game.prototype.leaveEnd = function () {
   const end = this.worldMeta.end;
   const go = () => {
     const s = this.player.spawn;
-    this.changeDimension('overworld', [s[0] + 0.5, s[1], s[2] + 0.5], () => {
-      const p = this.player;
-      let y = s[1];
-      while (p.collides(p.box()) && y < HEIGHT) { y++; p.pos[1] = y; }
-      p.prev = [...p.pos];
+    this.changeDimension('overworld', [s[0] + 0.5, clamp(isFinite(s[1]) ? s[1] : 1, 1, HEIGHT - 1), s[2] + 0.5], () => {
+      const p = this.player, x = Math.floor(p.pos[0]), z = Math.floor(p.pos[2]);
+      p.pos[1] = this.spawnStandY(x, z, p.pos[1]); p.vel = [0, 0, 0]; p.fallDist = 0;
+      p.prev = [...p.pos]; p.respawnGround = true;
     });
   };
   // （联机房间里不放片尾名单：否则房主停在名单页，所有客人跟着干等他点按钮）

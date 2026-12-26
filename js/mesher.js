@@ -1,4 +1,7 @@
 'use strict';
+// vanilla 26.4.1 #minecraft:face_occluding_ice_blocks: ice, brittle ice and frosted ice hide their shared face
+// against each other (IceBlock.skipRendering), not only against the same block
+const ICE_FACE_KEYS = { ice: 1, brittle_ice: 1, frosted_ice: 1 };
 // ---------------------------------------------------------------------------
 // Chunk section mesher. Vertex layout (32 bytes):
 //  0 pos f32x3 | 12 uv f32x2 | 20 layer u16, overlay u16 | 24 rgb+shade u8x4 | 28 sky u8, block u8, anim u8, pad
@@ -382,6 +385,7 @@ const Mesher = {
       const nid = ids[np];
       if (SOLIDCUBE[nid]) continue;
       if (b.cullSame && nid === id) continue;
+      if (nid && ICE_FACE_KEYS[b.key] && BLOCKS[nid] && ICE_FACE_KEYS[BLOCKS[nid].key]) continue;
       if (fast && LEAF_BLOCK[nid]) continue;
       // 快速树叶模式里树叶被当作实心不透明面绘制：它后面不透明方块的面（石头/木板等）看不见，也一并剔除
       if (FAST_LEAVES && !single && LEAF_BLOCK[nid] && b.render === 'opaque') continue;
@@ -619,6 +623,7 @@ const Mesher = {
           const nid = ids[np];
           if (SOLIDCUBE[nid] && !single) continue;
           if (nid === id && b.cullSame) continue;
+          if (!single && nid && ICE_FACE_KEYS[b.key] && BLOCKS[nid] && ICE_FACE_KEYS[BLOCKS[nid].key]) continue;
           // 相邻不透明盒模型（台阶、楼梯、雪层、传送门框架等）把当前盒子的这一面完整盖住时剔除
           if (!single && nid) {
             const b0 = bx[0], b1 = bx[1], b2 = bx[2], b3 = bx[3], b4 = bx[4], b5 = bx[5];

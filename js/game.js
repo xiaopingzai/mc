@@ -865,7 +865,7 @@ class Game {
     const input = this.ui.screen ? { fwd: 0, strafe: 0, jump: false, sneak: false, sprint: false } : this.readInput();
     if (this.tickSleep()) { }
     else if (!p.loadedHere()) { p.savePrev(); }
-    else { if (p.respawnGround) this.guard('respawn', () => this.respawnSettle()); this.guard('player', () => p.tick(input)); }
+    else { if (p.respawnGround) this.guard('respawn', () => this.respawnSettle()); if (this._spawnHealed !== this.world) { this._spawnHealed = this.world; this.guard('spawn', () => this.healSpawn()); } this.guard('player', () => p.tick(input)); }
     if (this.legacyBorder) {
       const b = this.legacyBorder, was = [p.pos[0], p.pos[2]];
       p.pos[0] = clamp(p.pos[0], -b, b); p.pos[2] = clamp(p.pos[2], -b, b);
@@ -1828,13 +1828,47 @@ class Game {
     if (p.clearEffects) p.clearEffects();
     setTimeout(() => { if (this.state === 'play') this.ui.open(new DeathScreen(this)); }, 1000);
   }
+  // place the player at a spawn point without trusting unloaded chunks: blockBoxes() stands a solid wall on every
+  // column whose chunk is not there, so the old "while colliding, go up" here climbed that wall to the world top
+  // (384 = y 320 in F3), and without respawnGround the spot stayed a fall/void trap once the chunk came in
+  // (feedback 2026-12-26: "死亡出生点会出现在上空，就是空中，320"). Unloaded: keep the height and settle once loaded.
+  spawnStandY(x, z, y) {
+    const p = this.player, w = this.world;
+    y = isFinite(y) ? Math.floor(y) : 1;
+    if (y < 1) y = 1; if (y > HEIGHT - 1) y = HEIGHT - 1;
+    if (!w.isLoaded(x, z)) return y; // no chunk: nothing trustworthy to collide with
+    let n = 0;
+    while (p && p.collides(p.box()) && y < HEIGHT - 1 && n++ < 64) y++;
+    return y;
+  }
+  // an old save's spawn may still be the old sky height (above the terrain / above the world): bring it down onto
+  // the ground of its own column once that chunk is there, so every later respawn is at the real ground
+  healSpawn() {
+    const p = this.player, w = this.world, m = this.worldMeta;
+    if (!p || !w || !Array.isArray(p.spawn)) return;
+    const s = p.spawn, x = Math.floor(s[0]), z = Math.floor(s[2]);
+    if (!w.isLoaded(x, z)) return;
+    const solid = (yy) => { if (yy < 0 || yy >= HEIGHT) return false; const id = w.getBlock(x, yy, z); return !!(BLOCKS[id] && BLOCKS[id].solid) || IS_FLUID[id]; };
+    let y = Math.floor(s[1]); if (!isFinite(y) || y > HEIGHT - 1) y = HEIGHT - 1; if (y < 1) y = 1;
+    if (solid(y - 1)) return; // the spawn already stands on something (or is in water)
+    let g = y - 1, guard = 0;
+    while (g > 0 && !solid(g) && guard++ < HEIGHT) g--;
+    if (g <= 0) return; // nothing below (void world): leave it alone
+    const gy = Math.min(g + 1, HEIGHT - 1);
+    if (!p.bedSpawn || !solid(s[1] - 1)) p.spawn = [x, gy, z];
+    if (m && !p.bedSpawn) m.spawn = [x, gy, z];
+  }
   respawn() {
     const p = this.player, s = p.spawn;
     if (this.net) { this.net.send({ t: 'respawn' }); p.deathTime = 0; this.ui.close(); return; } // the server places us
     if (this.dim !== 'overworld') {
       p.health = 20; p.food = 20; p.saturation = 5; p.deathTime = 0; p.fire = 0; p.air = 300; p.dead = false;
       this.ui.close();
-      this.changeDimension('overworld', [s[0] + 0.5, s[1], s[2] + 0.5], () => { let y = s[1]; while (p.collides(p.box()) && y < HEIGHT) { y++; p.pos[1] = y; } p.prev = [...p.pos]; });
+      this.changeDimension('overworld', [s[0] + 0.5, clamp(isFinite(s[1]) ? s[1] : 1, 1, HEIGHT - 1), s[2] + 0.5], () => {
+        const x = Math.floor(p.pos[0]), z = Math.floor(p.pos[2]);
+        p.pos[1] = this.spawnStandY(x, z, p.pos[1]); p.vel = [0, 0, 0]; p.fallDist = 0;
+        p.prev = [...p.pos]; p.respawnGround = true;
+      });
       return;
     }
     // a bed broken or gone (where it can be seen now): the world's spawn instead, as vanilla
@@ -1842,10 +1876,9 @@ class Game {
       p.bedSpawn = false; p.spawn = (this.worldMeta && this.worldMeta.spawn) || s; this.ui.message('你的床已丢失或被阻挡', '#FFFFFF');
       return this.respawn();
     }
-    p.pos = [s[0] + 0.5, s[1], s[2] + 0.5]; p.prev = [...p.pos]; p.vel = [0, 0, 0];
+    p.pos = [s[0] + 0.5, clamp(isFinite(s[1]) ? s[1] : 1, 1, HEIGHT - 1), s[2] + 0.5]; p.prev = [...p.pos]; p.vel = [0, 0, 0];
     p.health = 20; p.food = 20; p.saturation = 5; p.deathTime = 0; p.fire = 0; p.air = 300; p.fallDist = 0; p.dead = false;
-    let y = s[1];
-    while (p.collides(p.box()) && y < HEIGHT) { y++; p.pos[1] = y; }
+    p.pos[1] = this.spawnStandY(Math.floor(p.pos[0]), Math.floor(p.pos[2]), p.pos[1]);
     p.prev = [...p.pos];
     p.respawnGround = true;
     this.ui.close();
@@ -1865,14 +1898,26 @@ class Game {
   }
   respawnSettle() {
     const p = this.player, w = this.world, x = Math.floor(p.pos[0]), z = Math.floor(p.pos[2]);
-    if (!w.isLoaded(x, z) || !w.isLoaded(x + 16, z) || !w.isLoaded(x - 16, z)) return;
+    // only the player's own chunk is needed (a 3-chunk gate kept the player hanging in the air at low render
+    // distances / while a neighbour chunk was still being downloaded)
+    if (!w.isLoaded(x, z) || !w.getChunk(x >> 4, z >> 4).lit) return;
     p.respawnGround = false;
     if (p.flying || p.noClip) return;
-    let y = Math.floor(p.pos[1]);
-    while (p.collides(p.box()) && y < HEIGHT) { y++; p.pos[1] = y; }
-    const solid = (yy) => { const id = w.getBlock(x, yy, z); return !!(BLOCKS[id] && BLOCKS[id].solid) || IS_FLUID[id]; };
+    const solid = (yy) => { if (yy < 0 || yy >= HEIGHT) return false; const id = w.getBlock(x, yy, z); return !!(BLOCKS[id] && BLOCKS[id].solid) || IS_FLUID[id]; };
+    let y = Math.min(HEIGHT - 1, Math.max(1, Math.floor(p.pos[1])));
+    let n = 0; while (p.collides(p.box()) && y < HEIGHT - 1 && n++ < 64) y++;
     let g = y - 1; while (g > 0 && !solid(g)) g--;
-    if (y - 1 - g > 1 && g > 0) { p.pos[1] = g + 1; p.vel = [0, 0, 0]; p.fallDist = 0; }
+    if (g > 0) {
+      const gy = Math.min(g + 1, HEIGHT - 1);
+      p.pos[1] = gy; p.vel = [0, 0, 0]; p.fallDist = 0; p.onGround = true;
+      // a saved spawn that was hanging in the air (old 200 / 320 sky values): write the real ground back
+      if (!p.bedSpawn) {
+        const s = p.spawn;
+        if (s && Math.floor(s[0]) === x && Math.floor(s[2]) === z && Math.abs((s[1] || 0) - gy) > 1) {
+          p.spawn = [x, gy, z]; if (this.worldMeta) this.worldMeta.spawn = [x, gy, z];
+        }
+      }
+    } else if (p.pos[1] >= HEIGHT - 1) { p.pos[1] = HEIGHT - 1; p.vel = [0, 0, 0]; p.fallDist = 0; }
     p.prev = [...p.pos];
   }
 
@@ -2855,7 +2900,9 @@ class Game {
     const nightTint = [0.55, 0.62, 0.95];
     if (this.headInWater) {
       const wl = Math.max(0.12, br * ((this.world.getLight(Math.floor(p.pos[0]), Math.floor(p.pos[1] + 1.6), Math.floor(p.pos[2])) >> 4) / 15));
-      fog = [0.05 * wl, 0.18 * wl, 0.45 * wl]; fogNear = -8; fogFar = 96 * clamp(this.waterVision || 0.25, 0.25, 1);
+      // vanilla water fog colour: the biome's minecraft:visual/water_fog_color, default #050533
+      const wf = (vb && vb.waterFog) || [5, 5, 51];
+      fog = [wf[0] / 255 * wl, wf[1] / 255 * wl, wf[2] / 255 * wl]; fogNear = -8; fogFar = 96 * clamp(this.waterVision || 0.25, 0.25, 1);
     } else if (this.headInLava) { fog = [0.6, 0.1, 0]; fogNear = 0.25; fogFar = 1; }
     else if (this.headInPowder) { fog = [0.623, 0.734, 0.785]; fogNear = 0; fogFar = 2; } // (vanilla FogType.POWDER_SNOW)
     // blindness / darkness: black fog a few blocks out

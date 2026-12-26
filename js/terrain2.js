@@ -28,10 +28,12 @@ function initVanillaBiomes(grassMap, foliageMap) {
       grass = [(v >> 16) & 255, (v >> 8) & 255, v & 255];
     }
     const sky = at['minecraft:visual/sky_color'], fog = at['minecraft:visual/fog_color'];
+    const waterFog = at['minecraft:visual/water_fog_color']; // 26.x biome attribute (ice_caves / sulfur_caves / swamp / oceans ...)
     const music = at['minecraft:audio/background_music'];
     VBIOME[id] = {
       name, def: b, cn: D.biome_cn[name] || name, precip: !!b.has_precipitation,
       sky: sky ? hexRGB(sky) : null, fog: fog ? hexRGB(fog) : null,
+      waterFog: waterFog ? hexRGB(waterFog) : null,
       grass, foliage: col(foliageMap, e.foliage_color), swamp: e.grass_color_modifier === 'swamp',
       water: hexRGB(e.water_color || '#3f76e4'),
       music: music && music.default ? music.default.sound.replace('minecraft:', '') : null,

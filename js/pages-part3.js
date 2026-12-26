@@ -2308,6 +2308,15 @@ class CreateWorldScreen extends MenuScreen {
     this.flatOpts = from && from.flatOpts ? { ...from.flatOpts } : { lakes: false, lavaLakes: false, vegetation: false, dungeons: false, bonus: false };
     this.gameRules = from && from.gameRules ? { ...from.gameRules } : {};
   }
+  customLabel() {
+    if (this.worldType !== 'single_biome') return '自定义';
+    const c = allBiomeChoices().find(x => x.key === (this.biome || 'plains'));
+    return '生物群系：' + (c ? c.label : '平原');
+  }
+  customTip() {
+    if (this.worldType === 'single_biome') return ['选择整个世界唯一的生物群系', '可选冰洞、硫磺洞穴、虚空等全部群系'];
+    return ['编辑超平坦的层、生物群系与结构'];
+  }
   layout() {
     const u = this.game.ui, cx = u.w / 2;
     const narrow = u.w < 320;
@@ -2358,8 +2367,8 @@ class CreateWorldScreen extends MenuScreen {
         tip: this.editMode ? ['已有存档不能更换世界类型'] : [...cur.desc, '点开可以选择全部类型'],
         onClick: () => this.game.ui.open(new WorldTypeScreen(this.game, this)) }); yy += rH1 + gap;
       const canCustom = this.worldType === 'flat' || this.worldType === 'flat_all' || this.worldType === 'single_biome';
-      W.push({ x: 6, y: yy, w: W1, h: rH1, label: '自定义', enabled: canCustom && !this.editMode,
-        tip: this.editMode ? ['已有存档不能更换世界生成方式'] : canCustom ? ['编辑超平坦的层、生物群系与结构'] : ['只有超平坦与单一生物群系世界可以自定义'],
+      W.push({ x: 6, y: yy, w: W1, h: rH1, label: () => this.customLabel(), enabled: canCustom && !this.editMode,
+        tip: this.editMode ? ['已有存档不能更换世界生成方式'] : canCustom ? this.customTip() : ['只有超平坦与单一生物群系世界可以自定义'],
         onClick: () => { if (this.worldType === 'single_biome') this.game.ui.open(new SingleBiomeScreen(this.game, this)); else this.game.ui.open(new FlatCustomizeScreen(this.game, this)); } }); yy += rH1 + gap + 8;
       this.field = { x: 6, y: yy, w: W1, h: fieldH }; this.fieldLabel = ['世界生成器的种子', yy - 10]; yy += fieldH + 8;
       W.push({ x: 6, y: yy, w: W1, h: rH1, label: () => '生成结构：' + (dbg || !this.structures ? '关' : '开'), enabled: !dbg && !this.editMode,
@@ -2379,8 +2388,8 @@ class CreateWorldScreen extends MenuScreen {
         tip: this.editMode ? ['已有存档不能更换世界类型'] : [...cur.desc, '点开可以选择全部类型'],
         onClick: () => this.game.ui.open(new WorldTypeScreen(this.game, this)) });
       const canCustom = this.worldType === 'flat' || this.worldType === 'flat_all' || this.worldType === 'single_biome';
-      W.push({ x: cw + 160, y, w: 150, h: rH, label: '自定义', enabled: canCustom && !this.editMode,
-        tip: this.editMode ? ['已有存档不能更换世界生成方式'] : canCustom ? ['编辑超平坦的层、生物群系与结构'] : ['只有超平坦与单一生物群系世界可以自定义'],
+      W.push({ x: cw + 160, y, w: 150, h: rH, label: () => this.customLabel(), enabled: canCustom && !this.editMode,
+        tip: this.editMode ? ['已有存档不能更换世界生成方式'] : canCustom ? this.customTip() : ['只有超平坦与单一生物群系世界可以自定义'],
         onClick: () => { if (this.worldType === 'single_biome') this.game.ui.open(new SingleBiomeScreen(this.game, this)); else this.game.ui.open(new FlatCustomizeScreen(this.game, this)); } });
       this.field = { x: cx - 154, y: fieldY, w: 308, h: fieldH }; this.fieldLabel = ['世界生成器的种子', fieldY - 10];
       W.push({ x: cw, y: structY, w: 310, h: rH, label: () => '生成结构：' + (dbg || !this.structures ? '关' : '开'), enabled: !dbg && !this.editMode,
@@ -2556,8 +2565,11 @@ class WorldTypeScreen extends MenuScreen {
   drawExtra(ui) {
     const t = WORLD_TYPE_LIST.find(x => x.key === this.parent.worldType) || WORLD_TYPE_LIST[0];
     let y = (this.listBottom || (34 + WORLD_TYPE_LIST.length * 24)) + 3;
+    // 单一生物群系：把当前选中的群系直接写在这里，不用再点进自定义才知道选了什么
+    const desc = t.desc.slice();
+    if (t.key === 'single_biome') { const c = allBiomeChoices().find(x => x.key === (this.parent.biome || 'plains')); desc.push('当前生物群系：' + (c ? c.label : '平原')); }
     // 只剩一两行的高度时只画放得下的说明，别压到“完成”上
-    for (const line of t.desc) {
+    for (const line of desc) {
       if (y + 9 > ui.h - 30) break;
       Font.center(ui.ctx, fitText(line, ui.w - 16), ui.w / 2, y, '#A0A0A0'); y += 11;
     }
@@ -2824,7 +2836,7 @@ class FlatCustomizeScreen extends MenuScreen {
   onEsc() { this.game.ui.open(this.parent); }
 }
 
-// 原版 single_biome_surface：选择唯一生物群系（全部 68 种，含 26.3 斑驳森林、26.4 冰洞与虚空）
+// 原版 single_biome_surface：选择唯一生物群系（全部 68 种：含 26.3 斑驳森林、26.4 冰洞、硫磺洞穴与虚空）
 function allBiomeChoices() {
   const D = self.WG_DATA || {}, cn = D.biome_cn || {}, order = D.biome_order || [];
   const out = [{ key: 'the_void', label: cn.the_void || '虚空' }];
@@ -2887,8 +2899,10 @@ class SingleBiomeScreen extends MenuScreen {
     if (this.drag && !this.drag.moved) {
       const li = this.drag.li;
       if (li >= 0 && li < this.list.length) {
-        Sound.click(); this.sel = this.list[li].key; if (this.parent) this.parent.biome = this.sel;
+        // 只改本页的选择；按「完成」才写回创建界面（以前点一行就直接写进 parent，点「取消」也改掉了生物群系）
+        Sound.click(); this.sel = this.list[li].key;
         const si = this.list.findIndex(x => x.key === this.sel); this._selIndex = si < 0 ? 0 : si;
+        this.scroll = clamp(this.scroll, 0, this.maxScroll || 0);
         this.layout();
       }
     }
@@ -7868,11 +7882,10 @@ Game.prototype.leaveEnd = function () {
   const end = this.worldMeta.end;
   const go = () => {
     const s = this.player.spawn;
-    this.changeDimension('overworld', [s[0] + 0.5, s[1], s[2] + 0.5], () => {
-      const p = this.player;
-      let y = s[1];
-      while (p.collides(p.box()) && y < HEIGHT) { y++; p.pos[1] = y; }
-      p.prev = [...p.pos];
+    this.changeDimension('overworld', [s[0] + 0.5, clamp(isFinite(s[1]) ? s[1] : 1, 1, HEIGHT - 1), s[2] + 0.5], () => {
+      const p = this.player, x = Math.floor(p.pos[0]), z = Math.floor(p.pos[2]);
+      p.pos[1] = this.spawnStandY(x, z, p.pos[1]); p.vel = [0, 0, 0]; p.fallDist = 0;
+      p.prev = [...p.pos]; p.respawnGround = true;
     });
   };
   // （联机房间里不放片尾名单：否则房主停在名单页，所有客人跟着干等他点按钮）
@@ -18488,6 +18501,8 @@ function checkWitherBuild(g, x, y, z) {
     const g = e && e.game, w = g && g.world;
     if (!g || !w || BID.brittle_ice === undefined || e.dead || !e.onGround || e.inWater) return;
     if (NO_BRITTLE_CRACK.has(String(e.type || ''))) return;
+    // vanilla: only players crack brittle ice unless the mob_griefing game rule is on
+    if (!(e instanceof Player) && typeof g.rule === 'function' && !g.rule('mob_griefing')) return;
     const x = Math.floor(e.pos[0]), z = Math.floor(e.pos[2]), y = Math.floor(e.pos[1] - 0.08);
     if (y < 0 || w.getBlock(x, y, z) !== BID.brittle_ice) return;
     const sch = brittleSched(g), k = bkey(x, y, z), now = g.tickCount || 0;

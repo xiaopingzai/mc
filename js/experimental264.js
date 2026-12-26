@@ -436,6 +436,8 @@
     const g = e && e.game, w = g && g.world;
     if (!g || !w || BID.brittle_ice === undefined || e.dead || !e.onGround || e.inWater) return;
     if (NO_BRITTLE_CRACK.has(String(e.type || ''))) return;
+    // vanilla: only players crack brittle ice unless the mob_griefing game rule is on
+    if (!(e instanceof Player) && typeof g.rule === 'function' && !g.rule('mob_griefing')) return;
     const x = Math.floor(e.pos[0]), z = Math.floor(e.pos[2]), y = Math.floor(e.pos[1] - 0.08);
     if (y < 0 || w.getBlock(x, y, z) !== BID.brittle_ice) return;
     const sch = brittleSched(g), k = bkey(x, y, z), now = g.tickCount || 0;
