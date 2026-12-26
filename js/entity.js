@@ -719,6 +719,8 @@ const MOB_TYPES = {
   skeleton: { cn: '骷髅', hp: 20, w: 0.6, h: 1.99, speed: 0.25, model: 'skeleton', hostile: true, burns: true, ranged: true, drops: [['bone', 0, 2], ['arrow', 0, 2]], scale: 0.9375 },
   creeper: { cn: '苦力怕', hp: 20, w: 0.6, h: 1.7, speed: 0.25, model: 'creeper', hostile: true, drops: [['gunpowder', 0, 2]], scale: 1 },
   spider: { cn: '蜘蛛', hp: 16, w: 1.4, h: 0.9, speed: 0.3, model: 'spider', hostile: true, attack: 2, climbs: true, drops: [['string', 0, 2]], scale: 1 },
+  // 26.4.1 玩家模型（Mannequin）：玩家外观的装饰实体（Steve 皮肤、可摆姿势、无 AI），由 decor.js 的 Mannequin 类接住
+  mannequin: { cn: '玩家模型', hp: 20, w: 0.6, h: 1.8, speed: 0, model: 'steve', tex: 'steve', drops: [], scale: 0.9375 },
 };
 
 class Mob extends Living {

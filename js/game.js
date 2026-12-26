@@ -3308,6 +3308,11 @@ class Game {
       if ((e._ticksFrozen || e.frozenT || 0) >= 140) M4.rotY(m, Math.cos(Math.floor((e.age || 0) + a) * 3.25) * Math.PI * 0.4 * Math.PI / 180);
       // swimming / crawling: lie forward (tilted with the view while swimming), like vanilla's setupRotations
       const sw = pl ? lerp(e.prevSwimAmt || 0, e.swimAmt || 0, a) : 0;
+      // 26.4.1 玩家模型（Mannequin）的姿势：睡 / 游 / 鞘翅滑翔时整个人躺平（照抄下面玩家游泳、滑翔的摆放）
+      if (typeof Mannequin !== 'undefined' && e instanceof Mannequin) {
+        if (e.mPose === 'sleeping') { M4.rotX(m, Math.PI / 2); M4.translate(m, 0, 0, -0.3); }
+        else if (e.mPose === 'swimming' || e.mPose === 'fall_flying') { M4.rotX(m, -Math.PI / 2); M4.translate(m, 0, -1, 0.3); }
+      }
       if (pl && e.gliding) {
         // gliding: lying along the view like swimming (vanilla setupRotations for fall flying, eased in);
         // the elytra named Dinnerbone or Grumm flies upside down (the easter egg)

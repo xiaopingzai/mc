@@ -5222,6 +5222,8 @@ const MOB_TYPES = {
   skeleton: { cn: '骷髅', hp: 20, w: 0.6, h: 1.99, speed: 0.25, model: 'skeleton', hostile: true, burns: true, ranged: true, drops: [['bone', 0, 2], ['arrow', 0, 2]], scale: 0.9375 },
   creeper: { cn: '苦力怕', hp: 20, w: 0.6, h: 1.7, speed: 0.25, model: 'creeper', hostile: true, drops: [['gunpowder', 0, 2]], scale: 1 },
   spider: { cn: '蜘蛛', hp: 16, w: 1.4, h: 0.9, speed: 0.3, model: 'spider', hostile: true, attack: 2, climbs: true, drops: [['string', 0, 2]], scale: 1 },
+  // 26.4.1 玩家模型（Mannequin）：玩家外观的装饰实体（Steve 皮肤、可摆姿势、无 AI），由 decor.js 的 Mannequin 类接住
+  mannequin: { cn: '玩家模型', hp: 20, w: 0.6, h: 1.8, speed: 0, model: 'steve', tex: 'steve', drops: [], scale: 0.9375 },
 };
 
 class Mob extends Living {
@@ -12838,6 +12840,11 @@ class Game {
       if ((e._ticksFrozen || e.frozenT || 0) >= 140) M4.rotY(m, Math.cos(Math.floor((e.age || 0) + a) * 3.25) * Math.PI * 0.4 * Math.PI / 180);
       // swimming / crawling: lie forward (tilted with the view while swimming), like vanilla's setupRotations
       const sw = pl ? lerp(e.prevSwimAmt || 0, e.swimAmt || 0, a) : 0;
+      // 26.4.1 玩家模型（Mannequin）的姿势：睡 / 游 / 鞘翅滑翔时整个人躺平（照抄下面玩家游泳、滑翔的摆放）
+      if (typeof Mannequin !== 'undefined' && e instanceof Mannequin) {
+        if (e.mPose === 'sleeping') { M4.rotX(m, Math.PI / 2); M4.translate(m, 0, 0, -0.3); }
+        else if (e.mPose === 'swimming' || e.mPose === 'fall_flying') { M4.rotX(m, -Math.PI / 2); M4.translate(m, 0, -1, 0.3); }
+      }
       if (pl && e.gliding) {
         // gliding: lying along the view like swimming (vanilla setupRotations for fall flying, eased in);
         // the elytra named Dinnerbone or Grumm flies upside down (the easter egg)

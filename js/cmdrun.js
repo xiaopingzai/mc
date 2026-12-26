@@ -476,9 +476,19 @@ const CMD_RUN = {
     else if (t === 'experience_orb' && typeof ExperienceOrb !== 'undefined') { this.dropXp(pos[0], pos[1], pos[2], 1); ctx.say('已召唤新的经验球'); return; }
     else if (MOB_TYPES[t]) { e = createMob(this, t, pos[0], pos[1], pos[2]); if (e) e.persistent = true; }
     if (!e) cmdFail('无法召唤实体：' + t);
-    const nm = /CustomName:"([^"]*)"|CustomName:'([^']*)'/.exec(a.slice(4).join(' '));
+    const extra = a.slice(4).join(' ');
+    const nm = /CustomName:"([^"]*)"|CustomName:'([^']*)'/.exec(extra);
     if (nm) e.customName = nm[1] || nm[2];
-    if (/NoAI:1b|NoAI:true/.test(a.slice(4).join(' '))) e.noAI = true;
+    if (/NoAI:1b|NoAI:true/.test(extra)) e.noAI = true;
+    // 26.4.1 玩家模型（Mannequin）的 NBT：pose / immovable / description / hide_description（也接受原版大写写法）
+    if (typeof Mannequin !== 'undefined' && e instanceof Mannequin) {
+      const pm = /[Pp]ose\s*:\s*"([a-z_]+)"/.exec(extra);
+      if (pm) e.mPose = pm[1];
+      if (/[Ii]mmovable\s*:\s*(1b|true|1)/.test(extra)) e.immovable = true;
+      const dm = /[Dd]escription\s*:\s*(?:"([^"]*)"|\{\s*"?text"?\s*:\s*"([^"]*)")/.exec(extra);
+      if (dm) e.mDesc = dm[1] || dm[2];
+      if (/[Hh]ide_description\s*:\s*(1b|true|1)/.test(extra)) e.descShown = false;
+    }
     this.addEntity(e);
     ctx.say('已召唤新的' + cmdName(this, e));
   },

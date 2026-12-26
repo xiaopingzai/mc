@@ -192,6 +192,63 @@ class ArmorStand extends Entity {
     if (fake.armorItems.some(s => s)) drawVArmor(g, r, fake, md, m, l, env, null);
   }
 }
+// ---- mannequin (26.4.1) -----------------------------------------------------------------------------------------
+// a player-shaped decoration entity (net/minecraft/world/entity/decoration/Mannequin extends Avatar): drawn through
+// drawMob's humanoid path with the default Steve skin, no AI of its own, falls with gravity, 20 health and no drops;
+// poses standing / crouching / swimming / fall_flying / sleeping; a name plate "NPC" (its description) below it.
+class Mannequin extends Mob {
+  constructor(g, x, y, z) {
+    super(g, 'mannequin', x, y, z);
+    this.w = 0.6; this.h = 1.8; this.persistent = true; this.immovable = false;
+    this.mPose = 'standing'; this.mDesc = { text: 'NPC' }; this.descShown = true; this.profile = null;
+    this.yaw = 0; this.bodyYaw = 0; this.headYaw = 0; this.pitch = 0;
+  }
+  descText() { const d = this.mDesc; if (!this.descShown || d == null) return null; return typeof d === 'string' ? d : (d.text || (d.translate && zhT(d.translate, 'NPC')) || 'NPC'); }
+  pose() {
+    const P = { head: { rx: this.pitch || 0, ry: this.headYaw || 0 }, body: {}, rarm: {}, larm: {}, rleg: {}, lleg: {} };
+    if (this.mPose === 'crouching') {
+      P.head.t = [0, -4.2 / 16, 0];
+      P.body.t = [0, -1.73 / 16, 5.75 / 16]; P.body.rx = -0.5;
+      for (const k of ['rarm', 'larm']) { P[k].t = [0, -3.2 / 16, 0]; P[k].rx = -0.4; }
+      for (const k of ['rleg', 'lleg']) P[k].t = [0, -0.2 / 16, 4 / 16];
+    } else if (this.mPose === 'swimming') {
+      if (typeof swimLimbs === 'function') swimLimbs(P, 0, false);
+    } else if (this.mPose === 'fall_flying') {
+      P.rarm = { rx: 0.15, rz: -1.15 }; P.larm = { rx: 0.15, rz: 1.15 }; P.rleg = { rx: 0.12 }; P.lleg = { rx: -0.12 };
+    } else if (this.mPose === 'sleeping') {
+      P.rarm = { rx: 0.1 }; P.larm = { rx: 0.1 }; P.head = { rx: 0, ry: 0 };
+    }
+    return P;
+  }
+  tick() {
+    this.savePrev(); this.age++;
+    if (this.hurtTime > 0) this.hurtTime--;
+    if (!this.immovable) { this.vel[1] -= 0.04; this.move(0, this.vel[1], 0); this.vel[1] *= 0.98; if (this.onGround) this.vel[1] = 0; }
+    if (this.deathTime > 0 && ++this.deathTime > 20) this.dead = true;
+  }
+  saveData() { return { p: this.mPose, i: this.immovable ? 1 : 0, d: this.mDesc, ds: this.descShown ? 1 : 0, y: this.yaw }; }
+  loadData(o) {
+    if (!o) return;
+    if (o.p) this.mPose = o.p;
+    this.immovable = !!o.i;
+    if (o.d !== undefined) this.mDesc = o.d;
+    this.descShown = o.ds !== 0;
+    if (o.y !== undefined) this.yaw = o.y;
+  }
+}
+(() => {
+  // the vanilla pose transforms of a mannequin that drawMob otherwise only knows for the player (sleeping / swimming /
+  // fall flying): lying flat instead of upright
+  const _dm = Game.prototype.drawMob;
+  Game.prototype.drawMob = function (e, ip, a, env, l) {
+    const r = _dm.call(this, e, ip, a, env, l);
+    if (e instanceof Mannequin && e.descShown && e.deathTime === 0 && this.drawNameTag) {
+      const t = e.descText(); if (t) this.drawNameTag(e, ip, t, { dy: -0.3, max: 32 });
+    }
+    return r;
+  };
+})();
+
 // placing them (and frames, paintings) from items; recreated from saves by type
 (() => {
   const prev = createMob;
@@ -199,6 +256,7 @@ class ArmorStand extends Entity {
     if (type === 'item_frame' || type === 'glow_item_frame') return new ItemFrame(game, Math.floor(x), Math.floor(y), Math.floor(z), 4, type === 'glow_item_frame');
     if (type === 'painting') return new Painting(game, Math.floor(x), Math.floor(y), Math.floor(z), 4, null);
     if (type === 'armor_stand') return new ArmorStand(game, x, y, z);
+    if (type === 'mannequin') return new Mannequin(game, x, y, z);
     if (type === 'leash_knot') { const k = new LeashKnot(game, Math.floor(x), Math.floor(y), Math.floor(z)); k.keepSaved = true; k.type = 'leash_knot'; return k; }
     return prev(game, type, x, y, z);
   };
