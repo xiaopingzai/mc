@@ -234,7 +234,7 @@ else{W.addEventListener("load",arm,false);}
   // 给页面 URL 固定带上当前版本号；和 .htaccess 的 no-store 配合，避免旧 index.html 被长期复用
   (function () {
     if (location.protocol === 'file:') return;
-    var V = '20261226g';
+    var V = '20261226h';
     try {
       var u = new URL(location.href);
       if (u.searchParams.get('v') === V) return;
@@ -666,14 +666,14 @@ else{W.addEventListener("load",arm,false);}
   // 网络优先、缓存兜底：每次打开先向线路取当前版本，只有所有线路都失败（离线）才使用 Cache API 的上一份可用分片；
   // 网络返回的代码执行失败会自动清掉缓存重下。
   (function () {
-    var VERSION = '20261226g';
+    var VERSION = '20261226h';
     var ALL_FILES = [
-      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261226g.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261226g.js?v=' + VERSION, local: 'js/min/pages-part1-20261226g.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1-20261226g.js?v=' + VERSION, size: 3966924, net: 1733051 },
-      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261226g.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261226g.js?v=' + VERSION, local: 'js/min/pages-part2-20261226g.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2-20261226g.js?v=' + VERSION, size: 4148575, net: 407563 },
-      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261226g.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261226g.js?v=' + VERSION, local: 'js/min/pages-part3-20261226g.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3-20261226g.js?v=' + VERSION, size: 5298365, net: 1495379 },
-      { key: 'part4', lazy: true, cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part4-20261226g.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part4-20261226g.js?v=' + VERSION, local: 'js/min/pages-part4-20261226g.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part4-20261226g.js?v=' + VERSION, size: 6824956, net: 1837313 },
-      { key: 'part5', lazy: true, cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part5-20261226g.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part5-20261226g.js?v=' + VERSION, local: 'js/min/pages-part5-20261226g.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part5-20261226g.js?v=' + VERSION, size: 873296, net: 535183 },
-      { key: 'part6', lazy: true, cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part6-20261226g.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part6-20261226g.js?v=' + VERSION, local: 'js/min/pages-part6-20261226g.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part6-20261226g.js?v=' + VERSION, size: 4365485, net: 1322575 },
+      { key: 'part1', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261226h.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part1-20261226h.js?v=' + VERSION, local: 'js/min/pages-part1-20261226h.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part1-20261226h.js?v=' + VERSION, size: 3966924, net: 1733051 },
+      { key: 'part2', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261226h.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part2-20261226h.js?v=' + VERSION, local: 'js/min/pages-part2-20261226h.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part2-20261226h.js?v=' + VERSION, size: 4149401, net: 407834 },
+      { key: 'part3', cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261226h.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part3-20261226h.js?v=' + VERSION, local: 'js/min/pages-part3-20261226h.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part3-20261226h.js?v=' + VERSION, size: 5299159, net: 1495633 },
+      { key: 'part4', lazy: true, cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part4-20261226h.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part4-20261226h.js?v=' + VERSION, local: 'js/min/pages-part4-20261226h.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part4-20261226h.js?v=' + VERSION, size: 6824956, net: 1837313 },
+      { key: 'part5', lazy: true, cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part5-20261226h.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part5-20261226h.js?v=' + VERSION, local: 'js/min/pages-part5-20261226h.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part5-20261226h.js?v=' + VERSION, size: 873296, net: 535183 },
+      { key: 'part6', lazy: true, cdn: 'https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part6-20261226h.js?v=' + VERSION, alt: 'https://ghproxy.net/https://raw.githubusercontent.com/xiaopingzai/mc/main/js/min/pages-part6-20261226h.js?v=' + VERSION, local: 'js/min/pages-part6-20261226h.js?v=' + VERSION, cdn2: 'https://cdn.jsdelivr.net/gh/xiaopingzai/mc@main/js/min/pages-part6-20261226h.js?v=' + VERSION, size: 4365485, net: 1322575 },
     ];
     // 之前已经把语言设成简体/繁体以外的玩家：语言词典必须跟着核心一起加载，标题界面才不会先显示中文。
     var NEED_LANG = false;

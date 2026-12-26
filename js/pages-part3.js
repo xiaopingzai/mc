@@ -19431,20 +19431,52 @@ const MOB_BUCKET = { cod_bucket: 'cod', salmon_bucket: 'salmon', pufferfish_buck
     return _use.call(this);
   };
 })();
-// powder snow: things sink into it (freezing itself is handled by the single 26.4.1 ticksFrozen system in
-// experimental264.js — keeping a second counter/damage timer here caused double freeze damage in snow)
+// powder snow: PowderSnowBlock.entityInside - a living thing whose own block (the feet block, Entity.getInBlockState)
+// is powder snow is "stuck in the block": Entity.move scales that tick's movement by (0.9, 1.5, 0.9), zeroes the
+// velocity and clears the fall distance (makeStuckInBlock), kicks up snowflake particles while moving, cannot jump
+// out, and a burning entity destroys the powder snow block and is put out (mob_griefing for mobs, players always; a
+// spectator does not interact). (Freezing itself is the single 26.4.1 ticksFrozen system in experimental264.js.)
 (() => {
   const _bt = Living.prototype.baseTick;
   Living.prototype.baseTick = function () {
     _bt.call(this);
     if (BID.powder_snow === undefined) return;
-    const x = Math.floor(this.pos[0]), z = Math.floor(this.pos[2]);
-    const inSnow = this.world.getBlock(x, Math.floor(this.pos[1] + 0.1), z) === BID.powder_snow || this.world.getBlock(x, Math.floor(this.pos[1] + this.h * 0.8), z) === BID.powder_snow;
-    if (inSnow) {
-      if (this.fire > 0) this.fire = 0; // powder snow extinguishes burning entities (PowderSnowBlock.entityInside)
-      if (typeof canStandOnPowderSnow === 'function' && canStandOnPowderSnow(this)) return;
-      this.vel[0] *= 0.9; this.vel[2] *= 0.9; if (this.vel[1] < -0.05) this.vel[1] = -0.05; this.fallDist = 0;
-      if (this.jumpHeld) this.vel[1] = 0.1;
+    const w = this.world, fx = Math.floor(this.pos[0]), fy = Math.floor(this.pos[1]), fz = Math.floor(this.pos[2]);
+    const g = this.game, feetSnow = w.getBlock(fx, fy, fz) === BID.powder_snow;
+    if (feetSnow) {
+      this.stuckMult = [0.9, 1.5, 0.9];
+      this.fallDist = 0;
+      // (baseTick runs right after savePrev, so pos === prev here: the tick's own displacement is kept from the last call)
+      const mx = this._snowPx === undefined ? 0 : this.pos[0] - this._snowPx, mz = this._snowPz === undefined ? 0 : this.pos[2] - this._snowPz;
+      if ((mx !== 0 || mz !== 0) && Math.random() < 0.5 && g && g.particles) {
+        g.particles.spawn('snowflake', this.pos[0], fy + 1, this.pos[2],
+          (Math.random() * 2 - 1) * 0.083333336, 0.05, (Math.random() * 2 - 1) * 0.083333336, null);
+      }
+    }
+    this._snowPx = this.pos[0]; this._snowPz = this.pos[2];
+    if (this.fire > 0) {
+      let bp = feetSnow ? [fx, fy, fz] : null;
+      if (!bp) {
+        // a head / body block of powder snow still puts the entity out and is destroyed (checkInsideBlocks visits
+        // every block the bounding box intersects)
+        const b = this.box();
+        const x0 = Math.floor(b[0] + 0.001), x1 = Math.floor(b[3] - 0.001), y0 = Math.floor(b[1] + 0.001), y1 = Math.floor(b[4] - 0.001), z0 = Math.floor(b[2] + 0.001), z1 = Math.floor(b[5] - 0.001);
+        for (let x = x0; x <= x1 && !bp; x++) for (let z = z0; z <= z1 && !bp; z++) for (let y = y0; y <= y1; y++) if (w.getBlock(x, y, z) === BID.powder_snow) { bp = [x, y, z]; break; }
+      }
+      if (bp) {
+        const isP = g && this === g.player;
+        const may = isP ? g.mode !== 'spectator' : true;
+        const rule = g && typeof g.rule === 'function' ? g.rule('mob_griefing') !== false : true;
+        if (may && (isP || rule)) {
+          w.setBlock(bp[0], bp[1], bp[2], 0, 0);
+          if (g) {
+            if (g.particles) g.particles.blockBreak(bp[0], bp[1], bp[2], BID.powder_snow, 0);
+            Sound.block('break', BLOCKS[BID.powder_snow].sound, [bp[0] + 0.5, bp[1] + 0.5, bp[2] + 0.5]);
+            if (g.flushMesh) g.flushMesh();
+          }
+        }
+        this.fire = 0;
+      }
     }
   };
 })();

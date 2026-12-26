@@ -12,7 +12,7 @@ function cellWet(c, x, y, z) { return y >= 0 && y < HEIGHT && !!(c && c.wl && c.
 function blockBy(w, c, fx, fz, x, y, z) { return ((x ^ fx) | (z ^ fz)) >> 4 ? w.getBlock(x, y, z) : cellB(w, c, x, y, z); }
 // 26.4.1 powder_snow_walkable_mobs: these mob types (and any living thing in leather boots) stand on powder snow
 // instead of sinking into it (vanilla PowderSnowBlock.getCollisionShape / canEntityWalkOnPowderSnow). blockBoxes takes
-// a flag so only their collision / movement sees the block as solid; every other entity still sinks.
+// a descriptor so only their collision / movement sees the block as solid; every other entity still sinks.
 const POWDER_SNOW_WALKABLE = new Set(['rabbit', 'endermite', 'silverfish', 'fox', 'frostbite']);
 // inventory armour slots 36..39 are helmet, chestplate, leggings, boots (vanilla EquipmentSlot.FEET = 39; 36 is the
 // helmet - checking 36 here made leather boots sink and a leather helmet float); mobs / remote players keep the four
@@ -28,10 +28,26 @@ function canStandOnPowderSnow(e) {
   if (Array.isArray(e.armorItems) && isLeatherBoots(e.armorItems[3])) return true;
   return false;
 }
+// vanilla PowderSnowBlock.getCollisionShape for one entity, as the shape blockBoxes puts down for a powder_snow block:
+//   0 none - everything sinks into the block (no boots, or sneaking: Entity.isDescending() is the shift key, so a
+//            crouching player drops through powder snow even in leather boots)
+//   1 1x1 cube - only when the entity is above the block (EntityCollisionContext.isAbove: entityBottom > y + 1 - 1e-5);
+//            walking into a powder snow block from the side still sinks in, it is not a step to climb
+//   2 0.9 high - an entity that has fallen more than 2.5 blocks lands on the block (FALLING_COLLISION_SHAPE) before
+//            it slowly sinks; no fall damage (PowderSnowBlock.fallOn)
+//   3 1x1 cube always - falling blocks (FallingBlockEntity) rest on powder snow and turn into a block on top of it
+const _powMove = { mode: 0, bottom: 0 }, _powCol = { mode: 0, bottom: 0 };
+function powderModeFor(e) {
+  if (!e) return 0;
+  if (e.fallDist > 2.5) return 2;
+  if (typeof FallingBlock !== 'undefined' && e instanceof FallingBlock) return 3;
+  if (e.sneaking || !canStandOnPowderSnow(e)) return 0;
+  return 1;
+}
 // The collision boxes of the blocks in a region (a wall for a column not loaded) into out. The box arrays are out's
 // own (out.pool), filled again by its next call: each move made 10-30 new arrays and copied the list - with ~100
 // mobs about a third of the entity tick went to allocating and to the map lookups (profiled 2026-11-03)
-function blockBoxes(world, x0, y0, z0, x1, y1, z1, out, powderSolid) {
+function blockBoxes(world, x0, y0, z0, x1, y1, z1, out, powder) {
   const pool = out.pool || (out.pool = []);
   let n = 0;
   const ix0 = Math.floor(x0), iy0 = Math.floor(y0) - 1, iz0 = Math.floor(z0);
@@ -44,7 +60,10 @@ function blockBoxes(world, x0, y0, z0, x1, y1, z1, out, powderSolid) {
       if (!id) continue;
       const b = BLOCKS[id];
       if (!b.solid) {
-        if (powderSolid && b.key === 'powder_snow') n = boxPut(out, pool, n, x, y, z, x + 1, y + 1, z + 1);
+        if (powder && powder.mode && b.key === 'powder_snow') {
+          if (powder.mode === 2) n = boxPut(out, pool, n, x, y, z, x + 1, y + 0.9, z + 1);
+          else if (powder.mode === 3 || powder.bottom > y + 1 - 1e-5) n = boxPut(out, pool, n, x, y, z, x + 1, y + 1, z + 1);
+        }
         continue;
       }
       if (b.shape === SH_BOXES || b.shape === SH_MODEL) {
@@ -81,7 +100,8 @@ class Entity {
   ipos(a) { return [lerp(this.prev[0], this.pos[0], a), lerp(this.prev[1], this.pos[1], a), lerp(this.prev[2], this.pos[2], a)]; }
 
   collides(bb) {
-    blockBoxes(this.world, bb[0], bb[1], bb[2], bb[3], bb[4], bb[5], _boxes, canStandOnPowderSnow(this));
+    _powCol.mode = powderModeFor(this); _powCol.bottom = bb[1];
+    blockBoxes(this.world, bb[0], bb[1], bb[2], bb[3], bb[4], bb[5], _boxes, _powCol);
     for (const b of _boxes) if (bb[0] < b[3] && bb[3] > b[0] && bb[1] < b[4] && bb[4] > b[1] && bb[2] < b[5] && bb[5] > b[2]) return true;
     return false;
   }
@@ -98,7 +118,15 @@ class Entity {
 
   move(dx, dy, dz) {
     if (this.noClip) { this.pos[0] += dx; this.pos[1] += dy; this.pos[2] += dz; return; }
-    const powderSolid = canStandOnPowderSnow(this);
+    // vanilla Entity.move + makeStuckInBlock: inside powder snow this tick's movement is scaled (0.9, 1.5, 0.9), the
+    // velocity is zeroed and the fall distance cleared (PowderSnowBlock.entityInside)
+    if (this.stuckMult) {
+      const m = this.stuckMult; this.stuckMult = null;
+      dx *= m[0]; dy *= m[1]; dz *= m[2];
+      if (this.vel) { this.vel[0] = 0; this.vel[1] = 0; this.vel[2] = 0; }
+      this.fallDist = 0;
+    }
+    _powMove.mode = powderModeFor(this); _powMove.bottom = this.pos[1];
     // sneaking: don't walk off edges
     if (this.sneakEdge && this.onGround && !this.flying) {
       const step = 0.05, dx0 = dx, dz0 = dz;
@@ -116,7 +144,7 @@ class Entity {
     const ox = dx, oy = dy, oz = dz;
     const bb = this.box();
     const boxes = blockBoxes(this.world, Math.min(bb[0], bb[0] + dx) - 0.01, Math.min(bb[1], bb[1] + dy) - 0.01, Math.min(bb[2], bb[2] + dz) - 0.01,
-      Math.max(bb[3], bb[3] + dx) + 0.01, Math.max(bb[4], bb[4] + dy) + 0.01, Math.max(bb[5], bb[5] + dz) + 0.01, _moveBoxes, powderSolid);
+      Math.max(bb[3], bb[3] + dx) + 0.01, Math.max(bb[4], bb[4] + dy) + 0.01, Math.max(bb[5], bb[5] + dz) + 0.01, _moveBoxes, _powMove);
     // boats and minecarts are solid to the player, as vanilla (canBeCollidedWith): one can stand on one - it went through them into
     // the water, "船没有碰撞箱，站上去会沉下去" (feedback 2026-11-01/02). Not to its own rider; a box already overlapped
     // doesn't hold anyone back (clip only stops what comes from outside)
@@ -129,7 +157,7 @@ class Entity {
     if (this.stepHeight > 0 && grounded && (dx !== ox || dz !== oz)) {
       const sb = this.box();
       const b2 = blockBoxes(this.world, Math.min(sb[0], sb[0] + ox) - 0.01, sb[1] - 0.01, Math.min(sb[2], sb[2] + oz) - 0.01,
-        Math.max(sb[3], sb[3] + ox) + 0.01, sb[4] + this.stepHeight + 0.01, Math.max(sb[5], sb[5] + oz) + 0.01, _stepBoxes, powderSolid);
+        Math.max(sb[3], sb[3] + ox) + 0.01, sb[4] + this.stepHeight + 0.01, Math.max(sb[5], sb[5] + oz) + 0.01, _stepBoxes, _powMove);
       let sy = Entity.clip(sb, b2, this.stepHeight, 1); sb[1] += sy; sb[4] += sy;
       let sx = Entity.clip(sb, b2, ox, 0); sb[0] += sx; sb[3] += sx;
       let sz = Entity.clip(sb, b2, oz, 2); sb[2] += sz; sb[5] += sz;
@@ -1405,6 +1433,16 @@ class Particles {
         break;
       }
       case 'bone_meal': p.layer = T('p_effect_' + (r() * 3 | 0)); p.life = 20; p.size = 0.08; p.col = [120, 220, 90]; p.bright = true; break;
+      // 26.4.1 SnowflakeParticle: powder snow throws white flakes when something moves through it. Official sprite
+      // order is generic_7 (first) -> generic_0 (last), colour (0.923, 0.964, 0.999), gravity 0.04 * 0.225
+      case 'snowflake': {
+        p.frames = 8; p.base = T('p_generic_0'); p.reverse = true; p.col = [235, 246, 255];
+        p.size = 0.05 * (r() * r() + 1);
+        p.life = Math.floor(16 / (r() * 0.8 + 0.2)) + 2;
+        p.grav = 0.04 * 0.225;
+        p.vx += (r() * 2 - 1) * 0.05; p.vy += (r() * 2 - 1) * 0.05; p.vz += (r() * 2 - 1) * 0.05;
+        break;
+      }
       case 'rain': p.layer = T('p_splash_' + (r() * 4 | 0)); p.life = 6; p.size = 0.06; p.grav = 0.04; p.col = [100, 140, 230]; break;
       case 'portal': p.frames = 8; p.base = T('p_generic_0'); p.life = 30 + r() * 20; p.size = 0.06 + r() * 0.05; p.reverse = true; p.bright = true; { const k = r() * 0.6 + 0.4; p.col = [Math.round(230 * k), Math.round(80 * k), 255]; } p.vx *= 0.5; p.vy = p.vy * 0.5 - 0.01; p.vz *= 0.5; break;
       case 'breath': p.frames = 8; p.base = T('p_generic_0'); p.life = 20 + r() * 20; p.size = 0.12 + r() * 0.08; p.reverse = true; p.bright = true; p.col = [200, 60 + r() * 60 | 0, 255]; break;
@@ -1449,12 +1487,14 @@ class Particles {
       }
       p.vy -= p.grav;
       let nx = p.x + p.vx, ny = p.y + p.vy, nz = p.z + p.vz;
-      if (p.grav > 0) {
+      if (p.grav > 0 && p.type !== 'snowflake') {
         const id = w.getBlock(Math.floor(nx), Math.floor(ny), Math.floor(nz));
         if (id && SOLIDCUBE[id]) { if (p.vy < 0) { ny = p.y; p.vy = 0; p.vx *= 0.7; p.vz *= 0.7; } else { nx = p.x; nz = p.z; } }
       }
       p.x = nx; p.y = ny; p.z = nz;
-      p.vx *= 0.98; p.vy *= 0.98; p.vz *= 0.98;
+      // SnowflakeParticle.tick drags itself 0.95 / 0.9 / 0.95; every other particle uses the common 0.98
+      if (p.type === 'snowflake') { p.vx *= 0.95; p.vy *= 0.9; p.vz *= 0.95; }
+      else { p.vx *= 0.98; p.vy *= 0.98; p.vz *= 0.98; }
       if (p.type === 'smoke' || p.type === 'explosion') { p.vx *= 0.9; p.vz *= 0.9; }
       if (p.type === 'bubble' && w.getBlock(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) !== WATER) p.age = p.life;
       if (p.type === 'lava' && Math.random() < 0.1) this.spawn('smoke', p.x, p.y, p.z, 0, 0.01, 0);
