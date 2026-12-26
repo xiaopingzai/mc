@@ -6659,7 +6659,10 @@ class EnderDragon extends Living {
     return true;
   }
   setPhase(ph) { this.phase = ph; this.phaseT = 0; if (ph === 'perch') this.perchDamage = 0; }
-  perchPoint() { const w = this.world; return [0.5, (w.endTop0 || 60) + 5.5, 0.5]; }
+  // 停栖点：原版 DragonLandingPhase 用祭坛位置的 heightmap 求落点（龙停在中央祭坛顶面上）。
+  // 以前这里用建岛时缓存的 endTop0：联机房间（本地是种子 0 的占位世界）或祭坛被改过的存档里
+  // 它和真实地形对不上，龙就会贴地/陷进地里。endCenterTop 直接扫 (0,0) 列实际最高的实心方块。
+  perchPoint() { return [0.5, endCenterTop(this.game) + 2.5, 0.5]; }
   tick() {
     this.savePrev();
     this.age++;
@@ -10957,7 +10960,14 @@ class Game {
     if (b.key === 'shelf_mushroom') { if (t.face < 2 || t.face > 5) return 0; set('facing', NAME[t.face]); set('age', '0'); return m; }
     if ('facing' in s0) {
       if (b.gate) set('facing', away);
-      else if (has('facing', 'up') && (b.key === 'end_rod' || b.key === 'iron_chain')) set('facing', NAME[t.face]);
+      else if (has('facing', 'up') && b.key === 'end_rod') {
+        // 原版 EndRodBlock.getStateForPlacement：新方块背后那块是朝向本面的末地烛时，新末地烛朝反方向
+        const cd = DIRS[t.face], tb0 = BLOCKS[t.id];
+        const intoHit = tb0.replaceable && !IS_FLUID[t.id] && t.id !== id;
+        const nx = t.pos[0] + (intoHit ? -cd[0] : 0), ny = t.pos[1] + (intoHit ? -cd[1] : 0), nz = t.pos[2] + (intoHit ? -cd[2] : 0);
+        set('facing', this.world.getBlock(nx, ny, nz) === id && F.propOf(id, this.world.getMeta(nx, ny, nz), 'facing') === NAME[t.face] ? NAME[[1, 0, 3, 2, 5, 4][t.face]] : NAME[t.face]);
+      }
+      else if (has('facing', 'up') && b.key === 'iron_chain') set('facing', NAME[t.face]);
       else if (has('facing', 'up')) { const look = this.lookDir(); set('facing', look[1] > 0.8 ? 'down' : look[1] < -0.8 ? 'up' : toward); }
       else set('facing', toward);
     }

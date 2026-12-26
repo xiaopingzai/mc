@@ -7719,8 +7719,21 @@ Game.prototype.travelToOuterIsland = function () {
   this.ui.message('已折跃到末地外岛…', '#AA55FF');
   if (this.flushMesh) this.flushMesh();
 };
+// 末地中央岛 (0,0) 这一列实际地面（最高实心方块）的世界 y。原版末影龙落地和返回传送门的位置都是
+// 按该处的实际地形高度算的；这里以前用建岛时缓存的 endTop0，联机房间（本地是种子 0 的占位世界）
+// 或者祭坛被改过的存档里它跟真实地形对不上，龙会贴地/陷地里、折跃回主岛会落进地下。
+// 区块还没加载时才退回 endTop0。
+function endColumnTop(g, x, z) {
+  const w = g && g.world;
+  if (w && w.getChunk && w.getChunk(x >> 4, z >> 4)) {
+    const lo = w.minY || 0;
+    for (let y = HEIGHT - 1; y >= lo; y--) { const b = BLOCKS[w.getBlock(x, y, z)]; if (b && b.solid) return y; }
+  }
+  return (w && w.endTop0) || 60;
+}
+function endCenterTop(g) { return endColumnTop(g, 0, 0); }
 Game.prototype.travelToMainIsland = function () {
-  const w = this.world, p = this.player, dest = [0.5, w.endTop0 + 2, 0.5];
+  const w = this.world, p = this.player, dest = [0.5, endCenterTop(this) + 1, 0.5];
   const cx = Math.floor(dest[0] / 16), cz = Math.floor(dest[2] / 16);
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) this.loadChunk(cx + a, cz + b);
   p.pos = [...dest]; p.prev = [...dest]; p.vel = [0, 0, 0]; p.fallDist = 0;
@@ -7870,8 +7883,7 @@ Game.prototype.onDragonKilled = function (dr) {
 // 重生仪式：返回传送门基座的四角站位（水晶实体落点）。
 Game.prototype.endRespawnCorners = function () {
   // 原版 EnderDragonFight.tryRespawn：exitPortalLocation.above(1) 的四个水平方向 3 格处（基岩外环上）
-  const y = this.world.endTop0 + 1;
-  return [[0, y, -3], [0, y, 3], [-3, y, 0], [3, y, 0]];
+  return [[0, -3], [0, 3], [-3, 0], [3, 0]].map(([dx, dz]) => [dx, endColumnTop(this, dx, dz) + 1, dz]);
 };
 // 四角水晶齐套后复位战斗状态，重新刷出末影龙与柱顶治疗水晶。
 Game.prototype.respawnDragon = function () {
