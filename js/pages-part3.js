@@ -7070,7 +7070,7 @@ class CommandHelpScreen extends MenuScreen {
 // A binding is a KeyboardEvent.code, 'Mouse0' / 'Mouse1' / 'Mouse2', or '' (unbound).
 // ---------------------------------------------------------------------------
 const KEYBIND_CATS = [
-  ['开发者快捷入口', [['devmenu', '开发者调试菜单', 'F8'], ['netdebug', '联机调试（连接诊断）', 'F9'], ['minimap', '开关小地图', 'KeyM'], ['seedmap', '种子地图查看器', 'F7']]],
+  ['开发者快捷入口', [['devmenu', '开发者调试菜单', 'F8'], ['netdebug', '联机调试（连接诊断）', 'F9'], ['minimap', '开关小地图', 'KeyM'], ['seedmap', '世界地图（种子地图）', 'F7']]],
   ['移动', [['forward', '向前移动', 'KeyW'], ['left', '向左移动', 'KeyA'], ['back', '向后移动', 'KeyS'], ['right', '向右移动', 'KeyD'],
     ['jump', '跳跃', 'Space'], ['sneak', '潜行', 'ShiftLeft'], ['sprint', '疾跑', 'ControlLeft']]],
   ['游戏内容', [['attack', '攻击/摧毁', 'Mouse0'], ['use', '使用物品/放置方块', 'Mouse2'], ['pickItem', '选取方块', 'Mouse1']]],
@@ -48566,7 +48566,16 @@ function openSeedMap(g, parent) {
     try { g.ui.message('房主已关闭 3D 地图，房客暂时不能打开', '#FFAA00'); } catch (e) { }
     return false;
   }
-  g.ui.open(new SeedMapScreen(g, parent || null));
+  // 从世界地图里点「设置」进地图模组设置再回来时，接着上次的种子 / 维度 / 视图位置，不跳回玩家身边
+  const r = g._smResume; g._smResume = null;
+  const scr = new SeedMapScreen(g, parent || null, r ? { seed: r.seed, dim: r.dim, mode: r.mode } : undefined);
+  if (r) {
+    scr.view.cx = r.cx; scr.view.cz = r.cz;
+    if (r.bpp2) scr.bpp2 = r.bpp2;
+    if (r.mode === '3d') { scr.yaw3 = r.yaw3; scr.tilt3 = r.tilt3; scr.cutY = r.cutY; }
+    scr.userMoved = true;
+  }
+  g.ui.open(scr);
   return true;
 }
 function notifyRoom3DPermission(g, announce) {
@@ -48791,7 +48800,9 @@ function mmDrawHud(ui) {
     // 实体雷达：生物图标（默认，和 Xaero 等小地图模组一样）/ 圆点（敌对红、被动绿、其他玩家青白）
     if (s.minimapEntities !== false && g.entities && g.entities.length) {
       const useIcon = s.minimapMobStyle !== 'dot';
-      const isz = Math.max(8, Math.min(16, Math.round(size * 0.17)));
+      // 生物图标大小：默认 60%（原版 100% 太大会挡住地形），可在 模组 → 地图模组 → 生物图标大小 里 40%～150% 调节
+      const mobK = Math.max(0.4, Math.min(1.5, Number.isFinite(+s.minimapMobSize) ? +s.minimapMobSize : 0.6));
+      const isz = Math.max(4, Math.min(24, Math.round(Math.max(8, Math.min(16, size * 0.17)) * mobK)));
       const lim = size / 2 + (useIcon ? isz / 2 + 1 : 4);
       for (const e of g.entities) {
         if (!e || e.dead || e === p || !e.pos) continue;
@@ -50564,7 +50575,7 @@ class SeedMapScreen extends MenuScreen {
       b(0, 2, '缩小 -', () => this.zoomBy(1 / 1.35), ['缩小地图（滚轮向下；2D 最远 256 格/像素，3D 可缩到约 1600 格宽）']),
       b(1, 2, '放大 +', () => this.zoomBy(1.35), ['放大地图（滚轮向上；2D 近景自动进 3D 实景）']),
       b(2, 2, '回中', () => this.recenter(), ['回到玩家位置（标题画面下回到世界出生点）']),
-      b(3, 2, '关闭', () => this.closeScreen(), ['关闭种子地图（Esc）']),
+      b(3, 2, '关闭', () => this.closeScreen(), ['关闭世界地图（Esc）', '这是地图模组里的世界地图：左上角「设置」可调小地图 / 世界地图的全部选项']),
     ];
     // 结构开关图标栏（仅 2D）
     this.toggles = [];
@@ -50586,8 +50597,8 @@ class SeedMapScreen extends MenuScreen {
     {
       let cx = this.R.x + 4, cy = this.R.y + 4;
       const list = this.mode === '2d'
-        ? [['coord', '坐标…', 32], ['copy', '复制', 26], ['mark', '＋标记', 32], ['ym', 'Y-', 18], ['yp', 'Y+', 18]]
-        : [['rotl', '⟲', 18], ['rotr', '⟳', 18], ['cut', () => 'Y=' + this.cutY, 46], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 26], ['coord', '坐标…', 34], ['copy', '复制', 26]];
+        ? [['coord', '坐标…', 32], ['copy', '复制', 26], ['mark', '＋标记', 32], ['ym', 'Y-', 18], ['yp', 'Y+', 18], ['setup', '设置', 26]]
+        : [['rotl', '⟲', 18], ['rotr', '⟳', 18], ['cut', () => 'Y=' + this.cutY, 46], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 26], ['coord', '坐标…', 34], ['copy', '复制', 26], ['setup', '设置', 26]];
       for (const [id, label, cw] of list) {
         this.chips.push({ id, label, x: cx, y: cy, w: cw, h: 14 });
         cx += cw + 2;
@@ -51415,6 +51426,12 @@ class SeedMapScreen extends MenuScreen {
     else if (id === 'rotr') { this.yaw3 += 0.32; this.s3dDirty = true; this.s3dKey = ''; }
     else if (id === 'cut') this.promptCutY();
     else if (id === 'tilt') { this.tilt3 = this.tilt3 > 1.05 ? 0.62 : 1.22; this.s3dDirty = true; this.s3dKey = ''; }
+    else if (id === 'setup') {
+      // 融合进「地图模组」：在世界地图里直接进小地图 / 世界地图的统一设置，回来时接着现在的种子和视野
+      const g = this.game;
+      g._smResume = { seed: this.seed, dim: this.dim, mode: this.mode, cx: this.view.cx, cz: this.view.cz, bpp2: this.bpp2, yaw3: this.yaw3, tilt3: this.tilt3, cutY: this.cutY };
+      if (typeof DevMinimapScreen !== 'undefined') g.ui.open(new DevMinimapScreen(g, null));
+    }
   }
   toggleAt(mx, my) {
     if (this.mode !== '2d') return null;
@@ -51686,8 +51703,8 @@ class SeedMapScreen extends MenuScreen {
     // 顶栏文字
     const usingGame = is3d && (this.directGame3D() || !!(this.seedStream && this.seedStream.gameWorld));
     const title = is3d
-      ? ('3D 实景  ' + SM_DIM_CN[this.dim] + '  种子 ' + this.seed + (usingGame ? '  [存档实时]' : '  [种子生成]'))
-      : ('种子地图  ' + this.seed + '  [2D 群系图]');
+      ? ('世界地图 · 3D 实景  ' + SM_DIM_CN[this.dim] + '  种子 ' + this.seed + (usingGame ? '  [存档实时]' : '  [种子生成]'))
+      : ('世界地图（种子）  ' + this.seed + '  [2D 群系图]');
     Font.draw(c, fitText(title, ui.w - 8), 4, 4, '#FFFF80', false);
     let status = '';
     const freshNote = this.note && performance.now() - this.noteAt < 5000;
@@ -53115,9 +53132,9 @@ function devClearHostile(g, radius) {
   };
   self.DevTools = DevTools;
 
-  // 小地图设置：HUD 小地图 / 种子地图入口
+  // 地图模组：小地图（HUD）+ 世界地图（种子地图 / 3D 实景）统一设置页
   class DevMinimapScreen extends OptionsListScreen {
-    constructor(game, parent) { super(game, parent, '小地图设置', 'minimap'); this.titleY = 12; }
+    constructor(game, parent) { super(game, parent, '地图模组', 'minimap'); this.titleY = 12; }
     options() {
       const g = this.game, s = g.settings, onoff = (v) => v ? '开' : '关';
       const bt = (label, fn, extra) => ({ label, onClick: () => { fn(); g.saveSettings(); }, ...extra });
@@ -53141,17 +53158,20 @@ function devClearHostile(g, radius) {
         bt(() => '旋转跟随视角：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { wide: true, tip: ['开：小地图跟着视角转，前方始终朝上（Xaero 的旋转小地图）', '关：北朝上，只有玩家箭头跟着转'] }),
         bt(() => '生物雷达：' + onoff(s.minimapEntities !== false), () => { s.minimapEntities = s.minimapEntities === false; }, { wide: true, tip: ['显示附近实体（生物头像图标或红绿圆点）', '末影龙 / 凋灵 / 远古守卫者等大型 Boss 用粉紫色标出'] }),
         bt(() => '生物显示方式：' + (s.minimapMobStyle === 'dot' ? '圆点（红绿）' : '生物图标'), () => { s.minimapMobStyle = s.minimapMobStyle === 'dot' ? 'icon' : 'dot'; }, { wide: true, tip: ['生物图标（默认）：把每个生物的头像画在小地图上，和 Xaero 小地图等模组一样', '圆点（红绿）：敌对生物红色、动物绿色、其他玩家青色的小圆点', '两种方式都在「生物雷达」打开时才显示'] }),
+        sl(() => '生物图标大小：' + Math.round(clamp(Number.isFinite(+s.minimapMobSize) ? +s.minimapMobSize : 0.6, 0.4, 1.5) * 100) + '%', (clamp(Number.isFinite(+s.minimapMobSize) ? +s.minimapMobSize : 0.6, 0.4, 1.5) - 0.4) / 1.1, (v) => { s.minimapMobSize = Math.round((0.4 + v * 1.1) * 20) / 20; }, ['小地图上生物头像图标的大小：40% ～ 150%，默认 60%', '觉得头像挡住地形就调小，想看得更清楚就调大', '只影响「生物显示方式」为生物图标时（圆点大小不变）']),
         bt(() => '圆形小地图：' + onoff(!!s.minimapRound), () => { s.minimapRound = !s.minimapRound; }, { wide: true, tip: ['切换圆形 / 圆角方形'] }),
         bt(() => '显示坐标：' + onoff(s.minimapCoords !== false), () => { s.minimapCoords = s.minimapCoords === false; }, { wide: true, tip: ['在小地图下方显示 X / Y / Z'] }),
         bt(() => '显示方位 N：' + onoff(s.minimapCompass !== false), () => { s.minimapCompass = s.minimapCompass === false; }, { wide: true, tip: ['在小地图边缘显示红色 N 指北（旋转跟随视角时会跟着转）'] }),
         bt(() => '显示路标点：' + onoff(s.minimapWaypoints !== false), () => { s.minimapWaypoints = s.minimapWaypoints === false; }, { wide: true, tip: ['在小地图上标出附近路标（B 添加，N 管理）；超出地图范围的会贴边显示方向'] }),
         bt(() => '显示玩家箭头：' + onoff(s.minimapArrow !== false), () => { s.minimapArrow = s.minimapArrow === false; }, { wide: true, tip: ['关闭后小地图上不画中心的白色玩家箭头'] }),
         bt(() => '显示小地图边框：' + onoff(s.minimapBorder !== false), () => { s.minimapBorder = s.minimapBorder === false; }, { wide: true, tip: ['关闭后不画外圈的深色边框，更简洁'] }),
-        bt(() => '打开种子地图查看器[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子直接查看群系和地形（可切 3D、定位结构）', '联机房间里房客能否打开由房主在 暂停 → 房间 里控制', '游戏中按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ' 直接打开'] }),
+        bt(() => '打开世界地图（种子地图 / 3D 实景）[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, gold: true, tip: ['世界地图：按种子直接查看群系和地形（2D 群系图 ⇄ 3D 实景、定位结构）', '它和小地图同属「地图模组」：在世界地图里点左上角「设置」也能回到这一页', '联机房间里房客能否打开由房主在 暂停 → 房间 里控制', '游戏中按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ' 直接打开'] }),
+        bt(() => '世界地图：放大自动进 3D 实景：' + onoff(s.seedMapAuto3d !== false), () => { s.seedMapAuto3d = s.seedMapAuto3d === false; }, { wide: true, tip: ['开（默认）：世界地图放大到约 260～400 格宽自动切到 3D 真实地形，缩远自动回 2D 种子图', '关：一直停留在 2D 种子图，需要 3D 时手动点「切到 3D 实景」'] }),
         bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['修改小地图、种子地图、联机调试、开发者调试等快捷入口按键', '也可以在 选项 → 控制 → 按键绑定 里修改'] }),
         bt('恢复小地图默认设置', () => {
           s.minimap = true; s.minimapZoom = 2; s.minimapSize = 1; s.minimapRotate = false; s.minimapEntities = true; s.minimapMobStyle = 'icon'; s.minimapRound = false; s.minimapCoords = true;
           s.minimapPos = 'auto'; s.minimapX = 0.5; s.minimapY = 0.5; s.minimapBg = 0.72; s.minimapCompass = true; s.minimapWaypoints = true; s.minimapArrow = true; s.minimapBorder = true;
+          s.minimapMobSize = 0.6; s.seedMapAuto3d = true;
           g.ui.message('小地图设置已恢复默认', '#FFFF55');
           this.layout();
         }, { wide: true }),
@@ -53161,7 +53181,7 @@ function devClearHostile(g, radius) {
     drawExtra(ui) {
       OptionsListScreen.prototype.drawExtra.call(this, ui);
       const kk = (n) => typeof keyOf === 'function' ? keyLabel(keyOf(g, n)) : '';
-      Font.center(ui.ctx, fitText('小地图 · 快捷键 ' + kk('minimap') + ' 开关 / ' + kk('seedmap') + ' 种子地图 / ' + kk('netdebug') + ' 联机调试', ui.w - 10), ui.w / 2, 21, '#FFFF80');
+      Font.center(ui.ctx, fitText('地图模组：小地图 ' + kk('minimap') + ' 开关 / 世界地图 ' + kk('seedmap') + ' / 联机调试 ' + kk('netdebug'), ui.w - 10), ui.w / 2, 21, '#FFFF80');
     }
     place() {
       super.place();
@@ -53192,8 +53212,8 @@ function devClearHostile(g, radius) {
       };
       return [
         bt(() => '联机调试（连接诊断）[' + kk('netdebug') + ']…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['实时查看连接：信令模式、ICE 路径类型与 RTT、通道状态、延迟曲线、收发包速率', '可一键重启 ICE、强制重连、复制诊断信息；游戏中按 ' + kk('netdebug') + ' 直接打开'] }),
-        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子直接查看群系和地形：拖动平移、滚轮缩放、切换维度、2D / 3D 视图、定位结构', '联机房间里房客能否打开由房主控制', '游戏中按 ' + kk('seedmap') + ' 直接打开'] }),
-        bt(() => '小地图设置[' + kk('minimap') + ']…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['开关小地图、缩放级别、大小、旋转跟随、生物雷达、圆形、坐标', '游戏中按 ' + kk('minimap') + ' 开关小地图'] }),
+        bt(() => '世界地图（种子地图 / 3D 实景）[' + kk('seedmap') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子直接查看群系和地形：拖动平移、滚轮缩放、切换维度、2D / 3D 视图、定位结构', '联机房间里房客能否打开由房主控制', '游戏中按 ' + kk('seedmap') + ' 直接打开'] }),
+        bt(() => '地图模组（小地图 + 世界地图）[' + kk('minimap') + ']…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['小地图：开关、缩放级别、大小、旋转跟随、生物雷达 / 图标大小、圆形、坐标', '世界地图：打开种子地图 / 3D 实景、放大自动进 3D；游戏中按 ' + kk('minimap') + ' 开关小地图'] }),
         bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['在设置里自定义所有快捷键：开发者调试、联机调试、小地图、种子地图', '以及移动、跳跃、物品栏、JEI、缩放等原版按键；也可以从 选项 → 控制 → 按键绑定 进入'] }),
         bt('客户端功能…', () => g.ui.open(new ClientFeaturesScreen(g, this)), { wide: true, tip: ['全亮、缩放、精简 HUD、按键显示等本地手感和显示开关', '下面还有实时客户端调试信息和调试动作'] }),
         bt('世界规则…', () => g.ui.open(new DevRulesScreen(g, this)), { wide: true, tip: ['死亡不掉落、生物生成、摔落与火焰伤害、TNT、随机刻速度等 20 项', '和 /gamerule 完全等价，改完立即生效'] }),
@@ -53323,8 +53343,8 @@ function devClearHostile(g, radius) {
         bt('回满生命和饱食', () => { const p = g.player; p.health = p.maxHealth; p.food = 20; p.saturation = 5; p.exhaustion = 0; g.ui.message('生命和饱食已回满', '#55FF55'); }, { wide: true }),
         bt(() => '小地图：' + onoff(s.minimap !== false), () => { s.minimap = s.minimap === false; }, { tip: ['屏幕角落显示小地图（游戏中按 M 开关）'] }),
         bt(() => '小地图旋转跟随：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { tip: ['开：小地图跟着视角转，前方朝上'] }),
-        bt('小地图设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['位置（四角/自定义 XY）、缩放、大小、背景透明度、旋转、雷达、形状、坐标、方位、路标、箭头、边框'] }),
-        bt(() => '种子地图查看器[' + kk('seedmap') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子看群系和地形，支持 3D 和结构定位（' + kk('seedmap') + '）', '联机房间里房客能否打开由房主控制'] }),
+        bt('地图模组设置…', () => g.ui.open(new DevMinimapScreen(g, this)), { wide: true, tip: ['小地图：位置（四角/自定义 XY）、缩放、大小、背景透明度、旋转、雷达、生物图标大小、形状、坐标、方位、路标、箭头、边框', '世界地图（种子地图 / 3D 实景）：打开查看器、放大自动进 3D 实景'] }),
+        bt(() => '世界地图（种子地图 / 3D 实景）[' + kk('seedmap') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子看群系和地形，支持 3D 和结构定位（' + kk('seedmap') + '）', '联机房间里房客能否打开由房主控制'] }),
         bt(() => '联机调试（连接诊断）[' + kk('netdebug') + ']…', () => g.ui.open(new NetDebugScreen(g, this)), { wide: true, tip: ['查看联机状态、延迟、吞吐和事件日志（' + kk('netdebug') + '）'] }),
         bt(() => '打开开发者调试[' + kk('devmenu') + ']…', () => g.ui.open(new DeveloperScreen(g, this)), { wide: true, tip: ['速度、飞行、穿墙、无敌、传送、召唤生物等更多调试项（' + kk('devmenu') + '）'] }),
         bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['自定义快捷入口按键：开发者调试 / 联机调试 / 小地图 / 种子地图', '也能在 选项 → 控制 → 按键绑定 里修改'] }),
@@ -53565,8 +53585,10 @@ function devClearHostile(g, radius) {
           tip: tip(['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿']) },
         { label: () => '竖直半砖：' + onoff(g.modUse('vslab')), onClick: () => g.modSet('vslab', !g.modUse('vslab')), wide: true, enabled: solo,
           tip: tip(['用任意台阶在合成栏可做成「台阶（竖）」，像普通方块一样放在地面或墙上', '同种竖半砖点一下会拼成完整方块；支持含水，每块可拆回 1 个竖直半砖']) },
-        { label: '小地图设置…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true, gold: true,
-          tip: ['小地图位置（四角/任意 XY）、大小、缩放、透明度、路标、方位、箭头、边框', '还能打开种子地图 / 3D 地图查看器'] },
+        { label: '地图模组（小地图 + 世界地图）…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true, gold: true,
+          tip: ['小地图：位置（四角/任意 XY）、大小、缩放、透明度、生物显示方式与图标大小、路标、方位、箭头、边框', '世界地图（种子地图 / 3D 实景）：打开查看器、放大自动进 3D 实景'] },
+        { label: () => '世界地图（种子地图 / 3D 实景）[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', onClick: () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, wide: true,
+          tip: ['打开世界地图：2D 群系图 ⇄ 3D 实景、定位结构、跳转坐标', '和上面小地图设置同属「地图模组」，游戏里按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ' 也能打开'] },
         { label: () => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), onClick: () => { s.modAppleSkin = s.modAppleSkin === false; g.saveSettings(); }, wide: true,
           tip: ['饥饿条上叠加金色饱和度；食物提示里显示饥饿值、饱和度和效果概率', '纯客户端显示，不改存档'] },
         { slider: true, wide: true, enabled: solo, value: (clamp(Number(s.modChainR) || 4, 1, 8) - 1) / 7,
@@ -53594,7 +53616,7 @@ function devClearHostile(g, radius) {
     drawExtra(ui) {
       ui.listBackground(this.top, this.bottom);
       const c = ui.ctx, w = ui.w, solo = this.solo();
-      Font.center(c, solo ? '含小地图设置 · 设置只保存在本机' : '含小地图设置 · 连锁/矿透/竖半砖由房主控制', w / 2, 23, solo ? '#80FF80' : '#FFAA00');
+      Font.center(c, solo ? '含地图模组（小地图 + 世界地图）· 设置只保存在本机' : '含地图模组（小地图 + 世界地图）· 连锁/矿透/竖半砖由房主控制', w / 2, 23, solo ? '#80FF80' : '#FFAA00');
       const badge = '高级', bw = Font.width(badge) + 10;
       c.fillStyle = 'rgba(246,205,80,0.16)'; c.fillRect(w - bw - 8, 7, bw, 14);
       Font.center(c, badge, w - bw / 2 - 8, 9, '#FFE27A');

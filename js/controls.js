@@ -5,7 +5,7 @@
 // A binding is a KeyboardEvent.code, 'Mouse0' / 'Mouse1' / 'Mouse2', or '' (unbound).
 // ---------------------------------------------------------------------------
 const KEYBIND_CATS = [
-  ['开发者快捷入口', [['devmenu', '开发者调试菜单', 'F8'], ['netdebug', '联机调试（连接诊断）', 'F9'], ['minimap', '开关小地图', 'KeyM'], ['seedmap', '种子地图查看器', 'F7']]],
+  ['开发者快捷入口', [['devmenu', '开发者调试菜单', 'F8'], ['netdebug', '联机调试（连接诊断）', 'F9'], ['minimap', '开关小地图', 'KeyM'], ['seedmap', '世界地图（种子地图）', 'F7']]],
   ['移动', [['forward', '向前移动', 'KeyW'], ['left', '向左移动', 'KeyA'], ['back', '向后移动', 'KeyS'], ['right', '向右移动', 'KeyD'],
     ['jump', '跳跃', 'Space'], ['sneak', '潜行', 'ShiftLeft'], ['sprint', '疾跑', 'ControlLeft']]],
   ['游戏内容', [['attack', '攻击/摧毁', 'Mouse0'], ['use', '使用物品/放置方块', 'Mouse2'], ['pickItem', '选取方块', 'Mouse1']]],

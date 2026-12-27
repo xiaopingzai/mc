@@ -9623,12 +9623,12 @@ class Game {
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示
       modAppleSkin: true,
       // 小地图（参考 Xaero's Minimap 的网页实现）：只读本地世界数据
-      minimap: true, minimapZoom: 2, minimapRotate: false, minimapEntities: true, minimapMobStyle: 'icon', minimapRound: false, minimapCoords: true, minimapSize: 1,
+      minimap: true, minimapZoom: 2, minimapRotate: false, minimapEntities: true, minimapMobStyle: 'icon', minimapMobSize: 0.6, minimapRound: false, minimapCoords: true, minimapSize: 1,
       minimapPos: 'auto', minimapX: 0.5, minimapY: 0.5, minimapBg: 0.72, minimapCompass: true, minimapWaypoints: true, minimapArrow: true, minimapBorder: true,
       // 原版选项「管理员用品标签页」：创造物品栏显示 OP 标签页（还需创造模式 + 管理员/作弊权限）
       operatorItemsTab: false,
       // 种子地图查看器：上次使用的种子与维度（独立查看时不依赖存档）
-      seedMapSeed: '', seedMapDim: 'overworld', seedMap3d: false }, saved); // maxFps 0 + VSync: the display's own rate
+      seedMapSeed: '', seedMapDim: 'overworld', seedMap3d: false, seedMapAuto3d: true }, saved); // maxFps 0 + VSync: the display's own rate
     // 手机默认横屏（旧版行为）：竖着拿手机时把画面转成横屏；玩家仍可在选项里关掉。
     // 用一个迁移版本号只强制一次，之后保留玩家自己的开关。
     if (saved.rotatePortraitUiVersion !== 5) {

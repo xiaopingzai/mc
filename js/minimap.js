@@ -146,7 +146,16 @@ function openSeedMap(g, parent) {
     try { g.ui.message('房主已关闭 3D 地图，房客暂时不能打开', '#FFAA00'); } catch (e) { }
     return false;
   }
-  g.ui.open(new SeedMapScreen(g, parent || null));
+  // 从世界地图里点「设置」进地图模组设置再回来时，接着上次的种子 / 维度 / 视图位置，不跳回玩家身边
+  const r = g._smResume; g._smResume = null;
+  const scr = new SeedMapScreen(g, parent || null, r ? { seed: r.seed, dim: r.dim, mode: r.mode } : undefined);
+  if (r) {
+    scr.view.cx = r.cx; scr.view.cz = r.cz;
+    if (r.bpp2) scr.bpp2 = r.bpp2;
+    if (r.mode === '3d') { scr.yaw3 = r.yaw3; scr.tilt3 = r.tilt3; scr.cutY = r.cutY; }
+    scr.userMoved = true;
+  }
+  g.ui.open(scr);
   return true;
 }
 function notifyRoom3DPermission(g, announce) {
@@ -371,7 +380,9 @@ function mmDrawHud(ui) {
     // 实体雷达：生物图标（默认，和 Xaero 等小地图模组一样）/ 圆点（敌对红、被动绿、其他玩家青白）
     if (s.minimapEntities !== false && g.entities && g.entities.length) {
       const useIcon = s.minimapMobStyle !== 'dot';
-      const isz = Math.max(8, Math.min(16, Math.round(size * 0.17)));
+      // 生物图标大小：默认 60%（原版 100% 太大会挡住地形），可在 模组 → 地图模组 → 生物图标大小 里 40%～150% 调节
+      const mobK = Math.max(0.4, Math.min(1.5, Number.isFinite(+s.minimapMobSize) ? +s.minimapMobSize : 0.6));
+      const isz = Math.max(4, Math.min(24, Math.round(Math.max(8, Math.min(16, size * 0.17)) * mobK)));
       const lim = size / 2 + (useIcon ? isz / 2 + 1 : 4);
       for (const e of g.entities) {
         if (!e || e.dead || e === p || !e.pos) continue;
@@ -2144,7 +2155,7 @@ class SeedMapScreen extends MenuScreen {
       b(0, 2, '缩小 -', () => this.zoomBy(1 / 1.35), ['缩小地图（滚轮向下；2D 最远 256 格/像素，3D 可缩到约 1600 格宽）']),
       b(1, 2, '放大 +', () => this.zoomBy(1.35), ['放大地图（滚轮向上；2D 近景自动进 3D 实景）']),
       b(2, 2, '回中', () => this.recenter(), ['回到玩家位置（标题画面下回到世界出生点）']),
-      b(3, 2, '关闭', () => this.closeScreen(), ['关闭种子地图（Esc）']),
+      b(3, 2, '关闭', () => this.closeScreen(), ['关闭世界地图（Esc）', '这是地图模组里的世界地图：左上角「设置」可调小地图 / 世界地图的全部选项']),
     ];
     // 结构开关图标栏（仅 2D）
     this.toggles = [];
@@ -2166,8 +2177,8 @@ class SeedMapScreen extends MenuScreen {
     {
       let cx = this.R.x + 4, cy = this.R.y + 4;
       const list = this.mode === '2d'
-        ? [['coord', '坐标…', 32], ['copy', '复制', 26], ['mark', '＋标记', 32], ['ym', 'Y-', 18], ['yp', 'Y+', 18]]
-        : [['rotl', '⟲', 18], ['rotr', '⟳', 18], ['cut', () => 'Y=' + this.cutY, 46], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 26], ['coord', '坐标…', 34], ['copy', '复制', 26]];
+        ? [['coord', '坐标…', 32], ['copy', '复制', 26], ['mark', '＋标记', 32], ['ym', 'Y-', 18], ['yp', 'Y+', 18], ['setup', '设置', 26]]
+        : [['rotl', '⟲', 18], ['rotr', '⟳', 18], ['cut', () => 'Y=' + this.cutY, 46], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 26], ['coord', '坐标…', 34], ['copy', '复制', 26], ['setup', '设置', 26]];
       for (const [id, label, cw] of list) {
         this.chips.push({ id, label, x: cx, y: cy, w: cw, h: 14 });
         cx += cw + 2;
@@ -2995,6 +3006,12 @@ class SeedMapScreen extends MenuScreen {
     else if (id === 'rotr') { this.yaw3 += 0.32; this.s3dDirty = true; this.s3dKey = ''; }
     else if (id === 'cut') this.promptCutY();
     else if (id === 'tilt') { this.tilt3 = this.tilt3 > 1.05 ? 0.62 : 1.22; this.s3dDirty = true; this.s3dKey = ''; }
+    else if (id === 'setup') {
+      // 融合进「地图模组」：在世界地图里直接进小地图 / 世界地图的统一设置，回来时接着现在的种子和视野
+      const g = this.game;
+      g._smResume = { seed: this.seed, dim: this.dim, mode: this.mode, cx: this.view.cx, cz: this.view.cz, bpp2: this.bpp2, yaw3: this.yaw3, tilt3: this.tilt3, cutY: this.cutY };
+      if (typeof DevMinimapScreen !== 'undefined') g.ui.open(new DevMinimapScreen(g, null));
+    }
   }
   toggleAt(mx, my) {
     if (this.mode !== '2d') return null;
@@ -3266,8 +3283,8 @@ class SeedMapScreen extends MenuScreen {
     // 顶栏文字
     const usingGame = is3d && (this.directGame3D() || !!(this.seedStream && this.seedStream.gameWorld));
     const title = is3d
-      ? ('3D 实景  ' + SM_DIM_CN[this.dim] + '  种子 ' + this.seed + (usingGame ? '  [存档实时]' : '  [种子生成]'))
-      : ('种子地图  ' + this.seed + '  [2D 群系图]');
+      ? ('世界地图 · 3D 实景  ' + SM_DIM_CN[this.dim] + '  种子 ' + this.seed + (usingGame ? '  [存档实时]' : '  [种子生成]'))
+      : ('世界地图（种子）  ' + this.seed + '  [2D 群系图]');
     Font.draw(c, fitText(title, ui.w - 8), 4, 4, '#FFFF80', false);
     let status = '';
     const freshNote = this.note && performance.now() - this.noteAt < 5000;
