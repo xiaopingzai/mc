@@ -40,6 +40,8 @@ class Game {
       minimapPos: 'auto', minimapX: 0.5, minimapY: 0.5, minimapBg: 0.72, minimapCompass: true, minimapWaypoints: true, minimapArrow: true, minimapBorder: true,
       // 原版选项「管理员用品标签页」：创造物品栏显示 OP 标签页（还需创造模式 + 管理员/作弊权限）
       operatorItemsTab: false,
+      // 世界地图（Xaero's World Map 风格）：地形明暗 / 路标 / 玩家 / 生物 / 坐标
+      wmLighting: 'slopes', wmGrid: false, wmShowWaypoints: true, wmWaypointScale: 1, wmShowPlayers: true, wmShowMobs: true, wmMobStyle: 'icon', wmMobSize: 0.8, wmShowCoords: true,
       // 种子地图查看器：上次使用的种子与维度（独立查看时不依赖存档）
       seedMapSeed: '', seedMapDim: 'overworld', seedMap3d: false, seedMapAuto3d: true }, saved); // maxFps 0 + VSync: the display's own rate
     // 手机默认横屏（旧版行为）：竖着拿手机时把画面转成横屏；玩家仍可在选项里关掉。

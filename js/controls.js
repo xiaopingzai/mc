@@ -5,7 +5,7 @@
 // A binding is a KeyboardEvent.code, 'Mouse0' / 'Mouse1' / 'Mouse2', or '' (unbound).
 // ---------------------------------------------------------------------------
 const KEYBIND_CATS = [
-  ['开发者快捷入口', [['devmenu', '开发者调试菜单', 'F8'], ['netdebug', '联机调试（连接诊断）', 'F9'], ['minimap', '开关小地图', 'KeyM'], ['seedmap', '世界地图（种子地图）', 'F7']]],
+  ['开发者快捷入口', [['devmenu', '开发者调试菜单', 'F8'], ['netdebug', '联机调试（连接诊断）', 'F9'], ['minimap', '开关小地图', 'KeyM'], ['seedmap', '世界地图（已探索地形）', 'F7'], ['seedview', '种子地图（群系 / 3D 实景）', 'KeyO']]],
   ['移动', [['forward', '向前移动', 'KeyW'], ['left', '向左移动', 'KeyA'], ['back', '向后移动', 'KeyS'], ['right', '向右移动', 'KeyD'],
     ['jump', '跳跃', 'Space'], ['sneak', '潜行', 'ShiftLeft'], ['sprint', '疾跑', 'ControlLeft']]],
   ['游戏内容', [['attack', '攻击/摧毁', 'Mouse0'], ['use', '使用物品/放置方块', 'Mouse2'], ['pickItem', '选取方块', 'Mouse1']]],
@@ -73,7 +73,8 @@ function pressAction(g, act, e) {
       return true;
     case 'netdebug': if (typeof NetDebugScreen !== 'undefined') ui.open(new NetDebugScreen(g, null)); return true;
     case 'minimap': s.minimap = s.minimap === false; g.saveSettings(); ui.message('小地图：' + (s.minimap === false ? '关' : '开'), '#FFFF55'); return false;
-    case 'seedmap': if (typeof openSeedMap === 'function') openSeedMap(g, null); else if (typeof SeedMapScreen !== 'undefined') ui.open(new SeedMapScreen(g, null)); return true;
+    case 'seedmap': if (typeof openWorldMap === 'function') openWorldMap(g, null); else if (typeof openSeedMap === 'function') openSeedMap(g, null); return true;
+    case 'seedview': if (typeof openSeedMap === 'function') openSeedMap(g, null); else if (typeof SeedMapScreen !== 'undefined') ui.open(new SeedMapScreen(g, null)); return true;
     case 'pickItem': g.pickBlock(); return false;
     case 'swapOffhand': if (g.mode !== 'spectator') g.swapOffhand(); return false;
     case 'drop':

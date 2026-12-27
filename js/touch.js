@@ -292,7 +292,7 @@ class TouchControls {
     L.pause = { x: W - 4 - ts, y: 4, w: ts, h: ts };
     L.chat = { x: W - 4 - 2 * ts - gp, y: 4, w: ts, h: ts };
     L.view = { x: W - 4 - 3 * ts - 2 * gp, y: 4, w: ts, h: ts };
-    // 手机触屏入口：种子地图 + 小地图开关（电脑上默认由 F7 / M 或改键后的快捷键打开）
+    // 手机触屏入口：世界地图 + 小地图开关（电脑上默认由 F7 / M 或改键后的快捷键打开）
     L.seed = { x: L.view.x - ts - gp, y: 4, w: ts, h: ts };
     L.map = { x: L.seed.x - ts - gp, y: 4, w: ts, h: ts };
     // 联机时多一个“玩家”按钮：手机没有 Tab，点它也能看在场的人和延迟。放在暂停键下面，避开 F3 / 表情。
@@ -385,7 +385,7 @@ class TouchControls {
         g.ui.message('小地图：' + (s.minimap === false ? '关' : '开'), '#FFFF55');
         break;
       }
-      case 'seed': if (typeof openSeedMap === 'function') openSeedMap(g, null); else if (typeof SeedMapScreen !== 'undefined') g.ui.open(new SeedMapScreen(g, null)); break;
+      case 'seed': if (typeof openWorldMap === 'function') openWorldMap(g, null); else if (typeof openSeedMap === 'function') openSeedMap(g, null); else if (typeof SeedMapScreen !== 'undefined') g.ui.open(new SeedMapScreen(g, null)); break;
     }
   }
   // timers: long presses, one-tick taps
@@ -490,7 +490,7 @@ class TouchControls {
     this.btn(c, L.chat, 'chat', active.has('chat'));
     this.btn(c, L.view, 'view', active.has('view'));
     if (L.players) this.btn(c, L.players, null, active.has('players'), '玩家');
-    if (L.seed) this.btn(c, L.seed, null, false, '种子');
+    if (L.seed) this.btn(c, L.seed, null, false, '地图');
     if (L.map) this.btn(c, L.map, null, !!(typeof Minimap !== 'undefined' && Minimap.on(g)), '地图');
     if (L.inv) {
       const r = L.inv;
