@@ -200,7 +200,7 @@ class NetClient {
         if (m.wb) g.worldBorder = { center: [m.wb.x, m.wb.z], size: m.wb.s, damage: m.wb.d, buffer: m.wb.b, warning: m.wb.w };
         break;
       }
-      case 'rain': if (m.on !== undefined) g.rainTarget = m.on ? 1 : 0; if (m.level !== undefined) { g.rainTarget = m.level; g.weather = m.level; } break;
+      case 'rain': if (m.on !== undefined) g.rainTarget = m.on ? 1 : 0; if (m.level !== undefined) { g.rainTarget = m.level; g.weather = m.level; } if (m.thunder !== undefined) g.thunder = !!m.thunder; break;
       // (a message of several lines - a command's error and where it is - is several chat lines, in its colour)
       case 'chat': if (typeof applyRoom3DChat === 'function' && applyRoom3DChat(g, m.text, m.name)) break; if (typeof applyModPermChat === 'function' && applyModPermChat(g, m.text, m.name)) break; if (m.bar) g.ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; else for (const l of String(m.text).split('\n')) g.ui.message(l, m.color); break;
       case 'unload': this.unload(m.cx, m.cz); break;

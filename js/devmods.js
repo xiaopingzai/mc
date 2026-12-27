@@ -652,7 +652,7 @@ function devClearHostile(g, radius) {
           ['连 Java 服：地址填服务器 IP，端口留空；面板服先填一次 IP:端口。'],
           ['Java 版（原版 / Fabric / Forge）', '#55FF55'],
           ['Paper 26.2 / 26.3 可直接进；老客户端要服主装 ViaVersion。'],
-          ['OpusBridge 1.4.0 负责网页端进 Java 服，Java 客户端本身不用装。'],
+          ['OpusBridge 1.5.0 负责网页端进 Java 服，Java 客户端本身不用装。'],
           ['基岩版', '#55FF55'],
           ['需要服务端 Geyser + Floodgate；网页端不直接转基岩协议。'],
         ],
@@ -777,7 +777,7 @@ function devClearHostile(g, radius) {
         ['渲染器：' + gl.renderer],
         ['网络：' + net + ' · WebSocket：' + (typeof WebSocket !== 'undefined' ? '可用' : '不可用')],
         ['页面：' + location.protocol.replace(':', '') + ' · 数据包：' + packs.length + ' 个，启用 ' + on + ' 个'],
-        ['Java 服：服务端装 OpusBridge 1.4.0 后网页端可直接进；Java 客户端本身不用装。'],
+        ['Java 服：服务端装 OpusBridge 1.5.0 后网页端可直接进；Java 客户端本身不用装。'],
         ['当前档案：' + profile + ' · 网页端功能完整；外部客户端按其类型使用。', '#55FF55'],
       ];
     }

@@ -31931,7 +31931,7 @@ class NetClient {
         if (m.wb) g.worldBorder = { center: [m.wb.x, m.wb.z], size: m.wb.s, damage: m.wb.d, buffer: m.wb.b, warning: m.wb.w };
         break;
       }
-      case 'rain': if (m.on !== undefined) g.rainTarget = m.on ? 1 : 0; if (m.level !== undefined) { g.rainTarget = m.level; g.weather = m.level; } break;
+      case 'rain': if (m.on !== undefined) g.rainTarget = m.on ? 1 : 0; if (m.level !== undefined) { g.rainTarget = m.level; g.weather = m.level; } if (m.thunder !== undefined) g.thunder = !!m.thunder; break;
       // (a message of several lines - a command's error and where it is - is several chat lines, in its colour)
       case 'chat': if (typeof applyRoom3DChat === 'function' && applyRoom3DChat(g, m.text, m.name)) break; if (typeof applyModPermChat === 'function' && applyModPermChat(g, m.text, m.name)) break; if (m.bar) g.ui.actionBar = { text: m.text, t: performance.now(), color: m.color }; else for (const l of String(m.text).split('\n')) g.ui.message(l, m.color); break;
       case 'unload': this.unload(m.cx, m.cz); break;
@@ -53402,7 +53402,7 @@ function devClearHostile(g, radius) {
           ['连 Java 服：地址填服务器 IP，端口留空；面板服先填一次 IP:端口。'],
           ['Java 版（原版 / Fabric / Forge）', '#55FF55'],
           ['Paper 26.2 / 26.3 可直接进；老客户端要服主装 ViaVersion。'],
-          ['OpusBridge 1.4.0 负责网页端进 Java 服，Java 客户端本身不用装。'],
+          ['OpusBridge 1.5.0 负责网页端进 Java 服，Java 客户端本身不用装。'],
           ['基岩版', '#55FF55'],
           ['需要服务端 Geyser + Floodgate；网页端不直接转基岩协议。'],
         ],
@@ -53527,7 +53527,7 @@ function devClearHostile(g, radius) {
         ['渲染器：' + gl.renderer],
         ['网络：' + net + ' · WebSocket：' + (typeof WebSocket !== 'undefined' ? '可用' : '不可用')],
         ['页面：' + location.protocol.replace(':', '') + ' · 数据包：' + packs.length + ' 个，启用 ' + on + ' 个'],
-        ['Java 服：服务端装 OpusBridge 1.4.0 后网页端可直接进；Java 客户端本身不用装。'],
+        ['Java 服：服务端装 OpusBridge 1.5.0 后网页端可直接进；Java 客户端本身不用装。'],
         ['当前档案：' + profile + ' · 网页端功能完整；外部客户端按其类型使用。', '#55FF55'],
       ];
     }
