@@ -58,37 +58,55 @@ const Waypoints = {
   },
 };
 class WaypointScreen extends FormScreen {
-  constructor(game) { super(game, '路标', null); this.pauses = false; this.edit = -1; this.name = ''; }
+  constructor(game) { super(game, '路标', null); this.pauses = false; this.edit = -1; this.name = ''; this.page = 0; this.pages = 1; this.per = 7; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, g = this.game, A = Waypoints.all(g);
+    const u = this.game.ui, cx = u.w / 2, g = this.game, A = Waypoints.all(g), PER = this.per;
+    const pages = Math.max(1, Math.ceil(A.length / PER));
+    this.page = Math.max(0, Math.min(pages - 1, this.page)); this.pages = pages;
+    const start = this.page * PER;
     this.fields = {}; this.widgets = [];
-    A.slice(0, 7).forEach((wp, i) => {
-      const y = 36 + i * 22;
-      if (this.edit === i) { this.addField('name', cx - 150, y, 150, '', 16); this.widgets.push({ x: cx + 4, y, w: 50, h: 20, label: '确定', onClick: () => { wp.name = this.name.trim() || wp.name; this.edit = -1; g.ui.hideInput(); this.layout(); } }); }
+    A.slice(start, start + PER).forEach((wp, j) => {
+      const i = start + j, y = 36 + j * 22;
+      if (this.edit === i) { this.addField('name', cx - 150, y, 150, '', 16); this.widgets.push({ x: cx + 2, y, w: 50, h: 20, label: '确定', onClick: () => { wp.name = this.name.trim() || wp.name; this.edit = -1; g.ui.hideInput(); this.layout(); } }); }
       else this.widgets.push(
-        { x: cx + 4, y, w: 46, h: 20, label: '改名', onClick: () => { this.edit = i; this.name = wp.name; this.layout(); } },
-        { x: cx + 54, y, w: 46, h: 20, label: wp.show === false ? '显示' : '隐藏', onClick: () => { wp.show = wp.show === false; this.layout(); } },
-        { x: cx + 104, y, w: 46, h: 20, label: '删除', onClick: () => { A.splice(i, 1); this.layout(); } },
+        { x: cx + 2, y, w: 34, h: 20, label: '改名', onClick: () => { this.edit = i; this.name = wp.name; this.layout(); } },
+        { x: cx + 40, y, w: 34, h: 20, label: '颜色', onClick: () => { const P = (typeof WP_COLORS !== 'undefined' && WP_COLORS.length) ? WP_COLORS : ['#FFD24A']; const k = P.indexOf(wp.color); wp.color = P[(k + 1) % P.length]; this.layout(); } },
+        { x: cx + 78, y, w: 44, h: 20, label: wp.show === false ? '显示' : '隐藏', onClick: () => { wp.show = wp.show === false; this.layout(); } },
+        { x: cx + 126, y, w: 34, h: 20, label: '删除', onClick: () => { A.splice(i, 1); if (this.edit >= A.length) this.edit = -1; this.layout(); } },
       );
     });
+    if (pages > 1) {
+      this.widgets.push({ x: cx - 172, y: 20, w: 20, h: 15, label: '◀', onClick: () => { this.page = (this.page + pages - 1) % pages; this.edit = -1; g.ui.hideInput(); this.layout(); } });
+      this.widgets.push({ x: cx + 152, y: 20, w: 20, h: 15, label: '▶', onClick: () => { this.page = (this.page + 1) % pages; this.edit = -1; g.ui.hideInput(); this.layout(); } });
+    }
     this.widgets.push(
-      { x: cx - 150, y: u.h - 52, w: 148, h: 20, label: '在这里加一个路标', onClick: () => { Waypoints.add(g); this.layout(); } },
+      { x: cx - 150, y: u.h - 52, w: 148, h: 20, label: '在这里加一个路标', onClick: () => { Waypoints.add(g); this.page = Math.floor((Waypoints.all(g).length - 1) / PER); this.layout(); } },
       { x: cx + 2, y: u.h - 52, w: 148, h: 20, label: () => '小地图：' + (Minimap.on(g) ? '开' : '关'), onClick: () => { g.settings.minimap = !Minimap.on(g); g.saveSettings(); } },
       { x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '完成', onClick: () => { g.ui.hideInput(); g.ui.close(); } },
     );
     if (this.edit >= 0) this.focus('name');
   }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2, g = this.game, A = Waypoints.all(g), p = g.player;
+    const c = ui.ctx, cx = ui.w / 2, g = this.game, A = Waypoints.all(g), p = g.player, start = this.page * this.per;
     if (!A.length) Font.center(c, '还没有路标：按 B 在脚下添加，或点下面的按钮', cx, 50, '#A0A0A0');
-    A.slice(0, 7).forEach((wp, i) => {
-      if (this.edit === i) return;
-      const y = 36 + i * 22, d = Math.round(Math.hypot(wp.pos[0] - p.pos[0], wp.pos[2] - p.pos[2]));
-      c.fillStyle = wp.color; c.fillRect(cx - 150, y + 6, 6, 6);
-      Font.draw(c, fitText(wp.name, 80), cx - 140, y + 6, '#FFFFFF');
+    if (this.pages > 1) Font.center(c, (this.page + 1) + '/' + this.pages + ' 页 · 共 ' + A.length + ' 个', cx + 92, 24, '#A8B8CC');
+    A.slice(start, start + this.per).forEach((wp, j) => {
+      const i = start + j; if (this.edit === i) return;
+      const y = 36 + j * 22, d = Math.round(Math.hypot(wp.pos[0] - p.pos[0], wp.pos[2] - p.pos[2]));
+      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(cx - 151, y + 5, 10, 10);
+      c.fillStyle = wp.color || '#FFD24A'; c.fillRect(cx - 150, y + 6, 8, 8);
+      Font.draw(c, fitText(wp.name, 78), cx - 138, y + 6, wp.show === false ? '#909090' : '#FFFFFF');
       Font.draw(c, (wp.dim || 'overworld') === (g.dim || 'overworld') ? d + 'm' : { nether: '下界', end: '末地', overworld: '主世界' }[wp.dim], cx - 52, y + 6, '#A0A0A0');
+      if (wp.show === false) Font.draw(c, '隐藏', cx - 110, y + 6, '#808080');
     });
     this.drawFields(ui);
+  }
+  submit() {
+    if (this.edit >= 0) {
+      const wp = Waypoints.all(this.game)[this.edit];
+      if (wp) { const t = String(this.name || '').trim(); if (t) wp.name = t; }
+      this.edit = -1; this.game.ui.hideInput(); this.layout();
+    }
   }
   onEsc() { this.game.ui.hideInput(); this.game.ui.close(); }
 }

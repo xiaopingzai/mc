@@ -641,7 +641,7 @@ class WorldMapScreen extends MenuScreen {
     if (k === 'h' || k === 'H') { this.hiddenUI = !this.hiddenUI; return true; }
     if (k === 'e' || k === 'E') { this.exportPNG(); return true; }
     if (k === 'b' || k === 'B') { this.createWaypointAtCursor(); return true; }
-    if (k === 'n' || k === 'N') { if (typeof WaypointScreen !== 'undefined') { const ws = new WaypointScreen(g); ws.parent = this; g.ui.open(ws); } else this.say('路标管理不可用'); return true; }
+    if (k === 'n' || k === 'N') { if (!openMapWaypoints(g, this)) this.say('路标管理不可用'); return true; }
     if (k === 'o' || k === 'O') { this.toggleCave(); return true; }
     if (k === '[' || k === '【') { if (this.cave) { this.setCaveY(this.caveY - 8); return true; } }
     if (k === ']' || k === '】') { if (this.cave) { this.setCaveY(this.caveY + 8); return true; } }
@@ -851,7 +851,7 @@ class WorldMapScreen extends MenuScreen {
         ['V：切换 主世界 / 下界 / 末地', null],
         ['G：跳到坐标（输入 X Z 回车）', null],
         ['右键（手机长按）：创建路标 / 复制坐标 / 传送 / 导出', null],
-        ['B：在光标处加路标；N：管理路标', null],
+        ['B：在光标处加路标；N：管理路标（改完自动回到地图）', null],
         ['点击路标：居中 / 复制坐标 / 传送 / 改名 / 删除', null],
         ['金色菱形 = 世界出生点；红色叉 = 上次死亡点（设置里可关）', null],
         ['E：导出整张已探索地图为 PNG', null],
@@ -876,7 +876,7 @@ class WorldMapScreen extends MenuScreen {
       for (const wp of arr.slice(0, 8)) rows.push(['● ' + (wp.name || '路标') + '  (' + Math.floor(wp.pos[0]) + ', ' + Math.floor(wp.pos[2]) + ')', () => { this.cx = wp.pos[0] + 0.5; this.cz = wp.pos[2] + 0.5; this.panel = null; this.say('已跳到路标「' + (wp.name || '路标') + '」'); }, wp.color || '#FFD24A']);
       const temps = XW.tempWps.filter((t) => t.wk === this.wk && t.dim === this.dim);
       if (temps.length) rows.push(['清除临时路标（' + temps.length + ' 个）', () => { XW.tempWps = XW.tempWps.filter((t) => !(t.wk === this.wk && t.dim === this.dim)); this.say('已清除临时路标'); }]);
-      if (typeof WaypointScreen !== 'undefined') rows.push(['管理全部路标（改名 / 隐藏 / 删除）…', () => { const ws = new WaypointScreen(g); ws.parent = this; g.ui.open(ws); }]);
+      if (typeof WaypointScreen !== 'undefined') rows.push(['管理全部路标（改名 / 颜色 / 隐藏 / 删除，可翻页）…', () => { if (!openMapWaypoints(g, this)) { const ws = new WaypointScreen(g); ws.parent = this; g.ui.open(ws); } }]);
       if (!arr.length) rows.push(['（这个维度还没有路标，右键地图可以创建）', null]);
     }
     for (const r of rows) pw = Math.max(pw, Font.width(r[0]) + 18);
@@ -1067,6 +1067,28 @@ class WorldMapScreen extends MenuScreen {
   }
 }
 
+// 从世界地图进来管理路标：关闭 / 完成 / 返回时重新打开刚才的世界地图（保留维度、中心、缩放、洞穴）
+class MapWaypointScreen extends WaypointScreen {
+  constructor(game, map) { super(game); this.map = map; }
+  close() {
+    const m = this.map; this.map = null;
+    if (!m || m.closed) return;
+    const g = this.game;
+    setTimeout(() => {
+      try {
+        if (g.state !== 'play' || !g.world || !g.ui || g.ui.screen) return;
+        const zi = XW_ZOOMS.indexOf(m.ppb);
+        g.ui.open(new WorldMapScreen(g, m.parent, { dim: m.dim, pos: [m.cx, m.cz], zoom: zi < 0 ? XW_DEF_ZOOM : zi, cave: m.cave, caveY: m.caveY }));
+      } catch (e) { }
+    }, 0);
+  }
+}
+function openMapWaypoints(g, map) {
+  if (typeof MapWaypointScreen === 'undefined') return false;
+  g.ui.open(new MapWaypointScreen(g, map));
+  return true;
+}
+
 // ============================== 世界地图设置页 ==============================
 class WorldMapSettingsScreen extends OptionsListScreen {
   constructor(game, parent) { super(game, parent, '世界地图设置', 'worldmap'); this.titleY = 12; }
@@ -1162,5 +1184,5 @@ try {
 } catch (e) { }
 
 if (typeof window !== 'undefined') {
-  window.XW = XW; window.WorldMapScreen = WorldMapScreen; window.WorldMapSettingsScreen = WorldMapSettingsScreen; window.openWorldMap = openWorldMap;
+  window.XW = XW; window.WorldMapScreen = WorldMapScreen; window.WorldMapSettingsScreen = WorldMapSettingsScreen; window.MapWaypointScreen = MapWaypointScreen; window.openWorldMap = openWorldMap; window.openMapWaypoints = openMapWaypoints;
 }

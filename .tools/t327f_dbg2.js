@@ -1,0 +1,20 @@
+const { chromium } = require('/opt/vm/preinstall/npm-global/lib/node_modules/playwright');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  const b = await chromium.launch({ executablePath: '/usr/local/bin/chromium', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox', '--disable-dev-shm-usage'] });
+  const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => console.log('[pageerror]', String(e.message).slice(0, 300)));
+  await p.goto('http://127.0.0.1:8123/index.html?i=20261227f', { waitUntil: 'domcontentloaded', timeout: 90000 });
+  await p.waitForFunction(() => window.game && game.ui && game.settings, null, { timeout: 240000 });
+  await p.evaluate(() => game.createWorld('w', '123456', 'creative', false, { worldType: 'normal' }));
+  await p.waitForFunction(() => game.state === 'play' && game.player && game.world, null, { timeout: 180000 });
+  await sleep(500);
+  await p.evaluate(() => { const g = game; if (g.ui.screen) g.ui.screen = null; g.paused = false; g.settings.pauseOnLostFocus = false; });
+  await p.evaluate(() => { const g = game, P = g.player, A = Waypoints.all(g); for (let i = 0; i < 9; i++) A.push({ name: '路标' + (i + 1), pos: [Math.floor(P.pos[0]) + i, Math.floor(P.pos[1]), Math.floor(P.pos[2])], dim: 'overworld', color: WP_COLORS[i % 6] }); });
+  await p.keyboard.press('F7'); await sleep(900);
+  await p.evaluate(() => { game.ui.screen.panel = 'wps'; }); await sleep(400);
+  console.log('WPS', JSON.stringify(await p.evaluate(() => { const s = game.ui.screen; return { scr: s.constructor.name, panel: s.panel, n: s.panelRects.length, box: s.panelBox, rects: s.panelRects.map(r => [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)]) }; })));
+  await p.screenshot({ path: '/tmp/wps_dbg.png' });
+  await b.close();
+})();
