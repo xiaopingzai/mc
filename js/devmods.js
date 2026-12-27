@@ -407,7 +407,7 @@ function devClearHostile(g, radius) {
           s.minimap = true; s.minimapZoom = 2; s.minimapSize = 1; s.minimapRotate = false; s.minimapEntities = true; s.minimapMobStyle = 'icon'; s.minimapRound = false; s.minimapCoords = true;
           s.minimapPos = 'auto'; s.minimapX = 0.5; s.minimapY = 0.5; s.minimapBg = 0.72; s.minimapCompass = true; s.minimapWaypoints = true; s.minimapArrow = true; s.minimapBorder = true;
           s.minimapMobSize = 0.6; s.seedMapAuto3d = true;
-          s.wmLighting = 'slopes'; s.wmGrid = false; s.wmShowWaypoints = true; s.wmWaypointScale = 1; s.wmShowPlayers = true; s.wmShowMobs = true; s.wmMobStyle = 'icon'; s.wmMobSize = 0.8; s.wmShowCoords = true;
+          s.wmLighting = 'slopes'; s.wmGrid = false; s.wmShowWaypoints = true; s.wmShowAuto = true; s.wmCaveFollow = true; s.wmWaypointScale = 1; s.wmShowPlayers = true; s.wmShowMobs = true; s.wmMobStyle = 'icon'; s.wmMobSize = 0.8; s.wmShowCoords = true;
           g.ui.message('小地图设置已恢复默认', '#FFFF55');
           this.layout();
         }, { wide: true }),

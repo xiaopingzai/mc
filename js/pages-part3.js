@@ -52489,8 +52489,9 @@ const XW_DIM_CN = { overworld: '主世界', nether: '下界', end: '末地' };
 // 缩放级别：每方块占多少屏幕像素（GUI 像素）
 const XW_ZOOMS = [0.1875, 0.25, 0.375, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8];
 const XW_DEF_ZOOM = 5; // 默认 1 像素 = 1 方块
-const XW_MENU_LABEL = { wp: '在这里创建路标', twp: '创建临时路标', copy: '复制坐标', tp: '传送至此', settings: '世界地图设置…', export: '导出为 PNG 图片' };
-const XW_OPT_CN = { wmShowWaypoints: '显示路标点', wmShowPlayers: '显示其他玩家', wmShowMobs: '生物雷达' };
+const XW_MENU_LABEL = { wp: '在这里创建路标', twp: '创建临时路标', copy: '复制坐标', tp: '传送至此', settings: '世界地图设置…', export: '导出为 PNG 图片',
+  'wp:goto': '居中查看', 'wp:copy': '复制坐标', 'wp:tp': '传送至此', 'wp:rename': '重命名路标…', 'wp:del': '删除路标' };
+const XW_OPT_CN = { wmShowWaypoints: '显示路标点', wmShowPlayers: '显示其他玩家', wmShowMobs: '生物雷达', wmShowAuto: '显示出生点与死亡点', wmCaveFollow: '洞穴层高跟随玩家' };
 
 function xwOpt(g, key, def) {
   const s = g && g.settings;
@@ -52757,6 +52758,8 @@ class WorldMapScreen extends MenuScreen {
     this.menu = null; this.menuRects = [];
     this.drag = null;
     this.hopOpen = false; this.hopDraft = ''; this.hopRect = null;
+    this.caveFollow = xwOpt(game, 'wmCaveFollow', true);
+    this.renOpen = false; this.renDraft = ''; this.renRect = null; this.renTarget = null;
     this.toast = ''; this.toastAt = 0;
     this._sw = 0; this._sh = 0; this._view = null;
     this._wpsDrawn = []; this._tilesDrawn = 0; this._biomeCk = ''; this._biomeName = '';
@@ -52803,8 +52806,32 @@ class WorldMapScreen extends MenuScreen {
     const hi = lo + (typeof HEIGHT === 'number' ? HEIGHT : 256) - 1;
     return { lo, hi };
   }
-  setCaveY(y) { const b = this.caveBounds(); this.caveY = clamp(Math.round(y), b.lo, b.hi); this.say('洞穴层高 Y=' + this.caveY); }
-  toggleCave() { this.cave = !this.cave; this.say(this.cave ? '洞穴模式：开（Y=' + this.caveY + '）· 只显示已加载区块' : '洞穴模式：关'); }
+  setCaveY(y) {
+    const b = this.caveBounds(); this.caveY = clamp(Math.round(y), b.lo, b.hi);
+    if (this.caveFollow) { this.caveFollow = false; this.say('洞穴层高 Y=' + this.caveY + '（已改用手动层高）'); }
+    else this.say('洞穴层高 Y=' + this.caveY);
+  }
+  playerWorldY() {
+    const g = this.game, p = g.player;
+    if (!p || !p.pos) return null;
+    if (g.state === 'play' && (g.dim || 'overworld') === this.dim) return p.pos[1] + xwDimMinY(this.dim, g);
+    return null;
+  }
+  toggleCave() {
+    this.cave = !this.cave; this.menu = null;
+    if (this.cave) {
+      this.caveFollow = !!xwOpt(this.game, 'wmCaveFollow', true);
+      if (this.caveFollow) { const y = this.playerWorldY(); if (y !== null) this.caveY = clamp(Math.round(y), this.caveBounds().lo, this.caveBounds().hi); }
+      this.say('洞穴模式：开（Y=' + this.caveY + (this.caveFollow ? '，跟随玩家层高' : '') + '）· 只显示已加载区块');
+    } else this.say('洞穴模式：关');
+  }
+  toggleCaveFollow() {
+    const g = this.game, s = g.settings || (g.settings = {});
+    this.caveFollow = !this.caveFollow; s.wmCaveFollow = this.caveFollow;
+    try { g.saveSettings(); } catch (e) { }
+    if (this.caveFollow) { const y = this.playerWorldY(); if (y !== null) this.caveY = clamp(Math.round(y), this.caveBounds().lo, this.caveBounds().hi); }
+    this.say('洞穴层高跟随玩家：' + (this.caveFollow ? '开' : '关'));
+  }
   toggleOpt(key, def) {
     const g = this.game, s = g.settings || (g.settings = {});
     s[key] = !xwOpt(g, key, def); try { g.saveSettings(); } catch (e) { }
@@ -52813,7 +52840,7 @@ class WorldMapScreen extends MenuScreen {
   openSettings() { this.game.ui.open(new WorldMapSettingsScreen(this.game, this)); }
   closeScreen() {
     const g = this.game;
-    if (this.hopOpen) { try { g.ui.hideInput(); } catch (e) { } this.hopOpen = false; }
+    if (this.hopOpen || this.renOpen) { try { g.ui.hideInput(); } catch (e) { } this.hopOpen = false; this.renOpen = false; }
     try { XW.flush(); } catch (e) { }
     if (this.parent) g.ui.open(this.parent); else g.ui.close();
   }
@@ -52895,9 +52922,54 @@ class WorldMapScreen extends MenuScreen {
     this.menu = { mx, my, bx, bz, items };
     this.menuRects = [];
   }
+  openWpMenu(wp, mx, my) {
+    if (!wp || !wp.pos) return;
+    const items = ['wp:goto', 'wp:copy'];
+    if (!wp.auto && this.canTeleport()) items.push('wp:tp');
+    if (!wp.auto) items.push('wp:rename', 'wp:del');
+    this.menu = { mx, my, items, wp };
+    this.menuRects = [];
+  }
+  openRename(wp) {
+    const g = this.game, u = g.ui, w = this._sw || u.w, h = this._sh || u.h;
+    const rw = Math.min(180, Math.max(90, w - 80)), rh = 14;
+    const x = Math.round((w - rw) / 2), y = Math.round(h / 2 - 16);
+    this.renOpen = true; this.renTarget = wp; this.renDraft = String(wp.name || ''); this.renRect = { x, y, w: rw, h: rh };
+    u.showInput(x, y, rw, rh, this.renDraft, (v) => {
+      u.hideInput(); this.renOpen = false;
+      const t = String(v || '').trim().slice(0, 24);
+      if (!t) { this.say('名字不能为空，未修改'); return; }
+      wp.name = t; XW.flush();
+      this.say('路标已改名为「' + t + '」');
+    }, { onInput: (v) => { this.renDraft = v; }, onEsc: () => { u.hideInput(); this.renOpen = false; }, max: 24 });
+    try { u.input.focus(); u.input.select(); } catch (e) { }
+  }
+  wpAction(action, wp) {
+    if (!wp || !wp.pos) return;
+    const g = this.game, nm = wp.name || '路标';
+    if (action === 'goto') { this.cx = wp.pos[0] + 0.5; this.cz = wp.pos[2] + 0.5; this.panel = null; this.clampCenter(); this.say('已跳到「' + nm + '」'); }
+    else if (action === 'copy') {
+      const txt = Math.floor(wp.pos[0]) + ', ' + Math.round(wp.pos[1] + this.dimMinY()) + ', ' + Math.floor(wp.pos[2]);
+      try { copyText(txt).then((ok) => this.say(ok ? '已复制「' + nm + '」坐标：' + txt : '坐标：' + txt), () => this.say('坐标：' + txt)); } catch (e) { this.say('坐标：' + txt); }
+    } else if (action === 'tp') this.teleportTo(Math.floor(wp.pos[0]), Math.floor(wp.pos[2]));
+    else if (action === 'rename') { if (!wp.auto) this.openRename(wp); }
+    else if (action === 'del') {
+      if (wp.auto) { this.say('出生点 / 死亡点是自动标记，不能删除'); return; }
+      if (wp.temp) {
+        const i = XW.tempWps.indexOf(wp); if (i >= 0) XW.tempWps.splice(i, 1);
+        this.say('已删除临时路标「' + nm + '」');
+      } else {
+        const A = (typeof Waypoints !== 'undefined' && Waypoints.all) ? Waypoints.all(g) : [];
+        const i = A.indexOf(wp); if (i >= 0) A.splice(i, 1);
+        XW.flush();
+        this.say('已删除路标「' + nm + '」');
+      }
+    }
+  }
   menuAction(id) {
     const m = this.menu; this.menu = null;
     if (!m) return;
+    if (typeof id === 'string' && id.indexOf('wp:') === 0) { this.wpAction(id.slice(3), m.wp); return; }
     if (id === 'wp') this.createWaypoint(m.bx, m.bz, false);
     else if (id === 'twp') this.createWaypoint(m.bx, m.bz, true);
     else if (id === 'copy') {
@@ -52975,6 +53047,10 @@ class WorldMapScreen extends MenuScreen {
       const R = this.hopRect;
       if (!R || mx < R.x || mx > R.x + R.w || my < R.y || my > R.y + R.h) { ui.hideInput(); this.hopOpen = false; }
     }
+    if (this.renOpen && ui.inputBox) {
+      const R = this.renRect;
+      if (!R || mx < R.x || mx > R.x + R.w || my < R.y || my > R.y + R.h) { ui.hideInput(); this.renOpen = false; }
+    }
     if (button === 2) {
       if (this.menu) { this.menu = null; return; }
       if (this.inMap(mx, my)) { this.openMenu(mx, my); return; }
@@ -53012,13 +53088,8 @@ class WorldMapScreen extends MenuScreen {
   mouseUp(ui, mx, my, button) {
     const d = this.drag; this.drag = null;
     if (d && !d.moved && button === 0 && this.inMap(mx, my)) {
-      const g = this.game;
       const hit = (this._wpsDrawn || []).find((k) => Math.hypot(mx - k.x, my - k.y) < 9);
-      if (hit) {
-        const wp = hit.wp, yw = wp.pos[1] + this.dimMinY();
-        const txt = Math.floor(wp.pos[0]) + ', ' + Math.round(yw) + ', ' + Math.floor(wp.pos[2]);
-        try { copyText(txt).then((ok) => this.say(ok ? '已复制「' + (wp.name || '路标') + '」坐标：' + txt : '坐标：' + txt), () => this.say('坐标：' + txt)); } catch (e) { this.say('坐标：' + txt); }
-      }
+      if (hit && hit.wp) { if (typeof Sound !== 'undefined' && Sound.click) Sound.click(); this.openWpMenu(hit.wp, mx, my); }
     }
   }
   wheel(ui, dy) {
@@ -53033,6 +53104,7 @@ class WorldMapScreen extends MenuScreen {
       if (this.menu) { this.menu = null; return true; }
       if (this.panel) { this.panel = null; return true; }
       if (this.hopOpen) { ui.hideInput(); this.hopOpen = false; return true; }
+      if (this.renOpen) { ui.hideInput(); this.renOpen = false; return true; }
       this.closeScreen(); return true;
     }
     const step = 60 / this.ppb;
@@ -53048,6 +53120,7 @@ class WorldMapScreen extends MenuScreen {
     if (k === 'h' || k === 'H') { this.hiddenUI = !this.hiddenUI; return true; }
     if (k === 'e' || k === 'E') { this.exportPNG(); return true; }
     if (k === 'b' || k === 'B') { this.createWaypointAtCursor(); return true; }
+    if (k === 'n' || k === 'N') { if (typeof WaypointScreen !== 'undefined') { const ws = new WaypointScreen(g); ws.parent = this; g.ui.open(ws); } else this.say('路标管理不可用'); return true; }
     if (k === 'o' || k === 'O') { this.toggleCave(); return true; }
     if (k === '[' || k === '【') { if (this.cave) { this.setCaveY(this.caveY - 8); return true; } }
     if (k === ']' || k === '】') { if (this.cave) { this.setCaveY(this.caveY + 8); return true; } }
@@ -53145,15 +53218,34 @@ class WorldMapScreen extends MenuScreen {
       for (const wp of arr) if (wp && wp.pos && (wp.dim || 'overworld') === this.dim && wp.show !== false) list.push(wp);
     }
     for (const t of XW.tempWps) if (t.wk === this.wk && t.dim === this.dim) list.push(t);
+    if (g && xwOpt(g, 'wmShowAuto', true)) {
+      if (this.dim === 'overworld') {
+        const sp = (g.worldMeta && g.worldMeta.spawn) || g.worldSpawn || (g.player && g.player.spawn);
+        if (sp && sp.length >= 3) list.push({ name: '世界出生点', pos: [sp[0], sp[1], sp[2]], dim: 'overworld', color: '#FFD24A', auto: 'spawn' });
+      }
+      const L = g.lastDeath;
+      if (L && L.pos && (L.dim || 'overworld') === this.dim) list.push({ name: '上次死亡点', pos: [L.pos[0], L.pos[1], L.pos[2]], dim: L.dim || 'overworld', color: '#FF6060', auto: 'death' });
+    }
     this._wpsDrawn = [];
     for (const wp of list) {
       const sx = (wp.pos[0] + 0.5 - view.left) * this.ppb, sy = (wp.pos[2] + 0.5 - view.top) * this.ppb;
       if (sx < -50 || sy < -50 || sx > this._sw + 50 || sy > this._sh + 50) continue;
       const px = Math.round(sx), py = Math.round(sy);
       c.save(); c.translate(px, py); c.scale(k, k);
-      c.fillStyle = 'rgba(0,0,0,0.8)'; c.beginPath(); c.arc(0, 0, 4.6, 0, 6.3); c.fill();
-      c.fillStyle = wp.color || '#FFD24A'; c.beginPath(); c.arc(0, 0, 3.4, 0, 6.3); c.fill();
-      c.fillStyle = 'rgba(0,0,0,0.82)'; c.beginPath(); c.arc(0, 0, 1.2, 0, 6.3); c.fill();
+      if (wp.auto === 'spawn') {
+        c.fillStyle = 'rgba(0,0,0,0.8)'; c.beginPath(); c.arc(0, 0, 5.6, 0, 6.3); c.fill();
+        c.fillStyle = wp.color || '#FFD24A'; c.beginPath(); c.moveTo(0, -4.8); c.lineTo(4.4, 0); c.lineTo(0, 4.8); c.lineTo(-4.4, 0); c.closePath(); c.fill();
+        c.fillStyle = 'rgba(0,0,0,0.85)'; c.beginPath(); c.arc(0, 0, 1.5, 0, 6.3); c.fill();
+      } else if (wp.auto === 'death') {
+        c.fillStyle = 'rgba(0,0,0,0.8)'; c.beginPath(); c.arc(0, 0, 5.6, 0, 6.3); c.fill();
+        c.fillStyle = wp.color || '#FF6060'; c.beginPath(); c.arc(0, 0, 4.2, 0, 6.3); c.fill();
+        c.strokeStyle = '#2a0a0a'; c.lineWidth = 1.6; c.lineCap = 'round';
+        c.beginPath(); c.moveTo(-2.1, -2.1); c.lineTo(2.1, 2.1); c.moveTo(2.1, -2.1); c.lineTo(-2.1, 2.1); c.stroke();
+      } else {
+        c.fillStyle = 'rgba(0,0,0,0.8)'; c.beginPath(); c.arc(0, 0, 4.6, 0, 6.3); c.fill();
+        c.fillStyle = wp.color || '#FFD24A'; c.beginPath(); c.arc(0, 0, 3.4, 0, 6.3); c.fill();
+        c.fillStyle = 'rgba(0,0,0,0.82)'; c.beginPath(); c.arc(0, 0, 1.2, 0, 6.3); c.fill();
+      }
       const nm = String(wp.name || '路标'), tw = Font.width(nm) + 6;
       c.fillStyle = 'rgba(0,0,0,0.62)'; c.fillRect(7, -5, tw, 11);
       Font.draw(c, nm, 10, -3, wp.color || '#FFD24A', false);
@@ -53239,8 +53331,10 @@ class WorldMapScreen extends MenuScreen {
         ['G：跳到坐标（输入 X Z 回车）', null],
         ['右键（手机长按）：创建路标 / 复制坐标 / 传送 / 导出', null],
         ['B：在光标处加路标；N：管理路标', null],
+        ['点击路标：居中 / 复制坐标 / 传送 / 改名 / 删除', null],
+        ['金色菱形 = 世界出生点；红色叉 = 上次死亡点（设置里可关）', null],
         ['E：导出整张已探索地图为 PNG', null],
-        ['O 或洞穴按钮：洞穴模式（Y 层切面，[ ] 调层高）', null],
+        ['O 或洞穴按钮：洞穴模式（Y 层切面，默认跟随玩家层高，[ ] 手动调层）', null],
         ['H：隐藏 / 显示界面；Esc：关闭地图', null],
       ];
       pw = Math.min(w - 8, Math.max(minW, 190));
@@ -53248,8 +53342,9 @@ class WorldMapScreen extends MenuScreen {
       title = '洞穴模式'; pw = 172;
       rows = [
         ['洞穴模式：' + (this.cave ? '已开启' : '已关闭') + '（点击切换）', () => this.toggleCave()],
-        ['▼ 层高降到 ' + (this.caveY - 8) + '（Y=' + this.caveY + '）', () => this.setCaveY(this.caveY - 8)],
-        ['▲ 层高升到 ' + (this.caveY + 8) + '（Y=' + this.caveY + '）', () => this.setCaveY(this.caveY + 8)],
+        ['跟随玩家层高：' + (this.caveFollow ? '开（Y 跟着你走）' : '关（手动层高）') + '（点击切换）', () => this.toggleCaveFollow()],
+        ['▼ 层高降 8 层（当前 Y=' + this.caveY + '）', () => this.setCaveY(this.caveY - 8)],
+        ['▲ 层高升 8 层（当前 Y=' + this.caveY + '）', () => this.setCaveY(this.caveY + 8)],
         ['只显示当前维度已加载区块的地下切面', null],
       ];
     } else if (p === 'wps') {
@@ -53313,6 +53408,11 @@ class WorldMapScreen extends MenuScreen {
     view.right = view.left + w / this.ppb; view.bottom = view.top + h / this.ppb;
     this._view = view;
     const live = inPlay && (g.dim || 'overworld') === this.dim;
+    if (this.cave && live && this.caveFollow && g.player && g.player.pos) {
+      const b = this.caveBounds();
+      const cy = clamp(Math.round(g.player.pos[1] + xwDimMinY(this.dim, g)), b.lo, b.hi);
+      if (cy !== this.caveY) this.caveY = cy;
+    }
     const mode = xwOpt(g, 'wmLighting', 'slopes');
     const cx0 = Math.floor(view.left / 16), cx1 = Math.floor((view.right - 1e-6) / 16);
     const cz0 = Math.floor(view.top / 16), cz1 = Math.floor((view.bottom - 1e-6) / 16);
@@ -53361,7 +53461,7 @@ class WorldMapScreen extends MenuScreen {
       c.fillStyle = 'rgba(8,12,18,0.68)'; c.fillRect(Math.round(w / 2 - tw / 2 - 8), 1, tw + 16, 14);
       Font.center(c, title, w / 2, 4, '#FFE27A');
       if (!live && inPlay) Font.center(c, '当前角色在 ' + XW_DIM_CN[g.dim || 'overworld'] + '，这里显示的是 ' + XW_DIM_CN[this.dim] + ' 已记录的地图', w / 2, 17, '#FFB060');
-      if (this.cave) Font.center(c, '洞穴模式只显示已加载区块的地下切面（Y=' + this.caveY + '）', w / 2, live ? 17 : 28, '#FFB060');
+      if (this.cave) Font.center(c, '洞穴模式只显示已加载区块的地下切面（Y=' + this.caveY + (this.caveFollow ? '，跟随玩家层高' : '，手动层高') + '）', w / 2, live ? 17 : 28, '#FFB060');
       for (const b of this.buttons) {
         const hov = mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h;
         if (hov) hoverId = b.id;
@@ -53407,6 +53507,14 @@ class WorldMapScreen extends MenuScreen {
       const R = this.hopRect;
       c.strokeStyle = '#FFE27A'; c.lineWidth = 1; c.strokeRect(R.x - 1.5, R.y - 1.5, R.w + 3, R.h + 3);
     }
+    if (this.renOpen && this.renRect) {
+      const R = this.renRect;
+      c.fillStyle = 'rgba(8,12,20,0.9)'; c.fillRect(R.x - 2, R.y - 2, R.w + 4, R.h + 4);
+      c.strokeStyle = '#FFE27A'; c.lineWidth = 1; c.strokeRect(R.x - 1.5, R.y - 1.5, R.w + 3, R.h + 3);
+      const rh2 = '重命名路标（回车确认）', rhtw = Font.width(rh2) + 10;
+      c.fillStyle = 'rgba(8,12,20,0.9)'; c.fillRect(w / 2 - rhtw / 2, R.y - 15, rhtw, 12);
+      Font.center(c, rh2, w / 2, R.y - 13, '#FFE27A', false);
+    }
     const dt = performance.now() - this.toastAt;
     if (this.toast && dt < 2800) {
       const a = dt < 2200 ? 1 : 1 - (dt - 2200) / 600;
@@ -53417,7 +53525,7 @@ class WorldMapScreen extends MenuScreen {
       c.restore();
     }
     // 悬停提示
-    if (!this.hiddenUI && !this.panel && !this.menu && !this.hopOpen) {
+    if (!this.hiddenUI && !this.panel && !this.menu && !this.hopOpen && !this.renOpen) {
       if (hoverId) {
         const b = this.buttons.find((x) => x.id === hoverId);
         if (b && b.tip) ui.tooltip([{ text: b.tip }], mx, my);
@@ -53426,8 +53534,10 @@ class WorldMapScreen extends MenuScreen {
         if (hit) {
           const wp = hit.wp, yw = wp.pos[1] + this.dimMinY();
           const ls = [{ text: wp.name || '路标', color: wp.color || '#FFD24A' }, { text: 'X: ' + Math.floor(wp.pos[0]) + '   Y: ' + Math.round(yw) + '   Z: ' + Math.floor(wp.pos[2]) }];
-          if (wp.temp) ls.push({ text: '临时路标：只在这次游戏里显示', color: '#FF99FF' });
-          ls.push({ text: '点击可复制坐标', color: '#A8B8CC' });
+          if (wp.auto === 'spawn') ls.push({ text: '世界出生点：重生后回到这里', color: '#A8B8CC' });
+          else if (wp.auto === 'death') ls.push({ text: '上次死亡的位置（5 分钟内回到那里可捡回掉落物）', color: '#A8B8CC' });
+          else if (wp.temp) ls.push({ text: '临时路标：只在这次游戏里显示', color: '#FF99FF' });
+          ls.push({ text: '点击打开操作菜单（居中 / 复制 / 传送 / 改名 / 删除）', color: '#A8B8CC' });
           ui.tooltip(ls, mx, my);
         }
       }
@@ -53449,7 +53559,12 @@ class WorldMapSettingsScreen extends OptionsListScreen {
     return [
       bt(() => '地形明暗：' + lighting(), () => { s.wmLighting = xwOpt(g, 'wmLighting', 'slopes') === 'vanilla' ? 'slopes' : 'vanilla'; }, { wide: true, tip: ['立体坡面明暗（默认）：像 Xaero 世界地图那样的山坡阴影，山地起伏更立体', '原版平面（无明暗）：和游戏里手持地图一样的纯色'] }),
       bt(() => '区块网格：' + onoff(xwOpt(g, 'wmGrid', false)), () => { s.wmGrid = !xwOpt(g, 'wmGrid', false); }, { wide: true, tip: ['每 16×16 方块画一条淡线，方便数区块（缩得太小不画）'] }),
-      bt(() => '显示路标点：' + onoff(xwOpt(g, 'wmShowWaypoints', true)), () => { s.wmShowWaypoints = !xwOpt(g, 'wmShowWaypoints', true); }, { wide: true, tip: ['在地图上显示路标点（B 添加 / N 管理；右键地图也能直接创建）'] }),
+      bt(() => '显示路标点：' + onoff(xwOpt(g, 'wmShowWaypoints', true)), () => { s.wmShowWaypoints = !xwOpt(g, 'wmShowWaypoints', true); }, { wide: true, tip: ['在地图上显示路标点（B 添加 / N 管理；点击路标可居中 / 复制 / 传送 / 改名 / 删除）'] }),
+      bt(() => '显示出生点与死亡点：' + onoff(xwOpt(g, 'wmShowAuto', true)), () => { s.wmShowAuto = !xwOpt(g, 'wmShowAuto', true); }, { wide: true, tip: ['自动标出世界出生点（金色菱形）和上次死亡点（红色叉）', '关掉后只显示你手动加的路标'] }),
+      bt(() => '洞穴模式层高跟随玩家：' + onoff(xwOpt(g, 'wmCaveFollow', true)), () => {
+        s.wmCaveFollow = !xwOpt(g, 'wmCaveFollow', true);
+        if (this.parent && typeof WorldMapScreen !== 'undefined' && this.parent instanceof WorldMapScreen) this.parent.caveFollow = s.wmCaveFollow;
+      }, { wide: true, tip: ['打开洞穴模式时，Y 层切面自动跟着你当前所在高度走（往下挖就跟着往下）', '关掉后固定用上次的层高，[ ] 键可手动调（按 [ ] 会自动切到手动）'] }),
       sl(() => '路标文字大小：' + Math.round(wpScale() * 100) + '%', (wpScale() - 0.5) / 1.5, (v) => { s.wmWaypointScale = Math.round((0.5 + v * 1.5) * 20) / 20; }, ['50% ～ 200%，默认 100%']),
       bt(() => '显示其他玩家：' + onoff(xwOpt(g, 'wmShowPlayers', true)), () => { s.wmShowPlayers = !xwOpt(g, 'wmShowPlayers', true); }, { wide: true, tip: ['联机时在地图上标出其他玩家（头像 + 名字）'] }),
       bt(() => '生物雷达：' + onoff(xwOpt(g, 'wmShowMobs', true)), () => { s.wmShowMobs = !xwOpt(g, 'wmShowMobs', true); }, { wide: true, tip: ['显示附近生物（生物图标或红绿圆点）', '末影龙 / 凋灵 / 远古守卫者等 Boss 用粉紫色标出'] }),
@@ -53459,7 +53574,8 @@ class WorldMapSettingsScreen extends OptionsListScreen {
       bt('打开种子地图（按种子看群系 / 3D 实景）…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this.parent); else g.ui.open(new SeedMapScreen(g, this.parent)); }, { wide: true, tip: ['种子地图：输入种子直接查看群系与地形（2D 群系图 ⇄ 3D 实景、定位结构）', '和按探索记录的世界地图不是同一个，两样都能在「地图模组」里打开'] }),
       bt('打开地图模组设置（小地图 + 世界地图）…', () => { g.ui.open(new DevMinimapScreen(g, this.parent)); }, { wide: true, tip: ['小地图：开关、位置、大小、缩放、生物显示方式与图标大小等'] }),
       bt('恢复世界地图默认设置', () => {
-        s.wmLighting = 'slopes'; s.wmGrid = false; s.wmShowWaypoints = true; s.wmWaypointScale = 1; s.wmShowPlayers = true; s.wmShowMobs = true; s.wmMobStyle = 'icon'; s.wmMobSize = 0.8; s.wmShowCoords = true;
+        s.wmLighting = 'slopes'; s.wmGrid = false; s.wmShowWaypoints = true; s.wmShowAuto = true; s.wmCaveFollow = true; s.wmWaypointScale = 1; s.wmShowPlayers = true; s.wmShowMobs = true; s.wmMobStyle = 'icon'; s.wmMobSize = 0.8; s.wmShowCoords = true;
+        if (this.parent && typeof WorldMapScreen !== 'undefined' && this.parent instanceof WorldMapScreen) this.parent.caveFollow = true;
         g.ui.message('世界地图设置已恢复默认', '#FFFF55');
         this.layout();
       }, { wide: true }),
@@ -54230,7 +54346,7 @@ function devClearHostile(g, radius) {
           s.minimap = true; s.minimapZoom = 2; s.minimapSize = 1; s.minimapRotate = false; s.minimapEntities = true; s.minimapMobStyle = 'icon'; s.minimapRound = false; s.minimapCoords = true;
           s.minimapPos = 'auto'; s.minimapX = 0.5; s.minimapY = 0.5; s.minimapBg = 0.72; s.minimapCompass = true; s.minimapWaypoints = true; s.minimapArrow = true; s.minimapBorder = true;
           s.minimapMobSize = 0.6; s.seedMapAuto3d = true;
-          s.wmLighting = 'slopes'; s.wmGrid = false; s.wmShowWaypoints = true; s.wmWaypointScale = 1; s.wmShowPlayers = true; s.wmShowMobs = true; s.wmMobStyle = 'icon'; s.wmMobSize = 0.8; s.wmShowCoords = true;
+          s.wmLighting = 'slopes'; s.wmGrid = false; s.wmShowWaypoints = true; s.wmShowAuto = true; s.wmCaveFollow = true; s.wmWaypointScale = 1; s.wmShowPlayers = true; s.wmShowMobs = true; s.wmMobStyle = 'icon'; s.wmMobSize = 0.8; s.wmShowCoords = true;
           g.ui.message('小地图设置已恢复默认', '#FFFF55');
           this.layout();
         }, { wide: true }),
