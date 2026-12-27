@@ -420,10 +420,11 @@ function mmDrawHud(ui) {
           let dx = ((wp.pos[0] + 0.5 - p.pos[0]) / step) * pscale, dz = ((wp.pos[2] + 0.5 - p.pos[2]) / step) * pscale;
           const dd = Math.hypot(dx, dz);
           if (dd > lim) { dx = dx / dd * lim; dz = dz / dd * lim; }
-          c.fillStyle = 'rgba(0,0,0,0.85)';
-          c.beginPath(); c.arc(dx, dz, 3.4, 0, 6.3); c.fill();
-          c.fillStyle = wp.color || '#FFFF55';
-          c.beginPath(); c.arc(dx, dz, 2.2, 0, 6.3); c.fill();
+          if (typeof drawWpSymbol === 'function') drawWpSymbol(c, wp.icon, dx, dz, 2.4, wp.color || '#FFFF55');
+          else {
+            c.fillStyle = 'rgba(0,0,0,0.85)'; c.beginPath(); c.arc(dx, dz, 3.4, 0, 6.3); c.fill();
+            c.fillStyle = wp.color || '#FFFF55'; c.beginPath(); c.arc(dx, dz, 2.2, 0, 6.3); c.fill();
+          }
         }
       } catch (e) { }
     }

@@ -763,9 +763,7 @@ class WorldMapScreen extends MenuScreen {
         c.strokeStyle = '#2a0a0a'; c.lineWidth = 1.6; c.lineCap = 'round';
         c.beginPath(); c.moveTo(-2.1, -2.1); c.lineTo(2.1, 2.1); c.moveTo(2.1, -2.1); c.lineTo(-2.1, 2.1); c.stroke();
       } else {
-        c.fillStyle = 'rgba(0,0,0,0.8)'; c.beginPath(); c.arc(0, 0, 4.6, 0, 6.3); c.fill();
-        c.fillStyle = wp.color || '#FFD24A'; c.beginPath(); c.arc(0, 0, 3.4, 0, 6.3); c.fill();
-        c.fillStyle = 'rgba(0,0,0,0.82)'; c.beginPath(); c.arc(0, 0, 1.2, 0, 6.3); c.fill();
+        drawWpSymbol(c, wp.icon, 0, 0, 3.6, wp.color || '#FFD24A');
       }
       const nm = String(wp.name || '路标'), tw = Font.width(nm) + 6;
       c.fillStyle = 'rgba(0,0,0,0.62)'; c.fillRect(7, -5, tw, 11);
@@ -1055,6 +1053,7 @@ class WorldMapScreen extends MenuScreen {
         if (hit) {
           const wp = hit.wp, yw = wp.pos[1] + this.dimMinY();
           const ls = [{ text: wp.name || '路标', color: wp.color || '#FFD24A' }, { text: 'X: ' + Math.floor(wp.pos[0]) + '   Y: ' + Math.round(yw) + '   Z: ' + Math.floor(wp.pos[2]) }];
+          if (!wp.auto && wp.icon && typeof WP_ICON_CN !== 'undefined' && WP_ICON_CN[wp.icon]) ls.push({ text: '图标：' + WP_ICON_CN[wp.icon], color: '#A8B8CC' });
           if (wp.auto === 'spawn') ls.push({ text: '世界出生点：重生后回到这里', color: '#A8B8CC' });
           else if (wp.auto === 'death') ls.push({ text: '上次死亡的位置（5 分钟内回到那里可捡回掉落物）', color: '#A8B8CC' });
           else if (wp.temp) ls.push({ text: '临时路标：只在这次游戏里显示', color: '#FF99FF' });

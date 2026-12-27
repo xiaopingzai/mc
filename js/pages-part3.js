@@ -42196,6 +42196,34 @@ Extras.drawDeath = function (ui) {
 // ---- 小地图已改由 js/minimap.js 提供（HUD 小地图 + 种子地图查看器）；这里保留路标与其它 HUD 组件 ----
 // ---- waypoints: per world and dimension ----
 const WP_COLORS = ['#55FFFF', '#FFFF55', '#FF55FF', '#55FF55', '#FFAA00', '#FFFFFF'];
+// 路标图标（Xaero 风格：彩色圆底 + 深色符号），在地图 / 小地图 / 路标列表里统一画法
+const WP_ICONS = ['dot', 'star', 'flag', 'home', 'pick', 'sword', 'cross', 'heart', 'portal', 'diamond'];
+const WP_ICON_CN = { dot: '圆点', star: '星星', flag: '旗子', home: '家', pick: '镐子', sword: '剑', cross: '叉', heart: '爱心', portal: '传送门', diamond: '菱形' };
+function drawWpSymbol(c, icon, x, y, r, color) {
+  c.save(); c.translate(x, y);
+  c.fillStyle = 'rgba(0,0,0,0.86)'; c.beginPath(); c.arc(0, 0, r + 1.3, 0, 6.3); c.fill();
+  c.fillStyle = color || '#FFD24A'; c.beginPath(); c.arc(0, 0, r, 0, 6.3); c.fill();
+  const q = Math.max(1, r * 0.62);
+  c.strokeStyle = '#141A24'; c.fillStyle = '#141A24'; c.lineWidth = Math.max(1, r * 0.26); c.lineCap = 'round'; c.lineJoin = 'round';
+  switch (icon) {
+    case 'star': {
+      const R = q * 1.2, r2 = R * 0.45;
+      c.beginPath();
+      for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r2 : R; if (i) c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); else c.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+      c.closePath(); c.fill(); break;
+    }
+    case 'flag': c.beginPath(); c.moveTo(-q * 0.6, q); c.lineTo(-q * 0.6, -q); c.moveTo(-q * 0.6, -q); c.lineTo(q * 0.85, -q * 0.45); c.lineTo(-q * 0.6, 0); c.stroke(); break;
+    case 'home': c.beginPath(); c.moveTo(-q, -q * 0.05); c.lineTo(0, -q); c.lineTo(q, -q * 0.05); c.lineTo(q * 0.62, -q * 0.05); c.lineTo(q * 0.62, q * 0.85); c.lineTo(-q * 0.62, q * 0.85); c.lineTo(-q * 0.62, -q * 0.05); c.closePath(); c.fill(); break;
+    case 'pick': c.beginPath(); c.moveTo(-q * 0.85, q * 0.85); c.lineTo(q * 0.3, -q * 0.3); c.moveTo(-q * 0.35, -q * 0.05); c.quadraticCurveTo(q * 0.15, -q * 0.95, q * 0.9, -q * 0.75); c.stroke(); break;
+    case 'sword': c.beginPath(); c.moveTo(-q * 0.8, q * 0.8); c.lineTo(q * 0.8, -q * 0.8); c.moveTo(-q * 0.75, q * 0.05); c.lineTo(-q * 0.05, q * 0.75); c.stroke(); break;
+    case 'cross': c.beginPath(); c.moveTo(-q * 0.8, -q * 0.8); c.lineTo(q * 0.8, q * 0.8); c.moveTo(q * 0.8, -q * 0.8); c.lineTo(-q * 0.8, q * 0.8); c.stroke(); break;
+    case 'heart': c.beginPath(); c.moveTo(0, q * 0.85); c.bezierCurveTo(-q * 1.5, -q * 0.2, -q * 0.6, -q * 1.35, 0, -q * 0.4); c.bezierCurveTo(q * 0.6, -q * 1.35, q * 1.5, -q * 0.2, 0, q * 0.85); c.fill(); break;
+    case 'portal': c.beginPath(); c.arc(0, 0, q * 0.82, 0, 6.3); c.stroke(); c.beginPath(); c.arc(0, 0, q * 0.28, 0, 6.3); c.fill(); break;
+    case 'diamond': c.beginPath(); c.moveTo(0, -q); c.lineTo(q * 0.85, 0); c.lineTo(0, q); c.lineTo(-q * 0.85, 0); c.closePath(); c.fill(); break;
+    default: c.beginPath(); c.arc(0, 0, Math.max(1.1, r * 0.3), 0, 6.3); c.fill();
+  }
+  c.restore();
+}
 const Waypoints = {
   all(g) { const m = g.worldMeta; return m ? (m.waypoints || (m.waypoints = [])) : (g.netWaypoints || (g.netWaypoints = [])); },
   list(g) { return this.all(g).filter((w) => (w.dim || 'overworld') === (g.dim || 'overworld') && w.show !== false); },
@@ -42220,8 +42248,9 @@ class WaypointScreen extends FormScreen {
       else this.widgets.push(
         { x: cx + 2, y, w: 34, h: 20, label: '改名', onClick: () => { this.edit = i; this.name = wp.name; this.layout(); } },
         { x: cx + 40, y, w: 34, h: 20, label: '颜色', onClick: () => { const P = (typeof WP_COLORS !== 'undefined' && WP_COLORS.length) ? WP_COLORS : ['#FFD24A']; const k = P.indexOf(wp.color); wp.color = P[(k + 1) % P.length]; this.layout(); } },
-        { x: cx + 78, y, w: 44, h: 20, label: wp.show === false ? '显示' : '隐藏', onClick: () => { wp.show = wp.show === false; this.layout(); } },
-        { x: cx + 126, y, w: 34, h: 20, label: '删除', onClick: () => { A.splice(i, 1); if (this.edit >= A.length) this.edit = -1; this.layout(); } },
+        { x: cx + 78, y, w: 34, h: 20, label: '图标', onClick: () => { const P = WP_ICONS; const k = P.indexOf(wp.icon || 'dot'); wp.icon = P[(k + 1) % P.length]; this.layout(); } },
+        { x: cx + 116, y, w: 40, h: 20, label: wp.show === false ? '显示' : '隐藏', onClick: () => { wp.show = wp.show === false; this.layout(); } },
+        { x: cx + 160, y, w: 34, h: 20, label: '删除', onClick: () => { A.splice(i, 1); if (this.edit >= A.length) this.edit = -1; this.layout(); } },
       );
     });
     if (pages > 1) {
@@ -42242,8 +42271,7 @@ class WaypointScreen extends FormScreen {
     A.slice(start, start + this.per).forEach((wp, j) => {
       const i = start + j; if (this.edit === i) return;
       const y = 36 + j * 22, d = Math.round(Math.hypot(wp.pos[0] - p.pos[0], wp.pos[2] - p.pos[2]));
-      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(cx - 151, y + 5, 10, 10);
-      c.fillStyle = wp.color || '#FFD24A'; c.fillRect(cx - 150, y + 6, 8, 8);
+      drawWpSymbol(c, wp.icon, cx - 145, y + 10, 4.2, wp.color || '#FFD24A');
       Font.draw(c, fitText(wp.name, 78), cx - 138, y + 6, wp.show === false ? '#909090' : '#FFFFFF');
       Font.draw(c, (wp.dim || 'overworld') === (g.dim || 'overworld') ? d + 'm' : { nether: '下界', end: '末地', overworld: '主世界' }[wp.dim], cx - 52, y + 6, '#A0A0A0');
       if (wp.show === false) Font.draw(c, '隐藏', cx - 110, y + 6, '#808080');
@@ -48859,10 +48887,11 @@ function mmDrawHud(ui) {
           let dx = ((wp.pos[0] + 0.5 - p.pos[0]) / step) * pscale, dz = ((wp.pos[2] + 0.5 - p.pos[2]) / step) * pscale;
           const dd = Math.hypot(dx, dz);
           if (dd > lim) { dx = dx / dd * lim; dz = dz / dd * lim; }
-          c.fillStyle = 'rgba(0,0,0,0.85)';
-          c.beginPath(); c.arc(dx, dz, 3.4, 0, 6.3); c.fill();
-          c.fillStyle = wp.color || '#FFFF55';
-          c.beginPath(); c.arc(dx, dz, 2.2, 0, 6.3); c.fill();
+          if (typeof drawWpSymbol === 'function') drawWpSymbol(c, wp.icon, dx, dz, 2.4, wp.color || '#FFFF55');
+          else {
+            c.fillStyle = 'rgba(0,0,0,0.85)'; c.beginPath(); c.arc(dx, dz, 3.4, 0, 6.3); c.fill();
+            c.fillStyle = wp.color || '#FFFF55'; c.beginPath(); c.arc(dx, dz, 2.2, 0, 6.3); c.fill();
+          }
         }
       } catch (e) { }
     }
@@ -53260,9 +53289,7 @@ class WorldMapScreen extends MenuScreen {
         c.strokeStyle = '#2a0a0a'; c.lineWidth = 1.6; c.lineCap = 'round';
         c.beginPath(); c.moveTo(-2.1, -2.1); c.lineTo(2.1, 2.1); c.moveTo(2.1, -2.1); c.lineTo(-2.1, 2.1); c.stroke();
       } else {
-        c.fillStyle = 'rgba(0,0,0,0.8)'; c.beginPath(); c.arc(0, 0, 4.6, 0, 6.3); c.fill();
-        c.fillStyle = wp.color || '#FFD24A'; c.beginPath(); c.arc(0, 0, 3.4, 0, 6.3); c.fill();
-        c.fillStyle = 'rgba(0,0,0,0.82)'; c.beginPath(); c.arc(0, 0, 1.2, 0, 6.3); c.fill();
+        drawWpSymbol(c, wp.icon, 0, 0, 3.6, wp.color || '#FFD24A');
       }
       const nm = String(wp.name || '路标'), tw = Font.width(nm) + 6;
       c.fillStyle = 'rgba(0,0,0,0.62)'; c.fillRect(7, -5, tw, 11);
@@ -53552,6 +53579,7 @@ class WorldMapScreen extends MenuScreen {
         if (hit) {
           const wp = hit.wp, yw = wp.pos[1] + this.dimMinY();
           const ls = [{ text: wp.name || '路标', color: wp.color || '#FFD24A' }, { text: 'X: ' + Math.floor(wp.pos[0]) + '   Y: ' + Math.round(yw) + '   Z: ' + Math.floor(wp.pos[2]) }];
+          if (!wp.auto && wp.icon && typeof WP_ICON_CN !== 'undefined' && WP_ICON_CN[wp.icon]) ls.push({ text: '图标：' + WP_ICON_CN[wp.icon], color: '#A8B8CC' });
           if (wp.auto === 'spawn') ls.push({ text: '世界出生点：重生后回到这里', color: '#A8B8CC' });
           else if (wp.auto === 'death') ls.push({ text: '上次死亡的位置（5 分钟内回到那里可捡回掉落物）', color: '#A8B8CC' });
           else if (wp.temp) ls.push({ text: '临时路标：只在这次游戏里显示', color: '#FF99FF' });
