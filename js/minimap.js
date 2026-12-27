@@ -218,6 +218,115 @@ function mmShape(c, x, y, s, round) {
   }
 }
 
+// ============================== 小地图生物图标（Xaero 风格）=================================
+// 小地图设置「生物显示方式」＝生物图标（默认）时，把每个生物的头像直接画在小地图上（取模型头部的
+// 正面贴图）；选「圆点」时是原来的红绿小圆点。头像按「模型层 + 贴图」缓存成 16×16 的 canvas。
+const MM_ICON = { uv: new Map(), cache: new Map() };
+
+// 模型层（ENTITY_DATA.layers 的 key）头部的「正面」在贴图里占的矩形，归一化 0..1：[u0, v0, u1, v1]
+// 有 head 节点用 head（同一头部的多个正面面取最大的一块：头部主方块，鼻/角这些小方块自然落选）；
+// 没有 head 的（史莱姆、恶魂、鱿鱼…）退而取整个模型正面里最大的一块（史莱姆的方块 / 恶魂的脸）
+function mmHeadFaceUV(key) {
+  if (MM_ICON.uv.has(key)) return MM_ICON.uv.get(key);
+  let out = null;
+  const L = typeof ENTITY_DATA !== 'undefined' && ENTITY_DATA.layers && ENTITY_DATA.layers[key];
+  if (L) {
+    const front = (node) => {
+      let best = null, bestA = 0;
+      for (const f of node[7] || []) {
+        if (!(f[2] <= -0.5)) continue;                       // 只要朝 -Z 的正面
+        let u0 = 9, u1 = -1, v0 = 9, v1 = -1;
+        for (let i = 0; i < 4; i++) { const u = f[3 + i * 5 + 3], v = f[3 + i * 5 + 4]; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+        const a = (u1 - u0) * (v1 - v0);
+        if (a > bestA) { bestA = a; best = [u0, v0, u1, v1]; }
+      }
+      return best;
+    };
+    let headUV = null, looseUV = null, anyUV = null;
+    const walk = (a) => {
+      const kids = a[8]; if (!kids) return;
+      for (const k in kids) {
+        const n = kids[k], f = n[7] && n[7].length ? front(n) : null;
+        if (f) {
+          if (k === 'head' && !headUV) headUV = f;
+          else if (/(^|_)head$/.test(k) && !looseUV) looseUV = f;
+          if (!anyUV || (f[2] - f[0]) * (f[3] - f[1]) > (anyUV[2] - anyUV[0]) * (anyUV[3] - anyUV[1])) anyUV = f;
+        }
+        walk(n);
+      }
+    };
+    walk(L.root);
+    out = headUV || looseUV || anyUV;
+  }
+  MM_ICON.uv.set(key, out);
+  return out;
+}
+
+// 把一块贴图区域做成 16×16 的头像：保持长宽比（鸡的脸是 4×6），按比例居中
+function mmIconCanvas(key, img, sx, sy, sw, sh) {
+  const S = 16, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
+  const k = Math.min(S / sw, S / sh), w = sw * k, h = sh * k;
+  x.drawImage(img, sx, sy, sw, sh, (S - w) / 2, (S - h) / 2, w, h);
+  MM_ICON.cache.set(key, cv);
+  return cv;
+}
+
+// 其他玩家的头像：皮肤的脸（8,8 起 8×8）+ 帽子层（40,8 起 8×8），和皮肤列表里的头像一样
+function mmPlayerIcon(g, e) {
+  const r = g.renderer, look = e.look || null;
+  let img = null;
+  if (look && look.skin && typeof Skins !== 'undefined' && Skins.faceOf) img = Skins.faceOf(look.skin);
+  if (!img) img = r.images.steve;
+  if (!img || !img.width) return null;
+  const key = 'p|' + ((look && look.skin) || 'steve');
+  if (MM_ICON.cache.has(key)) return MM_ICON.cache.get(key);
+  const S = 16, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
+  const u = img.width / 64;
+  x.drawImage(img, 8 * u, 8 * u, 8 * u, 8 * u, 0, 0, S, S);
+  try { x.drawImage(img, 40 * u, 8 * u, 8 * u, 8 * u, -1, -1, S + 2, S + 2); } catch (err) { }
+  MM_ICON.cache.set(key, cv);
+  return cv;
+}
+
+// 某个实体的小地图头像 canvas；给不出（贴图还没加载好、模型没有头和正面）返回 null → 那一只那一帧用圆点
+function mmEntityIcon(g, e) {
+  const r = g.renderer;
+  const isPlayer = (typeof NetPlayer !== 'undefined' && e instanceof NetPlayer) || (typeof GuestAvatar !== 'undefined' && e instanceof GuestAvatar) || (e.remote && e.name) || e.type === 'player';
+  if (isPlayer) return mmPlayerIcon(g, e);
+  let key = null, img = null, sx = 0, sy = 0, sw = 0, sh = 0;
+  if (typeof e.texKey === 'function' && typeof e.layerKey === 'function') {
+    // 原版模型层（VMob）：头部正面的 uv 直接在 ENTITY_DATA 里
+    const lk = e.layerKey(); if (!lk) return null;
+    const tk = e.texKey(r); if (!tk) return null;
+    key = 'v|' + lk + '|' + tk;
+    if (MM_ICON.cache.has(key)) return MM_ICON.cache.get(key);
+    const uv = mmHeadFaceUV(lk); if (!uv) { MM_ICON.cache.set(key, null); return null; }
+    img = r.images[tk];
+    if (!img && tk.indexOf('@mix:') === 0) img = r.images['@' + tk.slice(5).split('|')[0].split('*')[0]];
+    if (!img || !img.width) return null;    // 贴图还在加载：下一帧再试
+    sx = uv[0] * img.width; sy = uv[1] * img.height; sw = (uv[2] - uv[0]) * img.width; sh = (uv[3] - uv[1]) * img.height;
+  } else if (e.T && e.T.model && !e.T.vm) {
+    // 旧式方块模型（猪、牛、羊、僵尸、苦力怕、末影人…）：head 方块 [u,v,…,w,h,d]，正面 = (u+d, v+d, w, h)
+    const tex = e.T.tex || e.T.model, mdl = r.models && r.models[e.T.model];
+    img = r.images[tex]; if (!img || !img.width) return null;
+    key = 'b|' + e.T.model + '|' + tex;
+    if (MM_ICON.cache.has(key)) return MM_ICON.cache.get(key);
+    const hp = mdl && mdl.parts && mdl.parts.find((p) => p.name === 'head');
+    let bx = hp && hp.boxes && hp.boxes[0];
+    if (!bx) {
+      // 没有 head 部件的（恶魂、岩浆怪、炽足兽）：取整个模型里正面最大的一块方块，那一面就是它的脸
+      let bestA = 0;
+      for (const pt of (mdl && mdl.parts) || []) for (const q of pt.boxes || []) { const a = q[5] * q[6]; if (a > bestA) { bestA = a; bx = q; } }
+    }
+    if (!bx) { MM_ICON.cache.set(key, null); return null; }
+    sx = bx[0] + bx[7]; sy = bx[1] + bx[7]; sw = bx[5]; sh = bx[6];
+  } else return null;
+  if (!(sw > 0 && sh > 0)) { MM_ICON.cache.set(key, null); return null; }
+  return mmIconCanvas(key, img, sx, sy, sw, sh);
+}
+
 function mmDrawHud(ui) {
   const g = ui.game, p = g.player, s = g.settings, c = ui.ctx;
   if (!p || !g.world || !p.pos) return;
@@ -259,14 +368,25 @@ function mmDrawHud(ui) {
     c.translate(cxS, cyS); if (rot) c.rotate(p.yaw || 0);
     c.imageSmoothingEnabled = false;
     if (Minimap.hasImage) c.drawImage(Minimap.cv, -size / 2 - ox, -size / 2 - oz, size, size);
-    // 实体雷达：敌对红、被动绿、其他玩家青白
+    // 实体雷达：生物图标（默认，和 Xaero 等小地图模组一样）/ 圆点（敌对红、被动绿、其他玩家青白）
     if (s.minimapEntities !== false && g.entities && g.entities.length) {
-      const lim = size / 2 + 4;
+      const useIcon = s.minimapMobStyle !== 'dot';
+      const isz = Math.max(8, Math.min(16, Math.round(size * 0.17)));
+      const lim = size / 2 + (useIcon ? isz / 2 + 1 : 4);
       for (const e of g.entities) {
         if (!e || e.dead || e === p || !e.pos) continue;
         if (typeof ItemEntity !== 'undefined' && (e instanceof ItemEntity || (typeof ExperienceOrb !== 'undefined' && e instanceof ExperienceOrb))) continue;
         const dx = ((e.pos[0] - p.pos[0]) / step) * pscale, dz = ((e.pos[2] - p.pos[2]) / step) * pscale;
         if (Math.abs(dx) > lim || Math.abs(dz) > lim) continue;
+        if (useIcon) {
+          let ic = null; try { ic = mmEntityIcon(g, e); } catch (err) { ic = null; }
+          if (ic) {
+            const ix = Math.round(dx - isz / 2), iz = Math.round(dz - isz / 2);
+            c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(ix - 1, iz - 1, isz + 2, isz + 2);
+            c.drawImage(ic, ix, iz, isz, isz);
+            continue;
+          }
+        }
         let col = '#7CFC5A', r = 1.2;
         const isPlayer = (typeof NetPlayer !== 'undefined' && e instanceof NetPlayer) || (typeof GuestAvatar !== 'undefined' && e instanceof GuestAvatar) || (e.remote && e.name);
         if (isPlayer) { col = '#6FE6FF'; r = 1.8; }

@@ -389,7 +389,8 @@ function devClearHostile(g, radius) {
         sl(() => '小地图大小：' + Math.round(clamp(Number(s.minimapSize) || 1, 0.7, 1.6) * 100) + '%', (clamp(Number(s.minimapSize) || 1, 0.7, 1.6) - 0.7) / 0.9, (v) => { s.minimapSize = Math.round((0.7 + v * 0.9) * 20) / 20; }, ['小地图在屏幕上的尺寸：70% ～ 160%']),
         sl(() => '背景不透明度：' + Math.round(bg() * 100) + '%', bg(), (v) => { s.minimapBg = Math.round(v * 100) / 100; }, ['0% 完全透明 ～ 100% 完全不透明', '觉得小地图挡住画面时调低一点']),
         bt(() => '旋转跟随视角：' + onoff(!!s.minimapRotate), () => { s.minimapRotate = !s.minimapRotate; }, { wide: true, tip: ['开：小地图跟着视角转，前方始终朝上（Xaero 的旋转小地图）', '关：北朝上，只有玩家箭头跟着转'] }),
-        bt(() => '生物雷达：' + onoff(s.minimapEntities !== false), () => { s.minimapEntities = s.minimapEntities === false; }, { wide: true, tip: ['显示附近实体：敌对生物红色、动物绿色、其他玩家青色', '末影龙 / 凋灵 / 远古守卫者用粉紫色标出'] }),
+        bt(() => '生物雷达：' + onoff(s.minimapEntities !== false), () => { s.minimapEntities = s.minimapEntities === false; }, { wide: true, tip: ['显示附近实体（生物头像图标或红绿圆点）', '末影龙 / 凋灵 / 远古守卫者等大型 Boss 用粉紫色标出'] }),
+        bt(() => '生物显示方式：' + (s.minimapMobStyle === 'dot' ? '圆点（红绿）' : '生物图标'), () => { s.minimapMobStyle = s.minimapMobStyle === 'dot' ? 'icon' : 'dot'; }, { wide: true, tip: ['生物图标（默认）：把每个生物的头像画在小地图上，和 Xaero 小地图等模组一样', '圆点（红绿）：敌对生物红色、动物绿色、其他玩家青色的小圆点', '两种方式都在「生物雷达」打开时才显示'] }),
         bt(() => '圆形小地图：' + onoff(!!s.minimapRound), () => { s.minimapRound = !s.minimapRound; }, { wide: true, tip: ['切换圆形 / 圆角方形'] }),
         bt(() => '显示坐标：' + onoff(s.minimapCoords !== false), () => { s.minimapCoords = s.minimapCoords === false; }, { wide: true, tip: ['在小地图下方显示 X / Y / Z'] }),
         bt(() => '显示方位 N：' + onoff(s.minimapCompass !== false), () => { s.minimapCompass = s.minimapCompass === false; }, { wide: true, tip: ['在小地图边缘显示红色 N 指北（旋转跟随视角时会跟着转）'] }),
@@ -399,7 +400,7 @@ function devClearHostile(g, radius) {
         bt(() => '打开种子地图查看器[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, { wide: true, tip: ['按种子直接查看群系和地形（可切 3D、定位结构）', '联机房间里房客能否打开由房主在 暂停 → 房间 里控制', '游戏中按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ' 直接打开'] }),
         bt('自定义快捷键…', () => g.ui.open(new KeyBindsScreen(g, this)), { wide: true, tip: ['修改小地图、种子地图、联机调试、开发者调试等快捷入口按键', '也可以在 选项 → 控制 → 按键绑定 里修改'] }),
         bt('恢复小地图默认设置', () => {
-          s.minimap = true; s.minimapZoom = 2; s.minimapSize = 1; s.minimapRotate = false; s.minimapEntities = true; s.minimapRound = false; s.minimapCoords = true;
+          s.minimap = true; s.minimapZoom = 2; s.minimapSize = 1; s.minimapRotate = false; s.minimapEntities = true; s.minimapMobStyle = 'icon'; s.minimapRound = false; s.minimapCoords = true;
           s.minimapPos = 'auto'; s.minimapX = 0.5; s.minimapY = 0.5; s.minimapBg = 0.72; s.minimapCompass = true; s.minimapWaypoints = true; s.minimapArrow = true; s.minimapBorder = true;
           g.ui.message('小地图设置已恢复默认', '#FFFF55');
           this.layout();

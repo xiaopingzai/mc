@@ -36,7 +36,7 @@ class Game {
       // 苹果皮（AppleSkin）：食物提示 + 饱和度金边，纯客户端显示
       modAppleSkin: true,
       // 小地图（参考 Xaero's Minimap 的网页实现）：只读本地世界数据
-      minimap: true, minimapZoom: 2, minimapRotate: false, minimapEntities: true, minimapRound: false, minimapCoords: true, minimapSize: 1,
+      minimap: true, minimapZoom: 2, minimapRotate: false, minimapEntities: true, minimapMobStyle: 'icon', minimapRound: false, minimapCoords: true, minimapSize: 1,
       minimapPos: 'auto', minimapX: 0.5, minimapY: 0.5, minimapBg: 0.72, minimapCompass: true, minimapWaypoints: true, minimapArrow: true, minimapBorder: true,
       // 原版选项「管理员用品标签页」：创造物品栏显示 OP 标签页（还需创造模式 + 管理员/作弊权限）
       operatorItemsTab: false,
