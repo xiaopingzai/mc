@@ -3317,7 +3317,20 @@ class OptionsListScreen extends MenuScreen {
     const own = (fn) => (v) => { s.preset = 'custom'; fn(v); };
     // (maxFps 0 is 60 on a 90/120 Hz phone or tablet, -1 the display's own rate there - perf.js FramePacer.playLimit)
     const fpsLabel = () => '最大帧率：' + (s.maxFps > 0 ? s.maxFps + ' fps' : s.maxFps !== -1 && this.game.pacer && this.game.pacer.auto60 ? '自动（60 fps）' : '无限制');
+    const STYLE_NAMES = (window.UITheme && UITheme.names) || { classic: 'Java 原版', ore: 'OreUI Recreation', cozy: 'CozyUI+' },
+      STYLE_ORDER = ['classic', 'ore', 'cozy'];
     return [
+      bt(() => '界面风格：' + (STYLE_NAMES[s.uiStyle] || STYLE_NAMES.classic), () => {
+        s.uiStyle = STYLE_ORDER[(STYLE_ORDER.indexOf(s.uiStyle) + 1) % STYLE_ORDER.length];
+        if (window.UITheme) UITheme.preload(s.uiStyle);
+        g.ui.themeDirty();
+        if (g.ui.screen && g.ui.screen.layout) g.ui.screen.layout();
+      }, {
+        tip: ['依次切换：Java 原版 / OreUI Recreation（Java 材质包）/ CozyUI+',
+          'Java 原版：经典像素风菜单与按钮',
+          'OreUI Recreation：移植自 Java 版 Ore UI 材质包的真实按钮、滑条、标签页和容器贴图',
+          'CozyUI+：来自 Modrinth CozyUI+ 材质包的界面贴图（按钮蓝色悬停光效）']
+      }),
       bt(() => '画质预设：' + (PRESET_NAMES[s.preset] || '自定义') + (s.preset === 'auto' && s.autoPreset ? '（' + PRESET_NAMES[s.autoPreset] + '）' : ''), () => {
         const order = ['auto', 'low', 'medium', 'high', 'ultra'];
         applyPreset(g, order[(order.indexOf(s.preset) + 1) % order.length]);
@@ -10245,7 +10258,7 @@ class SmithingScreen extends StationScreen {
   }
   drawBase(ui) {
     ui.dim(0.6);
-    ui.ctx.drawImage(ui.img[this.bg], 0, 0, this.gw, this.gh, this.x, this.y, this.gw, this.gh);
+    { const bk = ui.hr(this.bg); ui.ctx.drawImage(ui.img[this.bg], 0, 0, this.gw * bk, this.gh * bk, this.x, this.y, this.gw, this.gh); }
     Font.draw(ui.ctx, this.title, this.x + 44, this.y + 15, '#404040', false);
   }
   drawMore(ui) {
@@ -36736,6 +36749,12 @@ const Account = {
     this.appliedFor = this.data.id;
     for (const k of ACCOUNT_SETTINGS) if (s[k] !== undefined) game.settings[k] = s[k];
     game.saveSettings();
+    // 云端同步过来的界面风格：预加载对应材质包并刷新当前界面
+    if (window.UITheme && game.ui) {
+      UITheme.preload(game.settings.uiStyle);
+      game.ui.themeDirty();
+      try { if (game.ui.screen && game.ui.screen.layout) game.ui.screen.layout(); } catch (e) { }
+    }
   },
   settingsChanged() {
     if (!this.loggedIn || typeof game === 'undefined') return;
@@ -36746,7 +36765,7 @@ const Account = {
 // the settings that follow the account to other devices (not the ones about this device's screen or speed)
 // (not the touch buttons' layout: kept in screen pixels of one device, a tablet's put a phone's off the screen -
 // feedback 11-01; each device keeps its own)
-const ACCOUNT_SETTINGS = ['fov', 'sens', 'volume', 'gamma', 'bobbing', 'advTooltips', 'keys', 'autoJump', 'invertY', 'subtitles', 'chatOpacity', 'tutorialOff', 'minimap', 'deathMarker', 'recipeHints', 'vibrate', 'quickChat'];
+const ACCOUNT_SETTINGS = ['fov', 'sens', 'volume', 'gamma', 'bobbing', 'advTooltips', 'uiStyle', 'keys', 'autoJump', 'invertY', 'subtitles', 'chatOpacity', 'tutorialOff', 'minimap', 'deathMarker', 'recipeHints', 'vibrate', 'quickChat'];
 Account.load();
 // (each visit: follow / 三连 checked again once the page is up, quietly - unless it was a moment ago)
 // A page opened fresh within 15 minutes of 去三连 / 去关注 (toy.js openNative's mark: the page before was killed behind
@@ -42235,22 +42254,28 @@ const Waypoints = {
   },
 };
 class WaypointScreen extends FormScreen {
-  constructor(game) { super(game, '路标', null); this.pauses = false; this.edit = -1; this.name = ''; this.page = 0; this.pages = 1; this.per = 7; }
+  constructor(game) { super(game, '路标', null); this.pauses = false; this.edit = -1; this.name = ''; this.page = 0; this.pages = 1; this.per = 7; this.filter = ''; this.filterOpen = false; this.nameRects = []; }
+  // 筛选后的路标列表（按名字包含关键词，不分大小写）
+  list() {
+    const A = Waypoints.all(this.game), q = String(this.filter || '').trim().toLowerCase();
+    return q ? A.filter((wp) => String(wp.name || '').toLowerCase().includes(q)) : A;
+  }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, g = this.game, A = Waypoints.all(g), PER = this.per;
+    const u = this.game.ui, cx = u.w / 2, g = this.game, ALL = Waypoints.all(g), A = this.list(), PER = this.per;
     const pages = Math.max(1, Math.ceil(A.length / PER));
     this.page = Math.max(0, Math.min(pages - 1, this.page)); this.pages = pages;
+    if (this.edit >= A.length) this.edit = -1;
     const start = this.page * PER;
     this.fields = {}; this.widgets = [];
     A.slice(start, start + PER).forEach((wp, j) => {
       const i = start + j, y = 36 + j * 22;
-      if (this.edit === i) { this.addField('name', cx - 150, y, 150, '', 16); this.widgets.push({ x: cx + 2, y, w: 50, h: 20, label: '确定', onClick: () => { wp.name = this.name.trim() || wp.name; this.edit = -1; g.ui.hideInput(); this.layout(); } }); }
+      if (this.edit === i) { this.addField('name', cx - 150, y, 150, '', 16); this.widgets.push({ x: cx + 2, y, w: 50, h: 20, label: '确定', onClick: () => { const t = this.name.trim(); if (t) wp.name = t; this.edit = -1; g.ui.hideInput(); this.layout(); } }); }
       else this.widgets.push(
         { x: cx + 2, y, w: 34, h: 20, label: '改名', onClick: () => { this.edit = i; this.name = wp.name; this.layout(); } },
         { x: cx + 40, y, w: 34, h: 20, label: '颜色', onClick: () => { const P = (typeof WP_COLORS !== 'undefined' && WP_COLORS.length) ? WP_COLORS : ['#FFD24A']; const k = P.indexOf(wp.color); wp.color = P[(k + 1) % P.length]; this.layout(); } },
         { x: cx + 78, y, w: 34, h: 20, label: '图标', onClick: () => { const P = WP_ICONS; const k = P.indexOf(wp.icon || 'dot'); wp.icon = P[(k + 1) % P.length]; this.layout(); } },
         { x: cx + 116, y, w: 40, h: 20, label: wp.show === false ? '显示' : '隐藏', onClick: () => { wp.show = wp.show === false; this.layout(); } },
-        { x: cx + 160, y, w: 34, h: 20, label: '删除', onClick: () => { A.splice(i, 1); if (this.edit >= A.length) this.edit = -1; this.layout(); } },
+        { x: cx + 160, y, w: 34, h: 20, label: '删除', onClick: () => { const ai = ALL.indexOf(wp); if (ai >= 0) ALL.splice(ai, 1); if (this.edit >= A.length - 1) this.edit = -1; this.layout(); } },
       );
     });
     if (pages > 1) {
@@ -42258,19 +42283,35 @@ class WaypointScreen extends FormScreen {
       this.widgets.push({ x: cx + 152, y: 20, w: 20, h: 15, label: '▶', onClick: () => { this.page = (this.page + 1) % pages; this.edit = -1; g.ui.hideInput(); this.layout(); } });
     }
     this.widgets.push(
-      { x: cx - 150, y: u.h - 52, w: 148, h: 20, label: '在这里加一个路标', onClick: () => { Waypoints.add(g); this.page = Math.floor((Waypoints.all(g).length - 1) / PER); this.layout(); } },
+      { x: cx - 150, y: u.h - 52, w: 96, h: 20, label: '加一个路标', onClick: () => { this.filter = ''; Waypoints.add(g); this.page = Math.floor((Waypoints.all(g).length - 1) / PER); this.layout(); } },
+      { x: cx - 50, y: u.h - 52, w: 46, h: 20, label: () => this.filter ? '筛选●' : '筛选', onClick: () => this.openFilter() },
       { x: cx + 2, y: u.h - 52, w: 148, h: 20, label: () => '小地图：' + (Minimap.on(g) ? '开' : '关'), onClick: () => { g.settings.minimap = !Minimap.on(g); g.saveSettings(); } },
       { x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '完成', onClick: () => { g.ui.hideInput(); g.ui.close(); } },
     );
     if (this.edit >= 0) this.focus('name');
   }
+  // 按名字筛选（边打边筛；回车收起输入框，Esc 也收起但保留当前筛选）
+  openFilter() {
+    const u = this.game.ui, cx = u.w / 2;
+    this.filterOpen = true;
+    u.showInput(cx - 100, 22, 200, 12, this.filter, (v) => { this.filter = String(v || '').trim(); this.page = 0; this.edit = -1; this.filterOpen = false; u.hideInput(); this.layout(); }, {
+      onInput: (v) => { this.filter = String(v || '').trim(); this.page = 0; this.edit = -1; this.layout(); },
+      onEsc: () => { this.filterOpen = false; u.hideInput(); this.layout(); }, max: 20,
+    });
+    try { u.input.focus(); u.input.select(); } catch (e) { }
+  }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2, g = this.game, A = Waypoints.all(g), p = g.player, start = this.page * this.per;
-    if (!A.length) Font.center(c, '还没有路标：按 B 在脚下添加，或点下面的按钮', cx, 50, '#A0A0A0');
+    const c = ui.ctx, cx = ui.w / 2, g = this.game, ALL = Waypoints.all(g), A = this.list(), p = g.player, start = this.page * this.per;
+    this.nameRects = [];
+    if (!ALL.length) Font.center(c, '还没有路标：按 B 在脚下添加，或点下面的按钮', cx, 50, '#A0A0A0');
+    else if (!A.length) Font.center(c, '没有名字包含「' + this.filter + '」的路标，点「筛选」可以修改或清空', cx, 50, '#A0A0A0');
     if (this.pages > 1) Font.center(c, (this.page + 1) + '/' + this.pages + ' 页 · 共 ' + A.length + ' 个', cx + 92, 24, '#A8B8CC');
+    if (this.filter) Font.draw(c, fitText('筛选：「' + this.filter + '」' + A.length + '/' + ALL.length + ' 个', 150), cx - 150, 8, '#FFD24A');
     A.slice(start, start + this.per).forEach((wp, j) => {
-      const i = start + j; if (this.edit === i) return;
-      const y = 36 + j * 22, d = Math.round(Math.hypot(wp.pos[0] - p.pos[0], wp.pos[2] - p.pos[2]));
+      const i = start + j, y = 36 + j * 22;
+      this.nameRects.push({ x: cx - 150, y, w: 150, h: 20, i, wp });
+      if (this.edit === i) return;
+      const d = Math.round(Math.hypot(wp.pos[0] - p.pos[0], wp.pos[2] - p.pos[2]));
       drawWpSymbol(c, wp.icon, cx - 145, y + 10, 4.2, wp.color || '#FFD24A');
       Font.draw(c, fitText(wp.name, 78), cx - 138, y + 6, wp.show === false ? '#909090' : '#FFFFFF');
       Font.draw(c, (wp.dim || 'overworld') === (g.dim || 'overworld') ? d + 'm' : { nether: '下界', end: '末地', overworld: '主世界' }[wp.dim], cx - 52, y + 6, '#A0A0A0');
@@ -42278,14 +42319,33 @@ class WaypointScreen extends FormScreen {
     });
     this.drawFields(ui);
   }
+  mouseDown(ui, mx, my, b) {
+    if (b === 0 && !this.filterOpen && this.edit < 0) {
+      for (const r of this.nameRects || []) if (ui.hit(r, mx, my)) { this.goto(r.wp); return; }
+    }
+    super.mouseDown(ui, mx, my, b);
+  }
+  // 点路标名字：打开世界地图并居中到这个路标（在世界地图里按 N 打开的版本会在子类里覆盖，保留地图状态）
+  goto(wp) {
+    const g = this.game;
+    if (!wp || !g.world || typeof WorldMapScreen === 'undefined') return;
+    const dim = (typeof XW_DIMS !== 'undefined' && XW_DIMS.includes(wp.dim)) ? wp.dim : (g.dim || 'overworld');
+    const py = Math.floor((g.player && g.player.pos && g.player.pos[1]) || 64);
+    g.ui.hideInput(); g.ui.close();
+    setTimeout(() => {
+      try {
+        if (g.state === 'play' && g.world && g.ui && !g.ui.screen) g.ui.open(new WorldMapScreen(g, null, { dim, pos: [wp.pos[0], wp.pos[2]], zoom: (typeof XW_DEF_ZOOM !== 'undefined' ? XW_DEF_ZOOM : undefined), cave: false, caveY: py }));
+      } catch (e) { }
+    }, 0);
+  }
   submit() {
     if (this.edit >= 0) {
-      const wp = Waypoints.all(this.game)[this.edit];
+      const wp = this.list()[this.edit];
       if (wp) { const t = String(this.name || '').trim(); if (t) wp.name = t; }
       this.edit = -1; this.game.ui.hideInput(); this.layout();
     }
   }
-  onEsc() { this.game.ui.hideInput(); this.game.ui.close(); }
+  onEsc() { if (this.filterOpen) { this.filterOpen = false; this.game.ui.hideInput(); this.layout(); return; } this.game.ui.hideInput(); this.game.ui.close(); }
 }
 
 // ---- markers in a room: "look here" for everyone, 30 seconds (the room service passes them on) ----
@@ -53464,7 +53524,7 @@ class WorldMapScreen extends MenuScreen {
         ['V：切换 主世界 / 下界 / 末地；M：多张地图（切换 / 新建 / 改名 / 删除）', null],
         ['G：跳到坐标（输入 X Z 回车）', null],
         ['右键（手机长按）：创建路标 / 复制坐标 / 传送 / 导出', null],
-        ['B：在光标处加路标；N：管理路标（改完自动回到地图）', null],
+        ['B：在光标处加路标；N：管理路标（筛选 / 改名 / 颜色 / 图标 / 隐藏 / 删除，点名字跳到该路标）', null],
         ['点击路标：居中 / 复制坐标 / 传送 / 改名 / 删除', null],
         ['金色菱形 = 世界出生点；红色叉 = 上次死亡点（设置里可关）', null],
         ['E：导出整张已探索地图为 PNG', null],
@@ -53702,16 +53762,26 @@ class WorldMapScreen extends MenuScreen {
 
 // 从世界地图进来管理路标：关闭 / 完成 / 返回时重新打开刚才的世界地图（保留维度、中心、缩放、洞穴）
 class MapWaypointScreen extends WaypointScreen {
-  constructor(game, map) { super(game); this.map = map; }
+  constructor(game, map) { super(game); this.map = map; this.jump = null; this.title = '路标 · 点名字跳到路标'; }
+  // 点名字：关掉路标管理后回到世界地图并居中到这个路标（如果路标在别的维度，顺便切过去）
+  goto(wp) {
+    if (!wp || !this.map) return;
+    this.jump = { dim: (typeof XW_DIMS !== 'undefined' && XW_DIMS.includes(wp.dim)) ? wp.dim : this.map.dim, x: wp.pos[0], z: wp.pos[2] };
+    this.game.ui.hideInput();
+    this.game.ui.close();
+  }
   close() {
-    const m = this.map; this.map = null;
+    const m = this.map, jp = this.jump; this.map = null; this.jump = null;
     if (!m || m.closed) return;
     const g = this.game;
     setTimeout(() => {
       try {
         if (g.state !== 'play' || !g.world || !g.ui || g.ui.screen) return;
-        const zi = XW_ZOOMS.indexOf(m.ppb);
-        g.ui.open(new WorldMapScreen(g, m.parent, { dim: m.dim, pos: [m.cx, m.cz], zoom: zi < 0 ? XW_DEF_ZOOM : zi, cave: m.cave, caveY: m.caveY }));
+        if (jp) g.ui.open(new WorldMapScreen(g, m.parent, { dim: jp.dim, pos: [jp.x, jp.z], zoom: XW_DEF_ZOOM, cave: false, caveY: m.caveY }));
+        else {
+          const zi = XW_ZOOMS.indexOf(m.ppb);
+          g.ui.open(new WorldMapScreen(g, m.parent, { dim: m.dim, pos: [m.cx, m.cz], zoom: zi < 0 ? XW_DEF_ZOOM : zi, cave: m.cave, caveY: m.caveY }));
+        }
       } catch (e) { }
     }, 0);
   }

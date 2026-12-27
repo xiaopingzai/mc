@@ -21,7 +21,7 @@ class Game {
   constructor() {
     const saved = this.loadSettings();
     this.hadSettings = Object.keys(saved).length > 0;
-    this.settings = Object.assign({ fov: 70, renderDist: 8, sens: 0.5, volume: 0.8, musicVolume: 0.5, gamma: 0.5, guiScale: 0, clouds: true, bobbing: true, improvedFog: true, advTooltips: false, pauseOnLostFocus: true, improvedTransparency: false, resScale: 1, shaders: 0,
+    this.settings = Object.assign({ fov: 70, renderDist: 8, sens: 0.5, volume: 0.8, musicVolume: 0.5, gamma: 0.5, guiScale: 0, uiStyle: 'classic', clouds: true, bobbing: true, improvedFog: true, advTooltips: false, pauseOnLostFocus: true, improvedTransparency: false, resScale: 1, shaders: 0,
       maxFps: 0, vsync: true, graphics: 'fancy', dynRes: false, rotatePortrait: true, rotatePortraitUiVersion: 5,
       // 语言（简繁字形转换）与聊天显示设置（原版“聊天设置”页）
       lang: 'zh_cn', chatVisibility: 'full', chatOpacity: 0.5, chatWidth: 1, chatHeight: 10, chatFocusHeight: 20, chatColors: true,
@@ -79,6 +79,15 @@ class Game {
     Font.init(this.renderer.images.font);
     this.renderer.buildIcons();
     this.ui = new UI(this, document.getElementById('ui'));
+    // 界面风格主题（CozyUI+ / OreUI Recreation，对齐官方 TinyMC）：选中的主题贴图解码好后再开第一帧
+    if (window.UITheme) {
+      UITheme.onload = () => {
+        if (!this.ui) return;
+        this.ui.themeDirty();
+        try { if (this.ui.screen && this.ui.screen.layout) this.ui.screen.layout(); } catch (e) { }
+      };
+      if (this.settings.uiStyle && this.settings.uiStyle !== 'classic') await UITheme.preload(this.settings.uiStyle);
+    }
     this.particles = new Particles(this);
     initPresets(this, this.hadSettings);
     setFastLeaves(this.settings.graphics === 'fast');

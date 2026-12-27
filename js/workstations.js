@@ -322,7 +322,7 @@ class SmithingScreen extends StationScreen {
   }
   drawBase(ui) {
     ui.dim(0.6);
-    ui.ctx.drawImage(ui.img[this.bg], 0, 0, this.gw, this.gh, this.x, this.y, this.gw, this.gh);
+    { const bk = ui.hr(this.bg); ui.ctx.drawImage(ui.img[this.bg], 0, 0, this.gw * bk, this.gh * bk, this.x, this.y, this.gw, this.gh); }
     Font.draw(ui.ctx, this.title, this.x + 44, this.y + 15, '#404040', false);
   }
   drawMore(ui) {

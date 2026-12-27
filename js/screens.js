@@ -1576,7 +1576,20 @@ class OptionsListScreen extends MenuScreen {
     const own = (fn) => (v) => { s.preset = 'custom'; fn(v); };
     // (maxFps 0 is 60 on a 90/120 Hz phone or tablet, -1 the display's own rate there - perf.js FramePacer.playLimit)
     const fpsLabel = () => '最大帧率：' + (s.maxFps > 0 ? s.maxFps + ' fps' : s.maxFps !== -1 && this.game.pacer && this.game.pacer.auto60 ? '自动（60 fps）' : '无限制');
+    const STYLE_NAMES = (window.UITheme && UITheme.names) || { classic: 'Java 原版', ore: 'OreUI Recreation', cozy: 'CozyUI+' },
+      STYLE_ORDER = ['classic', 'ore', 'cozy'];
     return [
+      bt(() => '界面风格：' + (STYLE_NAMES[s.uiStyle] || STYLE_NAMES.classic), () => {
+        s.uiStyle = STYLE_ORDER[(STYLE_ORDER.indexOf(s.uiStyle) + 1) % STYLE_ORDER.length];
+        if (window.UITheme) UITheme.preload(s.uiStyle);
+        g.ui.themeDirty();
+        if (g.ui.screen && g.ui.screen.layout) g.ui.screen.layout();
+      }, {
+        tip: ['依次切换：Java 原版 / OreUI Recreation（Java 材质包）/ CozyUI+',
+          'Java 原版：经典像素风菜单与按钮',
+          'OreUI Recreation：移植自 Java 版 Ore UI 材质包的真实按钮、滑条、标签页和容器贴图',
+          'CozyUI+：来自 Modrinth CozyUI+ 材质包的界面贴图（按钮蓝色悬停光效）']
+      }),
       bt(() => '画质预设：' + (PRESET_NAMES[s.preset] || '自定义') + (s.preset === 'auto' && s.autoPreset ? '（' + PRESET_NAMES[s.autoPreset] + '）' : ''), () => {
         const order = ['auto', 'low', 'medium', 'high', 'ultra'];
         applyPreset(g, order[(order.indexOf(s.preset) + 1) % order.length]);

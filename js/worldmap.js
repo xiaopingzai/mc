@@ -938,7 +938,7 @@ class WorldMapScreen extends MenuScreen {
         ['V：切换 主世界 / 下界 / 末地；M：多张地图（切换 / 新建 / 改名 / 删除）', null],
         ['G：跳到坐标（输入 X Z 回车）', null],
         ['右键（手机长按）：创建路标 / 复制坐标 / 传送 / 导出', null],
-        ['B：在光标处加路标；N：管理路标（改完自动回到地图）', null],
+        ['B：在光标处加路标；N：管理路标（筛选 / 改名 / 颜色 / 图标 / 隐藏 / 删除，点名字跳到该路标）', null],
         ['点击路标：居中 / 复制坐标 / 传送 / 改名 / 删除', null],
         ['金色菱形 = 世界出生点；红色叉 = 上次死亡点（设置里可关）', null],
         ['E：导出整张已探索地图为 PNG', null],
@@ -1176,16 +1176,26 @@ class WorldMapScreen extends MenuScreen {
 
 // 从世界地图进来管理路标：关闭 / 完成 / 返回时重新打开刚才的世界地图（保留维度、中心、缩放、洞穴）
 class MapWaypointScreen extends WaypointScreen {
-  constructor(game, map) { super(game); this.map = map; }
+  constructor(game, map) { super(game); this.map = map; this.jump = null; this.title = '路标 · 点名字跳到路标'; }
+  // 点名字：关掉路标管理后回到世界地图并居中到这个路标（如果路标在别的维度，顺便切过去）
+  goto(wp) {
+    if (!wp || !this.map) return;
+    this.jump = { dim: (typeof XW_DIMS !== 'undefined' && XW_DIMS.includes(wp.dim)) ? wp.dim : this.map.dim, x: wp.pos[0], z: wp.pos[2] };
+    this.game.ui.hideInput();
+    this.game.ui.close();
+  }
   close() {
-    const m = this.map; this.map = null;
+    const m = this.map, jp = this.jump; this.map = null; this.jump = null;
     if (!m || m.closed) return;
     const g = this.game;
     setTimeout(() => {
       try {
         if (g.state !== 'play' || !g.world || !g.ui || g.ui.screen) return;
-        const zi = XW_ZOOMS.indexOf(m.ppb);
-        g.ui.open(new WorldMapScreen(g, m.parent, { dim: m.dim, pos: [m.cx, m.cz], zoom: zi < 0 ? XW_DEF_ZOOM : zi, cave: m.cave, caveY: m.caveY }));
+        if (jp) g.ui.open(new WorldMapScreen(g, m.parent, { dim: jp.dim, pos: [jp.x, jp.z], zoom: XW_DEF_ZOOM, cave: false, caveY: m.caveY }));
+        else {
+          const zi = XW_ZOOMS.indexOf(m.ppb);
+          g.ui.open(new WorldMapScreen(g, m.parent, { dim: m.dim, pos: [m.cx, m.cz], zoom: zi < 0 ? XW_DEF_ZOOM : zi, cave: m.cave, caveY: m.caveY }));
+        }
       } catch (e) { }
     }, 0);
   }

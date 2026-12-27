@@ -215,6 +215,12 @@ const Account = {
     this.appliedFor = this.data.id;
     for (const k of ACCOUNT_SETTINGS) if (s[k] !== undefined) game.settings[k] = s[k];
     game.saveSettings();
+    // 云端同步过来的界面风格：预加载对应材质包并刷新当前界面
+    if (window.UITheme && game.ui) {
+      UITheme.preload(game.settings.uiStyle);
+      game.ui.themeDirty();
+      try { if (game.ui.screen && game.ui.screen.layout) game.ui.screen.layout(); } catch (e) { }
+    }
   },
   settingsChanged() {
     if (!this.loggedIn || typeof game === 'undefined') return;
@@ -225,7 +231,7 @@ const Account = {
 // the settings that follow the account to other devices (not the ones about this device's screen or speed)
 // (not the touch buttons' layout: kept in screen pixels of one device, a tablet's put a phone's off the screen -
 // feedback 11-01; each device keeps its own)
-const ACCOUNT_SETTINGS = ['fov', 'sens', 'volume', 'gamma', 'bobbing', 'advTooltips', 'keys', 'autoJump', 'invertY', 'subtitles', 'chatOpacity', 'tutorialOff', 'minimap', 'deathMarker', 'recipeHints', 'vibrate', 'quickChat'];
+const ACCOUNT_SETTINGS = ['fov', 'sens', 'volume', 'gamma', 'bobbing', 'advTooltips', 'uiStyle', 'keys', 'autoJump', 'invertY', 'subtitles', 'chatOpacity', 'tutorialOff', 'minimap', 'deathMarker', 'recipeHints', 'vibrate', 'quickChat'];
 Account.load();
 // (each visit: follow / 三连 checked again once the page is up, quietly - unless it was a moment ago)
 // A page opened fresh within 15 minutes of 去三连 / 去关注 (toy.js openNative's mark: the page before was killed behind

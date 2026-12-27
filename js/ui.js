@@ -263,6 +263,52 @@ const SHINE_GOLD = { top: ['rgba(246,205,80,0.9)', 'rgba(255,226,120,0.92)'], bo
   light: 'rgba(255,248,210,0.55)', dark: 'rgba(110,70,0,0.55)', glint: 'rgba(255,255,220,', edge: ['#E8B830', '#FFF2B0'] };
 const SHINE_BLUE = { top: ['rgba(96,176,255,0.92)', 'rgba(130,200,255,0.94)'], bottom: ['rgba(30,96,226,0.92)', 'rgba(50,120,240,0.94)'],
   light: 'rgba(214,236,255,0.6)', dark: 'rgba(0,36,110,0.55)', glint: 'rgba(230,246,255,', edge: ['#4AA8FF', '#D2EAFF'] };
+// 界面风格主题（对齐官方 TinyMC：Java 原版 / OreUI Recreation / CozyUI+）
+const ORE = {
+  r: 2,
+  bgA: '#262626', bgB: '#202020',
+  btn: 'rgba(54,54,54,0.92)', btnHl: 'rgba(82,82,82,0.96)', btnDis: 'rgba(37,37,37,0.82)',
+  border: '#8a8a8a', borderHl: '#F2F2F2', borderDis: '#484848',
+  panel: '#2b2b2b', panelBorder: '#555555',
+  slot: '#1c1c1c', slotBorder: '#5a5a5a',
+  green: '#40963f', greenHl: '#4fb44d', knob: '#F4F4F4',
+  text: '#F2F2F2', muted: '#9E9E9E'
+};
+const COZY = {
+  panel: '#cfc7ba', panelInner: '#c2b9aa', panelLight: '#d8d1c6',
+  border: '#ffffff', outline: '#39342e', text: '#3b352e', muted: '#6e665d',
+  btn: '#d2cabd', btnHl: '#e2dcef', btnDis: '#a9a39a',
+  accent: '#8278e6', accentSoft: '#b7b0ee', slot: '#918d88', slotBorder: '#d5cfc5'
+};
+function orePath(c, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r == null ? 2 : r, Math.abs(w) / 2, Math.abs(h) / 2));
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+function oreRect(c, x, y, w, h, r, fill, stroke, lw) {
+  orePath(c, x, y, w, h, r);
+  if (fill) { c.fillStyle = fill; c.fill(); }
+  if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw || 1; c.stroke(); }
+}
+// returns true/false for boolean-style button labels (开/关、显示/隐藏、按住/切换...), null otherwise
+function uiToggleState(raw) {
+  if (raw == null) return null;
+  const t = String(raw);
+  let m = /(?:：|:)\s*(开|关)$/.exec(t);
+  if (m) return m[1] === '开';
+  m = /(?:：|:)\s*(显示|隐藏)$/.exec(t);
+  if (m) return m[1] === '显示';
+  m = /(?:：|:)\s*(按住|切换)$/.exec(t);
+  if (m) return m[1] === '切换';
+  m = /(?:：|:)\s*(高品质|流畅)$/.exec(t);
+  if (m) return m[1] === '高品质';
+  return null;
+}
 
 // ---------------------------------------------------------------------------
 class UI {
@@ -278,7 +324,41 @@ class UI {
     this.input = document.getElementById('textinput');
     this.drag = null;
   }
-  get img() { return this.game.renderer.images; }
+  get img() {
+    const base = this.game.renderer.images;
+    const st = this.theme();
+    if (st === 'classic' || !window.UITheme) return base;
+    const extra = UITheme.table(st);
+    if (!extra) return base;
+    const cache = this._themeMerged || (this._themeMerged = {});
+    if (!cache[st] || cache[st].base !== base) {
+      const m = Object.assign({}, base, extra);
+      cache[st] = { base, table: m };
+    }
+    return cache[st].table;
+  }
+  theme() {
+    const st = this.game && this.game.settings && this.game.settings.uiStyle;
+    return st === 'ore' || st === 'cozy' ? st : 'classic';
+  }
+  ore() { return this.theme() === 'ore'; }
+  cozy() { return this.theme() === 'cozy'; }
+  themed() { return this.theme() !== 'classic'; }
+  // switch style / relayout: drop caches so the merged texture table and tiled backgrounds rebuild
+  themeDirty() {
+    this._themeMerged = null;
+    this.tileCache = new Map();
+    this.satCache = new Map();
+  }
+  // source scale of a themed image (CozyUI+ textures are packed at 2x–4x; OreUI Recreation is 1x)
+  hr(name) {
+    return window.UITheme ? UITheme.scale(this.theme(), name) : 1;
+  }
+  themeImg(name) {
+    if (!window.UITheme) return null;
+    const t = UITheme.table(this.theme());
+    return t && t[name] ? t[name] : null;
+  }
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = Math.floor(window.innerWidth * dpr); this.canvas.height = Math.floor(window.innerHeight * dpr);
@@ -342,16 +422,25 @@ class UI {
   // ---- primitives ---------------------------------------------------------------
   sprite(name, x, y, w, h, sx = 0, sy = 0, sw, sh) {
     const im = this.img[name];
-    this.ctx.drawImage(im, sx, sy, sw ?? (w ?? im.width), sh ?? (h ?? im.height), x, y, w ?? im.width, h ?? im.height);
+    if (!im) return;
+    const k = this.hr(name), c = this.ctx;
+    const dw = w ?? im.width / k, dh = h ?? im.height / k;
+    const pq = c.imageSmoothingQuality, sm = c.imageSmoothingEnabled;
+    if (this.themed()) { c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; }
+    c.drawImage(im, sx, sy, sw ?? dw * k, sh ?? dh * k, x, y, dw, dh);
+    c.imageSmoothingQuality = pq; c.imageSmoothingEnabled = sm;
   }
   // 苹果皮：把食物图标染成金色，作为饱和度覆盖层（只覆盖图标本身的像素）
   satSprite(name, color) {
     const key = name + '|' + color, cache = this.satCache || (this.satCache = new Map());
     if (cache.has(key)) return cache.get(key);
     const im = this.img[name]; if (!im) return null;
-    const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height;
-    const g = cv.getContext('2d'); g.drawImage(im, 0, 0);
-    g.globalCompositeOperation = 'source-atop'; g.fillStyle = color; g.fillRect(0, 0, cv.width, cv.height);
+    const k = this.hr(name), w = Math.max(1, Math.round(im.width / k)), h = Math.max(1, Math.round(im.height / k));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const g = cv.getContext('2d');
+    if (k > 1) { g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; }
+    g.drawImage(im, 0, 0, w, h);
+    g.globalCompositeOperation = 'source-atop'; g.fillStyle = color; g.fillRect(0, 0, w, h);
     cache.set(key, cv);
     return cv;
   }
@@ -461,12 +550,36 @@ class UI {
     }
   }
   nine(name, x, y, w, h, border) {
-    const im = this.img[name], c = this.ctx, iw = im.width, ih = im.height, b = border;
-    c.drawImage(im, 0, 0, b, b, x, y, b, b); c.drawImage(im, iw - b, 0, b, b, x + w - b, y, b, b);
-    c.drawImage(im, 0, ih - b, b, b, x, y + h - b, b, b); c.drawImage(im, iw - b, ih - b, b, b, x + w - b, y + h - b, b, b);
-    c.drawImage(im, b, 0, iw - 2 * b, b, x + b, y, w - 2 * b, b); c.drawImage(im, b, ih - b, iw - 2 * b, b, x + b, y + h - b, w - 2 * b, b);
-    c.drawImage(im, 0, b, b, ih - 2 * b, x, y + b, b, h - 2 * b); c.drawImage(im, iw - b, b, b, ih - 2 * b, x + w - b, y + b, b, h - 2 * b);
-    c.drawImage(im, b, b, iw - 2 * b, ih - 2 * b, x + b, y + b, w - 2 * b, h - 2 * b);
+    // CozyUI+ 的悬停高亮按钮用自带的紫色帧动画贴图（宽按钮才用，窄按钮走柔和发光）
+    if (this.cozy() && name === 'button_hl' && window.COZYUI_ANIM && this.img.button_hl_anim && w >= 70) {
+      if (this.nineFrame('button_hl_anim', this.cozyAnimFrame('button_hl_anim'), window.COZYUI_ANIM.button_hl_anim, x, y, w, h)) return;
+    }
+    const im = this.img[name];
+    if (!im) return;
+    const c = this.ctx, k = this.hr(name);
+    const themed = this.themeImg(name);
+    const sp = themed && window.UITheme ? UITheme.border(this.theme(), name, border) : null;
+    const fb = sp || { l: border, t: border, r: border, b: border };
+    const iwL = im.width / k, ihL = im.height / k;
+    let ml = Math.min(fb.l, iwL / 2), mr = Math.min(fb.r, iwL / 2), mt = Math.min(fb.t, ihL / 2), mb = Math.min(fb.b, ihL / 2);
+    if (ml + mr > w) { const q = w / (ml + mr || 1); ml *= q; mr *= q; }
+    if (mt + mb > h) { const q = h / (mt + mb || 1); mt *= q; mb *= q; }
+    const S = (sx, sy, sw, sh, dx, dy, dw, dh) => {
+      if (sw > 0.01 && sh > 0.01 && dw > 0.01 && dh > 0.01) c.drawImage(im, sx * k, sy * k, sw * k, sh * k, dx, dy, dw, dh);
+    };
+    const pq = c.imageSmoothingQuality, sm = c.imageSmoothingEnabled;
+    if (this.cozy() && themed) { c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; }
+    const cw = iwL - ml - mr, ch = ihL - mt - mb;
+    S(0, 0, ml, mt, x, y, ml, mt);
+    S(iwL - mr, 0, mr, mt, x + w - mr, y, mr, mt);
+    S(0, ihL - mb, ml, mb, x, y + h - mb, ml, mb);
+    S(iwL - mr, ihL - mb, mr, mb, x + w - mr, y + h - mb, mr, mb);
+    S(ml, 0, cw, mt, x + ml, y, w - ml - mr, mt);
+    S(ml, ihL - mb, cw, mb, x + ml, y + h - mb, w - ml - mr, mb);
+    S(0, mt, ml, ch, x, y + mt, ml, h - mt - mb);
+    S(iwL - mr, mt, mr, ch, x + w - mr, y + mt, mr, h - mt - mb);
+    S(ml, mt, cw, ch, x + ml, y + mt, w - ml - mr, h - mt - mb);
+    c.imageSmoothingQuality = pq; c.imageSmoothingEnabled = sm;
   }
   drawItem(stack, x, y, opts = {}) {
     if (!stack) return;
@@ -573,6 +686,13 @@ class UI {
     tx = clamp(tx, 2, Math.max(2, this.w - w - 4));
     if (ty + h + 6 > this.h) ty = this.h - h - 6;
     ty = Math.max(2, ty);
+    if (this.themeImg('tooltip_bg')) {
+      const pad = this.cozy() ? 10 : 8;
+      this.nine('tooltip_bg', tx - pad, ty - pad, w + pad * 2 + 8, h + pad * 2 + 6, pad);
+      let oy = ty;
+      lines.forEach((l, i) => { Font.draw(c, l.text, tx, oy, l.color || '#FFFFFF'); oy += i === 0 ? 12 : 10; });
+      return;
+    }
     c.fillStyle = 'rgba(16,0,16,0.94)';
     c.fillRect(tx - 3, ty - 4, w + 6, h + 8); c.fillRect(tx - 4, ty - 3, w + 8, h + 6);
     c.fillStyle = 'rgba(80,0,255,0.32)'; c.fillRect(tx - 3, ty - 3, w + 6, 1); c.fillRect(tx - 3, ty + h + 2, w + 6, 1);
@@ -628,20 +748,131 @@ class UI {
   }
   button(b) {
     const hover = this.hit(b) && b.enabled !== false;
-    this.nine(b.enabled === false ? 'button_dis' : hover ? 'button_hl' : 'button', b.x, b.y, b.w, b.h, 3);
-    // (goldFrom: a button turning gold - fades in over 0.7 s, the old label fading out before the new one comes)
-    const c = this.ctx, k = b.goldFrom ? Math.min(1, (performance.now() - b.goldFrom) / 700) : 1;
-    if ((b.gold || b.glowBlue) && b.enabled !== false) { c.save(); c.globalAlpha = k; this.goldShine(b, hover); c.restore(); }
-    // (blue: the way into your own room)
-    if (b.blue && b.enabled !== false) { c.fillStyle = hover ? 'rgba(80,140,255,0.6)' : 'rgba(40,90,220,0.55)'; c.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); }
-    if (b.icon) { const im = this.img[b.icon]; if (im) c.drawImage(im, Math.floor(b.x + (b.w - im.width) / 2), Math.floor(b.y + (b.h - im.height) / 2)); return; }
-    const col = b.enabled === false ? '#A0A0A0' : b.color || '#FFFFFF', ty = b.y + (b.h - 8) / 2;
-    if (k < 1 && b.fromLabel) {
-      c.save(); c.globalAlpha = k < 0.5 ? 1 - 2 * k : 2 * k - 1;
-      Font.center(c, k < 0.5 ? b.fromLabel : typeof b.label === 'function' ? b.label() : b.label, b.x + b.w / 2, ty, col);
-      c.restore(); return;
+    const c = this.ctx, st = this.theme();
+    const k = b.goldFrom ? Math.min(1, (performance.now() - b.goldFrom) / 700) : 1;
+    const label = () => typeof b.label === 'function' ? b.label() : b.label;
+    const drawIcon = () => {
+      const im = this.img[b.icon];
+      if (!im) return;
+      if (st === 'classic') {
+        c.drawImage(im, Math.floor(b.x + (b.w - im.width) / 2), Math.floor(b.y + (b.h - im.height) / 2));
+      } else {
+        const side = b.h - 4, pq = c.imageSmoothingQuality;
+        c.imageSmoothingQuality = 'high';
+        c.drawImage(im, 0, 0, im.width, im.height, Math.floor(b.x + (b.w - side) / 2), Math.floor(b.y + (b.h - side) / 2), side, side);
+        c.imageSmoothingQuality = pq;
+      }
+    };
+    const drawLabel = (col) => {
+      const ty = b.y + (b.h - 8) / 2;
+      if (k < 1 && b.fromLabel) {
+        c.save(); c.globalAlpha = k < 0.5 ? 1 - 2 * k : 2 * k - 1;
+        Font.center(c, k < 0.5 ? b.fromLabel : label(), b.x + b.w / 2, ty, col);
+        c.restore(); return;
+      }
+      Font.center(c, label(), b.x + b.w / 2, ty, col);
+    };
+    if (st === 'ore') {
+      this.nine(b.enabled === false ? 'button_dis' : hover ? 'button_hl' : 'button', b.x, b.y, b.w, b.h, 4);
+      if (b.icon) { drawIcon(); return; }
+      if (b.tint && b.enabled !== false) { c.fillStyle = b.tint; c.fillRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4); }
+      drawLabel(b.enabled === false ? '#A0A0A0' : b.color || '#FFFFFF');
+      return;
     }
-    Font.center(c, typeof b.label === 'function' ? b.label() : b.label, b.x + b.w / 2, ty, col);
+    if (st === 'cozy') {
+      if (hover && b.enabled !== false && this.cozyHighlightButton(b)) {
+        if (b.icon) { drawIcon(); return; }
+        drawLabel(b.color || '#FFFFFF');
+        return;
+      }
+      this.nine(b.enabled === false ? 'button_dis' : 'button', b.x, b.y, b.w, b.h, 8);
+      if (!hover && (b.gold || b.glowBlue) && b.enabled !== false) { c.save(); c.globalAlpha = k; this.goldShine(b, hover); c.restore(); }
+      if (!hover && b.tint && b.enabled !== false) { c.fillStyle = b.tint; c.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); }
+      if (!hover && b.blue && b.enabled !== false) { c.fillStyle = 'rgba(40,90,220,0.55)'; c.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); }
+      if (b.icon) { drawIcon(); return; }
+      if (hover && b.enabled !== false) this.cozyHoverGlow(b);
+      drawLabel(b.enabled === false ? '#A0A0A0' : b.color || '#FFFFFF');
+      return;
+    }
+    // 原版 Java 像素按钮
+    this.nine(b.enabled === false ? 'button_dis' : hover ? 'button_hl' : 'button', b.x, b.y, b.w, b.h, 3);
+    if ((b.gold || b.glowBlue) && b.enabled !== false) { c.save(); c.globalAlpha = k; this.goldShine(b, hover); c.restore(); }
+    if (b.blue && b.enabled !== false) { c.fillStyle = hover ? 'rgba(80,140,255,0.6)' : 'rgba(40,90,220,0.55)'; c.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); }
+    if (b.icon) { if (st === 'classic') { const im = this.img[b.icon]; if (im) c.drawImage(im, Math.floor(b.x + (b.w - im.width) / 2), Math.floor(b.y + (b.h - im.height) / 2)); } else drawIcon(); return; }
+    drawLabel(b.enabled === false ? '#A0A0A0' : b.color || '#FFFFFF');
+  }
+  // CozyUI+ 帧动画贴图：竖排精灵表裁一帧再做九宫格拉伸
+  cozyAnimFrame(name) {
+    const A = window.COZYUI_ANIM && window.COZYUI_ANIM[name];
+    if (!A || !A.frames || !A.frames.length) return 0;
+    return A.frames[Math.floor(performance.now() / (A.frametime || 50)) % A.frames.length];
+  }
+  nineFrame(name, frame, A, x, y, w, h) {
+    const im = this.img[name];
+    if (!im || !A) return false;
+    const c = this.ctx, k = A.fw / A.lw, iwL = A.lw, ihL = A.lh;
+    let ml = Math.min(A.border.l, iwL / 2), mr = Math.min(A.border.r, iwL / 2);
+    let mt = Math.min(A.border.t, ihL / 2), mb = Math.min(A.border.b, ihL / 2);
+    if (ml + mr > w) { const q = w / (ml + mr || 1); ml *= q; mr *= q; }
+    if (mt + mb > h) { const q = h / (mt + mb || 1); mt *= q; mb *= q; }
+    const sy = frame * A.fh;
+    const S = (sx, sy2, sw, sh, dx, dy, dw, dh) => {
+      if (sw > 0.01 && sh > 0.01 && dw > 0.01 && dh > 0.01) c.drawImage(im, sx * k, sy + sy2 * k, sw * k, sh * k, dx, dy, dw, dh);
+    };
+    const pq = c.imageSmoothingQuality, sm = c.imageSmoothingEnabled;
+    c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+    const cw = iwL - ml - mr, ch = ihL - mt - mb;
+    S(0, 0, ml, mt, x, y, ml, mt);
+    S(iwL - mr, 0, mr, mt, x + w - mr, y, mr, mt);
+    S(0, ihL - mb, ml, mb, x, y + h - mb, ml, mb);
+    S(iwL - mr, ihL - mb, mr, mb, x + w - mr, y + h - mb, mr, mb);
+    S(ml, 0, cw, mt, x + ml, y, w - ml - mr, mt);
+    S(ml, ihL - mb, cw, mb, x + ml, y + h - mb, w - ml - mr, mb);
+    S(0, mt, ml, ch, x, y + mt, ml, h - mt - mb);
+    S(iwL - mr, mt, mr, ch, x + w - mr, y + mt, mr, h - mt - mb);
+    S(ml, mt, cw, ch, x + ml, y + mt, w - ml - mr, h - mt - mb);
+    c.imageSmoothingQuality = pq; c.imageSmoothingEnabled = sm;
+    return true;
+  }
+  cozyHighlightButton(b) {
+    const A = window.COZYUI_ANIM && window.COZYUI_ANIM.button_hl_anim;
+    if (!A || !this.img.button_hl_anim || b.w < 70) return false;
+    return this.nineFrame('button_hl_anim', this.cozyAnimFrame('button_hl_anim'), A, b.x, b.y, b.w, b.h);
+  }
+  // CozyUI+ 悬停：按钮填上柔和蓝色渐变和亮顶边，再扫过一道斜向白光
+  cozyHoverGlow(b) {
+    const c = this.ctx, r = Math.min(8, Math.min(b.h, b.w) / 2);
+    c.save();
+    c.beginPath();
+    if (c.roundRect) c.roundRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, r); else c.rect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+    c.clip();
+    const g = c.createLinearGradient(0, b.y, 0, b.y + b.h);
+    g.addColorStop(0, 'rgba(122,186,255,0.46)');
+    g.addColorStop(0.5, 'rgba(74,140,246,0.40)');
+    g.addColorStop(1, 'rgba(38,96,214,0.46)');
+    c.fillStyle = g; c.fillRect(b.x, b.y, b.w, b.h);
+    c.fillStyle = 'rgba(226,242,255,0.42)'; c.fillRect(b.x + 1, b.y + 1, b.w - 2, 1);
+    c.restore();
+    c.save();
+    c.strokeStyle = 'rgba(180,220,255,0.85)'; c.lineWidth = 1;
+    c.beginPath();
+    if (c.roundRect) c.roundRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, r); else c.rect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+    c.stroke(); c.restore();
+    this.cozyGlint(b);
+  }
+  cozyGlint(b) {
+    const c = this.ctx, t = performance.now() / 1000, ph = ((t + (b.x + b.y) * 0.002) % 2.2) / 0.9;
+    if (ph >= 1) return;
+    c.save();
+    const r = Math.min(8, b.h / 2);
+    c.beginPath();
+    if (c.roundRect) c.roundRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, r); else c.rect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+    c.clip();
+    const x = b.x - 30 + (b.w + 60) * ph, g = c.createLinearGradient(x - 16, 0, x + 16, 0);
+    g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,255,255,0.30)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g;
+    c.beginPath(); c.moveTo(x - 12, b.y + b.h); c.lineTo(x + 2, b.y); c.lineTo(x + 20, b.y); c.lineTo(x + 6, b.y + b.h); c.fill();
+    c.restore();
   }
   // the few buttons that matter most (log in, unlock, skins, invite): gold, with a glint sweeping across every few
   // seconds like an enchantment's (UX_IDEAS.md 界面风格). glowBlue: the same in bright blue (触控设置, the user 2026-11-03)
@@ -665,9 +896,17 @@ class UI {
     c.strokeStyle = P.edge[h]; c.lineWidth = 1; c.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
   }
   slider(s) {
-    this.nine('slider', s.x, s.y, s.w, s.h, 2);
-    const hx = s.x + Math.round(s.value * (s.w - 8));
-    this.nine(this.hit(s) ? 'slider_handle_hl' : 'slider_handle', hx, s.y, 8, s.h, 2);
+    const hover = this.hit(s);
+    const hx = s.x + Math.round(Math.max(0, Math.min(1, s.value)) * (s.w - 8));
+    if (this.cozy() && window.COZYUI_ANIM && this.img.slider_hl) {
+      this.nine(hover ? 'slider_hl' : 'slider', s.x, s.y, s.w, s.h, 8);
+      const A = window.COZYUI_ANIM.slider_handle_hl_anim;
+      if (hover && A && this.img.slider_handle_hl_anim) this.nineFrame('slider_handle_hl_anim', this.cozyAnimFrame('slider_handle_hl_anim'), A, hx, s.y, 8, s.h);
+      else this.nine('slider_handle', hx, s.y, 8, s.h, 2);
+    } else {
+      this.nine('slider', s.x, s.y, s.w, s.h, 2);
+      this.nine(hover ? 'slider_handle_hl' : 'slider_handle', hx, s.y, 8, s.h, 2);
+    }
     Font.center(this.ctx, s.label(), s.x + s.w / 2, s.y + (s.h - 8) / 2, '#FFFFFF');
   }
   // vanilla 1.20.5+ menu backgrounds: the world blurred behind a translucent tile; inworld_* variants while playing
@@ -797,14 +1036,14 @@ class UI {
     if (g.settings.clientKeysHud) this.drawKeysHud();
     // crosshair (inverted)
     if (!this.screen && g.perspective === 0 && !g.hideCrosshair) { // (hideCrosshair: a caller hiding it for a frame)
-      c.globalCompositeOperation = 'difference';
+      if (!(this.cozy() && this.img.crosshair)) c.globalCompositeOperation = 'difference';
       this.sprite('crosshair', Math.floor(W / 2 - 7.5), Math.floor(H / 2 - 7.5));
       // vanilla attack indicator: cool-down bar, or the full icon when aiming at a mob with a slow weapon
       const str = g.attackStrength(0), x = Math.floor(W / 2 - 8), y = Math.floor(H / 2 - 7 + 16);
       if (str < 1 && this.img.attack_bg) {
         this.sprite('attack_bg', x, y);
-        const w = Math.floor(str * 17);
-        if (w > 0) c.drawImage(this.img.attack_progress, 0, 0, w, 4, x, y, w, 4);
+        const w = Math.floor(str * 17), ak = this.hr('attack_progress');
+        if (w > 0) c.drawImage(this.img.attack_progress, 0, 0, w * ak, 4 * ak, x, y, w, 4);
       } else if (g.targetEntity && 20 / g.attackSpeed() > 5 && this.img.attack_full) this.sprite('attack_full', x, y);
       c.globalCompositeOperation = 'source-over';
     }
@@ -822,12 +1061,12 @@ class UI {
         // riding a horse: the jump bar (a camel's dash cooldown greys it out)
         this.sprite('jump_bar_bg', hx, xb);
         if (jm.dashCd > 0) this.sprite('jump_bar_cooldown', hx, xb);
-        else { const jw = Math.floor(182 * clamp(jm.jumpCharge || 0, 0, 1)); if (jw > 0) c.drawImage(this.img.jump_bar_progress, 0, 0, jw, 5, hx, xb, jw, 5); }
+        else { const jw = Math.floor(182 * clamp(jm.jumpCharge || 0, 0, 1)), jk = this.hr('jump_bar_progress'); if (jw > 0) c.drawImage(this.img.jump_bar_progress, 0, 0, jw * jk, 5 * jk, hx, xb, jw, 5); }
       } else if (!(window.OpusLocator && OpusLocator.isActive && OpusLocator.isActive(g))) {
         // 原版：有路标时定位栏占据经验条这个位置（经验等级数字仍显示）
         this.sprite('xp_bg', hx, xb);
-        const pw = Math.floor(182 * clamp(prog, 0, 1));
-        if (pw > 0) c.drawImage(this.img.xp_fg, 0, 0, pw, 5, hx, xb, pw, 5);
+        const pw = Math.floor(182 * clamp(prog, 0, 1)), xk = this.hr('xp_fg');
+        if (pw > 0) c.drawImage(this.img.xp_fg, 0, 0, pw * xk, 5 * xk, hx, xb, pw, 5);
       }
       if (lvl > 0) { const t = String(lvl), tx = Math.floor(W / 2 - Font.width(t) / 2); for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) Font.drawRaw(c, t, tx + ox, xb - 6 + oy, '#000000'); Font.drawRaw(c, t, tx, xb - 6, '#80FF20'); }
       // hearts
@@ -939,11 +1178,11 @@ class UI {
       this.sprite(bg, bx, by);
       const notch = b.style === 'notched_10' || b.notch === 10;
       if (notch && this.img.boss_n10_bg) this.sprite('boss_n10_bg', bx, by);
-      const pw = Math.ceil(182 * clamp(b.progress, 0, 1));
+      const pw = Math.ceil(182 * clamp(b.progress, 0, 1)), fk = this.hr(fg);
       if (pw > 0) {
         const tint = BCOL[b.color] && !red && b.color !== 'pink' ? this.satSprite(fg, BCOL[b.color]) : null;
         if (tint) c.drawImage(tint, 0, 0, pw, 5, bx, by, pw, 5);
-        else c.drawImage(this.img[fg], 0, 0, pw, 5, bx, by, pw, 5);
+        else c.drawImage(this.img[fg], 0, 0, pw * fk, 5 * fk, bx, by, pw, 5);
         if (notch && this.img.boss_n10_fg) c.drawImage(this.img.boss_n10_fg, 0, 0, pw, 5, bx, by, pw, 5);
       }
     });
@@ -1391,8 +1630,16 @@ class ContainerScreen {
   }
   drawBase(ui) {
     ui.dim(0.6);
-    ui.ctx.drawImage(ui.img[this.bg], 0, 0, this.gw, this.gh, this.x, this.y, this.gw, this.gh);
-    if (this.title) Font.draw(ui.ctx, this.title, this.x + (this.titleX ?? 8), this.y + 6, '#404040', false);
+    const c = ui.ctx, cozy = ui.cozy();
+    // CozyUI+ 的部分容器底图只有格子，先在后面铺上材质包的圆角窗框
+    if (cozy && ui.img.gui_panel) ui.nine('gui_panel', this.x, this.y, this.gw, this.gh, 8);
+    const bk = ui.hr(this.bg);
+    c.drawImage(ui.img[this.bg], 0, 0, this.gw * bk, this.gh * bk, this.x, this.y, this.gw, this.gh);
+    if (this.title) {
+      const ty = this.y + (cozy ? 1 : 6);
+      const tc = cozy ? '#2A2A2E' : ui.ore() ? '#2A2A2E' : '#404040';
+      Font.draw(c, this.title, this.x + (this.titleX ?? 8), ty, tc, false);
+    }
   }
   drawSlots(ui) {
     const hov = this.slotAt(ui.mouse.x, ui.mouse.y);
@@ -1706,7 +1953,8 @@ class CraftingScreen extends ContainerScreen {
       if (!ids.length) ids = [ITEM_KEY.iron_pickaxe];
       ids.forEach((id, k) => ui.drawItem({ id, count: 1 }, x + 9 + (ids.length > 1 ? 3 * k - 2 : 0), y + 5 + (ids.length > 1 ? 3 * k - 1 : 0)));
     });
-    c.drawImage(ui.img.recipe_book, 1, 1, 147, 166, P.x, P.y, 147, 166);
+    const rbk = ui.hr('recipe_book');
+    c.drawImage(ui.img.recipe_book, 1 * rbk, 1 * rbk, 147 * rbk, 166 * rbk, P.x, P.y, 147, 166);
     // search box (its frame is part of the panel texture)
     this.searchRect = { x: P.x + 25, y: P.y + 13, w: 81, h: 14 };
     if (!this.searching && !this.search) Font.draw(c, '搜索…', P.x + 27, P.y + 15, '#808080', false);
@@ -1818,11 +2066,11 @@ class CraftingScreen extends ContainerScreen {
   outside(mx, my) { return super.outside(mx, my) && !(this.bookOpen && !this.peek && this.game.ui.hit(this.bookLayout(), mx, my)); }
   drawExtra(ui) {
     if (this.size === 2) {
-      Font.draw(ui.ctx, '合成', this.x + (this.jeiTight ? 86 : 97), this.y + 6, '#404040', false);
+      Font.draw(ui.ctx, '合成', this.x + (this.jeiTight ? 86 : 97), this.y + 6, ui.themed() ? '#2A2A2E' : '#404040', false);
       // player preview
       const pv = this.game.renderer.playerPreview(this.game, ui, this.x + 26, this.y + 8, 49, 70);
       if (pv) { ui.ctx.imageSmoothingEnabled = true; ui.ctx.drawImage(pv, this.x + 26, this.y + 8, 49, 70); ui.ctx.imageSmoothingEnabled = false; }
-    } else Font.draw(ui.ctx, '物品栏', this.x + 8, this.y + 72, '#404040', false);
+    } else if (!ui.themed()) Font.draw(ui.ctx, '物品栏', this.x + 8, this.y + 72, '#404040', false);
   }
   close() {
     for (const s of this.grid) if (s) this.game.ui.returnStack(s);
@@ -1854,11 +2102,13 @@ class ChestScreen extends ContainerScreen {
   owns(be) { return this.bes.includes(be); }
   drawBase(ui) {
     ui.dim(0.6);
-    const c = ui.ctx, im = ui.img.generic_54, top = 17 + this.rows * 18;
-    c.drawImage(im, 0, 0, 176, top, this.x, this.y, 176, top);
-    c.drawImage(im, 0, 126, 176, 96, this.x, this.y + top, 176, 96);
-    Font.draw(c, this.title, this.x + 8, this.y + 6, '#404040', false);
-    Font.draw(c, '物品栏', this.x + 8, this.y + top + 3, '#404040', false);
+    const c = ui.ctx, im = ui.img.generic_54, top = 17 + this.rows * 18, bk = ui.hr('generic_54');
+    if (ui.cozy() && ui.img.gui_panel) ui.nine('gui_panel', this.x, this.y, this.gw, this.gh, 8);
+    c.drawImage(im, 0, 0, 176 * bk, top * bk, this.x, this.y, 176, top);
+    c.drawImage(im, 0, 126 * bk, 176 * bk, 96 * bk, this.x, this.y + top, 176, 96);
+    const tc = (ui.cozy() || ui.ore()) ? '#2A2A2E' : '#404040';
+    Font.draw(c, this.title, this.x + 8, this.y + (ui.cozy() ? 1 : 6), tc, false);
+    if (!ui.themed()) Font.draw(c, '物品栏', this.x + 8, this.y + top + 3, '#404040', false);
   }
   close() {
     for (const be of this.bes) { this.game.markBlockEntity(be); this.game.openChests.delete(be.pos.join(',')); }
@@ -1898,7 +2148,7 @@ class FurnaceScreen extends ContainerScreen {
       const w = Math.ceil(be.cook / (be.cookMax || 200) * 24);
       c.drawImage(ui.img.burn_progress, 0, 0, w, 16, this.x + 79, this.y + 34, w, 16);
     }
-    Font.draw(c, '物品栏', this.x + 8, this.y + 73, '#404040', false);
+    if (!ui.themed()) Font.draw(c, '物品栏', this.x + 8, this.y + 73, '#404040', false);
   }
   close() { this.game.markBlockEntity(this.be); }
 }
@@ -1979,7 +2229,8 @@ class CreativeScreen extends ContainerScreen {
     ui.dim(0.6);
     const c = ui.ctx, tabs = this.tabs();
     for (let i = 0; i < tabs.length; i++) if (i !== this.tab) { const r = this.tabRect(i, tabs); ui.sprite(this.tabSprite(i, false, tabs), r.x, r.y, r.w, r.h); }
-    c.drawImage(ui.img[this.bg], 0, 0, 195, 136, this.x, this.y, 195, 136);
+    const ck0 = ui.hr(this.bg);
+    c.drawImage(ui.img[this.bg], 0, 0, 195 * ck0, 136 * ck0, this.x, this.y, 195, 136);
     { const r = this.tabRect(this.tab, tabs); ui.sprite(this.tabSprite(this.tab, true, tabs), r.x, r.y, r.w, r.h); }
     for (let i = 0; i < tabs.length; i++) {
       const r = this.tabRect(i, tabs);
@@ -1994,8 +2245,11 @@ class CreativeScreen extends ContainerScreen {
     // scroller
     const ms = this.maxScroll();
     const sy = this.y + 18 + (ms ? Math.round(this.scroll / ms * (112 - 15)) : 0);
-    if (!tabs[this.tab].inv) ui.sprite(ms ? 'scroller' : 'scroller_disabled', this.x + 175, sy);
-    else {
+    if (!tabs[this.tab].inv) {
+      const sk = ui.hr(ms ? 'scroller' : 'scroller_disabled');
+      if (sk > 1) ui.nine(ms ? 'scroller' : 'scroller_disabled', this.x + 175, sy, 10, 15, 2);
+      else ui.sprite(ms ? 'scroller' : 'scroller_disabled', this.x + 175, sy);
+    } else {
       // the player, as in the survival inventory
       const pv = this.game.renderer.playerPreview(this.game, ui, this.x + 73, this.y + 6, 32, 43);
       if (pv) { c.imageSmoothingEnabled = true; c.drawImage(pv, this.x + 73, this.y + 6, 32, 43); c.imageSmoothingEnabled = false; }
