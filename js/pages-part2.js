@@ -7657,10 +7657,61 @@ class UI {
     if (stack.pot && !this.game.net) { const i = lines.findIndex((l, k) => k > 0 && (l.color === '#5555FF' || l.color === '#AAAAAA')); if (i > 0) lines.splice(i, 1); potionLines(stack, lines); }
     return lines;
   }
+  // 20261227j：切成 OreUI / CozyUI+ 之后，原来的金色、蓝色重点按钮也跟着换风格（不再退回经典蓝金）
+  // kind: 'gold' | 'blue'（glowBlue 按 blue 处理）。OreUI 用中性灰 + 白/浅蓝描边，CozyUI+ 用紫/靛蓝圆角渐变。
+  themedAccent(b, kind, hover) {
+    const c = this.ctx, st = this.theme(), blue = kind === 'blue';
+    if (st === 'ore') {
+      const r = Math.min(4, Math.min(b.w, b.h) / 2);
+      const path = () => { c.beginPath(); if (c.roundRect) c.roundRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, r); else c.rect(b.x + 2, b.y + 2, b.w - 4, b.h - 4); };
+      c.save();
+      path();
+      c.fillStyle = blue ? (hover ? 'rgba(126,176,255,0.46)' : 'rgba(104,150,240,0.36)') : (hover ? 'rgba(255,255,255,0.26)' : 'rgba(255,255,255,0.16)');
+      c.fill();
+      c.strokeStyle = blue ? (hover ? 'rgba(226,240,255,0.95)' : 'rgba(196,222,255,0.82)') : (hover ? 'rgba(255,255,255,0.96)' : 'rgba(242,242,242,0.72)');
+      c.lineWidth = hover ? 1.5 : 1; c.stroke();
+      const t = performance.now() / 1000, ph = ((t + (b.x + b.y) * 0.003) % 3.4) / 0.8;
+      if (ph < 1) {
+        path(); c.clip();
+        const x = b.x - 20 + (b.w + 40) * ph, g = c.createLinearGradient(x - 14, 0, x + 14, 0);
+        g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,255,255,0.26)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+        c.fillStyle = g; c.beginPath(); c.moveTo(x - 10, b.y + b.h); c.lineTo(x + 2, b.y); c.lineTo(x + 16, b.y); c.lineTo(x + 4, b.y + b.h); c.fill();
+      }
+      c.restore();
+      return;
+    }
+    if (st !== 'cozy') return;
+    const r = Math.min(8, Math.min(b.h, b.w) / 2);
+    const P = blue
+      ? { top: hover ? 'rgba(136,176,255,0.97)' : 'rgba(112,154,246,0.97)', bot: hover ? 'rgba(74,112,224,0.97)' : 'rgba(62,96,204,0.97)', light: 'rgba(226,240,255,0.60)', dark: 'rgba(30,52,140,0.52)', edge: hover ? 'rgba(214,232,255,0.96)' : 'rgba(176,204,250,0.86)' }
+      : { top: hover ? 'rgba(148,146,240,0.97)' : 'rgba(128,126,228,0.97)', bot: hover ? 'rgba(96,94,208,0.97)' : 'rgba(78,76,188,0.97)', light: 'rgba(240,240,255,0.60)', dark: 'rgba(44,42,120,0.52)', edge: hover ? 'rgba(238,238,255,0.96)' : 'rgba(208,208,250,0.86)' };
+    c.save();
+    c.beginPath();
+    if (c.roundRect) c.roundRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, r); else c.rect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+    c.clip();
+    const g = c.createLinearGradient(0, b.y, 0, b.y + b.h);
+    g.addColorStop(0, P.top); g.addColorStop(1, P.bot);
+    c.fillStyle = g; c.fillRect(b.x, b.y, b.w, b.h);
+    c.fillStyle = P.light; c.fillRect(b.x + 3, b.y + 1, b.w - 6, 1.5);
+    c.fillStyle = P.dark; c.fillRect(b.x + 2, b.y + b.h - 3, b.w - 4, 2.5);
+    const t = performance.now() / 1000, ph = ((t + (b.x + b.y) * 0.002) % 2.6) / 0.9;
+    if (ph < 1) {
+      const x = b.x - 30 + (b.w + 60) * ph, sg = c.createLinearGradient(x - 16, 0, x + 16, 0);
+      sg.addColorStop(0, 'rgba(255,255,255,0)'); sg.addColorStop(0.5, 'rgba(255,255,255,0.30)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = sg; c.beginPath(); c.moveTo(x - 12, b.y + b.h); c.lineTo(x + 2, b.y); c.lineTo(x + 20, b.y); c.lineTo(x + 6, b.y + b.h); c.fill();
+    }
+    c.restore();
+    c.save();
+    c.strokeStyle = P.edge; c.lineWidth = 1;
+    c.beginPath();
+    if (c.roundRect) c.roundRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, r); else c.rect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+    c.stroke(); c.restore();
+  }
   button(b) {
     const hover = this.hit(b) && b.enabled !== false;
     const c = this.ctx, st = this.theme();
     const k = b.goldFrom ? Math.min(1, (performance.now() - b.goldFrom) / 700) : 1;
+    const acc = b.enabled !== false ? (b.glowBlue ? 'blue' : b.gold ? 'gold' : b.blue ? 'blue' : null) : null;
     const label = () => typeof b.label === 'function' ? b.label() : b.label;
     const drawIcon = () => {
       const im = this.img[b.icon];
@@ -7685,23 +7736,23 @@ class UI {
     };
     if (st === 'ore') {
       this.nine(b.enabled === false ? 'button_dis' : hover ? 'button_hl' : 'button', b.x, b.y, b.w, b.h, 4);
+      if (acc) this.themedAccent(b, acc, hover);
+      else if (b.tint && b.enabled !== false) { c.fillStyle = b.tint; c.fillRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4); }
       if (b.icon) { drawIcon(); return; }
-      if (b.tint && b.enabled !== false) { c.fillStyle = b.tint; c.fillRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4); }
       drawLabel(b.enabled === false ? '#A0A0A0' : b.color || '#FFFFFF');
       return;
     }
     if (st === 'cozy') {
-      if (hover && b.enabled !== false && this.cozyHighlightButton(b)) {
+      if (!acc && hover && b.enabled !== false && this.cozyHighlightButton(b)) {
         if (b.icon) { drawIcon(); return; }
         drawLabel(b.color || '#FFFFFF');
         return;
       }
       this.nine(b.enabled === false ? 'button_dis' : 'button', b.x, b.y, b.w, b.h, 8);
-      if (!hover && (b.gold || b.glowBlue) && b.enabled !== false) { c.save(); c.globalAlpha = k; this.goldShine(b, hover); c.restore(); }
-      if (!hover && b.tint && b.enabled !== false) { c.fillStyle = b.tint; c.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); }
-      if (!hover && b.blue && b.enabled !== false) { c.fillStyle = 'rgba(40,90,220,0.55)'; c.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); }
+      if (acc) { c.save(); c.globalAlpha = k; this.themedAccent(b, acc, hover); c.restore(); }
+      else if (!hover && b.tint && b.enabled !== false) { c.fillStyle = b.tint; c.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); }
       if (b.icon) { drawIcon(); return; }
-      if (hover && b.enabled !== false) this.cozyHoverGlow(b);
+      if (!acc && hover && b.enabled !== false) this.cozyHoverGlow(b);
       drawLabel(b.enabled === false ? '#A0A0A0' : b.color || '#FFFFFF');
       return;
     }

@@ -602,7 +602,7 @@ Renderer.prototype.mobPreview = function (game, e, ui, x, y, w, h) {
     const pv = this.mpv;
     if (pv.eid !== e.id) { gl.deleteSync(pv.sync); pv.sync = null; pv.key = null; } // (another mob's picture on its way: not wanted)
     else {
-      if (gl.getSyncParameter(pv.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return pv.cv;
+      const st = gl.getSyncParameter(pv.sync, gl.SYNC_STATUS); if (st !== gl.SIGNALED && st !== gl.CONDITION_SATISFIED) return pv.cv;
       gl.deleteSync(pv.sync); pv.sync = null;
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pv.pbo);
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pv.px);

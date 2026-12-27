@@ -180,8 +180,10 @@ class TouchControls {
     if (!sc) return;
     const slider = !(sc instanceof ContainerScreen) && sc.widgets && sc.widgets.some(w => w.slider && w.enabled !== false && ui.hit(w, s.x, s.y));
     const scrollbar = sc instanceof CreativeScreen && s.x >= sc.x + 172 && s.x < sc.x + 190 && s.y >= sc.y + 16 && s.y < sc.y + 132;
+    // 屏幕自己声明了这一块手指按下就当作拖动（例如衣柜的 3D 皮肤预览：按住左右滑可以转圈）
+    const grab = !!(sc && typeof sc.touchGrabAt === 'function' && sc.touchGrabAt(s.x, s.y));
     // (sc.touchDrag: a screen that is all dragging - the button layout editor - gets the finger as a held mouse)
-    if (slider || scrollbar || sc.touchDrag) { this.synth('down', s, 0); s.mode = 'drag'; }
+    if (slider || scrollbar || grab || sc.touchDrag) { this.synth('down', s, 0); s.mode = 'drag'; }
   }
   moveMenu(s) {
     const ui = this.ui, sc = ui.screen;

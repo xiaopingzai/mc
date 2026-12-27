@@ -169,7 +169,7 @@ Renderer.prototype.playerPreview = function (game, ui, x, y, w, h, opts) {
   const key = (opts && opts.yaw !== undefined ? 'y' + opts.yaw.toFixed(2) : Math.round(ui.mouse.x) + ',' + Math.round(ui.mouse.y)) + ',' + worn + (moving ? ',' + Math.floor(now / 125) : '');
   if (this.pv && this.pv.sync && this.pv.W === W && this.pv.H === H) {
     const pv = this.pv;
-    if (gl.getSyncParameter(pv.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return pv.cv;
+    const st = gl.getSyncParameter(pv.sync, gl.SYNC_STATUS); if (st !== gl.SIGNALED && st !== gl.CONDITION_SATISFIED) return pv.cv;
     gl.deleteSync(pv.sync); pv.sync = null;
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pv.pbo);
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pv.px);

@@ -1005,7 +1005,8 @@ class WardrobeScreen extends FormScreen {
     const TABS = [['skin', '皮肤'], ['cape', '披风'], ['hat', '帽子'], ['pet', '宠物'], ['pre', '前缀']], tw = W / TABS.length;
     const tabY = mobile ? (tiny ? 20 : 22) : narrow ? 126 : 24, tabH = tiny ? 16 : 18;
     TABS.forEach(([k, cn], i) => this.widgets.push({ x: Math.round(x0 + i * tw), y: tabY, w: Math.round(x0 + (i + 1) * tw) - Math.round(x0 + i * tw) - 2, h: tabH, label: cn,
-      color: this.tab === k ? '#FFFF55' : undefined, onClick: () => { this.tab = k; this.page = 0; this.layout(); } }));
+      color: this.tab === k ? (u.cozy() ? '#E8E2FF' : u.ore() ? '#FFFFFF' : '#FFFF55') : undefined,
+      onClick: () => { this.tab = k; this.page = 0; if (k === 'cape') this.yaw = 0; else if (k === 'skin') this.yaw = Math.PI; this.layout(); } }));
     const cell = mobile ? (tiny ? 20 : 22) : short ? 26 : 30, cols = Math.max(3, Math.floor(W / cell));
     const y0 = mobile ? (tiny ? 39 : 43) : narrow ? 148 : short ? 44 : 48;
     const controlH = this.tab === 'skin' && !short && !mobile ? 108 : 0;
@@ -1055,7 +1056,7 @@ class WardrobeScreen extends FormScreen {
         const how = c.ev ? this.evHow('cape:' + c.id) : [c.anim ? '关注 UP 主解锁' : '给视频三连解锁', '点一下去解锁'];
         this.widgets.push({ x: cx, y: cy, w: cell - 2, h: cell + 8, label: '', capeIcon: c.id, locked, sel: c.id === this.look.cape,
           tip: [c.name + (c.custom ? '（自定义）' : c.anim ? '（动态）' : ''), ...(locked ? how : [])],
-          onClick: () => { if (locked && c.ev) this.toCheckin('cape:' + c.id); else if (locked) g.ui.open(new UnlockScreen(g, this, c.anim ? '关注 UP 主就能穿上动态披风' : '给视频三连就能穿上静态披风')); else { this.look.cape = c.id; this.layout(); } } });
+          onClick: () => { if (locked && c.ev) this.toCheckin('cape:' + c.id); else if (locked) g.ui.open(new UnlockScreen(g, this, c.anim ? '关注 UP 主就能穿上动态披风' : '给视频三连就能穿上静态披风')); else { this.look.cape = c.id; if (c.id && Math.cos(this.yaw) < -0.25) this.yaw = 0; this.layout(); } } });
       });
     } else {
       // hats, pets, name prefixes (cosmetics.js): 'none' first, then each with its icon; all sign-in rewards for now
@@ -1199,6 +1200,8 @@ class WardrobeScreen extends FormScreen {
     this.busy = false; this.layout();
   }
   back() { Skins.setPreview(null); super.back(); }
+  // 手机触摸：按住预览框任意位置就能转动皮肤 / 看披风（由 touch.js 调，其它地方照常点按钮）
+  touchGrabAt(mx, my) { const P = this.pv(); return mx >= P.x && mx < P.x + P.w && my >= P.y && my < P.y + P.h; }
   mouseDown(ui, mx, my, b) { const P = this.pv(); if (mx >= P.x && mx < P.x + P.w && my >= P.y && my < P.y + P.h) { this.drag = { x: mx, yaw: this.yaw }; return; } super.mouseDown(ui, mx, my, b); }
   mouseMove(ui, mx, my) { if (this.drag && ui.mouse.down) this.yaw = this.drag.yaw + (mx - this.drag.x) * 0.03; else super.mouseMove(ui, mx, my); }
   mouseUp(ui) { this.drag = null; super.mouseUp(ui); }
@@ -1215,7 +1218,13 @@ class WardrobeScreen extends FormScreen {
       if (w.skinIcon !== undefined) {
         const img = w.skinIcon ? this.faceOf(w.skinIcon) : this.game.renderer.images.steve;
         if (img) { const u = (img.width || 64) / 64; c.drawImage(img, 8 * u, 8 * u, 8 * u, 8 * u, w.x + 4, w.y + 4, w.w - 8, w.h - 8); c.drawImage(img, 40 * u, 8 * u, 8 * u, 8 * u, w.x + 3, w.y + 3, w.w - 6, w.h - 6); }
-      } else if (w.capeIcon) { Capes.drawFlat(c, w.capeIcon, w.x + 4, w.y + 3, 2, w.locked); if (w.locked) drawIcon(c, 'lock', w.x + w.w - 11, w.y + w.h - 11, 1, '#FFD24A'); }
+      } else if (w.capeIcon) {
+        // 手机小格子放不下原来的 20×32：按格子大小居中缩放，桌面还是原来的 2 倍
+        const s = Math.max(1, Math.min(2, Math.min((w.w - 4) / 10, (w.h - 4) / 16)));
+        const cw = 10 * s, ch = 16 * s;
+        Capes.drawFlat(c, w.capeIcon, w.x + (w.w - cw) / 2, w.y + (w.h - ch) / 2, s, w.locked);
+        if (w.locked) drawIcon(c, 'lock', w.x + w.w - 11, w.y + w.h - 11, 1, '#FFD24A');
+      }
       else if (w.cosIcon) { Cosmetics.drawIcon(c, w.cosIcon, w.x + 2, w.y + 2, w.w - 4, w.locked); if (w.locked) drawIcon(c, 'lock', w.x + w.w - 11, w.y + w.h - 11, 1, '#FFD24A'); }
       else Font.center(c, '无', w.x + w.w / 2, w.y + w.h / 2 - 4, '#A0A0A0');
     }

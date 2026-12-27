@@ -14833,7 +14833,7 @@ Renderer.prototype.mobPreview = function (game, e, ui, x, y, w, h) {
     const pv = this.mpv;
     if (pv.eid !== e.id) { gl.deleteSync(pv.sync); pv.sync = null; pv.key = null; } // (another mob's picture on its way: not wanted)
     else {
-      if (gl.getSyncParameter(pv.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return pv.cv;
+      const st = gl.getSyncParameter(pv.sync, gl.SYNC_STATUS); if (st !== gl.SIGNALED && st !== gl.CONDITION_SATISFIED) return pv.cv;
       gl.deleteSync(pv.sync); pv.sync = null;
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pv.pbo);
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pv.px);
@@ -30391,7 +30391,7 @@ Renderer.prototype.playerPreview = function (game, ui, x, y, w, h, opts) {
   const key = (opts && opts.yaw !== undefined ? 'y' + opts.yaw.toFixed(2) : Math.round(ui.mouse.x) + ',' + Math.round(ui.mouse.y)) + ',' + worn + (moving ? ',' + Math.floor(now / 125) : '');
   if (this.pv && this.pv.sync && this.pv.W === W && this.pv.H === H) {
     const pv = this.pv;
-    if (gl.getSyncParameter(pv.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return pv.cv;
+    const st = gl.getSyncParameter(pv.sync, gl.SYNC_STATUS); if (st !== gl.SIGNALED && st !== gl.CONDITION_SATISFIED) return pv.cv;
     gl.deleteSync(pv.sync); pv.sync = null;
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pv.pbo);
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pv.px);
@@ -30671,8 +30671,10 @@ class TouchControls {
     if (!sc) return;
     const slider = !(sc instanceof ContainerScreen) && sc.widgets && sc.widgets.some(w => w.slider && w.enabled !== false && ui.hit(w, s.x, s.y));
     const scrollbar = sc instanceof CreativeScreen && s.x >= sc.x + 172 && s.x < sc.x + 190 && s.y >= sc.y + 16 && s.y < sc.y + 132;
+    // 屏幕自己声明了这一块手指按下就当作拖动（例如衣柜的 3D 皮肤预览：按住左右滑可以转圈）
+    const grab = !!(sc && typeof sc.touchGrabAt === 'function' && sc.touchGrabAt(s.x, s.y));
     // (sc.touchDrag: a screen that is all dragging - the button layout editor - gets the finger as a held mouse)
-    if (slider || scrollbar || sc.touchDrag) { this.synth('down', s, 0); s.mode = 'drag'; }
+    if (slider || scrollbar || grab || sc.touchDrag) { this.synth('down', s, 0); s.mode = 'drag'; }
   }
   moveMenu(s) {
     const ui = this.ui, sc = ui.screen;
@@ -33375,16 +33377,44 @@ class DirectConnectScreen extends MenuScreen {
     this.field = 'name';
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
-    const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200;
-    this.narrow = nar;
-    const vsh = u.h < 200;
-    const yName = vsh ? 34 : nar ? 44 : 60, yUrl = vsh ? 64 : nar ? 88 : 106, yGo = vsh ? 94 : nar ? 124 : 140;
-    this.boxes = { name: { x: bx, y: yName, w: bw, h: 20 }, url: { x: bx, y: yUrl, w: bw, h: 20 } };
-    this.widgets = [
-      { x: bx, y: yGo, w: bw, h: 20, gold: true, label: this.busy ? '正在连接…' : '加入服务器', onClick: () => this.join() },
-      { x: bx, y: u.h - (vsh ? 24 : 30), w: bw, h: 20, label: '返回', onClick: () => this.onEsc() },
-    ];
+    const u = this.game.ui, W = u.w, H = u.h, cx = W / 2, nar = W < 320, vsh = H < 200;
+    const bx = nar ? 4 : cx - 100, bw = nar ? W - 8 : 200;
+    this.narrow = nar; this.vsh = vsh;
+    let name, url, join, guide, back;
+    if (nar) {
+      if (H < 300) {
+        this.titleY = 6;
+        name = { x: bx, y: 26, w: bw }; url = { x: bx, y: 58, w: bw };
+        join = { x: bx, y: 84, w: bw, h: 20 };
+        guide = { x: bx, y: 106, w: bw, h: 20 };
+        back = { x: bx, y: H - 24, w: bw, h: 20 };
+      } else {
+        this.titleY = 20;
+        name = { x: bx, y: 44, w: bw }; url = { x: bx, y: 88, w: bw };
+        join = { x: bx, y: 124, w: bw, h: 20 };
+        guide = { x: bx, y: 148, w: bw, h: 20 };
+        back = { x: bx, y: H - 30, w: bw, h: 20 };
+      }
+    } else if (vsh) {
+      // 手机横屏（422×195）：两个按钮并排，给提示和状态留出位置
+      this.titleY = 8;
+      name = { x: bx, y: 30, w: bw }; url = { x: bx, y: 64, w: bw };
+      join = { x: bx, y: 90, w: 118, h: 20 };
+      guide = { x: bx + 122, y: 90, w: 78, h: 20 };
+      back = { x: bx, y: H - 24, w: bw, h: 20 };
+    } else {
+      this.titleY = 20;
+      name = { x: bx, y: 50, w: bw }; url = { x: bx, y: 90, w: bw };
+      join = { x: bx, y: 120, w: bw, h: 20 };
+      guide = { x: bx, y: 144, w: bw, h: 20 };
+      back = { x: bx, y: H - 30, w: bw, h: 20 };
+    }
+    this.boxes = { name: { x: name.x, y: name.y, w: name.w, h: 20 }, url: { x: url.x, y: url.y, w: url.w, h: 20 } };
+    join.gold = true; join.label = this.busy ? '正在连接…' : '加入服务器'; join.onClick = () => this.join();
+    guide.blue = true; guide.label = (vsh && !nar) ? '开服指南' : '服务器开发指南';
+    guide.onClick = () => { this.game.ui.hideInput(); this.game.ui.open(new ServerGuideScreen(this.game, this)); };
+    back.label = '返回'; back.onClick = () => this.onEsc();
+    this.widgets = [join, guide, back];
     this.focus(this.field);
   }
   focus(f, tap) {
@@ -33432,9 +33462,10 @@ class DirectConnectScreen extends MenuScreen {
     super.mouseDown(ui, mx, my, b);
   }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2;
-    Font.draw(c, '玩家名（英文字母、数字、下划线）', this.boxes.name.x, this.boxes.name.y - 11, '#A0A0A0');
-    Font.draw(c, '服务器地址（服务器 IP，端口可留空）', this.boxes.url.x, this.boxes.url.y - 11, '#A0A0A0');
+    const c = ui.ctx, cx = ui.w / 2, nar = this.narrow, vsh = this.vsh;
+    const compact = nar && ui.h < 300, lg = compact ? 10 : 11;
+    Font.draw(c, '玩家名（英文字母、数字、下划线）', this.boxes.name.x, this.boxes.name.y - lg, '#A0A0A0');
+    Font.draw(c, '服务器地址（服务器 IP，端口可留空）', this.boxes.url.x, this.boxes.url.y - lg, '#A0A0A0');
     for (const f of ['name', 'url']) {
       const r = this.boxes[f];
       const active = this.field === f && ui.input && ui.input.style.display !== 'none';
@@ -33447,22 +33478,203 @@ class DirectConnectScreen extends MenuScreen {
         c.restore();
       }
     }
-    if (ui.w < 320) {
-      const sh = ui.h < 300, y0 = sh ? 150 : 156;
-      if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, y0, this.busy ? '#C0C0C0' : '#FF6060');
-      if (!sh) {
-        Font.center(c, fitText('服务器装 OpusBridge 插件后，直接填服务器 IP 就能连', ui.w - 8), cx, 178, '#808080');
-        Font.center(c, fitText('面板服端口不是 25565：填一次 IP:端口，之后只填 IP 也记得', ui.w - 8), cx, 190, '#808080');
-        Font.center(c, fitText('端口留空时：域名先试 443，IP 先试 25565', ui.w - 8), cx, 202, '#707070');
+    if (nar) {
+      if (compact) {
+        if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, 132, this.busy ? '#C0C0C0' : '#FF6060');
+        return;
       }
+      if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, 216, this.busy ? '#C0C0C0' : '#FF6060');
+      Font.center(c, fitText('服务器装 OpusBridge 插件后，直接填 IP 就能连', ui.w - 8), cx, 178, '#808080');
+      Font.center(c, fitText('端口不是 25565：填一次 IP:端口，之后只填 IP 也会记住', ui.w - 8), cx, 190, '#808080');
+      Font.center(c, fitText('第一次开服点上面的开发指南看步骤', ui.w - 8), cx, 202, '#808080');
       return;
     }
-    Font.center(c, '服务器装 OpusBridge 插件后，直接填服务器 IP 就能连', cx, 170, '#808080');
-    Font.center(c, '面板服端口不是 25565：填一次 IP:端口，之后只填 IP 也记得', cx, 182, '#808080');
-    Font.center(c, '端口留空时：域名先试 443，IP 先试 25565', cx, 194, '#707070');
-    if (this.note) Font.center(c, this.note.slice(0, 44), cx, 210, this.busy ? '#C0C0C0' : '#FF6060');
+    if (vsh) {
+      Font.center(c, '装 OpusBridge 插件后，直接填服务器 IP 就能连', cx, 121, '#808080');
+      Font.center(c, '端口不是 25565：填一次 IP:端口，之后只填 IP 也会记住', cx, 132, '#808080');
+      if (this.note) Font.center(c, fitText(this.note, ui.w - 12), cx, ui.h - 46, this.busy ? '#C0C0C0' : '#FF6060');
+      return;
+    }
+    Font.center(c, '服务器装 OpusBridge 插件后，直接填服务器 IP 就能连', cx, 171, '#808080');
+    Font.center(c, '端口不是 25565：填一次 IP:端口，之后只填 IP 也会记住', cx, 182, '#808080');
+    if (this.note) Font.center(c, fitText(this.note, ui.w - 12), cx, 196, this.busy ? '#C0C0C0' : '#FF6060');
   }
   onEsc() { this.game.ui.hideInput(); this.game.ui.open(this.parent || new TitleScreen(this.game)); }
+}
+
+// 服务器开发指南：写在游戏里的开服步骤（Paper + OpusBridge），手机横屏、竖屏、桌面都分页显示
+const OPUSBRIDGE_JAR_NAME = 'OpusBridge-1.5.0.jar';
+const SERVER_GUIDE_ITEMS = [
+  { k: 'p', t: '网页版 OpusMC 的玩家想进你自己的服务器，只要在 Paper 服务器上装一个 OpusBridge 插件，不用多开端口。' },
+  { k: 'h', t: '一、准备什么' },
+  { k: 'b', t: '服务端：Paper 26.2 或 26.3（Java 21 / 25 都能运行）' },
+  { k: 'b', t: '插件：OpusBridge-1.5.0.jar，点下面的「下载插件」保存' },
+  { k: 'b', t: '端口：Java 玩家和网页玩家共用服务器原来那一个端口，server.properties 不用改' },
+  { k: 'b', t: '网页端：20261227j 及以上（多人游戏 → Java 服务器）' },
+  { k: 'h', t: '二、安装插件' },
+  { k: 'n', t: '1. 打开服务器根目录里的 plugins 文件夹' },
+  { k: 'n', t: '2. 有旧版 OpusBridge-*.jar 的话先删掉' },
+  { k: 'n', t: '3. 把 OpusBridge-1.5.0.jar 放进去' },
+  { k: 'n', t: '4. 重启整个服务器（面板服点「重启」）' },
+  { k: 'n', t: '5. 控制台出现「共享端口模式已启动：对外仍然只有 xxx 这一个端口」就是成功了' },
+  { k: 'n', t: '6. 游戏里输入 /opusbridge 或 /ob 可以查看网页桥状态' },
+  { k: 'b', t: '面板服：只要保留原来那一个端口，不用多开；插件不会监听新端口。' },
+  { k: 'h', t: '三、config.yml 常用设置' },
+  { k: 'g', t: '文件在 plugins/OpusBridge/config.yml，改完重启服务器生效。' },
+  { k: 'c', t: 'mode: share  （默认，共享端口）' },
+  { k: 'c', t: 'port: 0  （共享模式不用填）' },
+  { k: 'c', t: 'internal-port: 0  （0 = 自动）' },
+  { k: 'c', t: 'bind: 0.0.0.0  （监听所有网卡）' },
+  { k: 'c', t: 'password: ""  （留空，别填）' },
+  { k: 'c', t: 'max-players: 50  （网页玩家上限）' },
+  { k: 'c', t: 'view-distance: 3  （区块半径 1-6）' },
+  { k: 'c', t: 'chunk-interval-ms: 120  （越大越省流量）' },
+  { k: 'h', t: '四、网页端怎么进你的服务器' },
+  { k: 'n', t: '1. 网页版 → 多人游戏 → Java 服务器' },
+  { k: 'n', t: '2. 服务器地址填你的服务器 IP 或域名（和 Java 玩家填的一样）' },
+  { k: 'n', t: '3. 端口不是 25565：填一次 IP:端口，之后只填 IP 也会记住' },
+  { k: 'n', t: '4. 端口留空时：域名先试 443，IP 先试 25565；面板服给的端口请直接写上' },
+  { k: 'n', t: '5. 公开房间：多人游戏 → 联机服务，填 http://服务器IP:端口/api，别人就能在房间列表里看到你的服' },
+  { k: 'h', t: '五、常见问题' },
+  { k: 'b', t: '连不上：先看控制台有没有 OpusBridge 启动提示、/ob 看状态；再确认地址没多空格，网页能访问服务器端口。' },
+  { k: 'b', t: '插件没生效或自动停用：服务端必须是 Paper 26.2 / 26.3，1.12.2 等老版本用不了。' },
+  { k: 'b', t: '能进服但看不到生物、方块不同步：插件要用 1.5.0，网页端用最新版。' },
+  { k: 'b', t: '提示服务器需要密码进不去：config.yml 的 password 必须留空。' },
+  { k: 'b', t: '插件在哪下载：点本页的「下载插件」；想发给朋友可以点「复制下载地址」。' },
+];
+class ServerGuideScreen extends MenuScreen {
+  constructor(game, parent) {
+    super(game, '服务器开发指南');
+    this.parent = parent; this.titleY = 12; this.page = 0; this.note = ''; this.noteColor = '#A0A0A0';
+    this.pages = [[]]; this.layout();
+  }
+  layout() {
+    const u = this.game.ui, W = u.w, H = u.h, cx = Math.round(W / 2), nar = W < 320, vsh = H < 200;
+    this.narrow = nar; this.vsh = vsh;
+    if (nar) {
+      this.titleY = H < 300 ? 8 : 12;
+      const cw = W - 8, x0 = 4;
+      const yA = H - 80, yB = H - 56, yC = H - 32, bw = Math.floor((W - 12 - 4) / 2);
+      this.widgets = [
+        { x: x0, y: yA, w: bw, h: 20, label: '上一页', onClick: () => this.turn(-1) },
+        { x: x0 + bw + 4, y: yA, w: bw, h: 20, label: '下一页', onClick: () => this.turn(1) },
+        { x: x0, y: yB, w: bw, h: 20, gold: true, label: '下载插件', onClick: () => this.downloadJar() },
+        { x: x0 + bw + 4, y: yB, w: bw, h: 20, label: '复制下载地址', onClick: () => this.copyLink() },
+        { x: x0, y: yC, w: cw, h: 20, label: '返回', onClick: () => this.onEsc() },
+      ];
+      this.x0 = x0; this.cw = cw; this.y0 = H < 300 ? 21 : 25;
+      this.noteY = yA - 11; this.y1 = this.noteY - 9;
+    } else if (vsh) {
+      this.titleY = 8;
+      const cw = Math.min(392, W - 16), x0 = Math.round(cx - cw / 2);
+      const yA = H - 44, yB = H - 22;
+      const w1 = 50, w2 = 50, w3 = 82, w4 = 98, gp = 4, tot = w1 + w2 + w3 + w4 + gp * 3;
+      const x1 = Math.round(cx - tot / 2), x2 = x1 + w1 + gp, x3 = x2 + w2 + gp, x4 = x3 + w3 + gp;
+      this.widgets = [
+        { x: x1, y: yA, w: w1, h: 20, label: '上一页', onClick: () => this.turn(-1) },
+        { x: x2, y: yA, w: w2, h: 20, label: '下一页', onClick: () => this.turn(1) },
+        { x: x3, y: yA, w: w3, h: 20, gold: true, label: '下载插件', onClick: () => this.downloadJar() },
+        { x: x4, y: yA, w: w4, h: 20, label: '复制下载地址', onClick: () => this.copyLink() },
+        { x: cx - 90, y: yB, w: 180, h: 20, label: '返回', onClick: () => this.onEsc() },
+      ];
+      this.x0 = x0; this.cw = cw; this.y0 = 21;
+      this.noteY = yA - 11; this.y1 = this.noteY - 9;
+    } else {
+      this.titleY = 12;
+      const cw = Math.min(398, W - 16), x0 = Math.round(cx - cw / 2);
+      const yA = H - 48, yB = H - 24;
+      const w1 = 50, w2 = 50, w3 = 82, w4 = 98, gp = 4, tot = w1 + w2 + w3 + w4 + gp * 3;
+      const x1 = Math.round(cx - tot / 2), x2 = x1 + w1 + gp, x3 = x2 + w2 + gp, x4 = x3 + w3 + gp;
+      this.widgets = [
+        { x: x1, y: yA, w: w1, h: 20, label: '上一页', onClick: () => this.turn(-1) },
+        { x: x2, y: yA, w: w2, h: 20, label: '下一页', onClick: () => this.turn(1) },
+        { x: x3, y: yA, w: w3, h: 20, gold: true, label: '下载插件', onClick: () => this.downloadJar() },
+        { x: x4, y: yA, w: w4, h: 20, label: '复制下载地址', onClick: () => this.copyLink() },
+        { x: cx - 48, y: yB, w: 96, h: 20, label: '返回', onClick: () => this.onEsc() },
+      ];
+      this.x0 = x0; this.cw = cw; this.y0 = 26;
+      this.noteY = yA - 11; this.y1 = this.noteY - 10;
+    }
+    this.reflow(); this.syncNav();
+  }
+  reflow() {
+    const items = [];
+    for (const it of SERVER_GUIDE_ITEMS) {
+      const ind = it.k === 'b' || it.k === 'n' ? 6 : it.k === 'c' ? 4 : 0;
+      const lines = Font.wrap(it.t, Math.max(40, this.cw - ind - (it.k === 'c' ? 4 : 0)));
+      lines.forEach((ln, i) => items.push({ k: it.k, text: ln, ind, cont: i > 0, gap: it.k === 'h' && items.length ? 4 : 0 }));
+    }
+    const maxH = Math.max(18, this.y1 - this.y0), LH = 10, pages = [[]]; let used = 0;
+    const put = (it) => {
+      const need = it.gap + LH + (it.k === 'h' ? 20 : 0);
+      if (used + need > maxH && pages[pages.length - 1].length) { pages.push([]); used = 0; it.gap = 0; }
+      pages[pages.length - 1].push(it); used += it.gap + LH;
+    };
+    // 按小节分页：一个小节能整页放下就不拆开（标题、说明和 config 代码块在同一页）；放不下才逐行拆
+    const sections = []; let cur = [];
+    for (const it of items) { if (it.k === 'h' && cur.length) { sections.push(cur); cur = []; } cur.push(it); }
+    if (cur.length) sections.push(cur);
+    for (const sec of sections) {
+      const h = sec.reduce((a, it) => a + it.gap + LH, 0);
+      if (h <= maxH) {
+        if (used + sec[0].gap + h > maxH && pages[pages.length - 1].length) { pages.push([]); used = 0; sec[0].gap = 0; }
+        for (const it of sec) { pages[pages.length - 1].push(it); used += it.gap + LH; }
+        continue;
+      }
+      for (let i = 0; i < sec.length;) {
+        if (sec[i].k !== 'c') { put(sec[i++]); continue; }
+        let j = i; while (j < sec.length && sec[j].k === 'c') j++;
+        const block = sec.slice(i, j), bh = block.reduce((a, it) => a + it.gap + LH, 0);
+        if (bh <= maxH) {
+          if (used + block[0].gap + bh > maxH && pages[pages.length - 1].length) { pages.push([]); used = 0; block[0].gap = 0; }
+          for (const it of block) { pages[pages.length - 1].push(it); used += it.gap + LH; }
+        } else for (const it of block) put(it);
+        i = j;
+      }
+    }
+    this.pages = pages.filter((p) => p.length);
+    if (!this.pages.length) this.pages = [[]];
+    this.page = Math.max(0, Math.min(this.page, this.pages.length - 1));
+  }
+  syncNav() { const n = this.pages ? this.pages.length : 1; if (this.widgets[0]) this.widgets[0].enabled = this.page > 0; if (this.widgets[1]) this.widgets[1].enabled = this.page < n - 1; }
+  turn(d) {
+    const n = this.pages.length, p = Math.max(0, Math.min(n - 1, this.page + d));
+    if (p !== this.page) { this.page = p; this.note = ''; this.syncNav(); }
+  }
+  say(text, bad) { this.note = text; this.noteColor = bad ? '#FF6060' : '#C8C8C8'; }
+  jarHref() { try { return new URL(OPUSBRIDGE_JAR_NAME, location.href).href; } catch (e) { return OPUSBRIDGE_JAR_NAME; } }
+  downloadJar() {
+    try {
+      const a = document.createElement('a');
+      a.href = this.jarHref(); a.download = OPUSBRIDGE_JAR_NAME;
+      document.body.appendChild(a); a.click(); a.remove();
+      this.say('开始下载 ' + OPUSBRIDGE_JAR_NAME + '，放进服务器 plugins 文件夹');
+    } catch (e) { this.say('下载失败，请复制下载地址到浏览器打开', true); }
+  }
+  async copyLink() {
+    let ok = false;
+    try { ok = await copyText(this.jarHref()); } catch (e) { ok = false; }
+    this.say(ok ? '插件下载地址已复制，可以发给朋友' : '复制失败，请直接点「下载插件」', !ok);
+  }
+  drawExtra(ui) {
+    const c = ui.ctx, list = (this.pages && this.pages[this.page]) || [];
+    const acc = ui.cozy() ? '#DCD4FF' : ui.ore() ? '#EAF3FF' : '#FFFF55';
+    let y = this.y0;
+    for (const it of list) {
+      if (it.gap) y += it.gap;
+      const xx = this.x0 + it.ind;
+      if (it.k === 'h') Font.draw(c, it.text, xx, y, acc);
+      else if (it.k === 'g') Font.draw(c, it.text, xx, y, '#A8A8A8');
+      else if (it.k === 'c') { c.fillStyle = 'rgba(0,0,0,0.34)'; c.fillRect(xx - 2, y - 1, this.cw - it.ind + 2, 10); Font.draw(c, it.text, xx, y, '#E6E6E6'); }
+      else if (it.k === 'b') { if (!it.cont) Font.draw(c, '-', xx - 6, y, acc); Font.draw(c, it.text, xx, y, '#FFFFFF'); }
+      else Font.draw(c, it.text, xx, y, '#FFFFFF');
+      y += 10;
+    }
+    const pn = (this.page + 1) + ' / ' + (this.pages ? this.pages.length : 1);
+    Font.draw(c, pn, this.x0 + this.cw - Font.width(pn), 8, '#A0A0A0');
+    if (this.note) Font.center(c, fitText(this.note, ui.w - 12), ui.w / 2, this.noteY, this.noteColor);
+  }
+  onEsc() { this.game.ui.hideInput(); this.game.ui.open(this.parent || new DirectConnectScreen(this.game, null)); }
 }
 
 // in a room: the code and the link to send, copied with one click; the owner can lock the room
@@ -39394,7 +39606,8 @@ class WardrobeScreen extends FormScreen {
     const TABS = [['skin', '皮肤'], ['cape', '披风'], ['hat', '帽子'], ['pet', '宠物'], ['pre', '前缀']], tw = W / TABS.length;
     const tabY = mobile ? (tiny ? 20 : 22) : narrow ? 126 : 24, tabH = tiny ? 16 : 18;
     TABS.forEach(([k, cn], i) => this.widgets.push({ x: Math.round(x0 + i * tw), y: tabY, w: Math.round(x0 + (i + 1) * tw) - Math.round(x0 + i * tw) - 2, h: tabH, label: cn,
-      color: this.tab === k ? '#FFFF55' : undefined, onClick: () => { this.tab = k; this.page = 0; this.layout(); } }));
+      color: this.tab === k ? (u.cozy() ? '#E8E2FF' : u.ore() ? '#FFFFFF' : '#FFFF55') : undefined,
+      onClick: () => { this.tab = k; this.page = 0; if (k === 'cape') this.yaw = 0; else if (k === 'skin') this.yaw = Math.PI; this.layout(); } }));
     const cell = mobile ? (tiny ? 20 : 22) : short ? 26 : 30, cols = Math.max(3, Math.floor(W / cell));
     const y0 = mobile ? (tiny ? 39 : 43) : narrow ? 148 : short ? 44 : 48;
     const controlH = this.tab === 'skin' && !short && !mobile ? 108 : 0;
@@ -39444,7 +39657,7 @@ class WardrobeScreen extends FormScreen {
         const how = c.ev ? this.evHow('cape:' + c.id) : [c.anim ? '关注 UP 主解锁' : '给视频三连解锁', '点一下去解锁'];
         this.widgets.push({ x: cx, y: cy, w: cell - 2, h: cell + 8, label: '', capeIcon: c.id, locked, sel: c.id === this.look.cape,
           tip: [c.name + (c.custom ? '（自定义）' : c.anim ? '（动态）' : ''), ...(locked ? how : [])],
-          onClick: () => { if (locked && c.ev) this.toCheckin('cape:' + c.id); else if (locked) g.ui.open(new UnlockScreen(g, this, c.anim ? '关注 UP 主就能穿上动态披风' : '给视频三连就能穿上静态披风')); else { this.look.cape = c.id; this.layout(); } } });
+          onClick: () => { if (locked && c.ev) this.toCheckin('cape:' + c.id); else if (locked) g.ui.open(new UnlockScreen(g, this, c.anim ? '关注 UP 主就能穿上动态披风' : '给视频三连就能穿上静态披风')); else { this.look.cape = c.id; if (c.id && Math.cos(this.yaw) < -0.25) this.yaw = 0; this.layout(); } } });
       });
     } else {
       // hats, pets, name prefixes (cosmetics.js): 'none' first, then each with its icon; all sign-in rewards for now
@@ -39588,6 +39801,8 @@ class WardrobeScreen extends FormScreen {
     this.busy = false; this.layout();
   }
   back() { Skins.setPreview(null); super.back(); }
+  // 手机触摸：按住预览框任意位置就能转动皮肤 / 看披风（由 touch.js 调，其它地方照常点按钮）
+  touchGrabAt(mx, my) { const P = this.pv(); return mx >= P.x && mx < P.x + P.w && my >= P.y && my < P.y + P.h; }
   mouseDown(ui, mx, my, b) { const P = this.pv(); if (mx >= P.x && mx < P.x + P.w && my >= P.y && my < P.y + P.h) { this.drag = { x: mx, yaw: this.yaw }; return; } super.mouseDown(ui, mx, my, b); }
   mouseMove(ui, mx, my) { if (this.drag && ui.mouse.down) this.yaw = this.drag.yaw + (mx - this.drag.x) * 0.03; else super.mouseMove(ui, mx, my); }
   mouseUp(ui) { this.drag = null; super.mouseUp(ui); }
@@ -39604,7 +39819,13 @@ class WardrobeScreen extends FormScreen {
       if (w.skinIcon !== undefined) {
         const img = w.skinIcon ? this.faceOf(w.skinIcon) : this.game.renderer.images.steve;
         if (img) { const u = (img.width || 64) / 64; c.drawImage(img, 8 * u, 8 * u, 8 * u, 8 * u, w.x + 4, w.y + 4, w.w - 8, w.h - 8); c.drawImage(img, 40 * u, 8 * u, 8 * u, 8 * u, w.x + 3, w.y + 3, w.w - 6, w.h - 6); }
-      } else if (w.capeIcon) { Capes.drawFlat(c, w.capeIcon, w.x + 4, w.y + 3, 2, w.locked); if (w.locked) drawIcon(c, 'lock', w.x + w.w - 11, w.y + w.h - 11, 1, '#FFD24A'); }
+      } else if (w.capeIcon) {
+        // 手机小格子放不下原来的 20×32：按格子大小居中缩放，桌面还是原来的 2 倍
+        const s = Math.max(1, Math.min(2, Math.min((w.w - 4) / 10, (w.h - 4) / 16)));
+        const cw = 10 * s, ch = 16 * s;
+        Capes.drawFlat(c, w.capeIcon, w.x + (w.w - cw) / 2, w.y + (w.h - ch) / 2, s, w.locked);
+        if (w.locked) drawIcon(c, 'lock', w.x + w.w - 11, w.y + w.h - 11, 1, '#FFD24A');
+      }
       else if (w.cosIcon) { Cosmetics.drawIcon(c, w.cosIcon, w.x + 2, w.y + 2, w.w - 4, w.locked); if (w.locked) drawIcon(c, 'lock', w.x + w.w - 11, w.y + w.h - 11, 1, '#FFD24A'); }
       else Font.center(c, '无', w.x + w.w / 2, w.y + w.h / 2 - 4, '#A0A0A0');
     }
