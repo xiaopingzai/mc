@@ -52559,6 +52559,22 @@ function xwWorldKey(g) {
   return String(wm.id || '') + '|' + String(w.seed || '') + '|' + (w.gen2 ? 'g2' : 'g1');
 }
 
+// 多张世界地图（Xaero 风格「地图选择」）：每个维度可有多张地图，各自记录探索内容
+// 老存档里已经记录过的瓦片都属于 m0「默认地图」，键里不写 @m0，和老数据完全兼容
+function xwMapsState(g, dim) {
+  const m = g && g.worldMeta;
+  if (!m) return { cur: 'm0', list: [{ id: 'm0', name: '默认地图' }] };
+  const all = m.xwMaps || (m.xwMaps = {});
+  let d = all[dim];
+  if (!d || !Array.isArray(d.list) || !d.list.length) d = all[dim] = { cur: 'm0', list: [{ id: 'm0', name: '默认地图' }] };
+  if (!d.list.some((x) => x.id === d.cur)) d.cur = d.list[0].id;
+  return d;
+}
+function xwCurMapId(g, dim) { return xwMapsState(g, dim).cur || 'm0'; }
+function xwCurMap(g, dim) { const d = xwMapsState(g, dim); return d.list.find((x) => x.id === d.cur) || d.list[0]; }
+function xwMapDimKey(mid, dim) { return (!mid || mid === 'm0') ? dim : dim + '@' + mid; }
+function xwSaveMaps(g) { try { if (typeof DB !== 'undefined' && DB && DB.putWorld && g && g.worldMeta) Promise.resolve(DB.putWorld(g.worldMeta)).catch(() => { }); } catch (e) { } }
+
 // ============================== 地图瓦片数据库 ==============================
 // 单独一个小库，不动存档库的版本；打不开时退化成内存缓存（本次游戏里仍可用，只是不持久化）
 const XWDB = {
@@ -52675,12 +52691,13 @@ const XW = {
   tick(g, budget) {
     if (!g || g.state !== 'play' || !g.world || !g.player || !g.player.pos) return;
     const w = g.world, dim = g.dim || 'overworld', wk = xwWorldKey(g);
-    this.ensure(wk, dim);
-    if (!this.loaded.has(wk + '|' + dim + '|')) return;
+    const dk = xwMapDimKey(xwCurMapId(g, dim), dim);
+    this.ensure(wk, dk);
+    if (!this.loaded.has(wk + '|' + dk + '|')) return;
     const now = performance.now(), lim = budget || 2.5;
     for (const ch of w.chunks.values()) {
       if (!ch || ch.cx === undefined) continue;
-      const key = this.key(wk, dim, ch.cx, ch.cz), ver = ch.__mmVer | 0;
+      const key = this.key(wk, dk, ch.cx, ch.cz), ver = ch.__mmVer | 0;
       if (this.vers.get(key) === ver) continue;
       let tile = null;
       try { tile = this.captureOnce(w, dim, ch); } catch (e) { tile = null; }
@@ -52801,6 +52818,8 @@ class WorldMapScreen extends MenuScreen {
     this.cave = !!opts.cave; this.caveY = Number.isFinite(+opts.caveY) ? Math.round(+opts.caveY) : 30;
     this.hiddenUI = false;
     this.wk = '';
+    this.mapId = game.worldMeta ? xwCurMapId(game, this.dim) : 'm0';
+    this.mapRenOpen = false; this.mapRenDraft = ''; this.mapRenRect = null; this.mapDelAsk = null;
     this.buttons = []; this.panel = null; this.panelRects = []; this.panelBox = null;
     this.menu = null; this.menuRects = [];
     this.drag = null;
@@ -52818,6 +52837,7 @@ class WorldMapScreen extends MenuScreen {
   say(msg) { this.toast = String(msg || ''); this.toastAt = performance.now(); }
   clampCenter() { this.cx = clamp(this.cx, -30000000, 30000000); this.cz = clamp(this.cz, -30000000, 30000000); }
   dimMinY() { return xwDimMinY(this.dim, this.game); }
+  dkey() { return xwMapDimKey(this.mapId, this.dim); }
   inMap(mx, my) { return this._sw > 0 && mx >= 0 && my >= 0 && mx < this._sw && my < this._sh; }
   screenToWorld(mx, my) { return { x: this.cx + (mx - this._sw / 2) / this.ppb, z: this.cz + (my - this._sh / 2) / this.ppb }; }
   worldToScreen(wx, wz) { return { x: (wx - this.cx) * this.ppb + this._sw / 2, y: (wz - this.cz) * this.ppb + this._sh / 2 }; }
@@ -52843,9 +52863,11 @@ class WorldMapScreen extends MenuScreen {
   cycleDim() {
     const i = XW_DIMS.indexOf(this.dim);
     this.dim = XW_DIMS[(i + 1) % XW_DIMS.length];
-    if (this.wk) XW.ensure(this.wk, this.dim);
-    this.menu = null; this.panel = null;
     const g = this.game;
+    this.mapId = g.worldMeta ? xwCurMapId(g, this.dim) : 'm0';
+    this.mapDelAsk = null;
+    if (this.wk) XW.ensure(this.wk, this.dkey());
+    this.menu = null; this.panel = null;
     this.say('正在查看：' + XW_DIM_CN[this.dim] + ((g.dim || 'overworld') === this.dim ? '' : '（当前不在这个维度，显示已记录的地图）'));
   }
   caveBounds() {
@@ -52887,7 +52909,7 @@ class WorldMapScreen extends MenuScreen {
   openSettings() { this.game.ui.open(new WorldMapSettingsScreen(this.game, this)); }
   closeScreen() {
     const g = this.game;
-    if (this.hopOpen || this.renOpen) { try { g.ui.hideInput(); } catch (e) { } this.hopOpen = false; this.renOpen = false; }
+    if (this.hopOpen || this.renOpen || this.mapRenOpen) { try { g.ui.hideInput(); } catch (e) { } this.hopOpen = false; this.renOpen = false; this.mapRenOpen = false; }
     try { XW.flush(); } catch (e) { }
     if (this.parent) g.ui.open(this.parent); else g.ui.close();
   }
@@ -52897,7 +52919,7 @@ class WorldMapScreen extends MenuScreen {
   storedWorldY(bx, bz) {
     if (!this.wk) return null;
     const cx = Math.floor(bx / 16), cz = Math.floor(bz / 16);
-    const tile = this.cave ? null : XW.tiles.get(XW.key(this.wk, this.dim, cx, cz));
+    const tile = this.cave ? null : XW.tiles.get(XW.key(this.wk, this.dkey(), cx, cz));
     if (!tile) return null;
     const i = (bz & 15) * 16 + (bx & 15);
     if (!tile.M[i]) return null;
@@ -52921,7 +52943,7 @@ class WorldMapScreen extends MenuScreen {
     const yw = this.surfaceWorldY(bx, bz);
     const yInt = yw !== null ? yw - minY : Math.floor((g.player && g.player.pos ? g.player.pos[1] : 64));
     if (temp) {
-      XW.tempWps.push({ name: '临时路标 ' + (XW.tempWps.length + 1), pos: [bx, yInt, bz], dim: this.dim, color: '#FF55FF', wk: this.wk, temp: true });
+      XW.tempWps.push({ name: '临时路标 ' + (XW.tempWps.length + 1), pos: [bx, yInt, bz], dim: this.dim, color: '#FF55FF', wk: this.wk, mk: this.dkey(), temp: true });
       this.say('已创建临时路标（只在这次游戏里显示）');
       return;
     }
@@ -52937,6 +52959,61 @@ class WorldMapScreen extends MenuScreen {
     if (this._view && this.inMap(u.mouse.x, u.mouse.y)) { const p = this.screenToWorld(u.mouse.x, u.mouse.y); bx = Math.floor(p.x); bz = Math.floor(p.z); }
     else { bx = Math.floor(this.cx); bz = Math.floor(this.cz); }
     this.createWaypoint(bx, bz, false);
+  }
+
+  // ---- 多张地图（地图选择）----
+  openMapRename() {
+    const g = this.game, u = g.ui, w = this._sw || u.w, h = this._sh || u.h;
+    const d = xwMapsState(g, this.dim), cur = d.list.find((x) => x.id === d.cur) || d.list[0];
+    const rw = Math.min(180, Math.max(90, w - 80)), rh = 14;
+    const x = Math.round((w - rw) / 2), y = Math.round(h / 2 - 16);
+    this.mapRenOpen = true; this.mapRenDraft = String(cur.name || ''); this.mapRenRect = { x, y, w: rw, h: rh };
+    u.showInput(x, y, rw, rh, this.mapRenDraft, (v) => {
+      u.hideInput(); this.mapRenOpen = false;
+      const t = String(v || '').trim().slice(0, 16);
+      if (!t) { this.say('地图名不能为空，未修改'); return; }
+      cur.name = t; xwSaveMaps(g);
+      this.say('地图已改名为「' + t + '」');
+    }, { onInput: (v) => { this.mapRenDraft = v; }, onEsc: () => { u.hideInput(); this.mapRenOpen = false; }, max: 16 });
+    try { u.input.focus(); u.input.select(); } catch (e) { }
+  }
+  newMap() {
+    const g = this.game, d = xwMapsState(g, this.dim);
+    let n = d.list.length + 1, id;
+    do { id = 'm' + Date.now().toString(36) + (n++); } while (d.list.some((x) => x.id === id));
+    let nn = d.list.length + 1, nm = '地图 ' + nn;
+    while (d.list.some((x) => x.name === nm)) { nn++; nm = '地图 ' + nn; }
+    const mp = { id, name: nm };
+    d.list.push(mp); d.cur = id; this.mapId = id; this.mapDelAsk = null;
+    if (this.wk) XW.ensure(this.wk, this.dkey());
+    xwSaveMaps(g);
+    this.say('已新建并切换到「' + mp.name + '」（新地图会从你现在的位置和之后去过的地方开始记录）');
+  }
+  switchMap(id) {
+    const g = this.game, d = xwMapsState(g, this.dim);
+    if (!d.list.some((x) => x.id === id)) return;
+    d.cur = id; this.mapId = id; this.mapDelAsk = null;
+    if (this.wk) XW.ensure(this.wk, this.dkey());
+    xwSaveMaps(g);
+    const mp = d.list.find((x) => x.id === id);
+    this.say('已切换到地图「' + (mp ? mp.name : id) + '」');
+  }
+  deleteCurrentMap() {
+    const g = this.game, d = xwMapsState(g, this.dim);
+    if (d.list.length <= 1) { this.say('至少要保留一张地图'); return; }
+    if (this.mapDelAsk !== d.cur) { this.mapDelAsk = d.cur; this.say('再点一次「删除当前地图」确认（这张地图的探索记录会一起删掉）'); return; }
+    const del = d.cur, mp = d.list.find((x) => x.id === del);
+    const pfx = this.wk ? (this.wk + '|' + xwMapDimKey(del, this.dim) + '|') : '';
+    if (pfx) {
+      for (const k of [...XW.tiles.keys()]) if (k.startsWith(pfx)) XW.tiles.delete(k);
+      for (const k of [...XW.vers.keys()]) if (k.startsWith(pfx)) XW.vers.delete(k);
+      try { XWDB.delPrefix(pfx); } catch (e) { }
+    }
+    d.list = d.list.filter((x) => x.id !== del);
+    const next = d.list[0]; d.cur = next.id; this.mapId = next.id;
+    this.mapDelAsk = null; xwSaveMaps(g);
+    if (this.wk) XW.ensure(this.wk, this.dkey());
+    this.say('已删除地图「' + (mp ? mp.name : del) + '」，现在使用「' + next.name + '」');
   }
 
   // ---- 坐标跳转 ----
@@ -53041,7 +53118,7 @@ class WorldMapScreen extends MenuScreen {
   exportPNG() {
     const g = this.game, wk = this.wk, dim = this.dim;
     if (!wk) { this.say('还没有可导出的地图'); return; }
-    const prefix = wk + '|' + dim + '|';
+    const prefix = wk + '|' + this.dkey() + '|';
     let minCx = 1e9, maxCx = -1e9, minCz = 1e9, maxCz = -1e9, n = 0;
     const parts = [];
     for (const [k, tile] of XW.tiles) {
@@ -53098,6 +53175,10 @@ class WorldMapScreen extends MenuScreen {
       const R = this.renRect;
       if (!R || mx < R.x || mx > R.x + R.w || my < R.y || my > R.y + R.h) { ui.hideInput(); this.renOpen = false; }
     }
+    if (this.mapRenOpen && ui.inputBox) {
+      const R = this.mapRenRect;
+      if (!R || mx < R.x || mx > R.x + R.w || my < R.y || my > R.y + R.h) { ui.hideInput(); this.mapRenOpen = false; }
+    }
     if (button === 2) {
       if (this.menu) { this.menu = null; return; }
       if (this.inMap(mx, my)) { this.openMenu(mx, my); return; }
@@ -53152,6 +53233,7 @@ class WorldMapScreen extends MenuScreen {
       if (this.panel) { this.panel = null; return true; }
       if (this.hopOpen) { ui.hideInput(); this.hopOpen = false; return true; }
       if (this.renOpen) { ui.hideInput(); this.renOpen = false; return true; }
+      if (this.mapRenOpen) { ui.hideInput(); this.mapRenOpen = false; return true; }
       this.closeScreen(); return true;
     }
     const step = 60 / this.ppb;
@@ -53168,6 +53250,7 @@ class WorldMapScreen extends MenuScreen {
     if (k === 'e' || k === 'E') { this.exportPNG(); return true; }
     if (k === 'b' || k === 'B') { this.createWaypointAtCursor(); return true; }
     if (k === 'n' || k === 'N') { if (!openMapWaypoints(g, this)) this.say('路标管理不可用'); return true; }
+    if (k === 'm' || k === 'M') { this.mapDelAsk = null; this.panel = this.panel === 'maps' ? null : 'maps'; return true; }
     if (k === 'o' || k === 'O') { this.toggleCave(); return true; }
     if (k === '[' || k === '【') { if (this.cave) { this.setCaveY(this.caveY - 8); return true; } }
     if (k === ']' || k === '】') { if (this.cave) { this.setCaveY(this.caveY + 8); return true; } }
@@ -53190,6 +53273,7 @@ class WorldMapScreen extends MenuScreen {
     mkc('players', 1, 3, () => '显示其他玩家：' + (xwOpt(g, 'wmShowPlayers', true) ? '开' : '关') + '（点击切换）', () => this.toggleOpt('wmShowPlayers', true), xwOpt(g, 'wmShowPlayers', true));
     mkc('mobs', 1, 4, () => '生物雷达：' + (xwOpt(g, 'wmShowMobs', true) ? '开' : '关') + '（点击切换）', () => this.toggleOpt('wmShowMobs', true), xwOpt(g, 'wmShowMobs', true));
     mkc('center', 1, 5, '回到玩家位置（C）', () => this.recenter());
+    mkc('maps', 0, 5, () => '地图选择：当前「' + xwCurMap(g, this.dim).name + '」，切换 / 新建 / 重命名 / 删除（M）', () => { this.mapDelAsk = null; this.panel = this.panel === 'maps' ? null : 'maps'; }, this.panel === 'maps');
     B.push({ id: 'gear', x: 4, y: 4, w: 22, h: 22, tip: '世界地图设置：地形明暗 / 路标 / 生物 / 坐标…', onClick: () => this.openSettings() });
     B.push({ id: 'close', x: w - 26, y: 4, w: 22, h: 22, tip: '关闭世界地图（Esc）', onClick: () => this.closeScreen() });
     return B;
@@ -53242,6 +53326,11 @@ class WorldMapScreen extends MenuScreen {
         c.beginPath(); c.arc(10, 10, 5.5, 0, 6.3); c.stroke();
         c.beginPath(); c.arc(10, 10, 2, 0, 6.3); c.fill();
         break;
+      case 'maps':
+        c.strokeRect(3.5, 6.5, 10, 10);
+        c.beginPath(); c.moveTo(6.5, 6.5); c.lineTo(6.5, 3.5); c.lineTo(16.5, 3.5); c.lineTo(16.5, 13.5); c.lineTo(13.5, 13.5); c.stroke();
+        c.fillRect(5.5, 9, 6, 1.3); c.fillRect(5.5, 11.8, 4, 1.3);
+        break;
       case 'gear':
         for (let i = 0; i < 8; i++) { c.save(); c.translate(10, 10); c.rotate(i * Math.PI / 4); c.fillRect(-1.6, -8.4, 3.2, 3.4); c.restore(); }
         c.beginPath(); c.arc(10, 10, 5.4, 0, 6.3); c.fill();
@@ -53264,7 +53353,7 @@ class WorldMapScreen extends MenuScreen {
       try { arr = Waypoints.all(g) || []; } catch (e) { arr = []; }
       for (const wp of arr) if (wp && wp.pos && (wp.dim || 'overworld') === this.dim && wp.show !== false) list.push(wp);
     }
-    for (const t of XW.tempWps) if (t.wk === this.wk && t.dim === this.dim) list.push(t);
+    for (const t of XW.tempWps) if (t.wk === this.wk && (t.mk ? t.mk === this.dkey() : t.dim === this.dim)) list.push(t);
     if (g && xwOpt(g, 'wmShowAuto', true)) {
       if (this.dim === 'overworld') {
         const sp = (g.worldMeta && g.worldMeta.spawn) || g.worldSpawn || (g.player && g.player.spawn);
@@ -53372,7 +53461,7 @@ class WorldMapScreen extends MenuScreen {
         ['左键拖动 / WASD / 方向键：平移地图', null],
         ['滚轮 / + - / 左下角 +- 按钮：缩放', null],
         ['C 或 ◎ 按钮：回到玩家位置', null],
-        ['V：切换 主世界 / 下界 / 末地', null],
+        ['V：切换 主世界 / 下界 / 末地；M：多张地图（切换 / 新建 / 改名 / 删除）', null],
         ['G：跳到坐标（输入 X Z 回车）', null],
         ['右键（手机长按）：创建路标 / 复制坐标 / 传送 / 导出', null],
         ['B：在光标处加路标；N：管理路标（改完自动回到地图）', null],
@@ -53392,14 +53481,30 @@ class WorldMapScreen extends MenuScreen {
         ['▲ 层高升 8 层（当前 Y=' + this.caveY + '）', () => this.setCaveY(this.caveY + 8)],
         ['只显示当前维度已加载区块的地下切面', null],
       ];
+    } else if (p === 'maps') {
+      title = '地图选择 · ' + XW_DIM_CN[this.dim]; pw = 204;
+      const d = xwMapsState(g, this.dim), cur = d.list.find((x) => x.id === d.cur) || d.list[0];
+      rows.push(['当前地图：' + cur.name + '（点击重命名）', () => this.openMapRename()]);
+      rows.push(['＋ 新建一张空地图（这个维度）', () => this.newMap()]);
+      for (const mp of d.list) {
+        const n = this.wk ? XW.tileCount(this.wk, xwMapDimKey(mp.id, this.dim)) : 0;
+        const on = mp.id === cur.id;
+        rows.push([(on ? '● ' : '○ ') + mp.name + '（' + n + ' 个区块）', on ? null : () => this.switchMap(mp.id), on ? '#FFE27A' : '#DCE8F8']);
+      }
+      if (d.list.length > 1) {
+        const ask = this.mapDelAsk === cur.id;
+        rows.push([ask ? '⚠ 再点一次确认删除「' + cur.name + '」（探索记录一起删掉）' : '删除当前地图「' + cur.name + '」…', () => this.deleteCurrentMap(), ask ? '#FF9090' : '#D8A0A0']);
+      }
+      rows.push(['每张地图分开记录探索内容，互不影响', null]);
     } else if (p === 'wps') {
       title = '路标点 · ' + XW_DIM_CN[this.dim]; pw = 178;
       rows.push(['显示路标点：' + (xwOpt(g, 'wmShowWaypoints', true) ? '开' : '关') + '（点击切换）', () => this.toggleOpt('wmShowWaypoints', true)]);
       const arr = [];
       try { for (const wp of (Waypoints.all(g) || [])) if (wp && wp.pos && (wp.dim || 'overworld') === this.dim && wp.show !== false) arr.push(wp); } catch (e) { }
       for (const wp of arr.slice(0, 8)) rows.push(['● ' + (wp.name || '路标') + '  (' + Math.floor(wp.pos[0]) + ', ' + Math.floor(wp.pos[2]) + ')', () => { this.cx = wp.pos[0] + 0.5; this.cz = wp.pos[2] + 0.5; this.panel = null; this.say('已跳到路标「' + (wp.name || '路标') + '」'); }, wp.color || '#FFD24A']);
-      const temps = XW.tempWps.filter((t) => t.wk === this.wk && t.dim === this.dim);
-      if (temps.length) rows.push(['清除临时路标（' + temps.length + ' 个）', () => { XW.tempWps = XW.tempWps.filter((t) => !(t.wk === this.wk && t.dim === this.dim)); this.say('已清除临时路标'); }]);
+      const isMine = (t) => t.wk === this.wk && (t.mk ? t.mk === this.dkey() : t.dim === this.dim);
+      const temps = XW.tempWps.filter(isMine);
+      if (temps.length) rows.push(['清除临时路标（' + temps.length + ' 个）', () => { XW.tempWps = XW.tempWps.filter((t) => !isMine(t)); this.say('已清除临时路标'); }]);
       if (typeof WaypointScreen !== 'undefined') rows.push(['管理全部路标（改名 / 颜色 / 隐藏 / 删除，可翻页）…', () => { if (!openMapWaypoints(g, this)) { const ws = new WaypointScreen(g); ws.parent = this; g.ui.open(ws); } }]);
       if (!arr.length) rows.push(['（这个维度还没有路标，右键地图可以创建）', null]);
     }
@@ -53447,7 +53552,8 @@ class WorldMapScreen extends MenuScreen {
     c.fillStyle = '#0b1016'; c.fillRect(0, 0, w, h);
     const inPlay = !!(g && g.state === 'play' && g.world);
     if (inPlay) this.wk = xwWorldKey(g);
-    if (inPlay && this.wk) XW.ensure(this.wk, this.dim);
+    if (inPlay && g.worldMeta) { const dm = xwMapsState(g, this.dim); if (!dm.list.some((x) => x.id === this.mapId)) this.mapId = dm.cur; }
+    if (inPlay && this.wk) XW.ensure(this.wk, this.dkey());
     this._sw = w; this._sh = h;
     const view = { left: this.cx - (w / 2) / this.ppb, top: this.cz - (h / 2) / this.ppb };
     view.right = view.left + w / this.ppb; view.bottom = view.top + h / this.ppb;
@@ -53467,7 +53573,7 @@ class WorldMapScreen extends MenuScreen {
       for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
         let tile = null;
         if (this.cave) { if (live) { const ch = g.world.getChunk(cx, cz); if (ch) tile = XW.cavePeek(g.world, this.dim, ch, this.caveY); } }
-        else if (this.wk) tile = XW.tiles.get(XW.key(this.wk, this.dim, cx, cz));
+        else if (this.wk) tile = XW.tiles.get(XW.key(this.wk, this.dkey(), cx, cz));
         if (!tile) continue;
         const cv = XW.buildCanvas(tile, mode);
         const sx = Math.round((cx * 16 - view.left) * this.ppb), ex = Math.round(((cx + 1) * 16 - view.left) * this.ppb);
@@ -53487,7 +53593,7 @@ class WorldMapScreen extends MenuScreen {
     this.drawWaypoints(c, g, view);
     if (live) { this.drawEntities(c, g, view); this.drawPlayerArrow(c, g, view); }
     // 空地图提示
-    if (!this.cave && drawn === 0 && this.wk && XW.tileCount(this.wk, this.dim) === 0) {
+    if (!this.cave && drawn === 0 && this.wk && XW.tileCount(this.wk, this.dkey()) === 0) {
       Font.center(c, '这里还没有探索过的地图', w / 2, h / 2 - 22, '#E8F0FF');
       Font.center(c, '在游戏里走动、飞行、坐船时，地图会自动把去过的地方画下来', w / 2, h / 2 - 8, '#A8B8CC');
       Font.center(c, '记录会自动保存，下次打开还在（F7 随时打开）', w / 2, h / 2 + 6, '#A8B8CC');
@@ -53501,7 +53607,9 @@ class WorldMapScreen extends MenuScreen {
     let hoverId = null;
     if (!this.hiddenUI) {
       // 顶部标题
-      const title = fitText('世界地图 · ' + XW_DIM_CN[this.dim] + (this.cave ? ' · 洞穴 Y=' + this.caveY : ''), w - 70);
+      const mapName = xwCurMap(g, this.dim).name || '';
+      const mapSuf = (this.mapId !== 'm0' && mapName) ? ' · ' + mapName : '';
+      const title = fitText('世界地图 · ' + XW_DIM_CN[this.dim] + mapSuf + (this.cave ? ' · 洞穴 Y=' + this.caveY : ''), w - 70);
       const tw = Font.width(title);
       c.fillStyle = 'rgba(8,12,18,0.68)'; c.fillRect(Math.round(w / 2 - tw / 2 - 8), 1, tw + 16, 14);
       Font.center(c, title, w / 2, 4, '#FFE27A');
@@ -53640,6 +53748,11 @@ class WorldMapSettingsScreen extends OptionsListScreen {
       sl(() => '生物图标大小：' + Math.round(mobSize() * 100) + '%', (mobSize() - 0.4) / 1.6, (v) => { s.wmMobSize = Math.round((0.4 + v * 1.6) * 20) / 20; }, ['世界地图上生物头像的大小：40% ～ 200%，默认 80%']),
       bt(() => '显示光标坐标：' + onoff(xwOpt(g, 'wmShowCoords', true)), () => { s.wmShowCoords = !xwOpt(g, 'wmShowCoords', true); }, { wide: true, tip: ['右下角显示鼠标指着的位置的 X / Y / Z 坐标和群系'] }),
       bt('打开种子地图（按种子看群系 / 3D 实景）…', () => { if (typeof openSeedMap === 'function') openSeedMap(g, this.parent); else g.ui.open(new SeedMapScreen(g, this.parent)); }, { wide: true, tip: ['种子地图：输入种子直接查看群系与地形（2D 群系图 ⇄ 3D 实景、定位结构）', '和按探索记录的世界地图不是同一个，两样都能在「地图模组」里打开'] }),
+      bt('选择地图（切换 / 新建 / 重命名 / 删除）…', () => {
+        const pm = this.parent;
+        if (typeof WorldMapScreen !== 'undefined' && pm instanceof WorldMapScreen) { pm.panel = 'maps'; pm.mapDelAsk = null; g.ui.open(pm); }
+        else g.ui.message('按 M 也能打开地图选择', '#FFFF80');
+      }, { wide: true, tip: ['同一维度可以有多张地图：比如主世界用默认地图，再新建一张专门记矿洞/基地的地图，各自记录探索内容', '在世界地图里按 M 或点左下角地图按钮也能打开'] }),
       bt('打开地图模组设置（小地图 + 世界地图）…', () => { g.ui.open(new DevMinimapScreen(g, this.parent)); }, { wide: true, tip: ['小地图：开关、位置、大小、缩放、生物显示方式与图标大小等'] }),
       bt('恢复世界地图默认设置', () => {
         s.wmLighting = 'slopes'; s.wmGrid = false; s.wmShowWaypoints = true; s.wmShowAuto = true; s.wmCaveFollow = true; s.wmWaypointScale = 1; s.wmShowPlayers = true; s.wmShowMobs = true; s.wmMobStyle = 'icon'; s.wmMobSize = 0.8; s.wmShowCoords = true;
