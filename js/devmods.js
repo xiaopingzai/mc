@@ -421,9 +421,7 @@ function devClearHostile(g, radius) {
     }
     place() {
       super.place();
-      const u = this.game.ui, cx = u.w / 2;
-      this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
-      this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+      this.addScrollArrows();
     }
   }
 
@@ -542,9 +540,7 @@ function devClearHostile(g, radius) {
     // OptionsListScreen.place() 会在滚动后重建按钮；上下箭头必须在重建之后补回，否则点一次就消失
     place() {
       super.place();
-      const u = this.game.ui, cx = u.w / 2;
-      this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
-      this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+      this.addScrollArrows();
     }
   }
 
@@ -813,6 +809,7 @@ function devClearHostile(g, radius) {
     solo() { const g = this.game; return !(g.net || g.p2pHost || g.p2pGuest); }
     options() {
       const g = this.game, s = g.settings, solo = this.solo(), onoff = (v) => v ? '开' : '关';
+      const nar = g.ui.w < 320;
       const tip = (text) => solo ? text : ['联机房间里模组由房主控制', '请房主在 暂停 → 房间 → 模组权限 里打开'];
       return [
         { label: () => '连锁挖掘：' + onoff(g.modUse('chain')), onClick: () => g.modSet('chain', !g.modUse('chain')), wide: true, enabled: solo,
@@ -823,11 +820,11 @@ function devClearHostile(g, radius) {
           tip: tip(['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿']) },
         { label: () => '竖直半砖：' + onoff(g.modUse('vslab')), onClick: () => g.modSet('vslab', !g.modUse('vslab')), wide: true, enabled: solo,
           tip: tip(['用任意台阶在合成栏可做成「台阶（竖）」，像普通方块一样放在地面或墙上', '同种竖半砖点一下会拼成完整方块；支持含水，每块可拆回 1 个竖直半砖']) },
-        { label: '地图模组（小地图 + 世界地图 + 种子地图）…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true, gold: true,
+        { label: nar ? '地图模组设置…' : '地图模组（小地图 + 世界地图 + 种子地图）…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true, gold: true,
           tip: ['小地图：位置（四角/任意 XY）、大小、缩放、透明度、生物显示方式与图标大小、路标、方位、箭头、边框', '世界地图（Xaero 风格，已探索地形）：入口与设置（明暗 / 路标 / 生物 / 坐标）', '种子地图（按种子看群系 / 3D 实景）：入口与自动 3D'] },
-        { label: () => '世界地图（已探索地形 · Xaero 风格）[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', onClick: () => { if (typeof openWorldMap === 'function') openWorldMap(g, this); else g.ui.open(new WorldMapScreen(g, this)); }, wide: true,
+        { label: () => (nar ? '世界地图 [' : '世界地图（已探索地形 · Xaero 风格）[') + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', onClick: () => { if (typeof openWorldMap === 'function') openWorldMap(g, this); else g.ui.open(new WorldMapScreen(g, this)); }, wide: true,
           tip: ['世界地图：自动记录你去过的地形（按存档、按维度保存），拖动缩放、玩家箭头、生物图标、路标点、洞穴模式、右键菜单、导出 PNG', '和上面小地图设置同属「地图模组」，游戏里按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ' 也能打开'] },
-        { label: () => '种子地图（按种子看群系 / 3D 实景）[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedview')) : 'O') + ']…', onClick: () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, wide: true,
+        { label: () => (nar ? '种子地图 [' : '种子地图（按种子看群系 / 3D 实景）[') + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedview')) : 'O') + ']…', onClick: () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, wide: true,
           tip: ['种子地图：按种子直接生成 2D 群系图 ⇄ 3D 实景、定位结构、跳转坐标', '和按探索记录的世界地图不是同一个；游戏里按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedview')) : 'O') + ' 也能打开'] },
         { label: () => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), onClick: () => { s.modAppleSkin = s.modAppleSkin === false; g.saveSettings(); }, wide: true,
           tip: ['饥饿条上叠加金色饱和度；食物提示里显示饥饿值、饱和度和效果概率', '纯客户端显示，不改存档'] },
@@ -855,8 +852,10 @@ function devClearHostile(g, radius) {
     }
     drawExtra(ui) {
       ui.listBackground(this.top, this.bottom);
-      const c = ui.ctx, w = ui.w, solo = this.solo();
-      Font.center(c, solo ? '含地图模组（小地图 + 世界地图 + 种子地图）· 设置只保存在本机' : '含地图模组（小地图 + 世界地图 + 种子地图）· 连锁/矿透/竖半砖由房主控制', w / 2, 23, solo ? '#80FF80' : '#FFAA00');
+      const c = ui.ctx, w = ui.w, solo = this.solo(), nar = w < 320;
+      const sub = nar ? (solo ? '含地图模组 · 设置保存在本机' : '含地图模组 · 由房主控制')
+        : (solo ? '含地图模组（小地图 + 世界地图 + 种子地图）· 设置只保存在本机' : '含地图模组（小地图 + 世界地图 + 种子地图）· 连锁/矿透/竖半砖由房主控制');
+      Font.center(c, fitText(sub, w - 8), w / 2, 23, solo ? '#80FF80' : '#FFAA00');
       const badge = '高级', bw = Font.width(badge) + 10;
       c.fillStyle = 'rgba(246,205,80,0.16)'; c.fillRect(w - bw - 8, 7, bw, 14);
       Font.center(c, badge, w - bw / 2 - 8, 9, '#FFE27A');
@@ -984,10 +983,7 @@ function devClearHostile(g, radius) {
   class DevListScreen extends OptionsListScreen {
     place() {
       super.place();
-      if (!this.rows || this.rows.length * 25 + 4 <= (this.bottom - this.top)) return;
-      const u = this.game.ui, cx = u.w / 2;
-      this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
-      this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+      this.addScrollArrows();
     }
   }
 

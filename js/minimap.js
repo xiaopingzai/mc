@@ -2143,15 +2143,16 @@ class SeedMapScreen extends MenuScreen {
   }
   layout() {
     const u = this.game.ui, w = u.w, h = u.h;
+    const nar = w < 320; this.narrow = nar;
     const bh = 18, gap = 2, y2 = h - bh - 3, y1 = y2 - bh - gap;
     const bw = Math.floor((w - 8 - 3 * gap) / 4);
     const bx = (i) => 4 + i * (bw + gap);
     const fit = (t, n) => (typeof fitText === 'function' ? fitText(t, n) : t);
     const b = (i, row, label, fn, tip) => ({ x: bx(i), y: row === 1 ? y1 : y2, w: bw, h: bh, label: typeof label === 'function' ? () => fit(label(), bw - 4) : fit(label, bw - 4), onClick: fn, tip });
     this.widgets = [
-      b(0, 1, () => '种子:' + this.seed, () => this.promptSeed(), ['点击输入世界种子（数字或文字，文字按原版规则哈希）', '2D / 3D 都可直接换种子预览']),
-      b(1, 1, () => '维度:' + SM_DIM_CN[this.dim], () => this.cycleDim(), ['主世界 / 下界 / 末地 循环切换（2D 群系图与 3D 实景同步）']),
-      b(2, 1, () => this.mode === '3d' ? '切到2D图' : '切到3D实景', () => this.toggleMode(), ['SeedMapper 风格 2D 种子图 ⇄ 3D 实景世界', '2D 放大到约 400 格宽会自动切到 3D 真实地形；3D 可缩到约 1600 格宽，远景自动用原版贴图粗粒度 LOD 补全（下界仍自动回 2D）', '3D：按种子真实生成方块（同存档复用已加载区块/玩家改动），原版贴图']),
+      b(0, 1, () => nar ? '种子…' : '种子:' + this.seed, () => this.promptSeed(), ['点击输入世界种子（数字或文字，文字按原版规则哈希）', '2D / 3D 都可直接换种子预览']),
+      b(1, 1, () => nar ? SM_DIM_CN[this.dim] : '维度:' + SM_DIM_CN[this.dim], () => this.cycleDim(), ['主世界 / 下界 / 末地 循环切换（2D 群系图与 3D 实景同步）']),
+      b(2, 1, () => nar ? (this.mode === '3d' ? '2D图' : '3D实景') : (this.mode === '3d' ? '切到2D图' : '切到3D实景'), () => this.toggleMode(), ['SeedMapper 风格 2D 种子图 ⇄ 3D 实景世界', '2D 放大到约 400 格宽会自动切到 3D 真实地形；3D 可缩到约 1600 格宽，远景自动用原版贴图粗粒度 LOD 补全（下界仍自动回 2D）', '3D：按种子真实生成方块（同存档复用已加载区块/玩家改动），原版贴图']),
       b(3, 1, '定位…', () => this.openLocPanel(), ['打开定位菜单：村庄 / 前哨站 / 要塞 / 古城 / 末地城 / 末地船 等全部结构', '点选直接查找最近的一个并飞过去（3D 同步生成那片真实地形）', '还支持输入坐标直接定位：X,Y,Z 或 X,Z']),
       b(0, 2, '缩小 -', () => this.zoomBy(1 / 1.35), ['缩小地图（滚轮向下；2D 最远 256 格/像素，3D 可缩到约 1600 格宽）']),
       b(1, 2, '放大 +', () => this.zoomBy(1.35), ['放大地图（滚轮向上；2D 近景自动进 3D 实景）']),
@@ -2173,16 +2174,23 @@ class SeedMapScreen extends MenuScreen {
       mapTop = 26 + rows * rowH + 1;
     }
     this.R = { x: 4, y: mapTop, w: Math.max(40, w - 8), h: Math.max(40, y1 - 3 - mapTop) };
-    // 地图内左上角小按钮
+    // 地图内左上角小按钮（窄屏压缩宽度 / 3D 分两行，避免压到右上角指北针）
     this.chips = [];
     {
-      let cx = this.R.x + 4, cy = this.R.y + 4;
+      let cx = this.R.x + 4, cy = this.R.y + 4, lastRow = 0;
+      const cgap = nar ? 1 : 2;
       const list = this.mode === '2d'
-        ? [['coord', '坐标…', 32], ['copy', '复制', 26], ['mark', '＋标记', 32], ['ym', 'Y-', 18], ['yp', 'Y+', 18], ['setup', '设置', 26]]
-        : [['rotl', '⟲', 18], ['rotr', '⟳', 18], ['cut', () => 'Y=' + this.cutY, 46], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 26], ['coord', '坐标…', 34], ['copy', '复制', 26], ['setup', '设置', 26]];
-      for (const [id, label, cw] of list) {
+        ? (nar
+          ? [['coord', '坐标', 26], ['copy', '复制', 24], ['mark', '标记', 24], ['ym', 'Y-', 18], ['yp', 'Y+', 18], ['setup', '设置', 24]]
+          : [['coord', '坐标…', 32], ['copy', '复制', 26], ['mark', '＋标记', 32], ['ym', 'Y-', 18], ['yp', 'Y+', 18], ['setup', '设置', 26]])
+        : (nar
+          ? [['rotl', '⟲', 16, 0], ['rotr', '⟳', 16, 0], ['cut', () => 'Y=' + this.cutY, 40, 0], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 24, 0], ['coord', '坐标', 24, 1], ['copy', '复制', 24, 1], ['setup', '设置', 24, 1]]
+          : [['rotl', '⟲', 18], ['rotr', '⟳', 18], ['cut', () => 'Y=' + this.cutY, 46], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 26], ['coord', '坐标…', 34], ['copy', '复制', 26], ['setup', '设置', 26]]);
+      for (const [id, label, cw, row] of list) {
+        const r = row || 0;
+        if (r !== lastRow) { cx = this.R.x + 4; cy += 16; lastRow = r; }
         this.chips.push({ id, label, x: cx, y: cy, w: cw, h: 14 });
-        cx += cw + 2;
+        cx += cw + cgap;
       }
     }
   }

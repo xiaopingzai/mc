@@ -369,13 +369,42 @@ class FeedbackScreen extends FormScreen {
     this.kind = 0; this.text = ''; this.withShot = !!shot; this.shot = shot || null; this.shotName = ''; this.sending = false; this.done = false;
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, compact = u.h < 300;
+    const u = this.game.ui, cx = u.w / 2, compact = u.h < 300, nar = u.w < 320;
+    const admin = typeof Account !== 'undefined' && Account.isAdmin;
+    if (nar && this.done) {
+      const bw = u.w - 12;
+      this.widgets = [
+        { x: 6, y: u.h - 52, w: bw, h: 20, label: '查看我的反馈', onClick: () => this.game.ui.open(new MyFeedbackScreen(this.game, this.parent)) },
+        { x: 6, y: u.h - 28, w: bw, h: 20, label: '完成', onClick: () => this.back() },
+        { text: this.note, x: u.w / 2, y: u.h - 76, color: this.noteColor },
+      ];
+      return;
+    }
+    if (nar && !this.done) {
+      // 手机竖屏窄屏：反馈内容框加高，类型 / 截图 / 发送各留一行，提示放到下面三行（不再被裁掉）
+      const keyboard = u.h < 300, fw = u.w - 12, fx = 6;
+      const y = keyboard ? 28 : 38, fieldY = keyboard ? 62 : 76, fieldH = keyboard ? 30 : 34;
+      this.addField('text', fx, fieldY, fw, '描述（最多 500 字）', 500);
+      this.fields.text.h = fieldH;
+      const shotY = fieldY + fieldH + 10, half = Math.floor((fw - 6) / 2);
+      const by = shotY + 26;
+      this.hintY = by + 28;
+      const bw3 = Math.floor((fw - 12) / 3);
+      this.widgets = [
+        { x: fx, y, w: fw, h: 22, label: () => '类型：' + FEEDBACK_KINDS[this.kind][1], onClick: () => { this.kind = (this.kind + 1) % FEEDBACK_KINDS.length; } },
+        { x: fx, y: shotY, w: half, h: 22, label: () => '附带截图：' + (this.withShot ? '是' : '否'), enabled: !!this.shot, tip: this.shot ? [this.shotName || '打开这个界面之前的游戏画面'] : ['没有自动截图；可以点右边选择一张图片'], onClick: () => { this.withShot = !this.withShot; } },
+        { x: fx + half + 6, y: shotY, w: half, h: 22, label: () => this.shot ? '换一张截图…' : '选择截图…', tip: ['从手机相册或电脑里选图片；会自动压缩后随反馈上传'], onClick: () => this.pickShot() },
+        { x: fx, y: by, w: admin ? bw3 : half, h: 22, label: () => this.sending ? '发送中…' : '发送', enabled: !this.sending, onClick: () => this.submit() },
+        { x: fx + (admin ? bw3 + 6 : half + 6), y: by, w: admin ? bw3 : half, h: 22, label: '取消', onClick: () => this.back() },
+        admin ? { x: fx + 2 * (bw3 + 6), y: by, w: bw3, h: 22, label: '反馈管理', gold: true, tip: ['只有管理员（xpz）能看到：全部反馈、上下文和截图，标记状态、回复'], onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new AdminFeedbackScreen(this.game, this)); } } : null,
+      ].filter(Boolean);
+      return;
+    }
     const y = compact ? 32 : Math.max(46, Math.floor(u.h / 2) - 80);
     const fw = Math.min(300, u.w - 20), fx = Math.round(cx - fw / 2);
     this.addField('text', fx, y + 32, fw, '描述（最多 500 字）', 500);
     const shotY = y + 64, half = Math.floor((fw - 6) / 2);
     const by = compact ? u.h - 28 : y + 126;
-    const admin = typeof Account !== 'undefined' && Account.isAdmin;
     const bw3 = Math.floor((fw - 12) / 3);
     this.widgets = this.done ? [
       { x: cx - 100, y: u.h - 52, w: 200, h: 20, label: '查看我的反馈', onClick: () => this.game.ui.open(new MyFeedbackScreen(this.game, this.parent)) },
@@ -424,6 +453,14 @@ class FeedbackScreen extends FormScreen {
   drawExtra(ui) {
     if (this.done) return;
     this.drawFields(ui);
+    if (ui.w < 320) {
+      // 窄屏说明文字缩成三行并限制宽度，避免左右被裁掉
+      const hy = this.hintY || 196;
+      ['会一起发送：版本、设备、帧率', '是否单机/房间、最近报错', '不会发送名字、聊天记录或存档'].forEach((t, i) => {
+        if (hy + i * 12 < ui.h - 12) Font.center(ui.ctx, fitText(t, ui.w - 8), ui.w / 2, hy + i * 12, '#A0A0A0');
+      });
+      return;
+    }
     if (ui.h < 260) return; // 手机小屏：不叠说明文字，把发送按钮留在安全区
     const y = Math.max(46, Math.floor(ui.h / 2) - 80);
     Font.center(ui.ctx, '会一起发送：游戏版本、设备和显卡、最近几分钟的帧率、', ui.w / 2, y + 90, '#A0A0A0');

@@ -859,7 +859,7 @@
       ui.nine(active ? 'text_field_hl' : 'text_field', ir.x, ir.y, ir.w, ir.h, 1);
       if (!active) {
         if (this.text) Font.draw(c, fitText(this.text, ir.w - 8), ir.x + 4, ir.y + 6, '#FFFFFF', false);
-        else Font.draw(c, fitText('发到世界大厅（点这里输入）', ir.w - 8), ir.x + 4, ir.y + 6, '#808080', false);
+        else Font.draw(c, fitText(ui.w < 320 ? '发到世界大厅…' : '发到世界大厅（点这里输入）', ir.w - 8), ir.x + 4, ir.y + 6, '#808080', false);
       }
     }
   }
@@ -1872,12 +1872,12 @@
       if (!Array.isArray(list) || !list.length) return list;
       const g = this.game;
       const inject = [
-        { label: '玩家管理（联机所有人：位置 / 物品栏 / 传送）…', wide: true, gold: true,
+        { label: () => (g.ui.w < 320 ? '玩家管理（位置/物品栏）…' : '玩家管理（联机所有人：位置 / 物品栏 / 传送）…'), wide: true, gold: true,
           onClick: () => g.ui.open(new DevPlayersScreen(g, this)),
           tip: ['列出联机房间里所有人（自己、房主、房客）的坐标、距离、生命、饥饿、延迟',
             '点进详情查看完整物品栏与物品数量；可以传送到对方、把对方传送到你或准星方块、修改坐标',
             '房主打开后会立即向房客请求最新背包数据（房客 10 秒自动同步一次）'] },
-        { label: () => '方块标记 / 方块标题：' + (ensureMarkSettings(g).blockMarkEsp ? '开' : '关') + '（已选 ' + ensureMarkSettings(g).blockMarks.length + ' 种）…', wide: true, gold: true,
+        { label: () => (g.ui.w < 320 ? '方块标记：' : '方块标记 / 方块标题：') + (ensureMarkSettings(g).blockMarkEsp ? '开' : '关') + (g.ui.w < 320 ? '（' + ensureMarkSettings(g).blockMarks.length + '种）…' : '（已选 ' + ensureMarkSettings(g).blockMarks.length + ' 种）…'), wide: true, gold: true,
           onClick: () => g.ui.open(new DevBlockMarkScreen(g, this)),
           tip: ['类似调试客户端 ESP：附近选中的方块隔墙显示彩色线框 + 中文名与距离',
             '可搜索勾选任意方块、一键选矿石/容器/刷怪笼预设、标记准星方块作为航点'] },
@@ -1897,7 +1897,7 @@
       let at = 0;
       for (let i = 0; i < list.length; i++) if (list[i].label && typeof list[i].label === 'function' && /小地图设置/.test(String(list[i].label()))) { at = i + 1; break; }
       list.splice(at, 0, {
-        label: () => '方块标记 / 方块标题：' + (ensureMarkSettings(g).blockMarkEsp ? '开' : '关') + '…',
+        label: () => (g.ui.w < 320 ? '方块标记：' : '方块标记 / 方块标题：') + (ensureMarkSettings(g).blockMarkEsp ? '开' : '关') + '…',
         onClick: () => g.ui.open(new DevBlockMarkScreen(g, this)),
         wide: true, gold: true,
         tip: ['附近选中的方块隔墙显示彩色线框 + 中文名与距离（纯客户端，不改存档）',

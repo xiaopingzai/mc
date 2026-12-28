@@ -131,10 +131,19 @@ const PLAYER_KINDS = [
 class PlayerKindScreen extends MenuScreen {
   constructor(game, next) { super(game, '你是哪种玩家？'); this.next = next; this.pauses = false; this.titleY = 14; }
   cards() {
-    const u = this.game.ui, w = Math.min(130, Math.floor((u.w - 24) / 3) - 6), h = Math.min(120, u.h - 80), y = Math.floor(u.h / 2 - h / 2) + 6;
+    const u = this.game.ui;
+    if (u.w < 320) {
+      // 窄屏竖排：每张卡整行宽，名字和说明都能完整看清
+      const w = u.w - 16, h = 66, gap = 8, y = 56;
+      return PLAYER_KINDS.map((k, i) => ({ ...k, x: 8, y: y + i * (h + gap), w, h, narrow: true }));
+    }
+    const w = Math.min(130, Math.floor((u.w - 24) / 3) - 6), h = Math.min(120, u.h - 80), y = Math.floor(u.h / 2 - h / 2) + 6;
     return PLAYER_KINDS.map((k, i) => ({ ...k, x: Math.floor(u.w / 2 - (3 * w + 12) / 2) + i * (w + 6), y, w, h }));
   }
-  layout() { this.widgets = [{ x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }, ...this.cards().map((k) => ({ x: k.x, y: k.y, w: k.w, h: k.h, label: '', card: k, onClick: () => this.pick(k.id) }))]; }
+  layout() {
+    this.titleY = this.game.ui.w < 320 ? 30 : 14;
+    this.widgets = [{ x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }, ...this.cards().map((k) => ({ x: k.x, y: k.y, w: k.w, h: k.h, label: '', card: k, onClick: () => this.pick(k.id) }))];
+  }
   pick(id) {
     const s = this.game.settings;
     s.playerKind = id;
@@ -154,6 +163,13 @@ class PlayerKindScreen extends MenuScreen {
       if (!k) continue;
       const hover = ui.hit(w);
       drawCard(c, k.x, k.y, k.w, k.h, hover);
+      if (k.narrow) {
+        ui.drawItem && ui.drawItem(makeStack(k.icon, 1), k.x + 12, k.y + Math.floor((k.h - 16) / 2));
+        Font.draw(c, fitText(k.title, k.w - 56), k.x + 38, k.y + 19, '#FFFFFF');
+        Font.draw(c, fitText(k.sub, k.w - 56), k.x + 38, k.y + 35, '#A0A0A0');
+        Font.draw(c, '>', k.x + k.w - 14, k.y + 28, hover ? '#FFFF80' : '#A0A0A0');
+        continue;
+      }
       ui.drawItem && ui.drawItem(makeStack(k.icon, 1), Math.floor(k.x + k.w / 2 - 8), k.y + 14);
       Font.center(c, fitText(k.title, k.w - 8), k.x + k.w / 2, k.y + 44, '#FFFFFF');
       Font.center(c, fitText(k.sub, k.w - 8), k.x + k.w / 2, k.y + 58, '#A0A0A0');

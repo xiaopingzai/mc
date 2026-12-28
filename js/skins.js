@@ -1245,11 +1245,11 @@ class WardrobeScreen extends FormScreen {
     this.drawFields(ui);
     {
       const r = this.fields && this.fields.skinUrl;
-      if (r && !this.skinUrl && this.field !== 'skinUrl') Font.draw(c, fitText('皮肤 PNG / 展开图链接', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
+      if (r && !this.skinUrl && this.field !== 'skinUrl') Font.draw(c, fitText(r.w < 120 ? '皮肤图片链接' : '皮肤 PNG / 展开图链接', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
     }
     {
       const r = this.fields && this.fields.mojang;
-      if (r && !this.mojang && this.field !== 'mojang') Font.draw(c, fitText('正版玩家名（3–16 位）', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
+      if (r && !this.mojang && this.field !== 'mojang') Font.draw(c, fitText(r.w < 120 ? '正版玩家名' : '正版玩家名（3–16 位）', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
     }
     if (!Account.loggedIn || Account.isLocal) {
       if (this.mobile) Font.center(c, fitText('登录可同步', P.w + 6), P.x + P.w / 2, P.y + P.h + 18, '#FFD24A');

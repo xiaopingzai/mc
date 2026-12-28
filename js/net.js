@@ -1521,7 +1521,12 @@ class SavePickScreen extends MenuScreen {
 class MyRoomsScreen extends FormScreen {
   constructor(game, parent, name) { super(game, '我的房间', parent); this.name = name; this.rooms = null; this.confirm = null; this.load(); }
   async load() {
-    try { this.rooms = await RoomService.api('/api/rooms?key=' + RoomService.key()); this.say(this.rooms.length ? '' : '你还没有建过房间'); }
+    try {
+      const j = await RoomService.api('/api/rooms?key=' + RoomService.key());
+      // 没配置房间服务时 api() 返回 {}，列表接口偶尔也会包一层 { rooms: [...] }：统一成数组
+      this.rooms = Array.isArray(j) ? j : (j && Array.isArray(j.rooms) ? j.rooms : []);
+      this.say(this.rooms.length ? '' : '你还没有建过房间');
+    }
     catch (e) { this.rooms = []; this.say(e.message, true); }
     if (this.game.ui.screen === this) this.layout();
   }

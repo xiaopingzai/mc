@@ -1248,9 +1248,7 @@ class WorldMapSettingsScreen extends OptionsListScreen {
   }
   place() {
     super.place();
-    const u = this.game.ui, cx = u.w / 2;
-    this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
-    this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+    this.addScrollArrows();
   }
   drawExtra(ui) {
     OptionsListScreen.prototype.drawExtra.call(this, ui);

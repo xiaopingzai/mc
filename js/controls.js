@@ -211,6 +211,7 @@ class KeyBindsScreen extends MenuScreen {
     }
     this.rows = rows;
     const narrow = u.w < 345;
+    this.narrow = narrow;
     this.rowW = narrow ? u.w - 12 : 340; this.rowX = narrow ? 6 : cx - this.rowW / 2;
     const fw = narrow ? Math.floor((u.w - 12 - 4) / 2) : 150;
     this.footer = narrow ? [
@@ -222,24 +223,40 @@ class KeyBindsScreen extends MenuScreen {
     ];
     this.place();
   }
+  rowH(r) { return this.narrow ? (r.cat ? 18 : 38) : 20; }
   place() {
-    const maxScroll = Math.max(0, this.rows.length * 20 + 4 - (this.bottom - this.top));
+    const g = this.game, s = g.settings, list = [], right = this.rowX + this.rowW;
+    const total = this.rows.reduce((a, r) => a + this.rowH(r), 0) + 4;
+    const maxScroll = Math.max(0, total - (this.bottom - this.top));
     this.scroll = clamp(this.scroll, 0, maxScroll);
-    const g = this.game, s = g.settings, list = [];
-    const right = this.rowX + this.rowW;
-    this.rows.forEach((r, i) => {
-      const y = this.top + 4 - this.scroll + i * 20;
-      r.y = y;
-      if (!r.name || y < this.top || y + 20 > this.bottom) return;
+    let yy = this.top + 4 - this.scroll;
+    for (const r of this.rows) {
+      r.h = this.rowH(r); r.y = yy; yy += r.h;
+      if (!r.name) continue;
+      const y = r.y, h = r.h;
+      if (y + h <= this.top + 1 || y >= this.bottom - 1) continue;
       const n = r.name, code = keyOf(g, n);
       const dup = !!code && bindingsFor(g, code).length > 1;
+      if (this.narrow) {
+        // 窄屏两行一条：上行是完整按键名，下行是按键和重置，避免名字只剩几十像素被截断
+        if (y < this.top + 1 || y + h > this.bottom - 1) continue; // 只画完整露出的，滑出去一半的下次再点
+        const bwReset = 46, gb = 4, keyW = Math.max(60, this.rowW - bwReset - gb), by = y + 17;
+        list.push({ x: right - bwReset, y: by, w: bwReset, h: 20, label: '重置', enabled: code !== KEY_DEFAULT[n], onClick: () => { delete s.keys[n]; g.saveSettings(); this.place(); } });
+        list.push({ x: this.rowX, y: by, w: keyW, h: 20, keyFor: n,
+          label: () => this.sel === n ? '> ' + keyLabel(keyOf(g, n)) + ' <' : keyLabel(keyOf(g, n)),
+          color: this.sel === n ? '#FFFF55' : dup ? '#FF5555' : null,
+          tip: dup ? ['该按键也用于：', ...bindingsFor(g, code).filter(o => o !== n).map(o => KEY_CN[o])] : null,
+          onClick: () => { this.sel = n; this.place(); } });
+        continue;
+      }
+      if (y < this.top || y + 20 > this.bottom) continue;
       list.push({ x: right - 50, y, w: 50, h: 20, label: '重置', enabled: code !== KEY_DEFAULT[n], onClick: () => { delete s.keys[n]; g.saveSettings(); this.place(); } });
       list.push({ x: right - 50 - 5 - 75, y, w: 75, h: 20, keyFor: n,
         label: () => this.sel === n ? '> ' + keyLabel(keyOf(g, n)) + ' <' : keyLabel(keyOf(g, n)),
         color: this.sel === n ? '#FFFF55' : dup ? '#FF5555' : null,
         tip: dup ? ['该按键也用于：', ...bindingsFor(g, code).filter(o => o !== n).map(o => KEY_CN[o])] : null,
         onClick: () => { this.sel = n; this.place(); } });
-    });
+    }
     this.widgets = [...list, ...this.footer];
   }
   bind(code) {
@@ -252,8 +269,13 @@ class KeyBindsScreen extends MenuScreen {
     const c = ui.ctx;
     c.save(); c.beginPath(); c.rect(0, this.top, ui.w, this.bottom - this.top); c.clip();
     for (const r of this.rows) {
-      if (r.y + 20 < this.top || r.y > this.bottom) continue;
-      if (r.cat) Font.center(c, r.cat, ui.w / 2, r.y + 6, '#FFFFFF');
+      const h = r.h || 20;
+      if (r.y + h < this.top || r.y > this.bottom) continue;
+      if (r.cat) Font.center(c, r.cat, ui.w / 2, r.y + (this.narrow ? 4 : 6), '#FFFFFF');
+      else if (this.narrow) {
+        Font.draw(c, fitText(KEY_CN[r.name], this.rowW - 4), this.rowX, r.y + 3, '#FFFFFF');
+        c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(this.rowX, r.y + h - 3, this.rowW, 1);
+      }
       else Font.draw(c, KEY_CN[r.name], this.rowX, r.y + 6, '#FFFFFF');
     }
     c.restore();
@@ -267,7 +289,7 @@ class KeyBindsScreen extends MenuScreen {
     if (ev.key === 'Escape') { this.back(); return true; }
     return false;
   }
-  wheel(ui, dy) { this.scroll += Math.sign(dy) * 20; this.place(); }
+  wheel(ui, dy) { this.scroll += Math.sign(dy) * (this.narrow ? 38 : 20); this.place(); }
   back() { this.game.saveSettings(); this.game.ui.open(this.parent); }
   onEsc() { this.back(); }
 }

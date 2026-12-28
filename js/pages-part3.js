@@ -2554,8 +2554,9 @@ class WorldTypeScreen extends MenuScreen {
     const y0 = short ? 26 : 34, gap = short ? 1 : u.h >= 300 ? 4 : 2;
     const h = clamp(Math.floor((foot - y0 - 4 - (n - 1) * gap) / n), 8, 20);
     this.rowTop = y0; this.rowH = h + gap; this.listBottom = y0 + n * this.rowH; this.short = short; this.footY = foot;
+    const bw = Math.min(300, u.w - 12), dbw = Math.min(200, u.w - 12);
     WORLD_TYPE_LIST.forEach((t, i) => {
-      W.push({ x: cx - 150, y: y0 + i * this.rowH, w: 300, h, label: (this.parent.worldType === t.key ? '【已选】' : '') + t.label, tip: t.desc,
+      W.push({ x: Math.round(cx - bw / 2), y: y0 + i * this.rowH, w: bw, h, label: (this.parent.worldType === t.key ? '【已选】' : '') + t.label, tip: t.desc,
         onClick: () => {
           const p = this.parent, wasDebug = p.worldType === 'debug';
           p.worldType = t.key; p.flat = t.key === 'flat' || t.key === 'flat_all';
@@ -2567,7 +2568,7 @@ class WorldTypeScreen extends MenuScreen {
           this.game.ui.open(this.parent);
         } });
     });
-    W.push({ x: cx - 100, y: foot, w: 200, h: footH, label: '完成', onClick: () => this.game.ui.open(this.parent) });
+    W.push({ x: Math.round(cx - dbw / 2), y: foot, w: dbw, h: footH, label: '完成', onClick: () => this.game.ui.open(this.parent) });
     this.widgets = W;
   }
   drawExtra(ui) {
@@ -3379,8 +3380,19 @@ class OptionsListScreen extends MenuScreen {
       rows.push(r); i += r.length;
     }
     this.rows = rows;
-    this.doneBtn = { x: narrow ? 6 : cx - 100, y: u.h - 27, w: narrow ? u.w - 12 : 200, h: 20, label: '完成', onClick: () => this.back() };
+    // 窄屏：完成按钮两侧留出上下箭头的格子，箭头不再跑到屏幕外
+    this.doneBtn = { x: narrow ? 34 : cx - 100, y: u.h - 27, w: narrow ? u.w - 68 : 200, h: 20, label: '完成', onClick: () => this.back() };
     this.place();
+  }
+  // 选项列表超出一屏时，在底部「完成」两侧放上下翻页箭头（各子类共用）
+  addScrollArrows() {
+    const u = this.game.ui, narrow = u.w < 320, cx = u.w / 2, y = u.h - 27;
+    // 重复调用时先去掉旧箭头，避免多次 place() 后箭头叠在一起
+    this.widgets = (this.widgets || []).filter((w) => !w.__scrollArrow);
+    const total = (this.rows ? this.rows.length : 0) * 25 + 4, viewH = this.bottom - this.top;
+    if (total <= viewH) return;
+    this.widgets.push({ x: narrow ? 6 : cx - 135, y, w: 24, h: 20, label: '↑', tip: ['上一页'], __scrollArrow: true, onClick: () => { this.scroll -= 75; this.place(); } });
+    this.widgets.push({ x: narrow ? u.w - 30 : cx + 111, y, w: 24, h: 20, label: '↓', tip: ['下一页'], __scrollArrow: true, onClick: () => { this.scroll += 75; this.place(); } });
   }
   place() {
     const list = [];
@@ -3388,6 +3400,7 @@ class OptionsListScreen extends MenuScreen {
     this.scroll = clamp(this.scroll, 0, maxScroll);
     this.rows.forEach((r, i) => { const y = this.top + 4 - this.scroll + i * 25 + 2; for (const w of r) { w.y = y; w.h = 20; if (y >= this.top && y + 20 <= this.bottom) list.push(w); } });
     this.widgets = [...list, this.doneBtn];
+    this.addScrollArrows();
   }
   back() { this.game.saveSettings(); this.game.ui.open(this.parent); }
   drawExtra(ui) {
@@ -3479,31 +3492,40 @@ class AdvancementsScreen extends MenuScreen {
     if (!list.length) this.sel = null;
     if (!this.sel || ADVANCEMENTS[this.sel].cat !== this.cat) this.sel = list[0] || null;
     // 分类页签：原版五类；空间紧，页签只放图标和名称，数量放进选中类的摘要
-    const tabY = 20, tabH = 17, gap = 2;
+    const nar = W < 320, tabY = nar ? 22 : 20, tabH = nar ? 18 : 17, gap = nar ? 1 : 2;
     const cats = Object.keys(ADV_CATS);
     // 分类数不固定（数据包会多一页），宽度按数量均分，别写死 5
-    const tabW = Math.max(28, Math.floor((W - 8 - gap * (cats.length - 1)) / cats.length)), tabX0 = 4;
+    const tabW = Math.max(24, Math.floor((W - 8 - gap * (cats.length - 1)) / cats.length)), tabX0 = 4;
+    const shortCat = (cat) => {
+      const t = ADV_CATS[cat].title;
+      return { story: '主线', husbandry: '农牧' }[cat] || (cat === 'story' ? '主线' : t.slice(0, 2));
+    };
     this.tabs = [];
     cats.forEach((cat, i) => {
       const x = tabX0 + i * (tabW + gap), y = tabY, on = cat === this.cat;
       c.fillStyle = on ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.5)';
       c.fillRect(x, y, tabW, tabH);
       c.strokeStyle = on ? '#FFFFFF' : '#555555'; c.lineWidth = 1; c.strokeRect(x + 0.5, y + 0.5, tabW - 1, tabH - 1);
-      const icon = this.iconId({ icon: ADV_CATS[cat].icon });
-      if (icon) ui.drawItem({ id: icon, count: 1 }, x + 2, y + 1);
-      const label = fitText(ADV_CATS[cat].title, tabW - 20);
-      Font.draw(c, label, x + 18, y + 3, on ? '#FFFFFF' : '#AAAAAA');
+      if (nar) {
+        // 窄屏放不下图标：只写两字短名，完整标题在下面摘要里
+        Font.center(c, fitText(shortCat(cat), tabW - 4), x + tabW / 2, y + 5, on ? '#FFFFFF' : '#AAAAAA');
+      } else {
+        const icon = this.iconId({ icon: ADV_CATS[cat].icon });
+        if (icon) ui.drawItem({ id: icon, count: 1 }, x + 2, y + 1);
+        const label = fitText(ADV_CATS[cat].title, tabW - 20);
+        Font.draw(c, label, x + 18, y + 3, on ? '#FFFFFF' : '#AAAAAA');
+      }
       this.tabs.push({ x, y, w: tabW, h: tabH, cat });
     });
     const done = Object.keys(ADVANCEMENTS).filter((k) => g.adv[k]).length;
     const total = Object.keys(ADVANCEMENTS).length;
     const catTotal = Object.keys(ADVANCEMENTS).filter((k) => ADVANCEMENTS[k].cat === this.cat).length;
     const catDone = Object.keys(ADVANCEMENTS).filter((k) => ADVANCEMENTS[k].cat === this.cat && g.adv[k]).length;
-    const summary = ADV_CATS[this.cat].title + ' ' + catDone + '/' + catTotal;
-    Font.draw(c, summary, 8, 8, '#FFFF55');
-    Font.draw(c, done + '/' + total, W - 8 - Font.width(done + '/' + total), 8, '#AAAAAA');
+    const summary = (nar ? shortCat(this.cat) : ADV_CATS[this.cat].title) + ' ' + catDone + '/' + catTotal;
+    Font.draw(c, fitText(summary, nar ? W / 2 - 30 : W - 16), nar ? 6 : 8, 8, '#FFFF55');
+    Font.draw(c, done + '/' + total, W - (nar ? 6 : 8) - Font.width(done + '/' + total), 8, '#AAAAAA');
     // 列表：两列（窄屏一列），按原版树状缩进；隐藏进度完成后才出现
-    const cols = W >= 380 ? 3 : W >= 260 ? 2 : 1, rowH = 18, top = 39, detailH = 50;
+    const cols = W >= 380 ? 3 : W >= 260 ? 2 : 1, rowH = 18, top = nar ? 43 : 39, detailH = nar ? 56 : 50;
     const bot = H - 26 - 8 - detailH;
     const cw = Math.floor((W - 20) / cols);
     this.maxScroll = Math.max(0, Math.ceil(list.length / cols) * rowH + 4 - (bot - top));
@@ -3538,12 +3560,18 @@ class AdvancementsScreen extends MenuScreen {
     c.strokeRect(10.5, py + 0.5, W - 21, detailH - 1);
     if (!a) { Font.draw(c, '这一类还没有可显示的进度', 18, py + 8, '#AAAAAA'); return; }
     const icon = this.iconId(a);
-    if (icon) ui.drawItem({ id: icon, count: 1 }, 16, py + 3);
-    Font.draw(c, a.title, 42, py + 4, g.adv[this.sel] ? '#FFFF55' : '#FFFFFF');
+    if (icon) ui.drawItem({ id: icon, count: 1 }, nar ? 14 : 16, py + 3);
+    Font.draw(c, fitText(a.title, W - (nar ? 34 : 42) - 8), nar ? 34 : 42, py + 4, g.adv[this.sel] ? '#FFFF55' : '#FFFFFF');
     const fname = a.frame === 'challenge' ? '挑战' : a.frame === 'goal' ? '目标' : '任务';
-    Font.draw(c, fname + (g.adv[this.sel] ? ' · 已完成' : ' · 未完成'), 42, py + 16, a.frame === 'challenge' ? '#FF55FF' : a.frame === 'goal' ? '#55FF55' : '#AAAAAA');
-    const desc = fitText(a.desc || '', W - 56);
-    Font.draw(c, desc, 16, py + 32, '#CCCCCC');
+    Font.draw(c, fname + (g.adv[this.sel] ? ' · 已完成' : ' · 未完成'), nar ? 34 : 42, py + 16, a.frame === 'challenge' ? '#FF55FF' : a.frame === 'goal' ? '#55FF55' : '#AAAAAA');
+    const desc = a.desc || '', maxDescW = (nar ? W - 32 : W - 56);
+    if (nar && Font.width(desc) > maxDescW) {
+      // 窄屏描述最多显示两行
+      let cut = desc.length;
+      while (cut > 1 && Font.width(desc.slice(0, cut)) > maxDescW) cut--;
+      Font.draw(c, desc.slice(0, cut), 16, py + 31, '#CCCCCC');
+      Font.draw(c, fitText(desc.slice(cut), maxDescW), 16, py + 42, '#CCCCCC');
+    } else Font.draw(c, fitText(desc, maxDescW), 16, py + 32, '#CCCCCC');
   }
   mouseDown(ui, mx, my, b) {
     if (b !== 0) return;
@@ -3551,8 +3579,9 @@ class AdvancementsScreen extends MenuScreen {
       if (this.cat !== t.cat) { this.cat = t.cat; this.scroll = 0; this.sel = null; Sound.click(); }
       return;
     }
-    const list = this.visible(), cols = ui.w >= 380 ? 3 : ui.w >= 260 ? 2 : 1, rowH = 18, top = 39;
-    const bot = ui.h - 26 - 8 - 50, cw = Math.floor((ui.w - 20) / cols);
+    const narrow = ui.w < 320;
+    const list = this.visible(), cols = ui.w >= 380 ? 3 : ui.w >= 260 ? 2 : 1, rowH = 18, top = narrow ? 43 : 39;
+    const bot = ui.h - 26 - 8 - (narrow ? 56 : 50), cw = Math.floor((ui.w - 20) / cols);
     if (mx >= 10 && mx < ui.w - 10 && my >= top && my < bot) {
       const i = Math.floor((my - top - 2 + this.scroll) / rowH) * cols + (mx - 10 >= cw ? 1 : 0);
       this.drag = { y: my, scroll: this.scroll, moved: false, id: i >= 0 && i < list.length ? list[i] : null };
@@ -7299,6 +7328,7 @@ class KeyBindsScreen extends MenuScreen {
     }
     this.rows = rows;
     const narrow = u.w < 345;
+    this.narrow = narrow;
     this.rowW = narrow ? u.w - 12 : 340; this.rowX = narrow ? 6 : cx - this.rowW / 2;
     const fw = narrow ? Math.floor((u.w - 12 - 4) / 2) : 150;
     this.footer = narrow ? [
@@ -7310,24 +7340,40 @@ class KeyBindsScreen extends MenuScreen {
     ];
     this.place();
   }
+  rowH(r) { return this.narrow ? (r.cat ? 18 : 38) : 20; }
   place() {
-    const maxScroll = Math.max(0, this.rows.length * 20 + 4 - (this.bottom - this.top));
+    const g = this.game, s = g.settings, list = [], right = this.rowX + this.rowW;
+    const total = this.rows.reduce((a, r) => a + this.rowH(r), 0) + 4;
+    const maxScroll = Math.max(0, total - (this.bottom - this.top));
     this.scroll = clamp(this.scroll, 0, maxScroll);
-    const g = this.game, s = g.settings, list = [];
-    const right = this.rowX + this.rowW;
-    this.rows.forEach((r, i) => {
-      const y = this.top + 4 - this.scroll + i * 20;
-      r.y = y;
-      if (!r.name || y < this.top || y + 20 > this.bottom) return;
+    let yy = this.top + 4 - this.scroll;
+    for (const r of this.rows) {
+      r.h = this.rowH(r); r.y = yy; yy += r.h;
+      if (!r.name) continue;
+      const y = r.y, h = r.h;
+      if (y + h <= this.top + 1 || y >= this.bottom - 1) continue;
       const n = r.name, code = keyOf(g, n);
       const dup = !!code && bindingsFor(g, code).length > 1;
+      if (this.narrow) {
+        // 窄屏两行一条：上行是完整按键名，下行是按键和重置，避免名字只剩几十像素被截断
+        if (y < this.top + 1 || y + h > this.bottom - 1) continue; // 只画完整露出的，滑出去一半的下次再点
+        const bwReset = 46, gb = 4, keyW = Math.max(60, this.rowW - bwReset - gb), by = y + 17;
+        list.push({ x: right - bwReset, y: by, w: bwReset, h: 20, label: '重置', enabled: code !== KEY_DEFAULT[n], onClick: () => { delete s.keys[n]; g.saveSettings(); this.place(); } });
+        list.push({ x: this.rowX, y: by, w: keyW, h: 20, keyFor: n,
+          label: () => this.sel === n ? '> ' + keyLabel(keyOf(g, n)) + ' <' : keyLabel(keyOf(g, n)),
+          color: this.sel === n ? '#FFFF55' : dup ? '#FF5555' : null,
+          tip: dup ? ['该按键也用于：', ...bindingsFor(g, code).filter(o => o !== n).map(o => KEY_CN[o])] : null,
+          onClick: () => { this.sel = n; this.place(); } });
+        continue;
+      }
+      if (y < this.top || y + 20 > this.bottom) continue;
       list.push({ x: right - 50, y, w: 50, h: 20, label: '重置', enabled: code !== KEY_DEFAULT[n], onClick: () => { delete s.keys[n]; g.saveSettings(); this.place(); } });
       list.push({ x: right - 50 - 5 - 75, y, w: 75, h: 20, keyFor: n,
         label: () => this.sel === n ? '> ' + keyLabel(keyOf(g, n)) + ' <' : keyLabel(keyOf(g, n)),
         color: this.sel === n ? '#FFFF55' : dup ? '#FF5555' : null,
         tip: dup ? ['该按键也用于：', ...bindingsFor(g, code).filter(o => o !== n).map(o => KEY_CN[o])] : null,
         onClick: () => { this.sel = n; this.place(); } });
-    });
+    }
     this.widgets = [...list, ...this.footer];
   }
   bind(code) {
@@ -7340,8 +7386,13 @@ class KeyBindsScreen extends MenuScreen {
     const c = ui.ctx;
     c.save(); c.beginPath(); c.rect(0, this.top, ui.w, this.bottom - this.top); c.clip();
     for (const r of this.rows) {
-      if (r.y + 20 < this.top || r.y > this.bottom) continue;
-      if (r.cat) Font.center(c, r.cat, ui.w / 2, r.y + 6, '#FFFFFF');
+      const h = r.h || 20;
+      if (r.y + h < this.top || r.y > this.bottom) continue;
+      if (r.cat) Font.center(c, r.cat, ui.w / 2, r.y + (this.narrow ? 4 : 6), '#FFFFFF');
+      else if (this.narrow) {
+        Font.draw(c, fitText(KEY_CN[r.name], this.rowW - 4), this.rowX, r.y + 3, '#FFFFFF');
+        c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(this.rowX, r.y + h - 3, this.rowW, 1);
+      }
       else Font.draw(c, KEY_CN[r.name], this.rowX, r.y + 6, '#FFFFFF');
     }
     c.restore();
@@ -7355,7 +7406,7 @@ class KeyBindsScreen extends MenuScreen {
     if (ev.key === 'Escape') { this.back(); return true; }
     return false;
   }
-  wheel(ui, dy) { this.scroll += Math.sign(dy) * 20; this.place(); }
+  wheel(ui, dy) { this.scroll += Math.sign(dy) * (this.narrow ? 38 : 20); this.place(); }
   back() { this.game.saveSettings(); this.game.ui.open(this.parent); }
   onEsc() { this.back(); }
 }
@@ -33532,7 +33583,12 @@ class SavePickScreen extends MenuScreen {
 class MyRoomsScreen extends FormScreen {
   constructor(game, parent, name) { super(game, '我的房间', parent); this.name = name; this.rooms = null; this.confirm = null; this.load(); }
   async load() {
-    try { this.rooms = await RoomService.api('/api/rooms?key=' + RoomService.key()); this.say(this.rooms.length ? '' : '你还没有建过房间'); }
+    try {
+      const j = await RoomService.api('/api/rooms?key=' + RoomService.key());
+      // 没配置房间服务时 api() 返回 {}，列表接口偶尔也会包一层 { rooms: [...] }：统一成数组
+      this.rooms = Array.isArray(j) ? j : (j && Array.isArray(j.rooms) ? j.rooms : []);
+      this.say(this.rooms.length ? '' : '你还没有建过房间');
+    }
     catch (e) { this.rooms = []; this.say(e.message, true); }
     if (this.game.ui.screen === this) this.layout();
   }
@@ -35990,13 +36046,42 @@ class FeedbackScreen extends FormScreen {
     this.kind = 0; this.text = ''; this.withShot = !!shot; this.shot = shot || null; this.shotName = ''; this.sending = false; this.done = false;
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, compact = u.h < 300;
+    const u = this.game.ui, cx = u.w / 2, compact = u.h < 300, nar = u.w < 320;
+    const admin = typeof Account !== 'undefined' && Account.isAdmin;
+    if (nar && this.done) {
+      const bw = u.w - 12;
+      this.widgets = [
+        { x: 6, y: u.h - 52, w: bw, h: 20, label: '查看我的反馈', onClick: () => this.game.ui.open(new MyFeedbackScreen(this.game, this.parent)) },
+        { x: 6, y: u.h - 28, w: bw, h: 20, label: '完成', onClick: () => this.back() },
+        { text: this.note, x: u.w / 2, y: u.h - 76, color: this.noteColor },
+      ];
+      return;
+    }
+    if (nar && !this.done) {
+      // 手机竖屏窄屏：反馈内容框加高，类型 / 截图 / 发送各留一行，提示放到下面三行（不再被裁掉）
+      const keyboard = u.h < 300, fw = u.w - 12, fx = 6;
+      const y = keyboard ? 28 : 38, fieldY = keyboard ? 62 : 76, fieldH = keyboard ? 30 : 34;
+      this.addField('text', fx, fieldY, fw, '描述（最多 500 字）', 500);
+      this.fields.text.h = fieldH;
+      const shotY = fieldY + fieldH + 10, half = Math.floor((fw - 6) / 2);
+      const by = shotY + 26;
+      this.hintY = by + 28;
+      const bw3 = Math.floor((fw - 12) / 3);
+      this.widgets = [
+        { x: fx, y, w: fw, h: 22, label: () => '类型：' + FEEDBACK_KINDS[this.kind][1], onClick: () => { this.kind = (this.kind + 1) % FEEDBACK_KINDS.length; } },
+        { x: fx, y: shotY, w: half, h: 22, label: () => '附带截图：' + (this.withShot ? '是' : '否'), enabled: !!this.shot, tip: this.shot ? [this.shotName || '打开这个界面之前的游戏画面'] : ['没有自动截图；可以点右边选择一张图片'], onClick: () => { this.withShot = !this.withShot; } },
+        { x: fx + half + 6, y: shotY, w: half, h: 22, label: () => this.shot ? '换一张截图…' : '选择截图…', tip: ['从手机相册或电脑里选图片；会自动压缩后随反馈上传'], onClick: () => this.pickShot() },
+        { x: fx, y: by, w: admin ? bw3 : half, h: 22, label: () => this.sending ? '发送中…' : '发送', enabled: !this.sending, onClick: () => this.submit() },
+        { x: fx + (admin ? bw3 + 6 : half + 6), y: by, w: admin ? bw3 : half, h: 22, label: '取消', onClick: () => this.back() },
+        admin ? { x: fx + 2 * (bw3 + 6), y: by, w: bw3, h: 22, label: '反馈管理', gold: true, tip: ['只有管理员（xpz）能看到：全部反馈、上下文和截图，标记状态、回复'], onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new AdminFeedbackScreen(this.game, this)); } } : null,
+      ].filter(Boolean);
+      return;
+    }
     const y = compact ? 32 : Math.max(46, Math.floor(u.h / 2) - 80);
     const fw = Math.min(300, u.w - 20), fx = Math.round(cx - fw / 2);
     this.addField('text', fx, y + 32, fw, '描述（最多 500 字）', 500);
     const shotY = y + 64, half = Math.floor((fw - 6) / 2);
     const by = compact ? u.h - 28 : y + 126;
-    const admin = typeof Account !== 'undefined' && Account.isAdmin;
     const bw3 = Math.floor((fw - 12) / 3);
     this.widgets = this.done ? [
       { x: cx - 100, y: u.h - 52, w: 200, h: 20, label: '查看我的反馈', onClick: () => this.game.ui.open(new MyFeedbackScreen(this.game, this.parent)) },
@@ -36045,6 +36130,14 @@ class FeedbackScreen extends FormScreen {
   drawExtra(ui) {
     if (this.done) return;
     this.drawFields(ui);
+    if (ui.w < 320) {
+      // 窄屏说明文字缩成三行并限制宽度，避免左右被裁掉
+      const hy = this.hintY || 196;
+      ['会一起发送：版本、设备、帧率', '是否单机/房间、最近报错', '不会发送名字、聊天记录或存档'].forEach((t, i) => {
+        if (hy + i * 12 < ui.h - 12) Font.center(ui.ctx, fitText(t, ui.w - 8), ui.w / 2, hy + i * 12, '#A0A0A0');
+      });
+      return;
+    }
     if (ui.h < 260) return; // 手机小屏：不叠说明文字，把发送按钮留在安全区
     const y = Math.max(46, Math.floor(ui.h / 2) - 80);
     Font.center(ui.ctx, '会一起发送：游戏版本、设备和显卡、最近几分钟的帧率、', ui.w / 2, y + 90, '#A0A0A0');
@@ -40125,11 +40218,11 @@ class WardrobeScreen extends FormScreen {
     this.drawFields(ui);
     {
       const r = this.fields && this.fields.skinUrl;
-      if (r && !this.skinUrl && this.field !== 'skinUrl') Font.draw(c, fitText('皮肤 PNG / 展开图链接', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
+      if (r && !this.skinUrl && this.field !== 'skinUrl') Font.draw(c, fitText(r.w < 120 ? '皮肤图片链接' : '皮肤 PNG / 展开图链接', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
     }
     {
       const r = this.fields && this.fields.mojang;
-      if (r && !this.mojang && this.field !== 'mojang') Font.draw(c, fitText('正版玩家名（3–16 位）', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
+      if (r && !this.mojang && this.field !== 'mojang') Font.draw(c, fitText(r.w < 120 ? '正版玩家名' : '正版玩家名（3–16 位）', r.w - 10), r.x + 4, r.y + 6, '#7A7A7A');
     }
     if (!Account.loggedIn || Account.isLocal) {
       if (this.mobile) Font.center(c, fitText('登录可同步', P.w + 6), P.x + P.w / 2, P.y + P.h + 18, '#FFD24A');
@@ -41603,10 +41696,19 @@ const PLAYER_KINDS = [
 class PlayerKindScreen extends MenuScreen {
   constructor(game, next) { super(game, '你是哪种玩家？'); this.next = next; this.pauses = false; this.titleY = 14; }
   cards() {
-    const u = this.game.ui, w = Math.min(130, Math.floor((u.w - 24) / 3) - 6), h = Math.min(120, u.h - 80), y = Math.floor(u.h / 2 - h / 2) + 6;
+    const u = this.game.ui;
+    if (u.w < 320) {
+      // 窄屏竖排：每张卡整行宽，名字和说明都能完整看清
+      const w = u.w - 16, h = 66, gap = 8, y = 56;
+      return PLAYER_KINDS.map((k, i) => ({ ...k, x: 8, y: y + i * (h + gap), w, h, narrow: true }));
+    }
+    const w = Math.min(130, Math.floor((u.w - 24) / 3) - 6), h = Math.min(120, u.h - 80), y = Math.floor(u.h / 2 - h / 2) + 6;
     return PLAYER_KINDS.map((k, i) => ({ ...k, x: Math.floor(u.w / 2 - (3 * w + 12) / 2) + i * (w + 6), y, w, h }));
   }
-  layout() { this.widgets = [{ x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }, ...this.cards().map((k) => ({ x: k.x, y: k.y, w: k.w, h: k.h, label: '', card: k, onClick: () => this.pick(k.id) }))]; }
+  layout() {
+    this.titleY = this.game.ui.w < 320 ? 30 : 14;
+    this.widgets = [{ x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }, ...this.cards().map((k) => ({ x: k.x, y: k.y, w: k.w, h: k.h, label: '', card: k, onClick: () => this.pick(k.id) }))];
+  }
   pick(id) {
     const s = this.game.settings;
     s.playerKind = id;
@@ -41626,6 +41728,13 @@ class PlayerKindScreen extends MenuScreen {
       if (!k) continue;
       const hover = ui.hit(w);
       drawCard(c, k.x, k.y, k.w, k.h, hover);
+      if (k.narrow) {
+        ui.drawItem && ui.drawItem(makeStack(k.icon, 1), k.x + 12, k.y + Math.floor((k.h - 16) / 2));
+        Font.draw(c, fitText(k.title, k.w - 56), k.x + 38, k.y + 19, '#FFFFFF');
+        Font.draw(c, fitText(k.sub, k.w - 56), k.x + 38, k.y + 35, '#A0A0A0');
+        Font.draw(c, '>', k.x + k.w - 14, k.y + 28, hover ? '#FFFF80' : '#A0A0A0');
+        continue;
+      }
       ui.drawItem && ui.drawItem(makeStack(k.icon, 1), Math.floor(k.x + k.w / 2 - 8), k.y + 14);
       Font.center(c, fitText(k.title, k.w - 8), k.x + k.w / 2, k.y + 44, '#FFFFFF');
       Font.center(c, fitText(k.sub, k.w - 8), k.x + k.w / 2, k.y + 58, '#A0A0A0');
@@ -51343,15 +51452,16 @@ class SeedMapScreen extends MenuScreen {
   }
   layout() {
     const u = this.game.ui, w = u.w, h = u.h;
+    const nar = w < 320; this.narrow = nar;
     const bh = 18, gap = 2, y2 = h - bh - 3, y1 = y2 - bh - gap;
     const bw = Math.floor((w - 8 - 3 * gap) / 4);
     const bx = (i) => 4 + i * (bw + gap);
     const fit = (t, n) => (typeof fitText === 'function' ? fitText(t, n) : t);
     const b = (i, row, label, fn, tip) => ({ x: bx(i), y: row === 1 ? y1 : y2, w: bw, h: bh, label: typeof label === 'function' ? () => fit(label(), bw - 4) : fit(label, bw - 4), onClick: fn, tip });
     this.widgets = [
-      b(0, 1, () => '种子:' + this.seed, () => this.promptSeed(), ['点击输入世界种子（数字或文字，文字按原版规则哈希）', '2D / 3D 都可直接换种子预览']),
-      b(1, 1, () => '维度:' + SM_DIM_CN[this.dim], () => this.cycleDim(), ['主世界 / 下界 / 末地 循环切换（2D 群系图与 3D 实景同步）']),
-      b(2, 1, () => this.mode === '3d' ? '切到2D图' : '切到3D实景', () => this.toggleMode(), ['SeedMapper 风格 2D 种子图 ⇄ 3D 实景世界', '2D 放大到约 400 格宽会自动切到 3D 真实地形；3D 可缩到约 1600 格宽，远景自动用原版贴图粗粒度 LOD 补全（下界仍自动回 2D）', '3D：按种子真实生成方块（同存档复用已加载区块/玩家改动），原版贴图']),
+      b(0, 1, () => nar ? '种子…' : '种子:' + this.seed, () => this.promptSeed(), ['点击输入世界种子（数字或文字，文字按原版规则哈希）', '2D / 3D 都可直接换种子预览']),
+      b(1, 1, () => nar ? SM_DIM_CN[this.dim] : '维度:' + SM_DIM_CN[this.dim], () => this.cycleDim(), ['主世界 / 下界 / 末地 循环切换（2D 群系图与 3D 实景同步）']),
+      b(2, 1, () => nar ? (this.mode === '3d' ? '2D图' : '3D实景') : (this.mode === '3d' ? '切到2D图' : '切到3D实景'), () => this.toggleMode(), ['SeedMapper 风格 2D 种子图 ⇄ 3D 实景世界', '2D 放大到约 400 格宽会自动切到 3D 真实地形；3D 可缩到约 1600 格宽，远景自动用原版贴图粗粒度 LOD 补全（下界仍自动回 2D）', '3D：按种子真实生成方块（同存档复用已加载区块/玩家改动），原版贴图']),
       b(3, 1, '定位…', () => this.openLocPanel(), ['打开定位菜单：村庄 / 前哨站 / 要塞 / 古城 / 末地城 / 末地船 等全部结构', '点选直接查找最近的一个并飞过去（3D 同步生成那片真实地形）', '还支持输入坐标直接定位：X,Y,Z 或 X,Z']),
       b(0, 2, '缩小 -', () => this.zoomBy(1 / 1.35), ['缩小地图（滚轮向下；2D 最远 256 格/像素，3D 可缩到约 1600 格宽）']),
       b(1, 2, '放大 +', () => this.zoomBy(1.35), ['放大地图（滚轮向上；2D 近景自动进 3D 实景）']),
@@ -51373,16 +51483,23 @@ class SeedMapScreen extends MenuScreen {
       mapTop = 26 + rows * rowH + 1;
     }
     this.R = { x: 4, y: mapTop, w: Math.max(40, w - 8), h: Math.max(40, y1 - 3 - mapTop) };
-    // 地图内左上角小按钮
+    // 地图内左上角小按钮（窄屏压缩宽度 / 3D 分两行，避免压到右上角指北针）
     this.chips = [];
     {
-      let cx = this.R.x + 4, cy = this.R.y + 4;
+      let cx = this.R.x + 4, cy = this.R.y + 4, lastRow = 0;
+      const cgap = nar ? 1 : 2;
       const list = this.mode === '2d'
-        ? [['coord', '坐标…', 32], ['copy', '复制', 26], ['mark', '＋标记', 32], ['ym', 'Y-', 18], ['yp', 'Y+', 18], ['setup', '设置', 26]]
-        : [['rotl', '⟲', 18], ['rotr', '⟳', 18], ['cut', () => 'Y=' + this.cutY, 46], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 26], ['coord', '坐标…', 34], ['copy', '复制', 26], ['setup', '设置', 26]];
-      for (const [id, label, cw] of list) {
+        ? (nar
+          ? [['coord', '坐标', 26], ['copy', '复制', 24], ['mark', '标记', 24], ['ym', 'Y-', 18], ['yp', 'Y+', 18], ['setup', '设置', 24]]
+          : [['coord', '坐标…', 32], ['copy', '复制', 26], ['mark', '＋标记', 32], ['ym', 'Y-', 18], ['yp', 'Y+', 18], ['setup', '设置', 26]])
+        : (nar
+          ? [['rotl', '⟲', 16, 0], ['rotr', '⟳', 16, 0], ['cut', () => 'Y=' + this.cutY, 40, 0], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 24, 0], ['coord', '坐标', 24, 1], ['copy', '复制', 24, 1], ['setup', '设置', 24, 1]]
+          : [['rotl', '⟲', 18], ['rotr', '⟳', 18], ['cut', () => 'Y=' + this.cutY, 46], ['tilt', () => this.tilt3 > 1.05 ? '斜视' : '俯视', 26], ['coord', '坐标…', 34], ['copy', '复制', 26], ['setup', '设置', 26]]);
+      for (const [id, label, cw, row] of list) {
+        const r = row || 0;
+        if (r !== lastRow) { cx = this.R.x + 4; cy += 16; lastRow = r; }
         this.chips.push({ id, label, x: cx, y: cy, w: cw, h: 14 });
-        cx += cw + 2;
+        cx += cw + cgap;
       }
     }
   }
@@ -54507,9 +54624,7 @@ class WorldMapSettingsScreen extends OptionsListScreen {
   }
   place() {
     super.place();
-    const u = this.game.ui, cx = u.w / 2;
-    this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
-    this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+    this.addScrollArrows();
   }
   drawExtra(ui) {
     OptionsListScreen.prototype.drawExtra.call(this, ui);
@@ -55284,9 +55399,7 @@ function devClearHostile(g, radius) {
     }
     place() {
       super.place();
-      const u = this.game.ui, cx = u.w / 2;
-      this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
-      this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+      this.addScrollArrows();
     }
   }
 
@@ -55405,9 +55518,7 @@ function devClearHostile(g, radius) {
     // OptionsListScreen.place() 会在滚动后重建按钮；上下箭头必须在重建之后补回，否则点一次就消失
     place() {
       super.place();
-      const u = this.game.ui, cx = u.w / 2;
-      this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
-      this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+      this.addScrollArrows();
     }
   }
 
@@ -55676,6 +55787,7 @@ function devClearHostile(g, radius) {
     solo() { const g = this.game; return !(g.net || g.p2pHost || g.p2pGuest); }
     options() {
       const g = this.game, s = g.settings, solo = this.solo(), onoff = (v) => v ? '开' : '关';
+      const nar = g.ui.w < 320;
       const tip = (text) => solo ? text : ['联机房间里模组由房主控制', '请房主在 暂停 → 房间 → 模组权限 里打开'];
       return [
         { label: () => '连锁挖掘：' + onoff(g.modUse('chain')), onClick: () => g.modSet('chain', !g.modUse('chain')), wide: true, enabled: solo,
@@ -55686,11 +55798,11 @@ function devClearHostile(g, radius) {
           tip: tip(['附近已加载区块里的矿石会隔墙显示彩色轮廓', '不改变方块本身，也不会自动挖矿']) },
         { label: () => '竖直半砖：' + onoff(g.modUse('vslab')), onClick: () => g.modSet('vslab', !g.modUse('vslab')), wide: true, enabled: solo,
           tip: tip(['用任意台阶在合成栏可做成「台阶（竖）」，像普通方块一样放在地面或墙上', '同种竖半砖点一下会拼成完整方块；支持含水，每块可拆回 1 个竖直半砖']) },
-        { label: '地图模组（小地图 + 世界地图 + 种子地图）…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true, gold: true,
+        { label: nar ? '地图模组设置…' : '地图模组（小地图 + 世界地图 + 种子地图）…', onClick: () => g.ui.open(new DevMinimapScreen(g, this)), wide: true, gold: true,
           tip: ['小地图：位置（四角/任意 XY）、大小、缩放、透明度、生物显示方式与图标大小、路标、方位、箭头、边框', '世界地图（Xaero 风格，已探索地形）：入口与设置（明暗 / 路标 / 生物 / 坐标）', '种子地图（按种子看群系 / 3D 实景）：入口与自动 3D'] },
-        { label: () => '世界地图（已探索地形 · Xaero 风格）[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', onClick: () => { if (typeof openWorldMap === 'function') openWorldMap(g, this); else g.ui.open(new WorldMapScreen(g, this)); }, wide: true,
+        { label: () => (nar ? '世界地图 [' : '世界地图（已探索地形 · Xaero 风格）[') + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ']…', onClick: () => { if (typeof openWorldMap === 'function') openWorldMap(g, this); else g.ui.open(new WorldMapScreen(g, this)); }, wide: true,
           tip: ['世界地图：自动记录你去过的地形（按存档、按维度保存），拖动缩放、玩家箭头、生物图标、路标点、洞穴模式、右键菜单、导出 PNG', '和上面小地图设置同属「地图模组」，游戏里按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedmap')) : 'F7') + ' 也能打开'] },
-        { label: () => '种子地图（按种子看群系 / 3D 实景）[' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedview')) : 'O') + ']…', onClick: () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, wide: true,
+        { label: () => (nar ? '种子地图 [' : '种子地图（按种子看群系 / 3D 实景）[') + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedview')) : 'O') + ']…', onClick: () => { if (typeof openSeedMap === 'function') openSeedMap(g, this); else g.ui.open(new SeedMapScreen(g, this)); }, wide: true,
           tip: ['种子地图：按种子直接生成 2D 群系图 ⇄ 3D 实景、定位结构、跳转坐标', '和按探索记录的世界地图不是同一个；游戏里按 ' + (typeof keyOf === 'function' ? keyLabel(keyOf(g, 'seedview')) : 'O') + ' 也能打开'] },
         { label: () => '苹果皮（食物信息）：' + onoff(s.modAppleSkin !== false), onClick: () => { s.modAppleSkin = s.modAppleSkin === false; g.saveSettings(); }, wide: true,
           tip: ['饥饿条上叠加金色饱和度；食物提示里显示饥饿值、饱和度和效果概率', '纯客户端显示，不改存档'] },
@@ -55718,8 +55830,10 @@ function devClearHostile(g, radius) {
     }
     drawExtra(ui) {
       ui.listBackground(this.top, this.bottom);
-      const c = ui.ctx, w = ui.w, solo = this.solo();
-      Font.center(c, solo ? '含地图模组（小地图 + 世界地图 + 种子地图）· 设置只保存在本机' : '含地图模组（小地图 + 世界地图 + 种子地图）· 连锁/矿透/竖半砖由房主控制', w / 2, 23, solo ? '#80FF80' : '#FFAA00');
+      const c = ui.ctx, w = ui.w, solo = this.solo(), nar = w < 320;
+      const sub = nar ? (solo ? '含地图模组 · 设置保存在本机' : '含地图模组 · 由房主控制')
+        : (solo ? '含地图模组（小地图 + 世界地图 + 种子地图）· 设置只保存在本机' : '含地图模组（小地图 + 世界地图 + 种子地图）· 连锁/矿透/竖半砖由房主控制');
+      Font.center(c, fitText(sub, w - 8), w / 2, 23, solo ? '#80FF80' : '#FFAA00');
       const badge = '高级', bw = Font.width(badge) + 10;
       c.fillStyle = 'rgba(246,205,80,0.16)'; c.fillRect(w - bw - 8, 7, bw, 14);
       Font.center(c, badge, w - bw / 2 - 8, 9, '#FFE27A');
@@ -55847,10 +55961,7 @@ function devClearHostile(g, radius) {
   class DevListScreen extends OptionsListScreen {
     place() {
       super.place();
-      if (!this.rows || this.rows.length * 25 + 4 <= (this.bottom - this.top)) return;
-      const u = this.game.ui, cx = u.w / 2;
-      this.widgets.push({ x: cx - 135, y: u.h - 27, w: 24, h: 20, label: '↑', onClick: () => { this.scroll -= 75; this.place(); } });
-      this.widgets.push({ x: cx + 111, y: u.h - 27, w: 24, h: 20, label: '↓', onClick: () => { this.scroll += 75; this.place(); } });
+      this.addScrollArrows();
     }
   }
 
@@ -57214,7 +57325,7 @@ function devClearHostile(g, radius) {
       ui.nine(active ? 'text_field_hl' : 'text_field', ir.x, ir.y, ir.w, ir.h, 1);
       if (!active) {
         if (this.text) Font.draw(c, fitText(this.text, ir.w - 8), ir.x + 4, ir.y + 6, '#FFFFFF', false);
-        else Font.draw(c, fitText('发到世界大厅（点这里输入）', ir.w - 8), ir.x + 4, ir.y + 6, '#808080', false);
+        else Font.draw(c, fitText(ui.w < 320 ? '发到世界大厅…' : '发到世界大厅（点这里输入）', ir.w - 8), ir.x + 4, ir.y + 6, '#808080', false);
       }
     }
   }
@@ -58227,12 +58338,12 @@ function devClearHostile(g, radius) {
       if (!Array.isArray(list) || !list.length) return list;
       const g = this.game;
       const inject = [
-        { label: '玩家管理（联机所有人：位置 / 物品栏 / 传送）…', wide: true, gold: true,
+        { label: () => (g.ui.w < 320 ? '玩家管理（位置/物品栏）…' : '玩家管理（联机所有人：位置 / 物品栏 / 传送）…'), wide: true, gold: true,
           onClick: () => g.ui.open(new DevPlayersScreen(g, this)),
           tip: ['列出联机房间里所有人（自己、房主、房客）的坐标、距离、生命、饥饿、延迟',
             '点进详情查看完整物品栏与物品数量；可以传送到对方、把对方传送到你或准星方块、修改坐标',
             '房主打开后会立即向房客请求最新背包数据（房客 10 秒自动同步一次）'] },
-        { label: () => '方块标记 / 方块标题：' + (ensureMarkSettings(g).blockMarkEsp ? '开' : '关') + '（已选 ' + ensureMarkSettings(g).blockMarks.length + ' 种）…', wide: true, gold: true,
+        { label: () => (g.ui.w < 320 ? '方块标记：' : '方块标记 / 方块标题：') + (ensureMarkSettings(g).blockMarkEsp ? '开' : '关') + (g.ui.w < 320 ? '（' + ensureMarkSettings(g).blockMarks.length + '种）…' : '（已选 ' + ensureMarkSettings(g).blockMarks.length + ' 种）…'), wide: true, gold: true,
           onClick: () => g.ui.open(new DevBlockMarkScreen(g, this)),
           tip: ['类似调试客户端 ESP：附近选中的方块隔墙显示彩色线框 + 中文名与距离',
             '可搜索勾选任意方块、一键选矿石/容器/刷怪笼预设、标记准星方块作为航点'] },
@@ -58252,7 +58363,7 @@ function devClearHostile(g, radius) {
       let at = 0;
       for (let i = 0; i < list.length; i++) if (list[i].label && typeof list[i].label === 'function' && /小地图设置/.test(String(list[i].label()))) { at = i + 1; break; }
       list.splice(at, 0, {
-        label: () => '方块标记 / 方块标题：' + (ensureMarkSettings(g).blockMarkEsp ? '开' : '关') + '…',
+        label: () => (g.ui.w < 320 ? '方块标记：' : '方块标记 / 方块标题：') + (ensureMarkSettings(g).blockMarkEsp ? '开' : '关') + '…',
         onClick: () => g.ui.open(new DevBlockMarkScreen(g, this)),
         wide: true, gold: true,
         tip: ['附近选中的方块隔墙显示彩色线框 + 中文名与距离（纯客户端，不改存档）',

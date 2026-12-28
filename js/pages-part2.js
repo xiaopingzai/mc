@@ -7727,12 +7727,14 @@ class UI {
     };
     const drawLabel = (col) => {
       const ty = b.y + (b.h - 8) / 2;
+      // 长按钮文字不要被按钮边缘硬切掉：按按钮宽度收成省略号（手机窄屏、模组/设置长名字）
+      const fit = (t) => (typeof fitText === 'function' ? fitText(t, Math.max(8, b.w - (b.w < 32 ? 2 : 8))) : t);
       if (k < 1 && b.fromLabel) {
         c.save(); c.globalAlpha = k < 0.5 ? 1 - 2 * k : 2 * k - 1;
-        Font.center(c, k < 0.5 ? b.fromLabel : label(), b.x + b.w / 2, ty, col);
+        Font.center(c, fit(k < 0.5 ? b.fromLabel : label()), b.x + b.w / 2, ty, col);
         c.restore(); return;
       }
-      Font.center(c, label(), b.x + b.w / 2, ty, col);
+      Font.center(c, fit(label()), b.x + b.w / 2, ty, col);
     };
     if (st === 'ore') {
       this.nine(b.enabled === false ? 'button_dis' : hover ? 'button_hl' : 'button', b.x, b.y, b.w, b.h, 4);
