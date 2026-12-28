@@ -492,8 +492,8 @@ class TouchControls {
     this.btn(c, L.chat, 'chat', active.has('chat'));
     this.btn(c, L.view, 'view', active.has('view'));
     if (L.players) this.btn(c, L.players, null, active.has('players'), '玩家');
-    if (L.seed) this.btn(c, L.seed, null, false, '地图');
-    if (L.map) this.btn(c, L.map, null, !!(typeof Minimap !== 'undefined' && Minimap.on(g)), '地图');
+    if (L.seed) this.btn(c, L.seed, null, false, '世界');
+    if (L.map) this.btn(c, L.map, null, !!(typeof Minimap !== 'undefined' && Minimap.on(g)), '小图');
     if (L.inv) {
       const r = L.inv;
       this.btn(c, { x: r.x, y: r.y + 1, w: r.w, h: r.h - 2 }, 'inv', active.has('inv'));

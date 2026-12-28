@@ -1649,7 +1649,17 @@ class OptionsListScreen extends MenuScreen {
     this.widgets = [...list, this.doneBtn];
   }
   back() { this.game.saveSettings(); this.game.ui.open(this.parent); }
-  drawExtra(ui) { ui.listBackground(this.top, this.bottom); }
+  drawExtra(ui) {
+    ui.listBackground(this.top, this.bottom);
+    const total = this.rows.length * 25 + 4, viewH = this.bottom - this.top;
+    if (total > viewH) {
+      const c = ui.ctx, maxScroll = Math.max(1, total - viewH), trackY = this.top + 2, trackH = viewH - 4;
+      c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(ui.w - 3, trackY, 2, trackH);
+      const thumbH = Math.max(14, Math.round(trackH * viewH / total));
+      const thumbY = trackY + Math.round((trackH - thumbH) * clamp(this.scroll / maxScroll, 0, 1));
+      c.fillStyle = 'rgba(190,210,240,0.8)'; c.fillRect(ui.w - 3, thumbY, 2, thumbH);
+    }
+  }
   wheel(ui, dy) { this.scroll += Math.sign(dy) * 25; this.place(); }
   onEsc() { this.back(); }
 }

@@ -589,11 +589,12 @@ class DataPacksScreen extends MenuScreen {
     this.layout();
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
-    const w = [];
-    const narrow = u.w < 324;
+    const u = this.game.ui, cx = u.w / 2, w = [];
+    const narrow = u.w < 326, compact = !narrow && u.h < 230;
+    this.narrowUI = narrow; this.compactUI = compact;
     if (narrow) {
-      // 窄屏：六个按钮排成三行两列
+      // 窄屏竖屏：六个按钮排成三行两列，列表在按钮上方可滚动
+      this.titleY = 4;
       const vsh = u.h < 200, bh = vsh ? 18 : 20, stp = vsh ? 22 : 24;
       const W = u.w - 12, hw = Math.floor((W - 4) / 2), by = u.h - (vsh ? 24 : 42), by2 = by - stp, by3 = by2 - stp;
       w.push({ x: 6, y: by3, w: hw, h: bh, gold: true, label: () => (this.busy || '导入 zip…'), enabled: !this.busy, onClick: () => this.pick() });
@@ -603,11 +604,31 @@ class DataPacksScreen extends MenuScreen {
       w.push({ x: 6, y: by, w: hw, h: bh, label: '全部启用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(true); this.layout(); } });
       w.push({ x: 10 + hw, y: by, w: hw, h: bh, label: '全部停用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(false); this.layout(); } });
       this.widgets = w;
-
+      this.listX = 6; this.listW = W; this.listTop = 40; this.listBottom = by3 - 4; this.rowH = 40; this.headY = 18;
+      this.visible = Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
       return;
     }
-    const bw = 80, gap = 4, n = 4, total = n * bw + (n - 1) * gap;
-    const x0 = Math.round(cx - total / 2), by = u.h - 42, by2 = by - 24;
+    let bw = 80, gap = 4, n = 4, total = n * bw + (n - 1) * gap;
+    let by, by2, x0 = Math.round(cx - total / 2), bh = 20;
+    if (compact) {
+      // 手机横屏 422×195：标题一行、四个操作一排、启用/停用一排，列表显示 3 条并可滑动
+      this.titleY = 4;
+      bh = 16; gap = 4; total = u.w - 8; bw = Math.floor((total - 3 * gap) / 4); x0 = 4;
+      by = u.h - 22; by2 = by - (bh + gap);
+      this.widgets = [
+        { x: x0, y: by2, w: bw, h: bh, gold: true, label: () => (this.busy || '导入 zip…'), enabled: !this.busy, onClick: () => this.pick() },
+        { x: x0 + bw + gap, y: by2, w: bw, h: bh, label: '开发数据包', tip: ['不用写代码：点格子做合成配方、勾方块做标签、拼命令做函数', '做完一键保存启用，也能导出 zip 分享'], onClick: () => { if (typeof DataPackDevScreen === 'function') this.game.ui.open(new DataPackDevScreen(this.game, this)); } },
+        { x: x0 + 2 * (bw + gap), y: by2, w: bw, h: bh, label: '示例包', tip: ['生成一个能直接用的示例数据包', '含配方、函数、方块标签、战利品表、进度，可照着改'], onClick: () => this.sample() },
+        { x: x0 + 3 * (bw + gap), y: by2, w: bw, h: bh, label: '完成', onClick: () => this.back() },
+        { x: 4, y: by, w: Math.floor((u.w - 12) / 2), h: bh, label: '全部启用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(true); this.layout(); } },
+        { x: 8 + Math.floor((u.w - 12) / 2), y: by, w: Math.floor((u.w - 12) / 2), h: bh, label: '全部停用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(false); this.layout(); } },
+      ];
+      this.listX = 4; this.listW = u.w - 8; this.listTop = 40; this.listBottom = by2 - 3; this.rowH = 34; this.headY = 19;
+      this.visible = Math.max(1, Math.floor((this.listBottom - this.listTop - 1) / this.rowH));
+      return;
+    }
+    this.titleY = 12;
+    by = u.h - 42; by2 = by - 24;
     w.push({ x: x0, y: by2, w: bw, h: 20, gold: true, label: () => (this.busy || '导入 zip…'), enabled: !this.busy, onClick: () => this.pick() });
     w.push({ x: x0 + bw + gap, y: by2, w: bw, h: 20, label: '开发数据包', tip: ['不用写代码：点格子做合成配方、勾方块做标签、拼命令做函数', '做完一键保存启用，也能导出 zip 分享'], onClick: () => { if (typeof DataPackDevScreen === 'function') this.game.ui.open(new DataPackDevScreen(this.game, this)); } });
     w.push({ x: x0 + 2 * (bw + gap), y: by2, w: bw, h: 20, label: '示例包', tip: ['生成一个能直接用的示例数据包', '含配方、函数、方块标签、战利品表、进度，可照着改'], onClick: () => this.sample() });
@@ -616,9 +637,9 @@ class DataPacksScreen extends MenuScreen {
     w.push({ x: x0, y: by, w: half, h: 20, label: '全部启用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(true); this.layout(); } });
     w.push({ x: x0 + half + gap, y: by, w: half, h: 20, label: '全部停用', enabled: !!DataPacks.packs.length, onClick: () => { DataPacks.setAll(false); this.layout(); } });
     this.widgets = w;
-    this.listTop = 58;
-    this.listBottom = u.h - 52;
-    this.visible = Math.max(1, Math.floor((this.listBottom - this.listTop) / 40));
+    this.listX = Math.round((u.w - Math.min(440, u.w - 24)) / 2); this.listW = Math.min(440, u.w - 24);
+    this.listTop = 54; this.listBottom = by2 - 4; this.rowH = 40; this.headY = 30;
+    this.visible = Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
   }
   back() { this.game.ui.hideInput(); this.game.ui.open(this.parent); }
   onEsc() { this.back(); }
@@ -671,51 +692,61 @@ class DataPacksScreen extends MenuScreen {
     }
   }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2, W = Math.min(440, ui.w - 24);
+    const c = ui.ctx, cx = ui.w / 2, W = this.listW, x0 = this.listX, nar = this.narrowUI, compact = this.compactUI;
     this.rows = []; this.del = [];
-    const x0 = Math.round((ui.w - W) / 2);
-    const tips = typeof fbWrap === 'function'
-      ? fbWrap('支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词；点包名看内容、导出 zip', W - 8, 2)
-      : ['支持：配方与函数'];
-    tips.forEach((l, i) => Font.center(c, l, cx, 30 + i * 10, '#A0A0A0'));
+    const tipTxt = compact ? '支持：配方、函数、标签、结构、战利品表、进度、谓词；点包名看内容、导出 zip'
+      : '支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词；点包名看内容、导出 zip';
+    let head = [];
+    if (this.busy) head = [[this.busy, '#FFFF55']];
+    else if (this.note) head = (typeof fbWrap === 'function' ? fbWrap(this.note, W - 4, 2) : [this.note]).slice(0, 2).map((t) => [t, this.noteColor]);
+    else if (!compact) head = (typeof fbWrap === 'function' ? fbWrap(tipTxt, W - 4, 2) : [tipTxt]).slice(0, 2).map((t) => [t, '#A0A0A0']);
+    else head = [[tipTxt, '#A0A0A0']];
+    head.forEach(([t, col], i) => Font.center(c, fitText(t, W), cx, this.headY + i * 10, col));
+    const topY = this.headY + head.length * 10;
+    if (compact && topY > this.listTop) { /* 紧凑屏列表固定从 40 开始，长备注优先顶部两条 */ }
+    const cnt = '共 ' + DataPacks.packs.length + ' 个' + (DataPacks.packs.length > this.visible ? ' · 滑动翻页' : '');
+    Font.draw(c, fitText(cnt, 90), ui.w - 6 - Font.width(fitText(cnt, 90)), this.titleY, '#9A9A9A');
     if (!DataPacks.packs.length) {
-      Font.center(c, '还没有数据包', cx, this.listTop + 24, '#A0A0A0');
-      Font.center(c, '点「导入 zip…」选一个原版或社区数据包', cx, this.listTop + 38, '#707070');
-      Font.center(c, '世界生成（维度 / 生物群系 / 噪声）不支持', cx, this.listTop + 52, '#606060');
+      Font.center(c, '还没有数据包', cx, this.listTop + 18, '#A0A0A0');
+      Font.center(c, fitText('点「导入 zip…」选一个原版或社区数据包', W), cx, this.listTop + 32, '#707070');
+      Font.center(c, fitText('世界生成（维度 / 生物群系 / 噪声）不支持', W), cx, this.listTop + 46, '#606060');
     } else {
       let y = this.listTop;
       const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);
       if (this.scroll > maxScroll) this.scroll = maxScroll;
       const shown = DataPacks.packs.slice(this.scroll, this.scroll + this.visible);
+      const boxH = this.rowH - 2, l0 = compact ? 2 : 3, l1 = compact ? 11 : 14, l2 = compact ? 21 : 26;
       for (const p of shown) {
-        if (y + 40 > this.listBottom) break;
+        if (y + boxH > this.listBottom) break;
         const on = p.on !== false;
-        const box = { x: x0, y, w: W, h: 38 };
-        if (ui.hit(box)) { c.fillStyle = 'rgba(255,255,255,0.08)'; c.fillRect(x0, y, W, 38); }
-        Font.draw(c, on ? '开' : '关', x0 + 3, y + 3, on ? '#55FF55' : '#808080');
-        Font.draw(c, p.name, x0 + 24, y + 3, on ? '#FFFFFF' : '#A0A0A0');
+        const box = { x: x0, y, w: W, h: boxH };
+        if (ui.hit(box)) { c.fillStyle = 'rgba(255,255,255,0.08)'; c.fillRect(x0, y, W, boxH); }
+        Font.draw(c, on ? '开' : '关', x0 + 3, y + l0, on ? '#55FF55' : '#808080');
+        Font.draw(c, fitText(p.name, W - 56), x0 + 22, y + l0, on ? '#FFFFFF' : '#A0A0A0');
         const st = p.stats || {};
         const bits = [];
         for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
         if (st.skipped) bits.push('跳过 ' + st.skipped);
-        Font.draw(c, bits.length ? bits.join(' · ') : '没有可用的内容', x0 + 24, y + 15, '#808080');
+        Font.draw(c, fitText(bits.length ? bits.join(' · ') : '没有可用的内容', W - 36), x0 + 22, y + l1, '#808080');
         const uns = Object.keys(st.unsupported || {});
-        if (uns.length) Font.draw(c, '不支持：' + uns.map((k) => k + ' ' + st.unsupported[k]).join('、'), x0 + 24, y + 27, '#707070');
-        else Font.draw(c, on ? '点一下停用' : '点一下启用', x0 + 24, y + 27, '#606060');
+        if (uns.length) Font.draw(c, fitText('不支持：' + uns.map((k) => k + ' ' + st.unsupported[k]).join('、'), W - 36), x0 + 22, y + l2, '#707070');
+        else Font.draw(c, on ? '点一下停用' : '点一下启用', x0 + 22, y + l2, '#606060');
         // 右侧的删除
-        const dr = { x: x0 + W - 26, y: y + 10, w: 22, h: 18 };
+        const dr = { x: x0 + W - 25, y: y + (compact ? 7 : 10), w: 21, h: compact ? 17 : 18 };
         c.fillStyle = 'rgba(255,80,80,0.18)'; c.fillRect(dr.x, dr.y, dr.w, dr.h);
-        Font.center(c, '删', dr.x + dr.w / 2, dr.y + 5, '#FF8888');
+        Font.center(c, '删', dr.x + dr.w / 2, dr.y + (compact ? 4 : 5), '#FF8888');
         this.rows.push(Object.assign({ p }, box));
         this.del.push(Object.assign({ p }, dr));
-        y += 40;
+        y += this.rowH;
       }
-      if (y + 20 < this.listBottom) Font.center(c, '共 ' + DataPacks.packs.length + ' 个，启用 ' + DataPacks.enabledCount() + ' 个' + (maxScroll ? '（滚轮翻页）' : ''), cx, y + 6, '#707070');
-    }
-    if (this.busy) Font.center(c, this.busy, cx, this.listBottom + 4, '#FFFF55');
-    else if (this.note) {
-      const lines = typeof fbWrap === 'function' ? fbWrap(this.note, W, 2) : [this.note];
-      lines.forEach((l, i) => Font.center(c, l, cx, this.listBottom + 2 + i * 10, this.noteColor));
+      if (DataPacks.packs.length > this.visible) {
+        // 右侧细滚动条，提示还能上下滑动
+        const trackX = x0 + W - 2, trackY = this.listTop + 1, trackH = this.listBottom - this.listTop - 3;
+        c.fillStyle = 'rgba(255,255,255,0.10)'; c.fillRect(trackX, trackY, 2, trackH);
+        const thumbH = Math.max(12, Math.floor(trackH * this.visible / DataPacks.packs.length));
+        const thumbY = trackY + Math.floor((trackH - thumbH) * (maxScroll ? this.scroll / maxScroll : 0));
+        c.fillStyle = 'rgba(180,200,230,0.75)'; c.fillRect(trackX, thumbY, 2, thumbH);
+      }
     }
   }
   wheel(ui, dy) {

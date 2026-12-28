@@ -284,25 +284,45 @@ function fmtPlayMs(ms) {
 }
 // ---- 云端存档: what is in the cloud, download / delete, the space used ----
 class CloudScreen extends MenuScreen {
-  constructor(game, parent) { super(game, '云端存档'); this.parent = parent; this.pauses = false; this.titleY = 8; this.data = null; this.local = new Map(); this.note = ''; this.noteColor = '#A0A0A0'; this.confirm = null; this.load(); }
+  constructor(game, parent) { super(game, '云端存档'); this.parent = parent; this.pauses = false; this.titleY = 8; this.data = null; this.local = new Map(); this.note = ''; this.noteColor = '#A0A0A0'; this.confirm = null; this.page = 0; this.load(); }
   say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#A0A0A0'; }
   async load() {
     try { this.data = await CloudSave.list(); for (const w of await DB.listWorlds()) this.local.set(w.id, w); }
-    catch (e) { this.data = { worlds: [], used: 0, quota: 0 }; this.say(e.message, true); }
+    catch (e) {
+      // 云端连不上时也要给完整默认值，避免页面出现 undefined 天 / 0 MB
+      this.data = { worlds: [], used: 0, quota: 50 * 1048576, remaining: 5 * 1073741824, expireDays: 5 };
+      const m = String((e && e.message) || ''); this.say(/failed to fetch|networkerror|load failed/i.test(m) ? '连不上云端服务器（可以点上面的「本站服务器」再试）' : (m || '连不上云端服务器'), true);
+    }
     if (this.game.ui.screen === this) this.layout();
   }
-  rows() { return Math.max(2, Math.floor((this.game.ui.h - 40 - 64) / 26)); }
+  narrowUI() { return this.game.ui.w < 326; }
+  rows() {
+    const u = this.game.ui;
+    if (this.narrowUI()) return Math.max(1, Math.floor((u.h - 46 - 40) / 40));
+    return Math.max(2, Math.floor((u.h - 46 - 36) / 26));
+  }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, W = (this.data && this.data.worlds) || [], n = this.rows();
+    const u = this.game.ui, cx = u.w / 2, W = (this.data && this.data.worlds) || [], n = this.rows(), nar = this.narrowUI();
+    this.narrow = nar;
+    const pages = Math.max(1, Math.ceil(W.length / n));
+    this.page = clamp(this.page || 0, 0, pages - 1);
     this.widgets = [];
-    W.slice(0, n).forEach((w, i) => {
-      const y = 36 + i * 26, l = this.local.get(w.wid), newer = !l || !l.cloud || l.cloud.rev < w.rev;
+    W.slice(this.page * n, this.page * n + n).forEach((w, j) => {
+      const l = this.local.get(w.wid), newer = !l || !l.cloud || l.cloud.rev < w.rev;
+      let dx, sx, dy, dy2;
+      if (nar) { dy = 40 + j * 40; dx = u.w - 50; sx = u.w - 50; dy2 = dy + 20; }
+      else { dy = 40 + j * 26; dx = cx + 62; sx = cx + 112; dy2 = dy; }
       this.widgets.push(
-        { x: cx + 62, y, w: 48, h: 20, label: l ? (newer ? '更新' : '已同步') : '下载', enabled: newer, tip: [l ? '用云端的版本替换这台设备上的' : '下载到这台设备'], onClick: () => this.down(w) },
-        { x: cx + 112, y, w: 48, h: 20, label: this.confirm === w.wid ? '确定？' : '删除', tip: ['只删云端的这一份，这台设备上的不动'], onClick: () => this.del(w) },
+        { x: dx, y: dy + (nar ? 2 : 0), w: 44, h: nar ? 17 : 20, label: () => l ? (newer ? '更新' : '已同步') : '下载', enabled: newer, tip: [l ? '用云端的版本替换这台设备上的' : '下载到这台设备'], onClick: () => this.down(w) },
+        { x: sx, y: dy2 + (nar ? 0 : 0), w: 44, h: nar ? 17 : 20, label: () => this.confirm === w.wid ? '确定？' : '删除', tip: ['只删云端的这一份，这台设备上的不动'], onClick: () => this.del(w) },
       );
     });
-    this.widgets.push({ x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) });
+    const single = pages <= 1, dw = single ? Math.min(200, u.w - 8) : Math.min(200, u.w - 8 - 56);
+    this.widgets.push({ x: cx - dw / 2, y: u.h - 28, w: dw, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) });
+    if (!single) {
+      this.widgets.push({ x: cx - dw / 2 - 28, y: u.h - 28, w: 24, h: 20, label: '‹', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } });
+      this.widgets.push({ x: cx + dw / 2 + 4, y: u.h - 28, w: 24, h: 20, label: '›', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } });
+    }
   }
   async down(w) {
     const l = this.local.get(w.wid);
@@ -321,26 +341,60 @@ class CloudScreen extends MenuScreen {
     try { await CloudSave.remove(w.wid); this.say('已从云端删除：' + w.name); await this.load(); } catch (e) { this.say(e.message, true); }
   }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2, D = this.data;
+    const c = ui.ctx, cx = ui.w / 2, w = ui.w, h = ui.h, D = this.data, nar = this.narrow || this.narrowUI();
     if (!D) { Font.center(c, '正在读取…', cx, 50, '#A0A0A0'); return; }
     const usedMB = (D.used / 1048576).toFixed(1), quotaMB = (D.quota / 1048576).toFixed(0);
     const remainGB = ((D.remaining || 0) / 1073741824).toFixed(1);
-    Font.center(c, `本账号已用 ${usedMB} / ${quotaMB} MB（单账号上限 50 MB，服务器空间有限）`, cx, 18, '#A0A0A0');
-    Font.center(c, `服务器总容量 5 GB，剩余约 ${remainGB} GB　·　存档 ${D.expireDays} 天未更新会自动删除（设备上的不受影响）`, cx, 30, '#808080');
-    if (!D.worlds.length) Font.center(c, '云端还没有存档：登录后玩单人世界，退出时会自动上传', cx, 60, '#A0A0A0');
-    D.worlds.slice(0, this.rows()).forEach((w, i) => {
-      const y = 36 + i * 26;
-      const exp = Number(w.expires); // (后端没给就用上传时间 + 过期天数自己算，别显示 NaN)
-      const base = Number.isFinite(exp) && exp > 0 ? exp : (Number(w.updated) || Date.now()) + (D.expireDays || 7) * 86400e3;
-      const days = Math.max(0, Math.ceil((base - Date.now()) / 86400e3));
-      const pm = fmtPlayMs(w.playMs);
-      c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 160, y, 220, 20);
-      Font.draw(c, fitText(w.name, 150), cx - 157, y + 2, '#FFFFFF');
-      const sub = `${(w.size / 1048576).toFixed(1)} MB · ${new Date(w.updated).toLocaleDateString()}${pm ? ' · ' + pm : ''} · ${w.device || ''}`;
-      Font.draw(c, fitText(sub, 214), cx - 157, y + 11, '#909090');
-      Font.draw(c, `${days}天`, cx + 34, y + 2, days <= 2 ? '#FF8080' : '#80FF80');
-    });
-    if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, ui.h - 40, this.noteColor);
+    const expDays = D.expireDays || 5, n = this.rows();
+    const pages = Math.max(1, Math.ceil(D.worlds.length / n));
+    if (nar) {
+      Font.center(c, fitText(`已用 ${usedMB} / ${quotaMB} MB`, w - 8), cx, 18, '#A0A0A0');
+      Font.center(c, fitText(`服务器剩 ${remainGB} GB · 存档 ${expDays} 天未更新自动删`, w - 8), cx, 30, '#808080');
+      if (!D.worlds.length) Font.center(c, fitText('云端还没有存档：登录后玩单人世界，退出时会自动上传', w - 12), cx, 64, '#A0A0A0');
+      D.worlds.slice(this.page * n, this.page * n + n).forEach((wld, j) => {
+        const y = 40 + j * 40;
+        const exp = Number(wld.expires);
+        const base = Number.isFinite(exp) && exp > 0 ? exp : (Number(wld.updated) || Date.now()) + expDays * 86400e3;
+        const days = Math.max(0, Math.ceil((base - Date.now()) / 86400e3));
+        const pm = fmtPlayMs(wld.playMs);
+        c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, w - 8, 36);
+        const textW = w - 66;
+        Font.draw(c, fitText(wld.name, textW - 28), 7, y + 3, '#FFFFFF');
+        const dtxt = days + '天';
+        Font.draw(c, dtxt, 7 + textW - Font.width(dtxt), y + 3, days <= 2 ? '#FF8080' : '#80FF80');
+        const ud = new Date(wld.updated);
+        const sub = `${(wld.size / 1048576).toFixed(1)} MB · ${ud.getMonth() + 1}/${ud.getDate()}`;
+        Font.draw(c, fitText(sub, textW), 7, y + 14, '#909090');
+        Font.draw(c, fitText(pm || ('设备：' + (wld.device || '未知')), textW), 7, y + 25, pm ? '#7FB7FF' : '#707070');
+      });
+    } else {
+      Font.center(c, fitText(`本账号已用 ${usedMB} / ${quotaMB} MB（单账号上限 50 MB，服务器空间有限）`, w - 8), cx, 18, '#A0A0A0');
+      Font.center(c, fitText(`服务器总容量 5 GB，剩余约 ${remainGB} GB　·　存档 ${expDays} 天未更新会自动删除（设备上的不受影响）`, w - 8), cx, 30, '#808080');
+      if (!D.worlds.length) Font.center(c, '云端还没有存档：登录后玩单人世界，退出时会自动上传', cx, 60, '#A0A0A0');
+      D.worlds.slice(this.page * n, this.page * n + n).forEach((wld, j) => {
+        const y = 40 + j * 26;
+        const exp = Number(wld.expires);
+        const base = Number.isFinite(exp) && exp > 0 ? exp : (Number(wld.updated) || Date.now()) + expDays * 86400e3;
+        const days = Math.max(0, Math.ceil((base - Date.now()) / 86400e3));
+        const pm = fmtPlayMs(wld.playMs);
+        c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 160, y, 220, 20);
+        Font.draw(c, fitText(wld.name, 150), cx - 157, y + 2, '#FFFFFF');
+        const sub = `${(wld.size / 1048576).toFixed(1)} MB · ${new Date(wld.updated).toLocaleDateString()}${pm ? ' · ' + pm : ''} · ${wld.device || ''}`;
+        Font.draw(c, fitText(sub, 214), cx - 157, y + 11, '#909090');
+        Font.draw(c, `${days}天`, cx + 34, y + 2, days <= 2 ? '#FF8080' : '#80FF80');
+      });
+    }
+    if (pages > 1) {
+      const pg = '第 ' + (this.page + 1) + '/' + pages + ' 页';
+      if (nar) Font.draw(c, pg, w - 7 - Font.width(pg), 8, '#9A9A9A');
+      else Font.draw(c, pg, w - 8 - Font.width(pg), 8, '#9A9A9A');
+    }
+    if (this.note) {
+      if (nar && typeof fbWrap === 'function') {
+        const ls = fbWrap(this.note, w - 12).slice(0, 2);
+        ls.forEach((l, i) => Font.center(c, fitText(l, w - 8), cx, h - 40 - (ls.length - 1 - i) * 10, this.noteColor));
+      } else Font.center(c, fitText(this.note, w - 8), cx, h - 40, this.noteColor);
+    }
   }
   onEsc() { this.game.ui.open(this.parent); }
 }

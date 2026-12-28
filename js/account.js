@@ -408,31 +408,34 @@ class AccountAuthScreen extends FormScreen {
     this.fields = {}; this.narrow = nar;
     if (nar) {
       const W = u.w - 8, hw = Math.floor((W - 4) / 2), sh = u.h < 260;
-      const ny = sh ? 44 : 60, py = sh ? 70 : 88, by = sh ? 96 : 116, sy = sh ? 118 : 140, ry = sh ? 138 : 158, cy = sh ? 158 : 178;
-      this.shortN = sh;
+      // 手机横屏 422×195：字段间至少留 12px，密码标签不压用户名框；备注行放到最底部
+      const ny = sh ? 32 : 56, py = sh ? 65 : 92, by = sh ? 91 : 120, sy = sh ? 113 : 144, ry = sh ? 133 : 166, cy = sh ? 155 : 188;
+      this.shortN = sh; this.titleY = sh ? 4 : 16;
+      this.noteY = sh ? 183 : u.h - 54; this.noteX = cx;
       this.addField('name', 4, ny, W, '用户名（3–16 位字母/数字/下划线）', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
       this.addField('pass', 4, py, W, '密码（4–32 位）', 32, (v) => v.slice(0, 32));
       this.widgets = [
-        { x: 4, y: by, w: hw, h: 20, gold: true, label: () => (this.busy ? '正在…' : this.register ? '注册' : '登录'), enabled: !this.busy, onClick: () => this.submit() },
-        { x: 8 + hw, y: by, w: hw, h: 20, label: () => (this.register ? '去登录' : '去注册'), enabled: !this.busy, onClick: () => { this.register = !this.register; this.title = this.register ? '注册新账号' : '账号登录'; this.layout(); } },
+        { x: 4, y: by, w: hw, h: sh ? 18 : 20, gold: true, label: () => (this.busy ? '正在…' : this.register ? '注册' : '登录'), enabled: !this.busy, onClick: () => this.submit() },
+        { x: 8 + hw, y: by, w: hw, h: sh ? 18 : 20, label: () => (this.register ? '去登录' : '去注册'), enabled: !this.busy, onClick: () => { this.register = !this.register; this.title = this.register ? '注册新账号' : '账号登录'; this.layout(); } },
         { x: 4, y: sy, w: hw, h: 17, gold: Account.store === 'cloud', label: () => '云端服务器', tip: ['账号存在云端服务器（mc-xiaopingzai-backend.netlify.app）', '换设备登录同一个账号，存档自动同步'], enabled: !this.busy, onClick: () => this.useStore('cloud') },
         { x: 8 + hw, y: sy, w: hw, h: 17, gold: Account.store === 'local', label: () => '本站服务器', tip: ['账号存在本站 api/ 目录（PHP 后端）', '云端登录不了时用这个，两边账号互不影响'], enabled: !this.busy, onClick: () => this.useStore('local') },
-        { x: 4, y: ry, w: W, h: 18, label: '返回', onClick: () => this.back() },
+        { x: 4, y: ry, w: W, h: sh ? 17 : 18, label: '返回', onClick: () => this.back() },
         { x: 4, y: cy, w: W, h: 16, label: '用识别码登录', tip: ['换个设备、或者忘了密码时用'], onClick: () => this.game.ui.open(new CodeLoginScreen(this.game, this.parent)) },
       ];
       return;
     }
-    this.shortN = false;
-    this.addField('name', cx - 110, 60, 220, '用户名（3–16 位字母/数字/下划线）', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
-    this.addField('pass', cx - 110, 88, 220, '密码（4–32 位）', 32, (v) => v.slice(0, 32));
+    this.shortN = false; this.titleY = 20;
+    this.noteY = u.h - 14; this.noteX = cx;
+    this.addField('name', cx - 110, 56, 220, '用户名（3–16 位字母/数字/下划线）', 16, (v) => v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16));
+    this.addField('pass', cx - 110, 90, 220, '密码（4–32 位）', 32, (v) => v.slice(0, 32));
     this.widgets = [
-      { x: cx - 110, y: 116, w: 108, h: 20, gold: true, label: () => (this.busy ? '正在…' : this.register ? '注册' : '登录'), enabled: !this.busy, onClick: () => this.submit() },
-      { x: cx + 2, y: 116, w: 108, h: 20, label: () => (this.register ? '已有账号？去登录' : '没有账号？注册'), enabled: !this.busy, onClick: () => { this.register = !this.register; this.title = this.register ? '注册新账号' : '账号登录'; this.layout(); } },
+      { x: cx - 110, y: 120, w: 108, h: 20, gold: true, label: () => (this.busy ? '正在…' : this.register ? '注册' : '登录'), enabled: !this.busy, onClick: () => this.submit() },
+      { x: cx + 2, y: 120, w: 108, h: 20, label: () => (this.register ? '已有账号？去登录' : '没有账号？注册'), enabled: !this.busy, onClick: () => { this.register = !this.register; this.title = this.register ? '注册新账号' : '账号登录'; this.layout(); } },
       // 两个存储位置：云端（另一个站点）或本站（这台机器上的 api/）
-      { x: cx - 34, y: 140, w: 84, h: 17, gold: Account.store === 'cloud', label: () => '云端服务器', tip: ['账号存在云端服务器（mc-xiaopingzai-backend.netlify.app）', '换设备登录同一个账号，存档自动同步'], enabled: !this.busy, onClick: () => this.useStore('cloud') },
-      { x: cx + 56, y: 140, w: 84, h: 17, gold: Account.store === 'local', label: () => '本站服务器', tip: ['账号存在本站 api/ 目录（PHP 后端）', '云端登录不了时用这个，两边账号互不影响'], enabled: !this.busy, onClick: () => this.useStore('local') },
-      { x: cx - 100, y: 158, w: 200, h: 18, label: '返回', onClick: () => this.back() },
-      { x: cx - 100, y: 178, w: 200, h: 16, label: '用识别码登录', tip: ['换个设备、或者忘了密码时用'], onClick: () => this.game.ui.open(new CodeLoginScreen(this.game, this.parent)) },
+      { x: cx - 34, y: 146, w: 84, h: 17, gold: Account.store === 'cloud', label: () => '云端服务器', tip: ['账号存在云端服务器（mc-xiaopingzai-backend.netlify.app）', '换设备登录同一个账号，存档自动同步'], enabled: !this.busy, onClick: () => this.useStore('cloud') },
+      { x: cx + 56, y: 146, w: 84, h: 17, gold: Account.store === 'local', label: () => '本站服务器', tip: ['账号存在本站 api/ 目录（PHP 后端）', '云端登录不了时用这个，两边账号互不影响'], enabled: !this.busy, onClick: () => this.useStore('local') },
+      { x: cx - 100, y: 166, w: 200, h: 18, label: '返回', onClick: () => this.back() },
+      { x: cx - 100, y: 188, w: 200, h: 16, label: '用识别码登录', tip: ['换个设备、或者忘了密码时用'], onClick: () => this.game.ui.open(new CodeLoginScreen(this.game, this.parent)) },
     ];
   }
   useStore(v) {
@@ -459,12 +462,12 @@ class AccountAuthScreen extends FormScreen {
     this.drawFields(ui);
     const c = ui.ctx;
     if (this.narrow) {
-      if (!this.shortN) Font.center(c, fitText('上面两个服务器都能注册、都能联机', ui.w - 8), ui.w / 2, 202, '#9AD0FF');
+      if (!this.shortN) Font.center(c, fitText('上面两个服务器都能注册、都能联机', ui.w - 8), ui.w / 2, 214, '#9AD0FF');
       return;
     }
-    Font.draw(c, '存储位置：', ui.w / 2 - 110, 144, '#B0B0B0');
+    Font.draw(c, '存储位置：', ui.w / 2 - 110, 150, '#B0B0B0');
     const cloud = Account.store === 'cloud';
-    Font.center(c, '账号存哪边由这里切换：两个都能注册、都能联机', ui.w / 2, 202, '#9AD0FF');
+    if (ui.h >= 250) Font.center(c, '账号存哪边由这里切换：两个都能注册、都能联机', ui.w / 2, 214, '#9AD0FF');
   }
 }
 class CodeLoginScreen extends FormScreen {

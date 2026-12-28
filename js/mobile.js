@@ -194,6 +194,17 @@ Object.assign(TOUCH_ICONS, {
   // (fixed by default; 动态摇杆 - the centre where the thumb lands - is the setting: the user, 11-03)
   const stickFixed = (g) => g.settings.touchStickDyn !== true, pushSprint = (g) => g.settings.touchPushSprint !== false;
   const classic = (g) => g.settings.touchClassic === true;
+  // 窄屏竖屏（约 195×422）：原来的按钮尺寸被横屏公式压到 8～12 像素，根本点不到。
+  // 这里给窄屏单独一套按钮基准大小，位置在 P.layout 里重新摆。
+  const met = P.metrics;
+  P.metrics = function () {
+    const M = met.call(this);
+    if (this.ui.w < 320 && this.ui.h > this.ui.w) {
+      const B = Math.round(clamp(this.ui.w * 0.154, 26, 34));
+      return { B, m: Math.max(3, Math.round(B * 0.3)), gp: Math.max(1, Math.round(B * 0.06)), W: M.W, H: M.H };
+    }
+    return M;
+  };
   const lay = P.layout;
   P.layout = function () {
     const L = lay.call(this), g = this.g, { W, H } = this.metrics(), { B, gp } = L, m = Math.max(3, Math.round(B * 0.3)), st = g.settings;
@@ -225,6 +236,23 @@ Object.assign(TOUCH_ICONS, {
     if (L.stickHome) { L.stickHome.x += sf.l; L.stickHome.y -= sf.b; L.stickZone.x += sf.l; }
     if (L.sneak) { L.sneak.x += sf.l; L.sneak.y -= sf.b; }
     if (L.hotbar) { L.hotbar.y -= sf.b; L.inv.y -= sf.b; }
+    if (W < 320 && H > W) {
+      // 窄屏竖屏：顶部 7 个入口排成一行避到小地图左边；摇杆、攻击/使用/跳跃抬到快捷栏上方
+      const tb = 17, tg = 1;
+      ['map', 'seed', 'f3', 'emote', 'view', 'chat', 'pause'].forEach((id, i) => { L[id] = { x: 4 + i * (tb + tg), y: 4, w: tb, h: tb }; });
+      L.stickHome = { x: m + L.stickR, y: H - 33 - L.stickR };
+      L.stickZone = { x: 0, y: Math.round(H * 0.40), w: Math.min(W, L.stickHome.x + L.stickR + 16), h: H - Math.round(H * 0.40) };
+      L.sneak = { x: 8, y: 270, w: B, h: B };
+      const bx2 = W - m - 2 * B - gp, bx1 = W - m - B;
+      L.attack = { x: bx2, y: 319, w: B, h: B };
+      L.use = { x: bx1, y: 319, w: B, h: B };
+      L.jump = { x: bx1, y: 351, w: B, h: B };
+      if (L.sprint) L.sprint = { x: bx2, y: 351, w: B, h: B };
+      L.inv = { x: W - 24, y: 262, w: 22, h: 20 };
+      if (L.players) L.players = { x: W - 24, y: 238, w: 22, h: 18 };
+      if (L.interact) L.interact.y = 286;
+      L.chatLift = 150;
+    }
     // the player's own arrangement (the layout editor): offsets per control
     const off = st.touchLayout || {};
     const dp0 = L.dpad && L.x0 > -1e3 ? { x: L.dpad.x, y: L.dpad.y } : null;
@@ -526,28 +554,31 @@ class TouchLayoutScreen extends MenuScreen {
     this.narrowTL = nar;
     let infoY = 30, selY = 44;
     if (nar) {
-      const hw = Math.floor((u.w - 12) / 2);
+      // 窄屏竖屏：顶部一行触控入口 + 右上小地图，编辑按钮放到小地图下方，避免和它们叠在一起
+      const safeW = u.w - 8, hw = Math.floor((safeW - 3) / 2), ty = 68;
       this.widgets = [
-        { x: 4, y: 4, w: hw, h: 18, label: '重置布局', tip: ['所有按钮回到默认的位置和大小'], onClick: () => { g.settings.touchLayout = {}; g.settings.touchScale = {}; this.layout(); } },
-        { x: u.w - 4 - hw, y: 4, w: hw, h: 18, label: '保存布局', gold: true, onClick: () => this.save() },
+        { x: 4, y: ty, w: hw, h: 18, label: '重置布局', tip: ['所有按钮回到默认的位置和大小'], onClick: () => { g.settings.touchLayout = {}; g.settings.touchScale = {}; this.layout(); } },
+        { x: 4 + hw + 3, y: ty, w: hw, h: 18, label: '保存布局', gold: true, onClick: () => this.save() },
       ];
-      if (!this.done) this.widgets.push({ x: 4, y: 24, w: u.w - 8, h: 18, label: '不保存返回', onClick: () => this.discard() });
-      infoY = this.done ? 30 : 47; selY = infoY + 14;
+      if (!this.done) this.widgets.push({ x: 4, y: ty + 21, w: safeW, h: 18, label: '不保存返回', onClick: () => this.discard() });
+      infoY = this.done ? ty + 24 : ty + 44; selY = infoY + 14;
     } else {
-      this.widgets = [
-        { x: cx - 154, y: 6, w: 100, h: 18, label: '重置布局', tip: ['所有按钮回到默认的位置和大小'], onClick: () => { g.settings.touchLayout = {}; g.settings.touchScale = {}; this.layout(); } },
-        { x: cx - 50, y: 6, w: 100, h: 18, label: '保存布局', gold: true, onClick: () => this.save() },
-      ];
-      if (!this.done) this.widgets.push({ x: cx + 54, y: 6, w: 100, h: 18, label: '不保存返回', onClick: () => this.discard() });
+      // 左上角排布，避开右上角的触控快捷按钮（小地图 / 种子地图 / 视角 / 聊天 / 暂停）
+      const n = this.done ? 2 : 3, bw = 86, gap = 4, by = 4;
+      this.widgets = [{ x: 4, y: by, w: bw, h: 18, label: '重置布局', tip: ['所有按钮回到默认的位置和大小'], onClick: () => { g.settings.touchLayout = {}; g.settings.touchScale = {}; this.layout(); } }];
+      this.widgets.push({ x: 4 + bw + gap, y: by, w: bw, h: 18, label: '保存布局', gold: true, onClick: () => this.save() });
+      if (!this.done) this.widgets.push({ x: 4 + 2 * (bw + gap), y: by, w: bw, h: 18, label: '不保存返回', onClick: () => this.discard() });
+      infoY = 26; selY = 40;
     }
     this.infoY = infoY;
     // the chosen control's size
     if (this.sel) {
       const id = this.sel, y = selY;
+      const bx = nar ? 4 : cx - 92, bw = nar ? 28 : 30, lx = nar ? 36 : cx - 60, lw = nar ? u.w - 72 : 120, rx = nar ? u.w - 32 : cx + 62;
       this.widgets.push(
-        { x: cx - 92, y, w: 30, h: 18, label: '－', enabled: this.scaleOf(id) > 0.5, onClick: () => { this.setScale(id, this.scaleOf(id) - 0.1); this.layout(); } },
-        { x: cx - 60, y, w: 120, h: 18, label: () => '大小：' + Math.round(this.scaleOf(this.sel) * 100) + '%', enabled: false },
-        { x: cx + 62, y, w: 30, h: 18, label: '＋', enabled: this.scaleOf(id) < 4, onClick: () => { this.setScale(id, this.scaleOf(id) + 0.1); this.layout(); } },
+        { x: bx, y, w: bw, h: 18, label: '－', enabled: this.scaleOf(id) > 0.5, onClick: () => { this.setScale(id, this.scaleOf(id) - 0.1); this.layout(); } },
+        { x: lx, y, w: lw, h: 18, label: () => '大小：' + Math.round(this.scaleOf(this.sel) * 100) + '%', enabled: false },
+        { x: rx, y, w: bw, h: 18, label: '＋', enabled: this.scaleOf(id) < 4, onClick: () => { this.setScale(id, this.scaleOf(id) + 0.1); this.layout(); } },
       );
     }
   }
@@ -564,12 +595,16 @@ class TouchLayoutScreen extends MenuScreen {
   mouseUp() { if (this.drag) this.drag = null; }
   drawExtra(ui) {
     const c = ui.ctx, R = this.rects(), names = { stick: '摇杆', dpad: '方向键', sneak: '潜行', jump: '跳跃', descend: '下降', sprint: '疾跑', attack: '攻击', use: '使用', interact: '互动', inv: '背包', pause: '暂停', chat: '聊天', emote: '快捷聊天', seed: '种子地图', map: '小地图', f3: 'F3', view: '视角' };
-    Font.center(c, fitText(this.sel ? '拖动按钮换位置；用 － ＋ 调这个按钮的大小' : '拖动按钮到顺手的位置；点一个按钮可以调它的大小', ui.w - 8), ui.w / 2, this.infoY !== undefined ? this.infoY : 30, '#FFFFFF');
+    const shortNames = { pause: '暂停', chat: '聊天', emote: '表情', seed: '世界', map: '小图', f3: 'F3', view: '视角' };
+    const compact = !this.narrowTL && ui.h < 230;
+    const infoTxt = this.sel ? '拖动按钮换位置；用 － ＋ 调这个按钮的大小' : '拖动按钮到顺手的位置；点一个按钮可以调它的大小';
+    if (compact) Font.center(c, fitText(infoTxt, 266), 136, this.infoY !== undefined ? this.infoY : 30, '#FFFFFF');
+    else Font.center(c, fitText(infoTxt, ui.w - 8), ui.w / 2, this.infoY !== undefined ? this.infoY : 30, '#FFFFFF');
     for (const id in R) {
       const r = R[id];
       c.fillStyle = this.drag && this.drag.id === id ? 'rgba(255,210,74,0.5)' : this.sel === id ? 'rgba(255,210,74,0.3)' : 'rgba(255,255,255,0.25)'; c.fillRect(r.x, r.y, r.w, r.h);
       c.strokeStyle = '#FFD24A'; c.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-      Font.center(c, names[id], r.x + r.w / 2, r.y + r.h / 2 - 4, '#FFFFFF');
+      Font.center(c, r.w < 30 && shortNames[id] ? shortNames[id] : names[id], r.x + r.w / 2, r.y + r.h / 2 - 4, '#FFFFFF');
     }
   }
   onEsc() { if (this.done) this.save(); else this.discard(); }

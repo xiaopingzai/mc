@@ -1192,7 +1192,7 @@ class FormScreen extends MenuScreen {
       ui.nine(active ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
       if (!active) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + 6, '#E0E0E0');
     }
-    if (this.note) Font.center(c, this.note, this.noteX != null ? this.noteX : ui.w / 2, this.noteY != null ? this.noteY : ui.h - 52, this.noteColor);
+    if (this.note) Font.center(c, fitText(this.note, ui.w - 8), this.noteX != null ? this.noteX : ui.w / 2, this.noteY != null ? this.noteY : ui.h - 52, this.noteColor);
   }
   say(text, bad) { this.note = text; this.noteColor = bad ? '#FF6060' : '#A0A0A0'; }
   back() { this.game.ui.hideInput(); this.game.ui.open(this.parent || new TitleScreen(this.game)); }
@@ -1736,10 +1736,14 @@ class DirectConnectScreen extends MenuScreen {
         if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, 132, this.busy ? '#C0C0C0' : '#FF6060');
         return;
       }
-      if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, 216, this.busy ? '#C0C0C0' : '#FF6060');
-      Font.center(c, fitText('服务器装 OpusBridge 插件后，直接填 IP 就能连', ui.w - 8), cx, 178, '#808080');
-      Font.center(c, fitText('端口不是 25565：填一次 IP:端口，之后只填 IP 也会记住', ui.w - 8), cx, 190, '#808080');
-      Font.center(c, fitText('第一次开服点上面的开发指南看步骤', ui.w - 8), cx, 202, '#808080');
+      const hints = ['服务器装 OpusBridge 插件后，直接填 IP 就能连', '端口不是 25565：填一次 IP:端口，之后只填 IP 也会记住', '第一次开服点上面的开发指南看步骤'];
+      let hy = 176;
+      for (const t of hints) {
+        const ls = typeof fbWrap === 'function' ? fbWrap(t, ui.w - 12) : [t];
+        for (const l of ls) { Font.center(c, fitText(l, ui.w - 8), cx, hy, '#808080'); hy += 10; }
+        hy += 2;
+      }
+      if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, Math.max(hy + 4, 216), this.busy ? '#C0C0C0' : '#FF6060');
       return;
     }
     if (vsh) {

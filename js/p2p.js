@@ -2776,7 +2776,9 @@ class LocalRoomScreen extends FormScreen {
       { x: bx + hw + 4, y: u.h - 54, w: hw, h: 20, label: '随机邀请码', onClick: () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 8; i++) s += A[(Math.random() * A.length) | 0]; this.code = s; this.layout(); } },
       { x: bx, y: u.h - 28, w: bw, h: 20, label: '返回', onClick: () => this.back() },
     ];
-    if (u.h >= 230) this.widgets.push({ x: bx, y: this.weak ? 132 : 118, w: bw, h: 18, label: () => '联机方式：' + p2pModeLabel(), tip: p2pModeTip(), onClick: () => { p2pCycleMode(); this.layout(); } });
+    const card = this.cardInfo();
+    const modeY = card.y + card.h + 6;
+    if (u.h >= 230 && modeY + 18 + 13 <= u.h - 82) this.widgets.push({ x: bx, y: modeY, w: bw, h: 18, label: () => '联机方式：' + p2pModeLabel(), tip: p2pModeTip(), onClick: () => { p2pCycleMode(); this.layout(); } });
     // 手机上打开开房页不再自动聚焦邀请码：旧版会立刻弹输入法，底部按钮被键盘顶住，看起来像退不出去。
     if (!(typeof TouchDevice !== 'undefined' && (TouchDevice.kind === 'phone' || TouchDevice.kind === 'tablet'))) this.focus('code');
   }
@@ -2795,15 +2797,45 @@ class LocalRoomScreen extends FormScreen {
       g.ui.open(new LocalRoomErrorScreen(g, this.parent, e && e.message ? e.message : '连不上游戏服务器', this.code));
     }
   }
+  cardInfo() {
+    const u = this.game.ui, short = u.h < 260;
+    const w = short ? Math.max(40, u.w - 12) : Math.min(340, u.w - 12);
+    const x = Math.floor((u.w - w) / 2);
+    const raw = short
+      ? [['联机房间由房主浏览器运行世界，朋友用邀请码加入。', '#FFD24A'],
+         ['手机开房更耗电、发热；切后台、关游戏或断网会让全房断开。', '#FF8080'],
+         ['建议电脑 + 稳定 Wi-Fi，最多 4 人，同一 Wi-Fi 也可局域网直连。', '#A0A0A0'],
+         ['下界 / 末地可一起去（有人进传送门全房跟随），朋友背包存进你的存档。', '#A0A0A0']]
+      : [['联机房间由房主浏览器运行整个世界，朋友通过邀请码加入：', '#FFD24A'],
+         ['手机 / 电脑会更耗电、发热，人多时可能卡顿；你的网络不好时，其他人也会卡；', '#FFFFFF'],
+         ['你关掉游戏、切到后台或者断网，房间里所有人都会被断开。', '#FF8080'],
+         ['建议：用电脑 + 有线或稳定的 Wi-Fi。联机房间最多 4 人（含你），同一 Wi-Fi 也可局域网直连。', '#A0A0A0'],
+         ['下界 / 末地也能一起去：房里任何一个人进传送门（或输入 /tpdim），全房间会一起切到那个维度；朋友的背包会保存在你的存档里。', '#A0A0A0']];
+    const lines = [], maxW = w - 12;
+    for (const [t, col] of raw) {
+      let s = t;
+      while (s.length) {
+        let n = s.length;
+        while (n > 1 && Font.width(s.slice(0, n)) > maxW) n--;
+        lines.push({ t: s.slice(0, n), col }); s = s.slice(n);
+      }
+    }
+    const weakTxt = this.weak ? (TouchDevice.kind === 'phone' ? '手机上开房容易发热，切后台或锁屏都可能让全房断开' : '当前设备帧率偏低，不太推荐开本地房间') : '';
+    let h = 12 + lines.length * 10 + (weakTxt ? 12 : 0);
+    const maxH = Math.max(40, u.h - 119);
+    if (h > maxH) h = maxH;
+    return { x, y: 20, w, h, lines, weakTxt };
+  }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2, w = Math.min(340, ui.w - 16), x = Math.floor(cx - w / 2);
-    drawCard(c, x, 22, w, 92, true);
-    const lines = [['联机房间由房主浏览器运行整个世界，朋友通过邀请码加入：', '#FFD24A'], ['手机 / 电脑会更耗电、发热，人多时可能卡顿；你的网络不好时，其他人也会卡；', '#FFFFFF'],
-      ['你关掉游戏、切到后台或者断网，房间里所有人都会被断开。', '#FF8080'], ['建议：用电脑 + 有线或稳定的 Wi-Fi。联机房间最多 4 人（含你），同一 Wi-Fi 也可局域网直连。', '#A0A0A0'],
-      ['下界 / 末地也能一起去：房里任何一个人进传送门（或输入 /tpdim），全房间会一起切到那个维度；朋友的背包会保存在你的存档里。', '#A0A0A0']];
-    let y = 28;
-    for (const [t, col] of lines) { let s = t; while (s.length) { let n = s.length; while (n > 1 && Font.width(s.slice(0, n)) > w - 12) n--; Font.draw(c, s.slice(0, n), x + 6, y, col); s = s.slice(n); y += 10; } }
-    if (this.weak) Font.center(c, fitText(TouchDevice.kind === 'phone' ? '在手机上开房间不太推荐：发热和后台断开都很常见' : '你的设备现在帧率偏低，不太推荐开本地房间', ui.w - 8), cx, 118, '#FF8080');
+    const c = ui.ctx, C = this.cardInfo();
+    drawCard(c, C.x, C.y, C.w, C.h, true);
+    let y = C.y + 6;
+    const maxY = C.y + C.h - 4;
+    for (const ln of C.lines) {
+      if (y + 8 > maxY) break;
+      Font.draw(c, ln.t, C.x + 6, y, ln.col); y += 10;
+    }
+    if (C.weakTxt && y + 8 <= maxY + 1) Font.draw(c, fitText(C.weakTxt, C.w - 12), C.x + 6, Math.min(y + 1, maxY - 8), '#FF8080');
     this.drawFields(ui);
   }
 }
@@ -2977,10 +3009,27 @@ class RoomSettingsScreen extends FormScreen {
     if (g.net || g.p2pGuest) return;
     const b = this.widgets.find((w) => typeof w.label === 'function' && String(w.label()).startsWith('模式：'));
     if (!b) return;
-    // (the game-mode button gives up half of its width)
-    b.w = 48;
-    this.widgets.push({ x: b.x + 50, y: b.y, w: 48, h: 20, gold: !g.p2pHost, label: g.p2pHost ? '房间…' : '开房间', tip: g.p2pHost ? ['联机房间：邀请码、局域网地址、在场的人'] : ['开一个联机房间，朋友用邀请码加入你的世界（最多 4 人）'],
-      onClick: () => onlineGate(g, () => g.ui.open(g.p2pHost ? new LocalRoomStatusScreen(g, this) : new LocalRoomScreen(g, this)), this) });
+    // 手机窄屏（竖屏 195 宽）：模式和开房间各占半行，接在“选项…”下面；
+    // 横屏 422×195 / 桌面：和“选项…”并排三列，避免“模式：生存”和“开房间”重叠
+    const u = this.game.ui, cx = u.w / 2, opt = this.widgets.find((w) => w.label === '选项…');
+    let rb;
+    if (u.w < 320) {
+      const W = u.w - 12, hw = Math.floor((W - 4) / 2);
+      b.x = 6; b.w = hw;
+      rb = { x: 10 + hw, y: b.y, w: hw, h: b.h };
+    } else {
+      const left = cx - 102, ow = 66, mw = 68, rw = 66, gap = 2;
+      if (opt && opt.y === b.y) {
+        opt.x = left; opt.w = ow;
+        b.x = left + ow + gap; b.w = mw;
+        rb = { x: left + ow + gap + mw + gap, y: b.y, w: rw, h: b.h };
+      } else {
+        b.w = 98;
+        rb = { x: b.x + 100, y: b.y, w: 98, h: b.h };
+      }
+    }
+    this.widgets.push(Object.assign(rb, { gold: !g.p2pHost, label: g.p2pHost ? '房间…' : '开房间', tip: g.p2pHost ? ['联机房间：邀请码、局域网地址、在场的人'] : ['开一个联机房间，朋友用邀请码加入你的世界（最多 4 人）'],
+      onClick: () => onlineGate(g, () => g.ui.open(g.p2pHost ? new LocalRoomStatusScreen(g, this) : new LocalRoomScreen(g, this)), this) }));
   };
   // 公开房间：server.js 的 /api/public、PHP 的 p2p.php?action=public，再并上大厅 MQTT 公告（房主每 15 秒刷新）。
   const p2pWithTO = (p, ms, fb) => Promise.race([Promise.resolve(p).catch((e) => ({ err: e })), new Promise((r) => setTimeout(() => r(fb), ms))]);
