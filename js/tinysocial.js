@@ -166,17 +166,19 @@
     }
     layout() {
       const u = this.game.ui, cx = u.w / 2, y = Math.floor(u.h / 2) + 26, self = this;
+      const bw = Math.min(98, Math.floor((u.w - 12) / 2)), x1 = Math.round(cx - bw - 2), x2 = Math.round(cx + 2);
       this.widgets = [];
       if (this.isFriend && this.friend) {
         this.widgets.push(
-          { x: cx - 102, y, w: 98, h: 20, gold: true, label: '发消息', onClick: () => { try { u.hideInput(); } catch (e) {} u.open(new FriendChatScreen(self.game, self, self.friend, identity())); } },
-          { x: cx + 4, y, w: 98, h: 20, label: '关闭', onClick: () => self.back() });
+          { x: x1, y, w: bw, h: 20, gold: true, label: '发消息', onClick: () => { try { u.hideInput(); } catch (e) {} u.open(new FriendChatScreen(self.game, self, self.friend, identity())); } },
+          { x: x2, y, w: bw, h: 20, label: '关闭', onClick: () => self.back() });
       } else if (this.isSelf) {
-        this.widgets.push({ x: cx - 50, y, w: 100, h: 20, label: '关闭', onClick: () => self.back() });
+        const sw = Math.min(100, u.w - 12);
+        this.widgets.push({ x: Math.round(cx - sw / 2), y, w: sw, h: 20, label: '关闭', onClick: () => self.back() });
       } else {
         this.widgets.push(
-          { x: cx - 102, y, w: 98, h: 20, gold: true, enabled: !this.busy && !this.loading, label: this.busy ? '…' : '加为好友', onClick: () => self.add() },
-          { x: cx + 4, y, w: 98, h: 20, label: '关闭', onClick: () => self.back() });
+          { x: x1, y, w: bw, h: 20, gold: true, enabled: !this.busy && !this.loading, label: this.busy ? '…' : '加为好友', onClick: () => self.add() },
+          { x: x2, y, w: bw, h: 20, label: '关闭', onClick: () => self.back() });
       }
     }
     add() {
@@ -701,12 +703,13 @@
     }
     layout() {
       const u = this.game.ui, cx = u.w / 2, hy = Math.floor(u.h / 2), W = Math.min(u.w - 16, 320), x = Math.floor(cx - W / 2), self = this;
+      const bw = Math.min(98, Math.floor((u.w - 12) / 2)), x1 = Math.round(cx - bw - 2), x2 = Math.round(cx + 2);
       this.fields = {};
       this.addField('roomCode', x, hy - 18, W, '房间号（邀请码，3~8 位）', 8, (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8));
       this.addField('text', x, hy + 22, W, '附带留言（可选）', 80);
       this.widgets = [
-        { x: cx - 102, y: hy + 56, w: 98, h: 20, gold: true, enabled: !this.busy, label: this.busy ? '发送中…' : '发送邀请卡', onClick: () => self.send() },
-        { x: cx + 4, y: hy + 56, w: 98, h: 20, label: '取消', onClick: () => self.back() }];
+        { x: x1, y: hy + 56, w: bw, h: 20, gold: true, enabled: !this.busy, label: this.busy ? '发送中…' : '发送邀请卡', onClick: () => self.send() },
+        { x: x2, y: hy + 56, w: bw, h: 20, label: '取消', onClick: () => self.back() }];
     }
     back() { try { this.game.ui.hideInput(); } catch (e) {} this.game.ui.open(this.parent || new TitleScreen(this.game)); }
     onEsc() { this.back(); }

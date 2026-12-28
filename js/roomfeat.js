@@ -1289,7 +1289,7 @@
       const short = Hh < 230;
       const cell = short ? 17 : 18, gridW = cell * 9 + 1;
       this.short = short; this.cell = cell; this.gridW = gridW;
-      this.gridX = Math.floor((W - gridW) / 2); this.gridY = short ? 50 : 48;
+      this.gridX = Math.floor((W - gridW) / 2); this.gridY = short ? 50 : (narrow ? 70 : 48);
       const self = !e || e.self;
       const rows = [];
       if (e && !self) {
@@ -1339,22 +1339,33 @@
       if (!e) { Font.center(c, '该玩家已离开', ui.w / 2, 90, '#FF5555'); return; }
       const minY = g.world.minY || 0;
       const short = this.short || ui.h < 230;
+      const nar = !short && ui.w < 320;
       const ly1 = short ? 19 : 20, ly2 = short ? 29 : 30, ly3 = short ? 38 : 40;
       const pos = e.pos ? `${e.pos[0].toFixed(1)} / ${(e.pos[1] + minY).toFixed(1)} / ${e.pos[2].toFixed(1)}` : '位置未知';
       const dim = dimLabel(g, e.dim);
       const dist = Math.round(entryDist(g, e));
-      Font.center(c, fitText(`[${roleTagOf(e)}] ${e.name}　${pos}　${dim}　距你 ${dist}m`, ui.w - 8), ui.w / 2, ly1, '#FFE27A');
       const hp = e.health != null ? Number(e.health).toFixed(1) + '/' + (e.maxHealth || 20) : '?';
       const food = e.food != null ? Math.round(e.food) + '/20' : '?';
       const ping = e.ping != null ? Math.round(e.ping) + 'ms' : '—';
-      Font.center(c, fitText(`生命 ${hp}　饥饿 ${food}　模式 ${e.mode != null ? e.mode : '—'}　延迟 ${ping}　XP ${e.xp != null ? Math.round(e.xp) : '—'}`, ui.w - 8), ui.w / 2, ly2, '#C8C8C8');
+      let invY = ly3;
+      if (nar) {
+        // 手机竖屏：状态拆成四行，位置、血量/饥饿/模式/延迟不再挤在一行被截断
+        const modeCn = ({ survival: '生存', creative: '创造', adventure: '冒险', spectator: '旁观' })[e.mode] || (e.mode != null ? e.mode : '—');
+        Font.center(c, fitText(`[${roleTagOf(e)}] ${e.name}　${dim}　距你 ${dist}m`, ui.w - 8), ui.w / 2, 22, '#FFE27A');
+        Font.center(c, fitText(`位置 ${pos}`, ui.w - 8), ui.w / 2, 34, '#C8C8C8');
+        Font.center(c, fitText(`生命 ${hp}　饥饿 ${food}　${modeCn}　${ping}`, ui.w - 8), ui.w / 2, 46, '#C8C8C8');
+        invY = 58;
+      } else {
+        Font.center(c, fitText(`[${roleTagOf(e)}] ${e.name}　${pos}　${dim}　距你 ${dist}m`, ui.w - 8), ui.w / 2, ly1, '#FFE27A');
+        Font.center(c, fitText(`生命 ${hp}　饥饿 ${food}　模式 ${e.mode != null ? e.mode : '—'}　延迟 ${ping}　XP ${e.xp != null ? Math.round(e.xp) : '—'}`, ui.w - 8), ui.w / 2, ly2, '#C8C8C8');
+      }
       const inv = e.inv;
       if (Array.isArray(inv)) {
         const sm = summarizeInv(inv);
         const txt = `物品 ${sm.kinds}种/${sm.count}件：` + (sm.top.slice(0, 5).join(' ') || '空');
-        Font.center(c, fitText(txt, ui.w - 8), ui.w / 2, ly3, '#A8D8FF');
+        Font.center(c, fitText(txt, ui.w - 8), ui.w / 2, invY, '#A8D8FF');
       } else {
-        Font.center(c, e.self ? '物品栏读取中…' : (g.p2pHost ? '物品栏：尚未同步（点击刷新，房客需在房间内）' : '物品栏：仅房主可查看，房客看不到其他人背包'), ui.w / 2, ly3, '#FFAA55');
+        Font.center(c, fitText(e.self ? '物品栏读取中…' : (g.p2pHost ? '物品栏：尚未同步（点击刷新，房客需在房间内）' : '物品栏：仅房主可查看，房客看不到其他人背包'), ui.w - 8), ui.w / 2, invY, '#FFAA55');
       }
       // 物品栏网格：3 行主背包 + 快捷栏，共 36 格
       const cell = this.cell, gx = this.gridX, gy = this.gridY;

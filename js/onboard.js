@@ -319,7 +319,20 @@ class QualityScreen extends MenuScreen {
   }
   cardRects() {
     // (both rows as wide as the longer one; each row centred)
-    const u = this.game.ui, n = Math.max(QUALITY_CARDS.length, SHADER_CARDS.length), w = Math.min(90, Math.floor((u.w - 20) / n) - 4), h = 36;
+    const u = this.game.ui, h = 36;
+    if (u.w < 320) {
+      const gap = 4, w = Math.floor((u.w - 12 - gap) / 2), cols = 2;
+      const x0 = Math.floor((u.w - (2 * w + gap)) / 2), x1 = x0 + w + gap;
+      const qRows = Math.ceil(QUALITY_CARDS.length / cols), sRows = Math.ceil(SHADER_CARDS.length / cols);
+      const qh = qRows * h + (qRows - 1) * gap, sh = sRows * h + (sRows - 1) * gap;
+      const y2 = u.h - 46 - sh, y1 = y2 - 14 - qh;
+      const at = (i) => ({ x: i % 2 ? x1 : x0, y: 0 });
+      return {
+        q: QUALITY_CARDS.map((c, i) => ({ ...c, ...at(i), y: y1 + Math.floor(i / 2) * (h + gap), w, h })),
+        s: SHADER_CARDS.map((c, i) => ({ ...c, ...at(i), y: y2 + Math.floor(i / 2) * (h + gap), w, h })),
+      };
+    }
+    const n = Math.max(QUALITY_CARDS.length, SHADER_CARDS.length), w = Math.min(90, Math.floor((u.w - 20) / n) - 4);
     const x0 = (k) => Math.floor(u.w / 2 - (k * w + (k - 1) * 4) / 2);
     const y1 = u.h - 2 * h - 54, y2 = y1 + h + 14;
     return {
@@ -329,7 +342,7 @@ class QualityScreen extends MenuScreen {
   }
   layout() {
     const u = this.game.ui, cx = u.w / 2, R = this.cardRects();
-    this.widgets = [{ x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }];
+    this.widgets = [{ x: 4, y: 4, w: u.w < 320 ? 42 : 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }];
     if (this.phase !== 'pick') return;
     for (const c of R.q) this.widgets.push({ x: c.x, y: c.y, w: c.w, h: c.h, label: '', card: c, kind: 'q', onClick: () => { this.q = c.id; this.apply(); } });
     for (const c of R.s) this.widgets.push({ x: c.x, y: c.y, w: c.w, h: c.h, label: '', card: c, kind: 's', enabled: this.fxOk || c.lv === 0, onClick: () => { this.sh = c.lv; this.apply(); } });
@@ -339,18 +352,18 @@ class QualityScreen extends MenuScreen {
   draw(ui) {
     this.tick();
     const c = ui.ctx, cx = ui.w / 2, R = this.cardRects();
-    // the top: what was found
-    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(0, 0, ui.w, 42);
-    Font.center(c, '选择画质和光影（上面就是实时画面）', cx, 4, '#FFFFFF');
+    // the top: what was found (手机窄屏：标题一行、信息一行，别互相盖住)
+    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(0, 0, ui.w, 48);
+    Font.center(c, ui.w < 320 ? '画质与光影' : '选择画质和光影（上面就是实时画面）', cx, 4, '#FFFFFF');
     const hw = this.hw, info = `${hw.gpu.replace(/^ANGLE \(|\)$/g, '').slice(0, 48)}${hw.cores ? ' · ' + hw.cores + ' 线程' : ''}${hw.mem ? ' · ' + hw.mem + ' GB 内存' : ''}`;
     if (this.phase === 'detect') {
       const lv = this.levels[this.li], what = this.levels.length > 1 && lv !== undefined ? `（光影「${SHADER_CARDS[lv].name}」）` : '';
-      Font.center(c, fitText('正在测试你的设备' + what + '… ' + info, ui.w - 8), cx, 18, '#A0A0A0');
+      Font.center(c, fitText('正在测试你的设备' + what + '… ' + info, ui.w - 8), cx, 24, '#A0A0A0');
       const f = Math.min(1, (this.li + Math.min(1, this.got.length / 48)) / this.levels.length);
-      c.fillStyle = '#555555'; c.fillRect(cx - 80, 29, 160, 2); c.fillStyle = '#80FF80'; c.fillRect(cx - 80, 29, Math.round(160 * f), 2);
+      c.fillStyle = '#555555'; c.fillRect(cx - 80, 40, 160, 2); c.fillStyle = '#80FF80'; c.fillRect(cx - 80, 40, Math.round(160 * f), 2);
     } else {
-      Font.center(c, fitText('检测到：' + info, ui.w - 8), cx, 16, '#A0A0A0');
-      Font.center(c, `推荐：${QUALITY_CARDS.find((q) => q.id === this.rec.q).name}画质 + ${SHADER_CARDS[this.rec.sh].name}光影（已经帮你选好）`, cx, 28, '#80FF80');
+      Font.center(c, fitText('检测到：' + info, ui.w - 8), cx, 24, '#A0A0A0');
+      Font.center(c, fitText(`推荐：${QUALITY_CARDS.find((q) => q.id === this.rec.q).name}画质 + ${SHADER_CARDS[this.rec.sh].name}光影（已经帮你选好）`, ui.w - 8), cx, 36, '#80FF80');
     }
     // the bottom: the cards
     c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(0, R.q[0].y - 14, ui.w, ui.h - R.q[0].y + 14);
@@ -447,16 +460,24 @@ class FpsTestScreen extends MenuScreen {
     if (this.game.ui.screen === this) this.layout();
   }
   cardRects() {
-    const u = this.game.ui, L = this.options(), w = Math.min(100, Math.floor((u.w - 20) / L.length) - 6), h = 40;
+    const u = this.game.ui, L = this.options();
+    if (u.w < 320) {
+      const cols = Math.min(2, L.length), gap = 6, w = Math.min(120, Math.floor((u.w - 16 - gap * (cols - 1)) / cols)), h = 40;
+      const rows = Math.ceil(L.length / cols), totalH = rows * h + (rows - 1) * gap;
+      const x0 = Math.floor((u.w - (cols * w + (cols - 1) * gap)) / 2), y0 = Math.floor((u.h - totalH) / 2) - 6;
+      return L.map((f, i) => ({ f, x: x0 + (i % cols) * (w + gap), y: y0 + Math.floor(i / cols) * (h + gap), w, h }));
+    }
+    const w = Math.min(100, Math.floor((u.w - 20) / L.length) - 6), h = 40;
     const x0 = Math.floor(u.w / 2 - (L.length * w + (L.length - 1) * 6) / 2), y = Math.floor(u.h / 2) - 6;
     return L.map((f, i) => ({ f, x: x0 + i * (w + 6), y, w, h }));
   }
   layout() {
     const u = this.game.ui, cx = u.w / 2;
-    this.widgets = [{ x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }];
+    this.widgets = [{ x: 4, y: 4, w: u.w < 320 ? 42 : 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }];
     if (this.phase !== 'pick') { this.widgets.push({ x: cx - 50, y: u.h - 28, w: 100, h: 20, label: '跳过', onClick: () => this.skipTest() }); return; }
     for (const k of this.cardRects()) this.widgets.push({ x: k.x, y: k.y, w: k.w, h: k.h, label: '', card: k, onClick: () => { this.sel = k.f; } });
-    this.widgets.push({ x: cx - 100, y: u.h - 30, w: 200, h: 20, gold: true, label: '确定', onClick: () => this.done() });
+    const bw = Math.min(200, u.w - 12);
+    this.widgets.push({ x: Math.round(cx - bw / 2), y: u.h - 30, w: bw, h: 20, gold: true, label: '确定', onClick: () => this.done() });
   }
   // skipped: the setting stays as it was (the test comes no more)
   skipTest() {
@@ -476,23 +497,25 @@ class FpsTestScreen extends MenuScreen {
   draw(ui) {
     this.sample(); this.tick();
     super.draw(ui);
-    const c = ui.ctx, cx = ui.w / 2, cy = Math.floor(ui.h / 2);
-    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(0, 0, ui.w, 44);
+    const c = ui.ctx, cx = ui.w / 2, cy = Math.floor(ui.h / 2), nar = ui.w < 320;
+    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(0, 0, ui.w, nar ? 46 : 44);
     Font.center(c, '帧率检测', cx, 6, '#FFFFFF');
     if (this.phase !== 'pick') {
-      Font.center(c, fitText('正在测试你的设备能跑多少帧，找出最合适的帧率上限（约 5 秒）…', ui.w - 8), cx, 20, '#A0A0A0');
+      Font.center(c, fitText('正在测试你的设备能跑多少帧，找出最合适的帧率上限（约 5 秒）…', ui.w - 8), cx, nar ? 25 : 20, '#A0A0A0');
       const f = this.phase === 'test' ? Math.min(1, (performance.now() - this.from) / 4000) : 0;
-      c.fillStyle = '#555555'; c.fillRect(cx - 80, 33, 160, 2); c.fillStyle = '#80FF80'; c.fillRect(cx - 80, 33, Math.round(160 * f), 2);
+      const py = nar ? 37 : 33;
+      c.fillStyle = '#555555'; c.fillRect(cx - 80, py, 160, 2); c.fillStyle = '#80FF80'; c.fillRect(cx - 80, py, Math.round(160 * f), 2);
       const ts = this.ts, k = ts.length, live = k > 10 ? Math.round(10 * 1000 / (ts[k - 1] - ts[k - 11])) : 0;
       c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(cx - 90, cy - 22, 180, 44);
       Font.center(c, this.phase === 'test' ? `当前 ${live || '…'} 帧` : '正在准备画面…', cx, cy - 12, '#FFFFFF');
       Font.center(c, `屏幕刷新率 ${this.hz} Hz`, cx, cy + 4, '#A0A0A0');
     } else {
-      const r = this.res;
-      Font.center(c, fitText(r.measured ? `屏幕刷新率 ${r.hz} Hz，测试中每秒 ${r.fps} 帧，游戏里预计能稳定 ${r.sustain} 帧` : `屏幕刷新率 ${r.hz} Hz（没有测出来，先用 60 帧）`, ui.w - 8), cx, 19, '#A0A0A0');
-      Font.center(c, `推荐帧率上限：${this.label(this.rec)}（已经帮你选好）`, cx, 31, '#80FF80');
-      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(0, cy - 26, ui.w, 72);
-      Font.center(c, '帧率上限', cx, cy - 20, '#FFFFFF');
+      const r = this.res, cards = this.cardRects();
+      Font.center(c, fitText(r.measured ? `屏幕刷新率 ${r.hz} Hz，测试中每秒 ${r.fps} 帧，游戏里预计能稳定 ${r.sustain} 帧` : `屏幕刷新率 ${r.hz} Hz（没有测出来，先用 60 帧）`, ui.w - 8), cx, nar ? 27 : 19, '#A0A0A0');
+      Font.center(c, fitText(`推荐帧率上限：${this.label(this.rec)}（已经帮你选好）`, ui.w - 8), cx, nar ? 37 : 31, '#80FF80');
+      const top = Math.min(...cards.map((k) => k.y)) - 20, bottom = Math.max(...cards.map((k) => k.y + k.h));
+      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(0, top, ui.w, bottom - top + 6);
+      Font.center(c, '帧率上限', cx, top + 6, '#FFFFFF');
       for (const w of this.widgets) {
         const k = w.card; if (!k) continue;
         const sel = this.sel === k.f;

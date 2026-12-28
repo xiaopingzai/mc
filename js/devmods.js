@@ -280,16 +280,16 @@ function devClearHostile(g, radius) {
       this.name = game.playerName || '玩家';
     }
     layout() {
-      const u = this.game.ui, cx = u.w / 2;
+      const u = this.game.ui, cx = u.w / 2, nar = u.w < 320, bw = nar ? u.w - 16 : 200, bx = nar ? 8 : cx - 100;
       this.fields = {};
-      this.addField('name', cx - 150, 54, 300, '显示名字（最多 16 个字）', 16);
+      this.addField('name', nar ? 8 : cx - 150, 54, nar ? u.w - 16 : 300, '显示名字（最多 16 个字）', 16);
       this.widgets = [
-        { x: cx - 100, y: u.h - 52, w: 200, h: 20, gold: true, label: '保存名字', onClick: () => this.submit() },
-        { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.back() },
+        { x: bx, y: u.h - 52, w: bw, h: 20, gold: true, label: '保存名字', onClick: () => this.submit() },
+        { x: bx, y: u.h - 30, w: bw, h: 20, label: '返回', onClick: () => this.back() },
       ];
       this.focus('name');
     }
-    drawExtra(ui) { this.drawFields(ui); Font.center(ui.ctx, '只改显示名字：聊天、命令和玩家名牌会跟着变', ui.w / 2, 98, '#A0A0A0'); }
+    drawExtra(ui) { this.drawFields(ui); Font.center(ui.ctx, fitText('只改显示名字：聊天、命令和玩家名牌会跟着变', ui.w - 8), ui.w / 2, 98, '#A0A0A0'); }
     submit() {
       const g = this.game, n = String(this.name || '').trim().slice(0, 16) || '玩家';
       g.settings.devName = n === ((typeof Account !== 'undefined' && Account.loggedIn) ? Account.name : '') ? '' : n;
@@ -316,20 +316,27 @@ function devClearHostile(g, radius) {
       this.z = String(Math.floor(p.pos[2]));
     }
     layout() {
-      const u = this.game.ui, cx = u.w / 2;
+      const u = this.game.ui, cx = u.w / 2, nar = u.w < 320, bw = nar ? u.w - 16 : 200, bx = nar ? 8 : cx - 100;
       this.fields = {};
-      this.addField('x', cx - 150, 50, 94, 'X', 10);
-      this.addField('y', cx - 48, 50, 94, 'Y（世界高度）', 12);
-      this.addField('z', cx + 54, 50, 94, 'Z', 10);
+      if (nar) {
+        // 手机竖屏：X、Z 一行两格，Y 单独一整行，三项都能看清、能点到
+        this.addField('x', 6, 56, 87, 'X（东西）', 10);
+        this.addField('z', 102, 56, 87, 'Z（南北）', 10);
+        this.addField('y', 6, 100, u.w - 12, 'Y（世界高度，超平坦从 -60 起）', 12);
+      } else {
+        this.addField('x', cx - 150, 50, 94, 'X', 10);
+        this.addField('y', cx - 48, 50, 94, 'Y（世界高度）', 12);
+        this.addField('z', cx + 54, 50, 94, 'Z', 10);
+      }
       this.widgets = [
-        { x: cx - 100, y: u.h - 52, w: 200, h: 20, gold: true, label: '传送', onClick: () => this.go() },
-        { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.back() },
+        { x: bx, y: u.h - 52, w: bw, h: 20, gold: true, label: '传送', onClick: () => this.go() },
+        { x: bx, y: u.h - 30, w: bw, h: 20, label: '返回', onClick: () => this.back() },
       ];
       this.focus('x');
     }
     drawExtra(ui) {
       this.drawFields(ui);
-      Font.center(ui.ctx, this.note || 'Y 是世界高度（超平坦从 -60 起）；Y 留空就放到地表', ui.w / 2, 92, this.note ? '#FF8888' : '#A0A0A0');
+      Font.center(ui.ctx, this.note || (ui.w < 320 ? 'Y 留空就放到地表' : 'Y 是世界高度（超平坦从 -60 起）；Y 留空就放到地表'), ui.w / 2, ui.w < 320 ? 134 : 92, this.note ? '#FF8888' : '#A0A0A0');
     }
     go() {
       const g = this.game, p = g.player, minY = g.world.minY || 0;

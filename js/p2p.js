@@ -2974,7 +2974,7 @@ class RoomSettingsScreen extends FormScreen {
     const sizes = [2, 4, 6, 8, 10];
     const compact = u.h < 220;
     const y3 = compact ? 104 : 112;
-    const gap = compact ? 16 : 19;
+    const gap = compact ? 18 : 19;
     this.widgets = [
       { x: bx, y: 86, w: hw, h: 18, label: () => '公开房间：' + (this.public ? '开' : '关'), onClick: () => { this.public = !this.public; } },
       { x: bx + hw + 4, y: 86, w: hw, h: 18, label: () => '人数：' + this.max, tip: ['包括房主；人数越多，房主浏览器负担越大'], onClick: () => { this.max = sizes[(sizes.indexOf(this.max) + 1) % sizes.length]; } },
@@ -3595,6 +3595,16 @@ class LocalGuestRoomScreen extends MenuScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2, G = this.G, nar = u.w < 320;
     const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200, hw = nar ? Math.floor((bw - 4) / 2) : 98;
+    if (nar) {
+      // 手机竖屏：顶部两个按钮等宽，底部“离开房间 / 完成”并排，不再一边空着
+      this.widgets = [
+        { x: bx, y: u.h - 28, w: hw, h: 20, label: '离开房间', onClick: () => this.leave() },
+        { x: bx + hw + 4, y: u.h - 28, w: hw, h: 20, gold: true, label: '完成', onClick: () => this.game.ui.open(this.parent) },
+        { x: bx, y: 30, w: hw, h: 20, label: '复制邀请码', onClick: async () => { this.note = (await copyText(G.code)) ? '邀请码已复制' : '复制失败'; } },
+      ];
+      if (G.sigMode === 'ws') this.widgets.push({ x: bx + hw + 4, y: 30, w: hw, h: 20, gold: true, label: '大厅 / 收音机', tip: ['TinyMC 非经典房间专属：世界大厅、房间收音机、房间语音'], onClick: () => this.game.ui.open(new TinyRoomScreen(this.game, this)) });
+      return;
+    }
     this.widgets = [
       { x: bx, y: u.h - 28, w: bw, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) },
       { x: nar ? bx : cx + 4, y: 30, w: hw, h: 20, label: '复制邀请码', onClick: async () => { this.note = (await copyText(G.code)) ? '邀请码已复制' : '复制失败'; } },
@@ -3605,7 +3615,7 @@ class LocalGuestRoomScreen extends MenuScreen {
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, G = this.G;
     if (!G) { Font.center(c, '不在联机房间', cx, 50, '#A0A0A0'); return; }
-    const nar = ui.w < 320, tx = nar ? 4 : cx - 102, tw = nar ? ui.w - 8 : 100, px = nar ? ui.w - 8 : cx + 4;
+    const nar = ui.w < 320, tx = nar ? 4 : cx - 102, tw = nar ? ui.w - 8 - 46 : 100, px = nar ? ui.w - 8 : cx + 4;
     Font.draw(c, fitText('房间邀请码 ' + G.code + (G.sigMode === 'ws' ? '（TinyMC）' : ''), nar ? ui.w - 8 : 240), tx, 52, '#FFFF55');
     { const hr = (G.roster || []).find((p) => p.host), ha = !!(hr && hr.ad) || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(G.hostName)); Font.draw(c, fitText((ha ? '★ 管理员 · 房主：' : '普通玩家 · 房主：') + (G.hostName || '房主'), nar ? ui.w - 8 : 240), tx, 65, ha ? '#FFD24A' : '#FFFFFF'); }
     Font.draw(c, fitText('定位栏：' + (G.locatorBar === false ? '关' : '开') + '（房主控制）', nar ? ui.w - 8 : 240), tx, 78, G.locatorBar === false ? '#A0A0A0' : '#80FF80');
@@ -3615,7 +3625,9 @@ class LocalGuestRoomScreen extends MenuScreen {
     roster.slice(0, maxRows).forEach((p, i) => {
       const y = top + 11 + i * 14;
       const adn = !!(p.ad || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name)));
-      Font.draw(c, fitText((adn ? '★ ' : '') + (p.name || '玩家') + '（' + (adn ? '管理员' : '普通玩家') + '）' + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tw), tx, y, adn ? '#FFD24A' : '#FFFFFF');
+      const who = nar ? ((adn ? '★ ' : '') + (p.name || '玩家') + (p.host ? '·房主' : '') + (p.self ? '(你)' : '') + (adn ? '·管理员' : ''))
+        : ((adn ? '★ ' : '') + (p.name || '玩家') + '（' + (adn ? '管理员' : '普通玩家') + '）' + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''));
+      Font.draw(c, fitText(who, tw), tx, y, adn ? '#FFD24A' : '#FFFFFF');
       const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
       Font.draw(c, txt, px - (nar ? Font.width(txt) : 0), y, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
     });

@@ -226,43 +226,77 @@ class CommandBlockScreen extends MenuScreen {
   fill(d) { Object.assign(this, d); this.ready = true; if (this.game.ui.screen === this) this.layout(); }
   get prevY() { return this.v.cart ? 150 : 135; }
   layout() {
-    const u = this.game.ui, cx = Math.floor(u.w / 2), on = this.ready, by = Math.floor(u.h / 4) + 132;
-    this.field = { x: cx - 150, y: 50, w: 300, h: 20 };
-    this.prev = { x: cx - 150, y: this.prevY, w: 276, h: 20 };
-    const W = [{ x: cx + 130, y: this.prevY, w: 20, h: 20, label: () => (this.track ? 'O' : 'X'), enabled: on, onClick: () => { this.track = !this.track; } }];
+    const u = this.game.ui, cx = Math.floor(u.w / 2), on = this.ready, nar = u.w < 320, short = u.h < 230;
+    this._nar = nar; this._short = short;
+    let track, by, modeY = 0;
+    if (nar) {
+      this.titleY = 18; this.fieldLabelY = 32; this.prevLabelY = 70;
+      this.field = { x: 4, y: 42, w: u.w - 8, h: 20 };
+      const tw = 24, bw = u.w - 8;
+      this.prev = { x: 4, y: 80, w: bw - tw - 4, h: 20 };
+      track = { x: u.w - 4 - tw, y: 80, w: tw, h: 20 };
+      modeY = 110; by = this.v.cart ? 110 : 166;
+    } else if (short) {
+      this.titleY = 7; this.fieldLabelY = 23; this.prevLabelY = 54;
+      this.field = { x: cx - 150, y: 32, w: 300, h: 18 };
+      this.prev = { x: cx - 150, y: 64, w: 276, h: 18 };
+      track = { x: cx + 130, y: 64, w: 20, h: 18 };
+      modeY = 88; by = u.h - 24;
+    } else {
+      this.titleY = 20; this.fieldLabelY = 40; this.prevLabelY = this.prevY - 10;
+      this.field = { x: cx - 150, y: 50, w: 300, h: 20 };
+      this.prev = { x: cx - 150, y: this.prevY, w: 276, h: 20 };
+      track = { x: cx + 130, y: this.prevY, w: 20, h: 20 };
+      modeY = 165; by = Math.floor(u.h / 4) + 132;
+    }
+    const W = [{ ...track, label: () => (this.track ? 'O' : 'X'), enabled: on, onClick: () => { this.track = !this.track; } }];
     if (!this.v.cart) {
       const NEXT = { sequence: 'auto', auto: 'redstone', redstone: 'sequence' };
-      W.push({ x: cx - 154, y: 165, w: 100, h: 20, label: () => CMD_MODE_CN[this.mode], enabled: on, onClick: () => { this.mode = NEXT[this.mode]; } });
-      W.push({ x: cx - 50, y: 165, w: 100, h: 20, label: () => (this.cond ? '条件制约' : '不受制约'), enabled: on, onClick: () => { this.cond = !this.cond; } });
-      W.push({ x: cx + 54, y: 165, w: 100, h: 20, label: () => (this.auto ? '保持开启' : '红石控制'), enabled: on, onClick: () => { this.auto = !this.auto; } });
+      if (nar) {
+        const bw = u.w - 8, hw = Math.floor((bw - 4) / 2);
+        W.push({ x: 4, y: modeY, w: bw, h: 20, label: () => CMD_MODE_CN[this.mode], enabled: on, onClick: () => { this.mode = NEXT[this.mode]; } });
+        W.push({ x: 4, y: modeY + 24, w: hw, h: 20, label: () => (this.cond ? '条件制约' : '不受制约'), enabled: on, onClick: () => { this.cond = !this.cond; } });
+        W.push({ x: 4 + hw + 4, y: modeY + 24, w: hw, h: 20, label: () => (this.auto ? '保持开启' : '红石控制'), enabled: on, onClick: () => { this.auto = !this.auto; } });
+      } else {
+        W.push({ x: cx - 154, y: modeY, w: 100, h: 20, label: () => CMD_MODE_CN[this.mode], enabled: on, onClick: () => { this.mode = NEXT[this.mode]; } });
+        W.push({ x: cx - 50, y: modeY, w: 100, h: 20, label: () => (this.cond ? '条件制约' : '不受制约'), enabled: on, onClick: () => { this.cond = !this.cond; } });
+        W.push({ x: cx + 54, y: modeY, w: 100, h: 20, label: () => (this.auto ? '保持开启' : '红石控制'), enabled: on, onClick: () => { this.auto = !this.auto; } });
+      }
     }
-    W.push({ x: cx - 154, y: by, w: 150, h: 20, label: '完成', enabled: on, onClick: () => this.done() });
-    W.push({ x: cx + 4, y: by, w: 150, h: 20, label: '取消', onClick: () => this.cancel() });
+    if (nar) {
+      const hw = Math.floor((u.w - 12) / 2);
+      W.push({ x: 4, y: by, w: hw, h: 20, label: '完成', enabled: on, onClick: () => this.done() });
+      W.push({ x: 4 + hw + 4, y: by, w: hw, h: 20, label: '取消', onClick: () => this.cancel() });
+    } else {
+      const bw = Math.min(150, Math.floor((u.w - 20) / 2));
+      W.push({ x: cx - bw - 4, y: by, w: bw, h: 20, label: '完成', enabled: on, onClick: () => this.done() });
+      W.push({ x: cx + 4, y: by, w: bw, h: 20, label: '取消', onClick: () => this.cancel() });
+    }
     this.widgets = W;
     // 第一次可编辑时在用户打开界面的手势里聚焦；之后 resize 不强行弹键盘。
     // sticky：点模式/条件/保持开启等按钮或字段外空白时，命令文字不消失且焦点自动回到命令栏。
     const first = !this._autoFocused && on; if (first) this._autoFocused = true;
-    u.showInput(this.field.x + 4, this.field.y + 6, this.field.w - 8, 10, this.command, () => this.done(), { onInput: (v) => { this.command = v; }, onEsc: () => this.cancel(), max: 32500, autofocus: first, sticky: true });
+    u.showInput(this.field.x + 4, this.field.y + (this.field.h < 20 ? 4 : 6), this.field.w - 8, 10, this.command, () => this.done(), { onInput: (v) => { this.command = v; }, onEsc: () => this.cancel(), max: 32500, autofocus: first, sticky: true });
   }
   done() { if (!this.ready) return; this.v.apply({ command: this.command, mode: this.mode, track: this.track, cond: this.cond, auto: this.auto }); this.game.ui.close(); }
   cancel() { this.game.ui.close(); }
   onEsc() { this.cancel(); }
   drawExtra(ui) {
     if (this.v.valid && !this.v.valid()) { setTimeout(() => { if (ui.screen === this) ui.close(); }, 0); return; }
-    const c = ui.ctx, cx = Math.floor(ui.w / 2);
-    Font.center(c, '设置此方块的控制台命令', cx, 20, '#FFFFFF');
-    Font.draw(c, '控制台命令', cx - 149, 40, '#A0A0A0');
+    const c = ui.ctx, cx = Math.floor(ui.w / 2), fy = this.field.y + (this.field.h < 20 ? 4 : 6);
+    Font.center(c, '设置此方块的控制台命令', cx, this.titleY ?? 20, '#FFFFFF');
+    Font.draw(c, '控制台命令', this.field.x + 1, this.fieldLabelY ?? 40, '#A0A0A0');
     ui.nine('text_field_hl', this.field.x, this.field.y, this.field.w, this.field.h, 1);
     // 输入框被收起时（例如窗口失焦）仍从状态里画命令文字，不能空着像被删光
-    if (!ui.input || ui.input.style.display === 'none') { let cs = this.command || ''; while (cs && Font.width(cs) > this.field.w - 8) cs = cs.slice(1); Font.draw(c, cs, this.field.x + 4, this.field.y + 6, '#E0E0E0'); }
+    if (!ui.input || ui.input.style.display === 'none') { let cs = this.command || ''; while (cs && Font.width(cs) > this.field.w - 8) cs = cs.slice(1); Font.draw(c, cs, this.field.x + 4, fy, '#E0E0E0'); }
     // the previous output (shown only when there is one; "-" while output isn't tracked)
     const out = this.track ? this.output : '-';
     if (out) {
-      Font.draw(c, '上一个输出', cx - 149, 75 + 46 + this.prevY - 135 + 4, '#A0A0A0');
+      Font.draw(c, '上一个输出', this.prev.x + 1, this.prevLabelY ?? (this.prev.y - 11), '#A0A0A0');
       const r = this.prev;
       ui.nine('text_field', r.x, r.y, r.w, r.h, 1);
       let s = out; while (s && Font.width(s) > r.w - 8) s = s.slice(0, -1);
-      Font.draw(c, s, r.x + 4, r.y + 6, '#707070');
+      Font.draw(c, s, r.x + 4, r.y + (r.h < 20 ? 4 : 6), '#707070');
     }
   }
 }

@@ -482,11 +482,13 @@ class BookScreen {
   key(ui, ev) { return true; }
   btns() {
     const x = this.x, y = this.y, b = [];
+    // 手机横屏只有 195 高：书页贴图占 192，底部按钮贴到屏幕下沿，别让“署名/完成”跑到屏幕外
+    const by = Math.min(y + 196, this.game.ui.h - 21);
     if (this.page > 0) b.push({ x: x + 43, y: y + 154, w: 23, h: 13, act: 'prev', sprite: 'page_backward' });
     if (this.page < this.pages.length - 1 || (this.edit && this.pages.length < 100 && this.pages[this.page])) b.push({ x: x + 116, y: y + 154, w: 23, h: 13, act: 'next', sprite: 'page_forward' });
-    if (this.edit) { b.push({ x: x + 1, y: y + 196, w: 94, h: 20, act: 'sign', label: this.signing ? '署名并关闭' : '署名' }, { x: x + 98, y: y + 196, w: 94, h: 20, act: this.signing ? 'cancel' : 'done', label: this.signing ? '取消' : '完成' }); }
-    else if (this.lectern) b.push({ x: x + 1, y: y + 196, w: 94, h: 20, act: 'take', label: '取书' }, { x: x + 98, y: y + 196, w: 94, h: 20, act: 'done', label: '完成' });
-    else b.push({ x: x + 48, y: y + 196, w: 96, h: 20, act: 'done', label: '完成' });
+    if (this.edit) { b.push({ x: x + 1, y: by, w: 94, h: 20, act: 'sign', label: this.signing ? '署名并关闭' : '署名' }, { x: x + 98, y: by, w: 94, h: 20, act: this.signing ? 'cancel' : 'done', label: this.signing ? '取消' : '完成' }); }
+    else if (this.lectern) b.push({ x: x + 1, y: by, w: 94, h: 20, act: 'take', label: '取书' }, { x: x + 98, y: by, w: 94, h: 20, act: 'done', label: '完成' });
+    else b.push({ x: x + 48, y: by, w: 96, h: 20, act: 'done', label: '完成' });
     return b;
   }
   mouseDown(ui, mx, my) {

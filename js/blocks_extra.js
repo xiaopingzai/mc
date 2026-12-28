@@ -14,10 +14,12 @@ const setProp = (w, x, y, z, k, v) => { const id = w.getBlock(x, y, z); w.setBlo
 class SmallContainerScreen extends ContainerScreen {
   constructor(game, be, title, count, cols = 9) {
     const n = Math.max(1, count), c = Math.min(cols, n), rows = Math.ceil(n / c);
-    super(game, null, 12 + c * 18, 26 + rows * 18 + 6 + 3 * 18 + 4 + 18 + 8, title);
+    // 面板至少要有 9 列物品栏宽，否则 1 格陶罐/6 格书架的面板装不下物品栏，后几列槽位会被画到面板外
+    super(game, null, 12 + Math.max(c, 9) * 18, 26 + rows * 18 + 6 + 3 * 18 + 4 + 18 + 8, title);
     this.be = be; this.count = n; this.cols = c; this.rows = rows;
+    const sx = 8 + Math.floor((9 - c) * 18 / 2);
     for (let i = 0; i < n; i++) this.slots.push({
-      x: 8 + (i % c) * 18, y: 18 + Math.floor(i / c) * 18,
+      x: sx + (i % c) * 18, y: 18 + Math.floor(i / c) * 18,
       get: () => be.slots[i], set: (s) => { be.slots[i] = s; }, group: 'container', idx: i,
     });
     this.addPlayerSlots(26 + rows * 18 + 6, 26 + rows * 18 + 6 + 3 * 18 + 4);
@@ -28,6 +30,11 @@ class SmallContainerScreen extends ContainerScreen {
     c.fillStyle = 'rgba(16,16,16,0.92)'; c.fillRect(x, y, this.gw, this.gh);
     c.strokeStyle = '#000'; c.lineWidth = 2; c.strokeRect(x + 1, y + 1, this.gw - 2, this.gh - 2);
     c.strokeStyle = '#5a5a5a'; c.lineWidth = 1; c.strokeRect(x + 2, y + 2, this.gw - 4, this.gh - 4);
+    // 原版槽位底：一格一个灰底黑边，空槽也能看清位置
+    for (const s of this.slots) {
+      c.fillStyle = 'rgba(139,139,139,0.34)'; c.fillRect(x + s.x - 1, y + s.y - 1, 18, 18);
+      c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = 1; c.strokeRect(x + s.x - 0.5, y + s.y - 0.5, 17, 17);
+    }
     if (this.title) Font.draw(c, this.title, x + 8, y + 6, '#E0E0E0', false);
   }
   drawExtra(ui) { Font.draw(ui.ctx, '物品栏', this.x + 8, this.y + 26 + this.rows * 18, '#A0A0A0', false); }
@@ -72,19 +79,34 @@ class SpawnerScreen extends MenuScreen {
     this.layout();
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, types = ['zombie', 'skeleton', 'spider', 'blaze', 'cave_spider', 'silverfish'];
-    this.widgets = types.map((t, i) => ({ x: cx - 150 + (i % 3) * 102, y: 50 + Math.floor(i / 3) * 26, w: 96, h: 20, gold: this.type === t,
-      label: (TYPES_CN[t] || t), onClick: () => { this.type = t; this.layout(); } }));
-    this.widgets.push({ x: cx - 150, y: u.h - 34, w: 140, h: 20, gold: true, label: '保存', onClick: () => this.save() },
-      { x: cx + 10, y: u.h - 34, w: 140, h: 20, label: '返回', onClick: () => this.back() });
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320, types = ['zombie', 'skeleton', 'spider', 'blaze', 'cave_spider', 'silverfish'];
+    this.narrowSP = nar;
+    if (nar) {
+      const pw = u.w - 8, x0 = 4, pad = 4, gap = 4, bw = Math.floor((pw - pad * 2 - gap) / 2), y0 = 64;
+      this.panel = { x: x0, y: 20, w: pw, h: 146 };
+      this.widgets = types.map((t, i) => ({ x: x0 + pad + (i % 2) * (bw + gap), y: y0 + Math.floor(i / 2) * 26, w: bw, h: 20, gold: this.type === t,
+        label: (TYPES_CN[t] || t), onClick: () => { this.type = t; this.layout(); } }));
+      const hw = Math.floor((u.w - 12) / 2);
+      this.widgets.push({ x: 4, y: u.h - 28, w: hw, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+        { x: 4 + hw + 4, y: u.h - 28, w: hw, h: 20, label: '返回', onClick: () => this.back() });
+    } else {
+      this.panel = { x: cx - 170, y: 20, w: 340, h: 124 };
+      this.widgets = types.map((t, i) => ({ x: cx - 150 + (i % 3) * 102, y: 50 + Math.floor(i / 3) * 26, w: 96, h: 20, gold: this.type === t,
+        label: (TYPES_CN[t] || t), onClick: () => { this.type = t; this.layout(); } }));
+      this.widgets.push({ x: cx - 150, y: u.h - 34, w: 140, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+        { x: cx + 10, y: u.h - 34, w: 140, h: 20, label: '返回', onClick: () => this.back() });
+    }
   }
   draw(ui) {
-    ui.dim(.35); const c = ui.ctx, cx = ui.w / 2;
-    c.fillStyle = 'rgba(12,12,12,.94)'; c.fillRect(cx - 170, 20, 340, 124);
-    Font.center(c, '刷怪笼', cx, 30, '#FFFFFF');
-    Font.center(c, '选择要生成的生物；走近后每 20 秒左右生成一批', cx, 42, '#A0A0A0');
+    ui.dim(.35); const c = ui.ctx, cx = ui.w / 2, p = this.panel;
+    c.fillStyle = 'rgba(12,12,12,.94)'; c.fillRect(p.x, p.y, p.w, p.h);
+    Font.center(c, '刷怪笼', cx, p.y + (this.narrowSP ? 8 : 10), '#FFFFFF');
+    if (this.narrowSP) {
+      Font.center(c, fitText('选择要生成的生物', p.w - 8), cx, p.y + 20, '#A0A0A0');
+      Font.center(c, fitText('走近后每 20 秒左右生成一批', p.w - 8), cx, p.y + 30, '#A0A0A0');
+    } else Font.center(c, fitText('选择要生成的生物；走近后每 20 秒左右生成一批', p.w - 8), cx, p.y + 22, '#A0A0A0');
     for (const w of this.widgets) ui.button(w);
-    if (this.note) Font.center(c, this.note, cx, 130, '#80FF80');
+    if (this.note) Font.center(c, fitText(this.note, p.w - 8), cx, p.y + p.h - 10, '#80FF80');
   }
   save() {
     const be = this.game.getBlockEntity(this.x, this.y, this.z, 'spawner');

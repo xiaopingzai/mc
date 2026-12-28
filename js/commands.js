@@ -2686,7 +2686,7 @@ function teleportSuggest(g, ctx) {
 
 // ---- /help: every command and what it does, a page at a time; a click puts it in the chat box ----
 class CommandHelpScreen extends MenuScreen {
-  constructor(game) { super(game, '命令'); this.page = 0; }
+  constructor(game) { super(game, '命令'); this.page = 0; this.titleY = 6; }
   layout() {
     const ui = this.game.ui, g = this.game, list = cmdList(g), cx = ui.w / 2;
     const per = Math.max(4, Math.floor((ui.h - 90) / 22)), pages = Math.ceil(list.length / per);
@@ -2696,13 +2696,18 @@ class CommandHelpScreen extends MenuScreen {
       x: cx - bw / 2, y: 44 + i * 22, w: bw, h: 20, label: Font.width(c[1] + '   ' + c[2]) < bw - 12 ? c[1] + '   ' + c[2] : c[1], tip: [c[2], '点击填入聊天框'],
       onClick: () => { ui.close(); ui.open(new ChatScreen(g, '/' + c[0] + ((c[3] && c[3].length) ? ' ' : ''))); },
     }));
-    const y = ui.h - 30;
+    const y = ui.h - 30, nar = ui.w < 320;
     if (pages > 1) {
-      this.widgets.push({ x: cx - 150, y, w: 70, h: 20, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } });
-      this.widgets.push({ x: cx + 80, y, w: 70, h: 20, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } });
+      if (nar) {
+        this.widgets.push({ x: 6, y, w: 36, h: 20, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } });
+        this.widgets.push({ x: ui.w - 6 - 36, y, w: 36, h: 20, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } });
+      } else {
+        this.widgets.push({ x: cx - 150, y, w: 70, h: 20, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } });
+        this.widgets.push({ x: cx + 80, y, w: 70, h: 20, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } });
+      }
       this.widgets.push({ text: `${this.page + 1} / ${pages}`, x: cx, y: y - 11, color: '#AAAAAA' });
     }
-    this.widgets.push({ x: cx - 70, y, w: 140, h: 20, label: '完成', onClick: () => ui.close() });
+    this.widgets.push({ x: nar ? 46 : cx - 70, y, w: nar ? ui.w - 92 : 140, h: 20, label: '完成', onClick: () => ui.close() });
   }
-  drawExtra(ui) { Font.center(ui.ctx, this.game.net ? '服务器上能不能用由服务器决定' : (this.game.cheats ? '' : '这个世界没有开作弊，只有 /help /seed 等可用'), ui.w / 2, 32, '#AAAAAA'); }
+  drawExtra(ui) { Font.center(ui.ctx, fitText(this.game.net ? '服务器上能不能用由服务器决定' : (this.game.cheats ? '' : '这个世界没有开作弊，只有 /help /seed 等可用'), ui.w - 8), ui.w / 2, 20, '#AAAAAA'); }
 }

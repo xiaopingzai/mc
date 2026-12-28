@@ -308,10 +308,10 @@ class LegacyBedrock999Screen extends MenuScreen {
     super(game, null); this.blurBg = false; this.bgDirt = true; this.bgDim = 0; this.error = ''; this.busy = false;
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
+    const u = this.game.ui, cx = u.w / 2, bw = Math.min(208, u.w - 8);
     this.widgets = [
-      { x: cx - 104, y: u.h - 66, w: 208, h: 24, label: '进入 999 旧世界', gold: true, onClick: () => this.enter() },
-      { x: cx - 104, y: u.h - 34, w: 208, h: 20, label: '回到现在的版本', onClick: () => this.game.ui.open(new TitleScreen(this.game)) },
+      { x: Math.round(cx - bw / 2), y: u.h - 66, w: bw, h: 24, label: '进入 999 旧世界', gold: true, onClick: () => this.enter() },
+      { x: Math.round(cx - bw / 2), y: u.h - 34, w: bw, h: 20, label: '回到现在的版本', onClick: () => this.game.ui.open(new TitleScreen(this.game)) },
     ];
   }
   enter() {
@@ -332,26 +332,38 @@ class LegacyBedrock999Screen extends MenuScreen {
     });
   }
   drawExtra(ui) {
-    const c = ui.ctx, w = ui.w, h = ui.h;
-    const pw = Math.min(330, w - 22), ph = Math.min(230, h - 120);
-    const px = Math.floor((w - pw) / 2), py = Math.max(24, Math.floor((h - ph) / 2) - 24);
+    const c = ui.ctx, w = ui.w, h = ui.h, short = h < 260, nar = w < 320;
+    const pw = Math.min(330, w - 22), ph = short ? Math.min(112, h - 76) : Math.min(230, h - 120);
+    const px = Math.floor((w - pw) / 2), py = short ? 6 : Math.max(24, Math.floor((h - ph) / 2) - 24);
     c.fillStyle = 'rgba(0,0,0,0.72)'; c.fillRect(px, py, pw, ph);
     c.strokeStyle = '#55FF55'; c.lineWidth = 2; c.strokeRect(px + 2, py + 2, pw - 4, ph - 4);
     c.textAlign = 'center';
-    c.fillStyle = '#FFFFFF'; c.font = 'bold 28px monospace';
-    c.fillText('MINECRAFT', w / 2, py + 40);
-    c.fillStyle = '#FFFF55'; c.font = '12px monospace';
-    c.fillText('POCKET EDITION 0.14.3', w / 2, py + 58);
-    c.fillStyle = '#A0A0A0'; c.font = '11px monospace';
-    c.fillText(Lang.tr('旧版基岩版 · 隐藏彩蛋'), w / 2, py + 76);
-    c.fillStyle = '#FFFFFF'; c.font = 'bold 16px monospace';
-    c.fillText(Lang.tr('种子 999'), w / 2, py + 102);
-    c.fillStyle = '#AAAAAA'; c.font = '11px monospace';
-    c.fillText(Lang.tr('旧世界类型 · 有限边界 · 两座村庄'), w / 2, py + 120);
-    c.fillText(Lang.tr('那是很多人第一次遇见村庄的种子'), w / 2, py + 138);
-    if (this.error) { c.fillStyle = '#FF5555'; c.font = '11px monospace'; c.fillText(this.error.slice(0, 46), w / 2, py + 158); }
-    c.fillStyle = '#777777'; c.font = '10px monospace';
-    c.fillText(Lang.tr('0.14.3 旧世界氛围 · 999 种子纪念彩蛋'), w / 2, py + ph - 12);
+    const fitLine = (text, y, size, bold, color) => {
+      let fs = size;
+      const setF = () => { c.font = (bold ? 'bold ' : '') + fs + 'px monospace'; };
+      setF();
+      while (fs > 7 && c.measureText(text).width > pw - 18) { fs--; setF(); }
+      c.fillStyle = color; c.fillText(text, w / 2, y);
+    };
+    if (short) {
+      fitLine('MINECRAFT', py + 22, 22, true, '#FFFFFF');
+      fitLine('POCKET EDITION 0.14.3', py + 37, 10, false, '#FFFF55');
+      fitLine(Lang.tr('旧版基岩版 · 隐藏彩蛋'), py + 50, 9, false, '#A0A0A0');
+      fitLine(Lang.tr('种子 999'), py + 68, 14, true, '#FFFFFF');
+      fitLine(Lang.tr('旧世界类型 · 有限边界 · 两座村庄'), py + 83, 9, false, '#AAAAAA');
+      fitLine(Lang.tr('那是很多人第一次遇见村庄的种子'), py + 95, 9, false, '#AAAAAA');
+      if (this.error) fitLine(this.error, py + ph - 6, 9, false, '#FF5555');
+      else fitLine(Lang.tr('0.14.3 旧世界氛围 · 999 种子纪念彩蛋'), py + ph - 6, 8, false, '#777777');
+    } else {
+      fitLine('MINECRAFT', py + 40, 28, true, '#FFFFFF');
+      fitLine('POCKET EDITION 0.14.3', py + 58, 12, false, '#FFFF55');
+      fitLine(Lang.tr('旧版基岩版 · 隐藏彩蛋'), py + 76, 11, false, '#A0A0A0');
+      fitLine(Lang.tr('种子 999'), py + 102, 16, true, '#FFFFFF');
+      fitLine(Lang.tr('旧世界类型 · 有限边界 · 两座村庄'), py + 120, 11, false, '#AAAAAA');
+      fitLine(Lang.tr('那是很多人第一次遇见村庄的种子'), py + 138, 11, false, '#AAAAAA');
+      if (this.error) fitLine(this.error, py + 158, 11, false, '#FF5555');
+      fitLine(Lang.tr('0.14.3 旧世界氛围 · 999 种子纪念彩蛋'), py + ph - 12, 10, false, '#777777');
+    }
     c.textAlign = 'left';
   }
   onEsc() { this.game.ui.open(new TitleScreen(this.game)); }

@@ -464,7 +464,8 @@ Game.prototype.openSignEditor = function (x, y, z, front) {
 };
 class SignScreen {
   constructor(game, pos, side) { this.game = game; this.pos = pos; this.side = side; this.line = 0; const b = BLOCKS[game.world.getBlock(...pos)]; this.wood = b.key.replace(/_(wall_)?(hanging_)?sign$/, ''); this.hanging = b.key.includes('hanging'); }
-  layout() { const u = this.game.ui; this.x = Math.floor(u.w / 2); this.y = 40; this.edit(); }
+  layout() { const u = this.game.ui; this.x = Math.floor(u.w / 2); this.y = u.h < 230 ? 24 : 40; this.edit(); }
+  doneRect() { const u = this.game.ui, w = Math.min(200, u.w - 8); return { x: Math.floor((u.w - w) / 2), y: this.y + 140, w, h: 20 }; }
   edit() {
     const u = this.game.ui, s = this;
     const first = !this._autoFocused; if (first) this._autoFocused = true;
@@ -475,7 +476,7 @@ class SignScreen {
   }
   close() { this.game.ui.hideInput(); this.game.flushMesh && this.game.flushMesh(); if (this.onDone) this.onDone(); }
   key(ui, ev) { return true; }
-  mouseDown(ui, mx, my) { if (ui.hit({ x: this.x - 100, y: this.y + 140, w: 200, h: 20 }, mx, my)) ui.close(); }
+  mouseDown(ui, mx, my) { if (ui.hit(this.doneRect(), mx, my)) ui.close(); }
   draw(ui) {
     const c = ui.ctx, r = this.game.renderer;
     ui.dim(0.4);
@@ -490,8 +491,7 @@ class SignScreen {
     const inputOn = ui.input && ui.input.style.display !== 'none';
     for (let i = 0; i < 4; i++) { if (i === this.line && inputOn) continue; Font.center(c, this.side.l[i] || '', this.x, this.y + 41 + i * 10, col, false); }
     ui.drawInputText && ui.drawInputText();
-    const done = { x: this.x - 100, y: this.y + 140, w: 200, h: 20 };
-    ui.button({ ...done, label: '完成' });
+    ui.button({ ...this.doneRect(), label: '完成' });
   }
 }
 // dyes and the rest on a sign (vanilla SignApplicator items); otherwise a right click edits it unless it is waxed

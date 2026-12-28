@@ -771,6 +771,10 @@ Game.prototype.bedExplode = function (x, y, z) {
 class CreditsScreen extends MenuScreen {
   constructor(game, onDone) {
     super(game, null); this.onDone = onDone; this.pauses = true; this.t = 0; this.last = performance.now(); this.bgDim = 0; this.blurBg = false;
+    // 窄屏按实际屏宽折行并缩放片尾标题，不再固定在 274 宽（否则 195 宽手机文字整行跑出屏幕外）
+    const uw = (game && game.ui && game.ui.w) || 422;
+    this.maxW = Math.max(96, Math.min(274, uw - 16));
+    this.logoW = Math.min(274, Math.max(96, uw - 16)); this.logoH = Math.round(68 * this.logoW / 274);
     const lines = [];
     const T = window.MC_TEXTS || {};
     const fmt = (s) => s.replace(/PLAYERNAME/g, '玩家');
@@ -782,7 +786,7 @@ class CreditsScreen extends MenuScreen {
         const m = s.match(/^§(.)/);
         if (m) { col = { '2': '#00AA00', '3': '#00AAAA', 'f': '#FFFFFF', '7': '#AAAAAA' }[m[1]] || '#FFFFFF'; }
         s = s.replace(/§k([^§]*)/g, (a, b) => '\u0001' + b + '\u0002').replace(/§./g, '');
-        for (const w of this.wrap(s, 274)) lines.push({ t: w, col });
+        for (const w of this.wrap(s, this.maxW)) lines.push({ t: w, col });
         lines.push({ t: '' });
       }
     }
@@ -801,18 +805,30 @@ class CreditsScreen extends MenuScreen {
         }
       }
     } catch (e) { }
-    if (T['postcredits.txt']) for (const raw of T['postcredits.txt'].split('\n')) for (const w of this.wrap(raw.replace(/§./g, ''), 274)) lines.push({ t: w, col: '#FFFFFF', center: true });
+    if (T['postcredits.txt']) for (const raw of T['postcredits.txt'].split('\n')) for (const w of this.wrap(raw.replace(/§./g, ''), this.maxW)) lines.push({ t: w, col: '#FFFFFF', center: true });
     lines.push({ t: '' }, { t: '本作品为非官方复刻 · 感谢游玩！', col: '#FFFF55', center: true });
     this.lines = lines;
   }
   wrap(s, maxW) {
-    const out = []; let cur = '';
-    for (const word of s.split(' ')) {
-      const test = cur ? cur + ' ' + word : word;
-      if (Font.width(test.replace(/[\u0001\u0002]/g, '')) > maxW && cur) { out.push(cur); cur = word; } else cur = test;
+    const out = [], clean = (v) => v.replace(/[\u0001\u0002]/g, '');
+    const width = (v) => Font.width(clean(v));
+    for (const para of String(s).split('\n')) {
+      if (para === '') { out.push(''); continue; }
+      let cur = '';
+      for (const word of para.split(' ')) {
+        const test = cur ? cur + ' ' + word : word;
+        if (width(test) <= maxW) { cur = test; continue; }
+        if (cur) { out.push(cur); cur = ''; }
+        if (width(word) <= maxW) { cur = word; continue; }
+        // 中文整句没有空格，按字拆行，避免 195 宽手机上整行跑出屏幕
+        for (const ch of word) {
+          if (width(cur + ch) > maxW && cur) { out.push(cur); cur = ch; }
+          else cur += ch;
+        }
+      }
+      out.push(cur);
     }
-    out.push(cur);
-    return out;
+    return out.length ? out : [''];
   }
   layout() { }
   draw(ui) {
@@ -821,20 +837,23 @@ class CreditsScreen extends MenuScreen {
     this.t += dt * (fast ? 0.12 : 0.025);
     c.fillStyle = '#000'; c.fillRect(0, 0, ui.w, ui.h);
     const x0 = Math.floor(ui.w / 2 - 137);
+    const narrow = this.maxW < 274;
     let y = ui.h - this.t;
     for (const L of this.lines) {
       if (y > -20 && y < ui.h + 10) {
-        if (L.logo) { c.imageSmoothingEnabled = true; c.drawImage(ui.img.logo, 0, 0, 1024, 256, ui.w / 2 - 137, y - 10, 274, 68); c.imageSmoothingEnabled = false; }
-        else if (L.t) {
+        if (L.logo) {
+          if (ui.img && ui.img.logo) { c.imageSmoothingEnabled = true; c.drawImage(ui.img.logo, 0, 0, 1024, 256, Math.floor(ui.w / 2 - this.logoW / 2), y - 10, this.logoW, this.logoH); c.imageSmoothingEnabled = false; }
+          else Font.center(c, '终末之诗', ui.w / 2, y, '#FFFFFF');
+        } else if (L.t) {
           let s = L.t;
           if (s.includes('\u0001')) s = s.replace(/\u0001([^\u0002]*)\u0002/g, (a, b) => b.split('').map(ch => ch === ' ' ? ' ' : String.fromCharCode(33 + ((Math.random() * 90) | 0))).join(''));
-          if (L.center) Font.center(c, s, ui.w / 2, y, L.col || '#FFFFFF'); else Font.draw(c, s, x0, y, L.col || '#FFFFFF');
+          if (L.center || narrow) Font.center(c, s, ui.w / 2, y, L.col || '#FFFFFF'); else Font.draw(c, s, x0, y, L.col || '#FFFFFF');
         }
       }
-      y += L.logo ? 80 : 12;
+      y += L.logo ? (this.logoH + 12) : 12;
     }
     if (y < -20) this.finish();
-    Font.draw(c, '按住空格加速 · Esc 跳过', 4, ui.h - 12, '#555555');
+    Font.center(c, narrow ? '按住屏幕加速 · 点右上角跳过' : '按住空格加速 · Esc 跳过', ui.w / 2, ui.h - 12, '#555555');
   }
   finish() {
     if (this.done) return; this.done = true;

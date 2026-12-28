@@ -1023,10 +1023,12 @@ class FollowGateScreen extends MenuScreen {
   onEsc() { this.back(); }
   layout() {
     const u = this.game.ui, cx = u.w / 2, y = Math.floor(u.h / 2) + 10;
+    const bw = Math.min(200, u.w - 8), bx = Math.round(cx - bw / 2);
+    const hw = Math.min(98, Math.floor((bw - 4) / 2));
     this.widgets = [
-      { x: cx - 100, y, w: 200, h: 20, gold: true, label: '去关注', onClick: () => this.go() },
-      { x: cx - 100, y: y + 24, w: 98, h: 20, label: () => (this.checking ? '正在检查…' : '我关注了，检查'), enabled: !this.checking, onClick: () => this.check(false) },
-      { x: cx + 2, y: y + 24, w: 98, h: 20, label: '返回', onClick: () => this.back() },
+      { x: bx, y, w: bw, h: 20, gold: true, label: '去关注', onClick: () => this.go() },
+      { x: bx, y: y + 24, w: hw, h: 20, label: () => (this.checking ? '正在检查…' : '我关注了，检查'), enabled: !this.checking, onClick: () => this.check(false) },
+      { x: bx + bw - hw, y: y + 24, w: hw, h: 20, label: '返回', onClick: () => this.back() },
     ];
   }
   async go() {

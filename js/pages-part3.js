@@ -2049,10 +2049,10 @@ class LegacyBedrock999Screen extends MenuScreen {
     super(game, null); this.blurBg = false; this.bgDirt = true; this.bgDim = 0; this.error = ''; this.busy = false;
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
+    const u = this.game.ui, cx = u.w / 2, bw = Math.min(208, u.w - 8);
     this.widgets = [
-      { x: cx - 104, y: u.h - 66, w: 208, h: 24, label: '进入 999 旧世界', gold: true, onClick: () => this.enter() },
-      { x: cx - 104, y: u.h - 34, w: 208, h: 20, label: '回到现在的版本', onClick: () => this.game.ui.open(new TitleScreen(this.game)) },
+      { x: Math.round(cx - bw / 2), y: u.h - 66, w: bw, h: 24, label: '进入 999 旧世界', gold: true, onClick: () => this.enter() },
+      { x: Math.round(cx - bw / 2), y: u.h - 34, w: bw, h: 20, label: '回到现在的版本', onClick: () => this.game.ui.open(new TitleScreen(this.game)) },
     ];
   }
   enter() {
@@ -2073,26 +2073,38 @@ class LegacyBedrock999Screen extends MenuScreen {
     });
   }
   drawExtra(ui) {
-    const c = ui.ctx, w = ui.w, h = ui.h;
-    const pw = Math.min(330, w - 22), ph = Math.min(230, h - 120);
-    const px = Math.floor((w - pw) / 2), py = Math.max(24, Math.floor((h - ph) / 2) - 24);
+    const c = ui.ctx, w = ui.w, h = ui.h, short = h < 260, nar = w < 320;
+    const pw = Math.min(330, w - 22), ph = short ? Math.min(112, h - 76) : Math.min(230, h - 120);
+    const px = Math.floor((w - pw) / 2), py = short ? 6 : Math.max(24, Math.floor((h - ph) / 2) - 24);
     c.fillStyle = 'rgba(0,0,0,0.72)'; c.fillRect(px, py, pw, ph);
     c.strokeStyle = '#55FF55'; c.lineWidth = 2; c.strokeRect(px + 2, py + 2, pw - 4, ph - 4);
     c.textAlign = 'center';
-    c.fillStyle = '#FFFFFF'; c.font = 'bold 28px monospace';
-    c.fillText('MINECRAFT', w / 2, py + 40);
-    c.fillStyle = '#FFFF55'; c.font = '12px monospace';
-    c.fillText('POCKET EDITION 0.14.3', w / 2, py + 58);
-    c.fillStyle = '#A0A0A0'; c.font = '11px monospace';
-    c.fillText(Lang.tr('旧版基岩版 · 隐藏彩蛋'), w / 2, py + 76);
-    c.fillStyle = '#FFFFFF'; c.font = 'bold 16px monospace';
-    c.fillText(Lang.tr('种子 999'), w / 2, py + 102);
-    c.fillStyle = '#AAAAAA'; c.font = '11px monospace';
-    c.fillText(Lang.tr('旧世界类型 · 有限边界 · 两座村庄'), w / 2, py + 120);
-    c.fillText(Lang.tr('那是很多人第一次遇见村庄的种子'), w / 2, py + 138);
-    if (this.error) { c.fillStyle = '#FF5555'; c.font = '11px monospace'; c.fillText(this.error.slice(0, 46), w / 2, py + 158); }
-    c.fillStyle = '#777777'; c.font = '10px monospace';
-    c.fillText(Lang.tr('0.14.3 旧世界氛围 · 999 种子纪念彩蛋'), w / 2, py + ph - 12);
+    const fitLine = (text, y, size, bold, color) => {
+      let fs = size;
+      const setF = () => { c.font = (bold ? 'bold ' : '') + fs + 'px monospace'; };
+      setF();
+      while (fs > 7 && c.measureText(text).width > pw - 18) { fs--; setF(); }
+      c.fillStyle = color; c.fillText(text, w / 2, y);
+    };
+    if (short) {
+      fitLine('MINECRAFT', py + 22, 22, true, '#FFFFFF');
+      fitLine('POCKET EDITION 0.14.3', py + 37, 10, false, '#FFFF55');
+      fitLine(Lang.tr('旧版基岩版 · 隐藏彩蛋'), py + 50, 9, false, '#A0A0A0');
+      fitLine(Lang.tr('种子 999'), py + 68, 14, true, '#FFFFFF');
+      fitLine(Lang.tr('旧世界类型 · 有限边界 · 两座村庄'), py + 83, 9, false, '#AAAAAA');
+      fitLine(Lang.tr('那是很多人第一次遇见村庄的种子'), py + 95, 9, false, '#AAAAAA');
+      if (this.error) fitLine(this.error, py + ph - 6, 9, false, '#FF5555');
+      else fitLine(Lang.tr('0.14.3 旧世界氛围 · 999 种子纪念彩蛋'), py + ph - 6, 8, false, '#777777');
+    } else {
+      fitLine('MINECRAFT', py + 40, 28, true, '#FFFFFF');
+      fitLine('POCKET EDITION 0.14.3', py + 58, 12, false, '#FFFF55');
+      fitLine(Lang.tr('旧版基岩版 · 隐藏彩蛋'), py + 76, 11, false, '#A0A0A0');
+      fitLine(Lang.tr('种子 999'), py + 102, 16, true, '#FFFFFF');
+      fitLine(Lang.tr('旧世界类型 · 有限边界 · 两座村庄'), py + 120, 11, false, '#AAAAAA');
+      fitLine(Lang.tr('那是很多人第一次遇见村庄的种子'), py + 138, 11, false, '#AAAAAA');
+      if (this.error) fitLine(this.error, py + 158, 11, false, '#FF5555');
+      fitLine(Lang.tr('0.14.3 旧世界氛围 · 999 种子纪念彩蛋'), py + ph - 12, 10, false, '#777777');
+    }
     c.textAlign = 'left';
   }
   onEsc() { this.game.ui.open(new TitleScreen(this.game)); }
@@ -7108,7 +7120,7 @@ function teleportSuggest(g, ctx) {
 
 // ---- /help: every command and what it does, a page at a time; a click puts it in the chat box ----
 class CommandHelpScreen extends MenuScreen {
-  constructor(game) { super(game, '命令'); this.page = 0; }
+  constructor(game) { super(game, '命令'); this.page = 0; this.titleY = 6; }
   layout() {
     const ui = this.game.ui, g = this.game, list = cmdList(g), cx = ui.w / 2;
     const per = Math.max(4, Math.floor((ui.h - 90) / 22)), pages = Math.ceil(list.length / per);
@@ -7118,15 +7130,20 @@ class CommandHelpScreen extends MenuScreen {
       x: cx - bw / 2, y: 44 + i * 22, w: bw, h: 20, label: Font.width(c[1] + '   ' + c[2]) < bw - 12 ? c[1] + '   ' + c[2] : c[1], tip: [c[2], '点击填入聊天框'],
       onClick: () => { ui.close(); ui.open(new ChatScreen(g, '/' + c[0] + ((c[3] && c[3].length) ? ' ' : ''))); },
     }));
-    const y = ui.h - 30;
+    const y = ui.h - 30, nar = ui.w < 320;
     if (pages > 1) {
-      this.widgets.push({ x: cx - 150, y, w: 70, h: 20, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } });
-      this.widgets.push({ x: cx + 80, y, w: 70, h: 20, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } });
+      if (nar) {
+        this.widgets.push({ x: 6, y, w: 36, h: 20, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } });
+        this.widgets.push({ x: ui.w - 6 - 36, y, w: 36, h: 20, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } });
+      } else {
+        this.widgets.push({ x: cx - 150, y, w: 70, h: 20, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } });
+        this.widgets.push({ x: cx + 80, y, w: 70, h: 20, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } });
+      }
       this.widgets.push({ text: `${this.page + 1} / ${pages}`, x: cx, y: y - 11, color: '#AAAAAA' });
     }
-    this.widgets.push({ x: cx - 70, y, w: 140, h: 20, label: '完成', onClick: () => ui.close() });
+    this.widgets.push({ x: nar ? 46 : cx - 70, y, w: nar ? ui.w - 92 : 140, h: 20, label: '完成', onClick: () => ui.close() });
   }
-  drawExtra(ui) { Font.center(ui.ctx, this.game.net ? '服务器上能不能用由服务器决定' : (this.game.cheats ? '' : '这个世界没有开作弊，只有 /help /seed 等可用'), ui.w / 2, 32, '#AAAAAA'); }
+  drawExtra(ui) { Font.center(ui.ctx, fitText(this.game.net ? '服务器上能不能用由服务器决定' : (this.game.cheats ? '' : '这个世界没有开作弊，只有 /help /seed 等可用'), ui.w - 8), ui.w / 2, 20, '#AAAAAA'); }
 }
 
 
@@ -8206,6 +8223,10 @@ Game.prototype.bedExplode = function (x, y, z) {
 class CreditsScreen extends MenuScreen {
   constructor(game, onDone) {
     super(game, null); this.onDone = onDone; this.pauses = true; this.t = 0; this.last = performance.now(); this.bgDim = 0; this.blurBg = false;
+    // 窄屏按实际屏宽折行并缩放片尾标题，不再固定在 274 宽（否则 195 宽手机文字整行跑出屏幕外）
+    const uw = (game && game.ui && game.ui.w) || 422;
+    this.maxW = Math.max(96, Math.min(274, uw - 16));
+    this.logoW = Math.min(274, Math.max(96, uw - 16)); this.logoH = Math.round(68 * this.logoW / 274);
     const lines = [];
     const T = window.MC_TEXTS || {};
     const fmt = (s) => s.replace(/PLAYERNAME/g, '玩家');
@@ -8217,7 +8238,7 @@ class CreditsScreen extends MenuScreen {
         const m = s.match(/^§(.)/);
         if (m) { col = { '2': '#00AA00', '3': '#00AAAA', 'f': '#FFFFFF', '7': '#AAAAAA' }[m[1]] || '#FFFFFF'; }
         s = s.replace(/§k([^§]*)/g, (a, b) => '\u0001' + b + '\u0002').replace(/§./g, '');
-        for (const w of this.wrap(s, 274)) lines.push({ t: w, col });
+        for (const w of this.wrap(s, this.maxW)) lines.push({ t: w, col });
         lines.push({ t: '' });
       }
     }
@@ -8236,18 +8257,30 @@ class CreditsScreen extends MenuScreen {
         }
       }
     } catch (e) { }
-    if (T['postcredits.txt']) for (const raw of T['postcredits.txt'].split('\n')) for (const w of this.wrap(raw.replace(/§./g, ''), 274)) lines.push({ t: w, col: '#FFFFFF', center: true });
+    if (T['postcredits.txt']) for (const raw of T['postcredits.txt'].split('\n')) for (const w of this.wrap(raw.replace(/§./g, ''), this.maxW)) lines.push({ t: w, col: '#FFFFFF', center: true });
     lines.push({ t: '' }, { t: '本作品为非官方复刻 · 感谢游玩！', col: '#FFFF55', center: true });
     this.lines = lines;
   }
   wrap(s, maxW) {
-    const out = []; let cur = '';
-    for (const word of s.split(' ')) {
-      const test = cur ? cur + ' ' + word : word;
-      if (Font.width(test.replace(/[\u0001\u0002]/g, '')) > maxW && cur) { out.push(cur); cur = word; } else cur = test;
+    const out = [], clean = (v) => v.replace(/[\u0001\u0002]/g, '');
+    const width = (v) => Font.width(clean(v));
+    for (const para of String(s).split('\n')) {
+      if (para === '') { out.push(''); continue; }
+      let cur = '';
+      for (const word of para.split(' ')) {
+        const test = cur ? cur + ' ' + word : word;
+        if (width(test) <= maxW) { cur = test; continue; }
+        if (cur) { out.push(cur); cur = ''; }
+        if (width(word) <= maxW) { cur = word; continue; }
+        // 中文整句没有空格，按字拆行，避免 195 宽手机上整行跑出屏幕
+        for (const ch of word) {
+          if (width(cur + ch) > maxW && cur) { out.push(cur); cur = ch; }
+          else cur += ch;
+        }
+      }
+      out.push(cur);
     }
-    out.push(cur);
-    return out;
+    return out.length ? out : [''];
   }
   layout() { }
   draw(ui) {
@@ -8256,20 +8289,23 @@ class CreditsScreen extends MenuScreen {
     this.t += dt * (fast ? 0.12 : 0.025);
     c.fillStyle = '#000'; c.fillRect(0, 0, ui.w, ui.h);
     const x0 = Math.floor(ui.w / 2 - 137);
+    const narrow = this.maxW < 274;
     let y = ui.h - this.t;
     for (const L of this.lines) {
       if (y > -20 && y < ui.h + 10) {
-        if (L.logo) { c.imageSmoothingEnabled = true; c.drawImage(ui.img.logo, 0, 0, 1024, 256, ui.w / 2 - 137, y - 10, 274, 68); c.imageSmoothingEnabled = false; }
-        else if (L.t) {
+        if (L.logo) {
+          if (ui.img && ui.img.logo) { c.imageSmoothingEnabled = true; c.drawImage(ui.img.logo, 0, 0, 1024, 256, Math.floor(ui.w / 2 - this.logoW / 2), y - 10, this.logoW, this.logoH); c.imageSmoothingEnabled = false; }
+          else Font.center(c, '终末之诗', ui.w / 2, y, '#FFFFFF');
+        } else if (L.t) {
           let s = L.t;
           if (s.includes('\u0001')) s = s.replace(/\u0001([^\u0002]*)\u0002/g, (a, b) => b.split('').map(ch => ch === ' ' ? ' ' : String.fromCharCode(33 + ((Math.random() * 90) | 0))).join(''));
-          if (L.center) Font.center(c, s, ui.w / 2, y, L.col || '#FFFFFF'); else Font.draw(c, s, x0, y, L.col || '#FFFFFF');
+          if (L.center || narrow) Font.center(c, s, ui.w / 2, y, L.col || '#FFFFFF'); else Font.draw(c, s, x0, y, L.col || '#FFFFFF');
         }
       }
-      y += L.logo ? 80 : 12;
+      y += L.logo ? (this.logoH + 12) : 12;
     }
     if (y < -20) this.finish();
-    Font.draw(c, '按住空格加速 · Esc 跳过', 4, ui.h - 12, '#555555');
+    Font.center(c, narrow ? '按住屏幕加速 · 点右上角跳过' : '按住空格加速 · Esc 跳过', ui.w / 2, ui.h - 12, '#555555');
   }
   finish() {
     if (this.done) return; this.done = true;
@@ -13811,208 +13847,7 @@ class StructureBlockScreen extends MenuScreen {
   }
   draw(ui) {
     if (this.bgDim) ui.dim(this.bgDim);
-    this.drawPanel(ui);
-    for (const w of this.widgets) ui.button(w);
-    this.drawFields(ui);
-    const p = this.panel(), cx = ui.w / 2;
-    Font.center(ui.ctx, STRUCT_MODE_CN[STRUCT_MODES[this.mode]] + '模式 · 原版结构方块', cx, p.y + 25, '#909090');
-    if (this.mode === 2) {
-      if (this.rows[0]) Font.center(ui.ctx, '最近：' + this.rows[0].name + '（' + this.rows[0].w + '×' + this.rows[0].h + '×' + this.rows[0].d + '）', cx, p.y + 137, '#808080');
-    }
-    for (const w of this.widgets) if (w.tip && ui.hit(w)) ui.tooltip(w.tip.map(t => ({ text: t })), ui.mouse.x, ui.mouse.y);
-  }
-  say(text, bad) { this.note = text; this.noteColor = bad ? '#FF6060' : '#A0A0A0'; }
-  setMode(i) {
-    if (i === this.mode) return;
-    this.mode = i;
-    const w = this.game.world, id = w.getBlock(this.x, this.y, this.z);
-    w.setMeta(this.x, this.y, this.z, Features.withProp(id, w.getMeta(this.x, this.y, this.z), 'mode', STRUCT_MODES[i]));
-    if (this.game.flushMesh) this.game.flushMesh();
-    this.layout();
-  }
-  back() { this.game.ui.close(); }
-  onEsc() { this.back(); }
-  close() { this.game.structBox = null; this.game.ui.hideInput(); }
-  dims() {
-    const ox = parseInt(this.ox, 10) || 0, oy = parseInt(this.oy, 10) || 0, oz = parseInt(this.oz, 10) || 0;
-    const sw = clamp(parseInt(this.w, 10) || 1, 1, 48), sh = clamp(parseInt(this.h, 10) || 1, 1, 48), sd = clamp(parseInt(this.d, 10) || 1, 1, 48);
-    return [ox, oy, oz, sw, sh, sd];
-  }
-  async doSave() {
-    const g = this.game, w = g.world;
-    try {
-      const [ox, oy, oz, sw, sh, sd] = this.dims();
-      const bx = this.x + ox, by = this.y + oy, bz = this.z + oz;
-      const blocks = new Array(sw * sh * sd).fill(null).map(() => [0, 0]); let noChunk = 0;
-      for (let j = 0; j < sh; j++) for (let k = 0; k < sd; k++) for (let i = 0; i < sw; i++) {
-        const X = bx + i, Y = by + j, Z = bz + k;
-        if (!w.getChunk(X >> 4, Z >> 4)) { noChunk++; continue; }
-        blocks[(j * sd + k) * sw + i] = [w.getBlock(X, Y, Z), w.getMeta(X, Y, Z)];
-      }
-      const data = SF.makeNbt({ w: sw, h: sh, d: sd, blocks });
-      const rec = await SF.put(this.name, data, sw, sh, sd);
-      STRUCT_CACHE.set(this.name, { w: sw, h: sh, d: sd, blocks });
-      this.say('已保存「' + this.name + '」（' + sw + '×' + sh + '×' + sd + '，' + (rec.size / 1024).toFixed(0) + ' KB，3 天后过期）' + (noChunk ? '，' + noChunk + ' 格未加载' : ''));
-      await this.refresh();
-    } catch (e) { this.say(e.message || String(e), true); }
-    Sound.click();
-  }
-  async resolve(name) {
-    let st = STRUCT_CACHE.get(name);
-    if (st) return st;
-    const rec = await SF.get(name);
-    const data = rec.data;
-    let buf = data;
-    if (new Uint8Array(data)[0] === 0x1f && new Uint8Array(data)[1] === 0x8b) buf = await sfGunzip(data);
-    st = SF.readNbt(buf);
-    STRUCT_CACHE.set(name, st);
-    return st;
-  }
-  async doLoad() {
-    const g = this.game, w = g.world;
-    try {
-      const st = await this.resolve(this.name);
-      const [ox, oy, oz] = this.dims();
-      const bx = this.x + ox, by = this.y + oy, bz = this.z + oz;
-      const rot = this.rot, ow = st.w, od = st.d;
-      const tw = (rot === 1 || rot === 3) ? od : ow, td = (rot === 1 || rot === 3) ? ow : od;
-      let placed = 0, skipped = 0;
-      for (let j = 0; j < st.h; j++) for (let i = 0; i < ow; i++) for (let k = 0; k < od; k++) {
-        let tx, tz;
-        if (rot === 1) { tx = k; tz = ow - 1 - i; }
-        else if (rot === 2) { tx = ow - 1 - i; tz = od - 1 - k; }
-        else if (rot === 3) { tx = od - 1 - k; tz = i; }
-        else { tx = i; tz = k; }
-        const X = bx + tx, Y = by + j, Z = bz + tz;
-        if (X < bx || Z < bz || X >= bx + tw || Z >= bz + td) continue;
-        if (!w.getChunk(X >> 4, Z >> 4)) { skipped++; continue; }
-        const cell = st.blocks[(j * od + k) * ow + i] || [0, 0];
-        if (w.setBlock(X, Y, Z, cell[0], cell[1], 2)) placed++;
-      }
-      if (g.flushMesh) g.flushMesh();
-      this.say('已加载「' + this.name + '」：' + placed + ' 格' + (skipped ? '（' + skipped + ' 格区块未加载）' : ''));
-    } catch (e) { this.say(e.message || String(e), true); }
-    Sound.click();
-  }
-  async doExport() {
-    try {
-      const r = await SF.exportFile(this.name);
-      this.say('已导出 ' + SF.safeName(this.name) + '.nbt（' + (r.gz / 1024).toFixed(0) + ' KB gzip）');
-    } catch (e) { this.say(e.message || String(e), true); }
-    Sound.click();
-  }
-  async doImport() {
-    try {
-      this.say('选择结构文件…');
-      const r = await SF.pickImport();
-      if (!r) return;
-      if (r.error) throw r.error;
-      const data = SF.makeNbt(r.struct);
-      const rec = await SF.put(r.name, data, r.struct.w, r.struct.h, r.struct.d);
-      this.name = r.name;
-      STRUCT_CACHE.set(r.name, r.struct);
-      this.say('已导入「' + r.name + '」（' + r.struct.w + '×' + r.struct.h + '×' + r.struct.d + '，' + (rec.size / 1024).toFixed(0) + ' KB）');
-      await this.refresh();
-      this.layout();
-    } catch (e) { this.say(e.message || String(e), true); }
-    Sound.click();
-  }
-}
-if (BID.structure_block !== undefined) BLOCKS[BID.structure_block].onUse = (g, x, y, z) => {
-  g.ui.open(new StructureBlockScreen(g, x, y, z));
-  return true;
-};
-
-// 结构方块界面里的"显示边界"：世界里的那个蓝色线框（game.js 每帧调）
-Game.prototype.drawStructBox = function () {
-  const b = this.structBox;
-  if (!b) return;
-  const r = this.renderer, v = [];
-  const x0 = b.x0, y0 = b.y0, z0 = b.z0, x1 = b.x1 + 1, y1 = b.y1 + 1, z1 = b.z1 + 1;
-  const L = (a, c) => v.push(a[0], a[1], a[2], 0.35, 0.7, 1, 1, c[0], c[1], c[2], 0.35, 0.7, 1, 1);
-  const c = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]];
-  for (let i = 0; i < 4; i++) { L(c[i], c[(i + 1) % 4]); L(c[i + 4], c[(i + 1) % 4 + 4]); L(c[i], c[i + 4]); }
-  r.gl.enable(r.gl.DEPTH_TEST);
-  r.drawLines(v, [0.35, 0.7, 1, 0.95]);
-};
-
-// ---- 更多“能放但不能用”的方块：潜影盒 / 末影箱 / 唱片机 / 拼图方块 -------------------------
-// 潜影盒：和箱子共用 27 格容器；方块实体按 chest 结构保存，破坏后 contents 仍随方块实体走。
-for (const k in BID) if (/_shulker_box$/.test(k) || k === 'shulker_box') {
-  BLOCKS[BID[k]].onUse = (g, x, y, z, t) => {
-    const be = g.getBlockEntity(x, y, z, 'chest');
-    g.ui.open(new ChestScreen(g, [be], BLOCKS[t.id].cn));
-    Sound.chest([x + 0.5, y + 0.5, z + 0.5], true);
-    return true;
-  };
-}
-if (BID.ender_chest !== undefined) BLOCKS[BID.ender_chest].onUse = (g, x, y, z) => {
-  if (!g.player.enderSlots) g.player.enderSlots = new Array(27).fill(null);
-  const be = { type: 'ender_chest', pos: [x, y, z], slots: g.player.enderSlots };
-  g.ui.open(new ChestScreen(g, [be], '末影箱'));
-  Sound.chest([x + 0.5, y + 0.5, z + 0.5], true);
-  return true;
-};
-if (BID.jukebox !== undefined) BLOCKS[BID.jukebox].onUse = (g, x, y, z) => {
-  const be = g.getBlockEntity(x, y, z, 'jukebox');
-  const held = g.player.inv.slots[g.player.inv.sel];
-  const disc = held && ITEMS[held.id] && /^music_disc_/.test(ITEMS[held.id].key || '');
-  if (disc) {
-    if (be.disc) g.dropItem(x + 0.5, y + 1, z + 0.5, be.disc);
-    be.disc = held; g.player.inv.slots[g.player.inv.sel] = null;
-    g.ui.message('已放入唱片：' + ITEMS[held.id].cn, '#AAAAAA');
-    Sound.click();
-  } else if (be.disc) {
-    g.dropItem(x + 0.5, y + 1, z + 0.5, be.disc); be.disc = null;
-    g.ui.message('已取出唱片', '#AAAAAA'); Sound.click();
-  } else g.ui.message('手里没有唱片', '#FF5555');
-  return true;
-};
-
-// 拼图方块：原版 1.16+ 的 Jigsaw GUI，可编辑 name / target / pool / final_state / joint。
-// 这里把值保存在方块实体里；结构引擎仍按模板生成，但玩家放置的拼图方块不再是“点了没反应”。
-class JigsawBlockScreen extends MenuScreen {
-  constructor(game, x, y, z) {
-    super(game, null);
-    this.x = x; this.y = y; this.z = z;
-    const be = game.getBlockEntity(x, y, z, 'jigsaw');
-    this.name = be.name || 'minecraft:empty';
-    this.target = be.target || 'minecraft:empty';
-    this.pool = be.pool || 'minecraft:empty';
-    this.final_state = be.final_state || 'minecraft:air';
-    this.joint = be.joint || 'aligned';
-    this.note = ''; this.field = null; this.fields = {};
-    this.bgDim = 0.3; this.blurBg = false;
-    this.layout();
-  }
-  layout() {
-    const u = this.game.ui, cx = u.w / 2, y0 = 34;
-    this.fields = {
-      name: { x: cx - 144, y: y0 + 10, w: 288, label: '名称', max: 64 },
-      target: { x: cx - 144, y: y0 + 42, w: 288, label: '目标', max: 64 },
-      pool: { x: cx - 144, y: y0 + 74, w: 288, label: '目标池', max: 64 },
-      final_state: { x: cx - 144, y: y0 + 106, w: 288, label: '最终状态', max: 64 },
-      joint: { x: cx - 144, y: y0 + 138, w: 288, label: '拼接类型（aligned / rollable）', max: 16 },
-    };
-    this.widgets = [
-      { x: cx - 144, y: y0 + 168, w: 140, h: 20, gold: true, label: '保存', onClick: () => this.save() },
-      { x: cx + 4, y: y0 + 168, w: 140, h: 20, label: '< 返回', onClick: () => this.back() },
-    ];
-  }
-  focus(k) {
-    const u = this.game.ui, b = this.fields[k]; if (!b) return;
-    this.field = k;
-    u.showInput(b.x + 4, b.y + 4, b.w - 8, 12, this[k], () => { this.field = null; u.hideInput(); }, {
-      onInput: (v) => { this[k] = v; }, onEsc: () => { this.field = null; u.hideInput(); }, max: b.max,
-    });
-  }
-  mouseDown(ui, mx, my, btn) {
-    for (const k in this.fields) { const r = this.fields[k]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(k); return; } }
-    super.mouseDown(ui, mx, my, btn);
-  }
-  draw(ui) {
-    if (this.bgDim) ui.dim(this.bgDim);
-    const c = ui.ctx, cx = ui.w / 2, p = { x: cx - 158, y: 1, w: 316, h: 240 };
+    const c = ui.ctx, cx = ui.w / 2, p = this.panel || { x: cx - 158, y: 1, w: 316, h: 240 };
     c.fillStyle = 'rgba(8,8,8,0.94)'; c.fillRect(p.x, p.y, p.w, p.h);
     c.strokeStyle = '#000'; c.lineWidth = 2; c.strokeRect(p.x + 1, p.y + 1, p.w - 2, p.h - 2);
     c.strokeStyle = '#5a5a5a'; c.lineWidth = 1; c.strokeRect(p.x + 2, p.y + 2, p.w - 4, p.h - 4);
@@ -14021,10 +13856,10 @@ class JigsawBlockScreen extends MenuScreen {
       const r = this.fields[k];
       Font.draw(c, r.label, r.x, r.y - 9, '#A0A0A0');
       ui.nine(this.field === k ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
-      if (this.field !== k) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + 4, '#E0E0E0');
+      if (this.field !== k) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + (r.h < 20 ? 3 : 4), '#E0E0E0');
     }
     for (const w of this.widgets) ui.button(w);
-    if (this.note) Font.center(c, this.note, cx, p.y + p.h - 10, '#A0A0A0');
+    if (this.note) Font.center(c, fitText(this.note, p.w - 8), cx, p.y + p.h - 10, '#A0A0A0');
   }
   save() {
     const be = this.game.getBlockEntity(this.x, this.y, this.z, 'jigsaw');
@@ -20815,7 +20650,8 @@ Game.prototype.openSignEditor = function (x, y, z, front) {
 };
 class SignScreen {
   constructor(game, pos, side) { this.game = game; this.pos = pos; this.side = side; this.line = 0; const b = BLOCKS[game.world.getBlock(...pos)]; this.wood = b.key.replace(/_(wall_)?(hanging_)?sign$/, ''); this.hanging = b.key.includes('hanging'); }
-  layout() { const u = this.game.ui; this.x = Math.floor(u.w / 2); this.y = 40; this.edit(); }
+  layout() { const u = this.game.ui; this.x = Math.floor(u.w / 2); this.y = u.h < 230 ? 24 : 40; this.edit(); }
+  doneRect() { const u = this.game.ui, w = Math.min(200, u.w - 8); return { x: Math.floor((u.w - w) / 2), y: this.y + 140, w, h: 20 }; }
   edit() {
     const u = this.game.ui, s = this;
     const first = !this._autoFocused; if (first) this._autoFocused = true;
@@ -20826,7 +20662,7 @@ class SignScreen {
   }
   close() { this.game.ui.hideInput(); this.game.flushMesh && this.game.flushMesh(); if (this.onDone) this.onDone(); }
   key(ui, ev) { return true; }
-  mouseDown(ui, mx, my) { if (ui.hit({ x: this.x - 100, y: this.y + 140, w: 200, h: 20 }, mx, my)) ui.close(); }
+  mouseDown(ui, mx, my) { if (ui.hit(this.doneRect(), mx, my)) ui.close(); }
   draw(ui) {
     const c = ui.ctx, r = this.game.renderer;
     ui.dim(0.4);
@@ -20841,8 +20677,7 @@ class SignScreen {
     const inputOn = ui.input && ui.input.style.display !== 'none';
     for (let i = 0; i < 4; i++) { if (i === this.line && inputOn) continue; Font.center(c, this.side.l[i] || '', this.x, this.y + 41 + i * 10, col, false); }
     ui.drawInputText && ui.drawInputText();
-    const done = { x: this.x - 100, y: this.y + 140, w: 200, h: 20 };
-    ui.button({ ...done, label: '完成' });
+    ui.button({ ...this.doneRect(), label: '完成' });
   }
 }
 // dyes and the rest on a sign (vanilla SignApplicator items); otherwise a right click edits it unless it is waxed
@@ -21361,11 +21196,13 @@ class BookScreen {
   key(ui, ev) { return true; }
   btns() {
     const x = this.x, y = this.y, b = [];
+    // 手机横屏只有 195 高：书页贴图占 192，底部按钮贴到屏幕下沿，别让“署名/完成”跑到屏幕外
+    const by = Math.min(y + 196, this.game.ui.h - 21);
     if (this.page > 0) b.push({ x: x + 43, y: y + 154, w: 23, h: 13, act: 'prev', sprite: 'page_backward' });
     if (this.page < this.pages.length - 1 || (this.edit && this.pages.length < 100 && this.pages[this.page])) b.push({ x: x + 116, y: y + 154, w: 23, h: 13, act: 'next', sprite: 'page_forward' });
-    if (this.edit) { b.push({ x: x + 1, y: y + 196, w: 94, h: 20, act: 'sign', label: this.signing ? '署名并关闭' : '署名' }, { x: x + 98, y: y + 196, w: 94, h: 20, act: this.signing ? 'cancel' : 'done', label: this.signing ? '取消' : '完成' }); }
-    else if (this.lectern) b.push({ x: x + 1, y: y + 196, w: 94, h: 20, act: 'take', label: '取书' }, { x: x + 98, y: y + 196, w: 94, h: 20, act: 'done', label: '完成' });
-    else b.push({ x: x + 48, y: y + 196, w: 96, h: 20, act: 'done', label: '完成' });
+    if (this.edit) { b.push({ x: x + 1, y: by, w: 94, h: 20, act: 'sign', label: this.signing ? '署名并关闭' : '署名' }, { x: x + 98, y: by, w: 94, h: 20, act: this.signing ? 'cancel' : 'done', label: this.signing ? '取消' : '完成' }); }
+    else if (this.lectern) b.push({ x: x + 1, y: by, w: 94, h: 20, act: 'take', label: '取书' }, { x: x + 98, y: by, w: 94, h: 20, act: 'done', label: '完成' });
+    else b.push({ x: x + 48, y: by, w: 96, h: 20, act: 'done', label: '完成' });
     return b;
   }
   mouseDown(ui, mx, my) {
@@ -21705,10 +21542,12 @@ const setProp = (w, x, y, z, k, v) => { const id = w.getBlock(x, y, z); w.setBlo
 class SmallContainerScreen extends ContainerScreen {
   constructor(game, be, title, count, cols = 9) {
     const n = Math.max(1, count), c = Math.min(cols, n), rows = Math.ceil(n / c);
-    super(game, null, 12 + c * 18, 26 + rows * 18 + 6 + 3 * 18 + 4 + 18 + 8, title);
+    // 面板至少要有 9 列物品栏宽，否则 1 格陶罐/6 格书架的面板装不下物品栏，后几列槽位会被画到面板外
+    super(game, null, 12 + Math.max(c, 9) * 18, 26 + rows * 18 + 6 + 3 * 18 + 4 + 18 + 8, title);
     this.be = be; this.count = n; this.cols = c; this.rows = rows;
+    const sx = 8 + Math.floor((9 - c) * 18 / 2);
     for (let i = 0; i < n; i++) this.slots.push({
-      x: 8 + (i % c) * 18, y: 18 + Math.floor(i / c) * 18,
+      x: sx + (i % c) * 18, y: 18 + Math.floor(i / c) * 18,
       get: () => be.slots[i], set: (s) => { be.slots[i] = s; }, group: 'container', idx: i,
     });
     this.addPlayerSlots(26 + rows * 18 + 6, 26 + rows * 18 + 6 + 3 * 18 + 4);
@@ -21719,6 +21558,11 @@ class SmallContainerScreen extends ContainerScreen {
     c.fillStyle = 'rgba(16,16,16,0.92)'; c.fillRect(x, y, this.gw, this.gh);
     c.strokeStyle = '#000'; c.lineWidth = 2; c.strokeRect(x + 1, y + 1, this.gw - 2, this.gh - 2);
     c.strokeStyle = '#5a5a5a'; c.lineWidth = 1; c.strokeRect(x + 2, y + 2, this.gw - 4, this.gh - 4);
+    // 原版槽位底：一格一个灰底黑边，空槽也能看清位置
+    for (const s of this.slots) {
+      c.fillStyle = 'rgba(139,139,139,0.34)'; c.fillRect(x + s.x - 1, y + s.y - 1, 18, 18);
+      c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = 1; c.strokeRect(x + s.x - 0.5, y + s.y - 0.5, 17, 17);
+    }
     if (this.title) Font.draw(c, this.title, x + 8, y + 6, '#E0E0E0', false);
   }
   drawExtra(ui) { Font.draw(ui.ctx, '物品栏', this.x + 8, this.y + 26 + this.rows * 18, '#A0A0A0', false); }
@@ -21763,19 +21607,34 @@ class SpawnerScreen extends MenuScreen {
     this.layout();
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, types = ['zombie', 'skeleton', 'spider', 'blaze', 'cave_spider', 'silverfish'];
-    this.widgets = types.map((t, i) => ({ x: cx - 150 + (i % 3) * 102, y: 50 + Math.floor(i / 3) * 26, w: 96, h: 20, gold: this.type === t,
-      label: (TYPES_CN[t] || t), onClick: () => { this.type = t; this.layout(); } }));
-    this.widgets.push({ x: cx - 150, y: u.h - 34, w: 140, h: 20, gold: true, label: '保存', onClick: () => this.save() },
-      { x: cx + 10, y: u.h - 34, w: 140, h: 20, label: '返回', onClick: () => this.back() });
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320, types = ['zombie', 'skeleton', 'spider', 'blaze', 'cave_spider', 'silverfish'];
+    this.narrowSP = nar;
+    if (nar) {
+      const pw = u.w - 8, x0 = 4, pad = 4, gap = 4, bw = Math.floor((pw - pad * 2 - gap) / 2), y0 = 64;
+      this.panel = { x: x0, y: 20, w: pw, h: 146 };
+      this.widgets = types.map((t, i) => ({ x: x0 + pad + (i % 2) * (bw + gap), y: y0 + Math.floor(i / 2) * 26, w: bw, h: 20, gold: this.type === t,
+        label: (TYPES_CN[t] || t), onClick: () => { this.type = t; this.layout(); } }));
+      const hw = Math.floor((u.w - 12) / 2);
+      this.widgets.push({ x: 4, y: u.h - 28, w: hw, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+        { x: 4 + hw + 4, y: u.h - 28, w: hw, h: 20, label: '返回', onClick: () => this.back() });
+    } else {
+      this.panel = { x: cx - 170, y: 20, w: 340, h: 124 };
+      this.widgets = types.map((t, i) => ({ x: cx - 150 + (i % 3) * 102, y: 50 + Math.floor(i / 3) * 26, w: 96, h: 20, gold: this.type === t,
+        label: (TYPES_CN[t] || t), onClick: () => { this.type = t; this.layout(); } }));
+      this.widgets.push({ x: cx - 150, y: u.h - 34, w: 140, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+        { x: cx + 10, y: u.h - 34, w: 140, h: 20, label: '返回', onClick: () => this.back() });
+    }
   }
   draw(ui) {
-    ui.dim(.35); const c = ui.ctx, cx = ui.w / 2;
-    c.fillStyle = 'rgba(12,12,12,.94)'; c.fillRect(cx - 170, 20, 340, 124);
-    Font.center(c, '刷怪笼', cx, 30, '#FFFFFF');
-    Font.center(c, '选择要生成的生物；走近后每 20 秒左右生成一批', cx, 42, '#A0A0A0');
+    ui.dim(.35); const c = ui.ctx, cx = ui.w / 2, p = this.panel;
+    c.fillStyle = 'rgba(12,12,12,.94)'; c.fillRect(p.x, p.y, p.w, p.h);
+    Font.center(c, '刷怪笼', cx, p.y + (this.narrowSP ? 8 : 10), '#FFFFFF');
+    if (this.narrowSP) {
+      Font.center(c, fitText('选择要生成的生物', p.w - 8), cx, p.y + 20, '#A0A0A0');
+      Font.center(c, fitText('走近后每 20 秒左右生成一批', p.w - 8), cx, p.y + 30, '#A0A0A0');
+    } else Font.center(c, fitText('选择要生成的生物；走近后每 20 秒左右生成一批', p.w - 8), cx, p.y + 22, '#A0A0A0');
     for (const w of this.widgets) ui.button(w);
-    if (this.note) Font.center(c, this.note, cx, 130, '#80FF80');
+    if (this.note) Font.center(c, fitText(this.note, p.w - 8), cx, p.y + p.h - 10, '#80FF80');
   }
   save() {
     const be = this.game.getBlockEntity(this.x, this.y, this.z, 'spawner');
@@ -29031,6 +28890,30 @@ DataPacks.boot();
     layout() {
       const u = this.game.ui, cx = u.w / 2;
       this.small = u.h < 215;
+      const nar = u.w < 320; this.narrow = nar;
+      if (nar) {
+        // 手机竖屏：3×3 网格在左、成品格在右，数量按钮放下一行，底部三个按钮等宽
+        this.cell = 32; this.gap = 4; this.gridSize = 104; this.gx = 8; this.gy = 72;
+        this.ax = this.gx + this.gridSize + 4; this.ox = this.ax + 26; this.oy = this.gy + (this.gridSize - this.cell) / 2;
+        const by = u.h - 28, gap = 4, bw = Math.floor((u.w - 12 - gap * 2) / 3), x0 = Math.round((u.w - (bw * 3 + gap * 2)) / 2);
+        this.widgets = [
+          { x: x0, y: by, w: bw, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+          { x: x0 + bw + gap, y: by, w: bw, h: 20, label: this.r.shapeless ? '改有序' : '改无序', tip: ['有序：材料必须摆成这个形状', '无序：材料放哪个格子都行'], onClick: () => { this.r.shapeless = !this.r.shapeless; this.layout(); } },
+          { x: x0 + (bw + gap) * 2, y: by, w: bw, h: 20, label: '删除', onClick: () => this.remove() },
+          { x: 4, y: 4, w: 44, h: 16, label: '返回', onClick: () => this.back() },
+        ];
+        const qy = 190;
+        this.minus10 = { x: 18, y: qy, w: 30, h: 20 };
+        this.minus = { x: 52, y: qy, w: 24, h: 20 };
+        this.valueBox = { x: 80, y: qy, w: 34, h: 20 };
+        this.plus = { x: 118, y: qy, w: 24, h: 20 };
+        this.plus10 = { x: 146, y: qy, w: 30, h: 20 };
+        this.qtyBtns = [-10, -1, 1, 10].map((step, i) => ({ step, x: [18, 52, 118, 146][i], y: qy, w: [30, 24, 24, 30][i], h: 20 }));
+        this.qtyBox = { x: 80, y: qy, w: 34, h: 20 };
+        this.qtySlider = { slider: true, x: 18, y: qy + 28, w: u.w - 36, h: 12, value: (Math.max(1, Math.min(64, this.r.out.count)) - 1) / 63, label: () => '拖动快速调数量', onChange: (v) => { this.r.out.count = Math.max(1, Math.min(64, Math.round(v * 63) + 1)); } };
+        this.widgets.push(this.qtySlider);
+        return;
+      }
       if (this.small) {
         // 手机横屏（逻辑高约 180）：3×3 网格缩到 24 像素格子，数量栏放到右侧，底部按钮不再压住格子
         this.cell = 24; this.gap = 3; this.gridSize = 78; this.gy = 48;
@@ -29091,8 +28974,10 @@ DataPacks.boot();
     remove() { const i = DEV.recipes.indexOf(this.r); if (i >= 0) DEV.recipes.splice(i, 1); this.back(); }
     pickInto(cb) { this.game.ui.open(new ItemPickScreen(this.game, this, (id) => { cb(id); this.game.ui.open(this); }, '选材料')); }
     drawExtra(ui) {
-      const c = ui.ctx, u = ui, small = !!this.small;
-      if (small) {
+      const c = ui.ctx, u = ui, small = !!this.small, nar = !!this.narrow;
+      if (nar) {
+        TC(c, fitText('点格子选材料，再点一次清掉；点右边选成品', u.w - 8), u.w / 2, 34, '#C0C0C0');
+      } else if (small) {
         const msg = this.note || '点格子选材料（再点一次清掉），点右边选成品';
         TC(c, fitText(msg, u.w - 16), u.w / 2, 32, this.note ? this.noteColor : '#C0C0C0');
       } else TX(c, '点一个格子选材料（再点一次清掉），点右边选成品', this.gx, this.gy - 18, '#C0C0C0');
@@ -29116,8 +29001,12 @@ DataPacks.boot();
       c.fillStyle = '#111111'; c.fillRect(this.qtyBox.x, this.qtyBox.y, this.qtyBox.w, this.qtyBox.h);
       c.strokeStyle = '#FFFF55'; c.strokeRect(this.qtyBox.x + 0.5, this.qtyBox.y + 0.5, this.qtyBox.w - 1, this.qtyBox.h - 1);
       TC(c, String(this.r.out.count), this.qtyBox.x + this.qtyBox.w / 2, this.qtyBox.y + 4, '#FFFF55');
-      if (this.r.out.id && ITEMS[this.r.out.id]) TX(c, ITEMS[this.r.out.id].cn, this.ox, this.oy - 12, '#FFFF55');
-      if (small) {
+      if (this.r.out.id && ITEMS[this.r.out.id]) TX(c, fitText(ITEMS[this.r.out.id].cn, u.w - this.ox - 4), this.ox, this.oy - 12, '#FFFF55');
+      if (nar) {
+        TC(c, '点数字直接输入，滚轮 ±1 / Shift ±10', u.w / 2, 242, '#808080');
+        TC(c, this.r.shapeless ? '无序合成：材料放哪个格子都行' : '有序合成：材料必须摆成这个形状', u.w / 2, 256, '#A0A0A0');
+        if (this.note) TC(c, fitText(this.note, u.w - 8), u.w / 2, 270, this.noteColor);
+      } else if (small) {
         TC(c, this.r.shapeless ? '无序合成：材料放哪个格子都行' : '有序合成：材料必须摆成这个形状', u.w / 2, 137, '#A0A0A0');
       } else {
         TC(c, '点数字直接输入，滚轮 ±1 / Shift ±10', u.w / 2, Math.max(this.qtySlider.y + 14, this.gy + this.gridSize + 8), '#808080');
@@ -29178,16 +29067,26 @@ DataPacks.boot();
     back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
     onEsc() { this.back(); }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, by = u.h - 32, bw = 100, gap = 6;
-      this.widgets = [
-        { x: Math.round(cx - bw * 1.5 - gap), y: by, w: bw, h: 18, gold: true, label: '保存标签', onClick: () => this.save() },
-        { x: Math.round(cx - bw / 2), y: by, w: bw, h: 18, label: this.t.kind === 'block' ? '方块标签' : '物品标签', onClick: () => { this.t.kind = this.t.kind === 'block' ? 'item' : 'block'; this.layout(); } },
-        { x: Math.round(cx + bw / 2 + gap), y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
-        { x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() },
-      ];
-      this.listTop = 90;
-      this.rowH = 19;
-      this.cols = Math.max(1, Math.min(3, Math.floor((u.w - 40) / 190)));
+      const u = this.game.ui, cx = u.w / 2, nar = u.w < 320; this.narrowMode = nar;
+      const by = u.h - 30, gap = 4;
+      if (nar) {
+        const bw = Math.floor((u.w - 12 - gap * 2) / 3), x0 = Math.round((u.w - (bw * 3 + gap * 2)) / 2);
+        this.widgets = [
+          { x: x0, y: by, w: bw, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+          { x: x0 + bw + gap, y: by, w: bw, h: 20, label: this.t.kind === 'block' ? '方块标签' : '物品标签', onClick: () => { this.t.kind = this.t.kind === 'block' ? 'item' : 'block'; this.layout(); } },
+          { x: x0 + (bw + gap) * 2, y: by, w: bw, h: 20, label: '删除', onClick: () => this.remove() },
+          { x: 4, y: 4, w: 44, h: 16, label: '返回', onClick: () => this.back() },
+        ];
+        this.listTop = 78; this.rowH = 17; this.cols = 1; this.listX = 4; this.itemW = u.w - 8;
+      } else {
+        this.widgets = [
+          { x: Math.round(cx - 100 * 1.5 - 6), y: by, w: 100, h: 18, gold: true, label: '保存标签', onClick: () => this.save() },
+          { x: Math.round(cx - 50), y: by, w: 100, h: 18, label: this.t.kind === 'block' ? '方块标签' : '物品标签', onClick: () => { this.t.kind = this.t.kind === 'block' ? 'item' : 'block'; this.layout(); } },
+          { x: Math.round(cx + 50 + 6), y: by, w: 100, h: 18, label: '删除', onClick: () => this.remove() },
+          { x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() },
+        ];
+        this.listTop = 90; this.rowH = 19; this.cols = Math.max(1, Math.min(3, Math.floor((u.w - 40) / 190))); this.listX = 22; this.itemW = 180;
+      }
     }
     save() {
       if (!this.t.keys.length) { this.note = '至少勾一个方块'; this.noteColor = '#FF6060'; this.layout(); return; }
@@ -29199,35 +29098,45 @@ DataPacks.boot();
     remove() { const i = DEV.tags.indexOf(this.t); if (i >= 0) DEV.tags.splice(i, 1); this.back(); }
     list() { return TAG_BLOCKS.filter((k) => itId(k) !== null); }
     drawExtra(ui) {
-      const c = ui.ctx, u = ui;
-      TX(c, '标签名', 20, 48, '#C0C0C0');
-      ui.showInput(58, 40, 180, 15, this.t.name || '', (v) => { this.t.name = v.trim(); this.layout(); }, { max: 32, onInput: (v) => { this.t.name = v.trim(); } });
-      ui.drawInputText();
-      TX(c, '英文，例 good_logs', 248, 44, '#909090');
-      if (this.note && u.h < 215) TC(c, fitText(this.note, u.w - 16), u.w / 2, 72, this.noteColor);
-      else TX(c, '勾选要放进这个标签的方块：', 20, 72, '#C0C0C0');
-      const list = this.list();
-      for (let i = 0; i < list.length; i++) {
-        const col = i % this.cols, row = (i / this.cols) | 0;
-        const x = 22 + col * 190, y = this.listTop + row * this.rowH;
-        if (y > u.h - 46) break;
-        const on = this.t.keys.includes(list[i]);
-        c.fillStyle = on ? '#2f4a2f' : '#222222'; c.fillRect(x, y - 3, 180, 13);
-        c.strokeStyle = on ? '#55FF55' : '#6b6b6b'; c.strokeRect(x + 0.5, y - 2.5, 179, 12);
-        const it = ITEMS[itId(list[i])];
-        TX(c, (on ? '[x] ' : '[  ] ') + (it ? it.cn : list[i]), x + 5, y - 1, '#FFFFFF');
-        try { ui.drawItem({ id: itId(list[i]), count: 1 }, x + 160, y - 4); } catch (e) { }
+      const c = ui.ctx, u = ui, nar = !!this.narrowMode;
+      if (nar) {
+        TX(c, '标签名', 6, 35, '#C0C0C0');
+        ui.showInput(50, 26, u.w - 56, 15, this.t.name || '', (v) => { this.t.name = v.trim(); this.layout(); }, { max: 32, onInput: (v) => { this.t.name = v.trim(); } });
+        ui.drawInputText();
+        TX(c, '英文，例 good_logs', 6, 46, '#909090');
+        TX(c, '勾选要放进这个标签的方块：', 6, 65, '#C0C0C0');
+        if (this.note) TC(c, fitText(this.note, u.w - 12), u.w / 2, u.h - 44, this.noteColor);
+      } else {
+        TX(c, '标签名', 20, 48, '#C0C0C0');
+        ui.showInput(58, 40, 180, 15, this.t.name || '', (v) => { this.t.name = v.trim(); this.layout(); }, { max: 32, onInput: (v) => { this.t.name = v.trim(); } });
+        ui.drawInputText();
+        TX(c, '英文，例 good_logs', 248, 44, '#909090');
+        if (this.note && u.h < 215) TC(c, fitText(this.note, u.w - 16), u.w / 2, 72, this.noteColor);
+        else TX(c, '勾选要放进这个标签的方块：', 20, 72, '#C0C0C0');
       }
-      if (this.note && u.h >= 215) TC(c, this.note, u.w / 2, u.h - 54, this.noteColor);
+      const list = this.list(), cols = this.cols, colStep = nar ? 0 : 190;
+      for (let i = 0; i < list.length; i++) {
+        const col = i % cols, row = (i / cols) | 0;
+        const x = this.listX + col * colStep, y = this.listTop + row * this.rowH;
+        if (y > u.h - (nar ? 42 : 46)) break;
+        const on = this.t.keys.includes(list[i]);
+        c.fillStyle = on ? '#2f4a2f' : '#222222'; c.fillRect(x, y - 3, this.itemW, 14);
+        c.strokeStyle = on ? '#55FF55' : '#6b6b6b'; c.strokeRect(x + 0.5, y - 2.5, this.itemW - 1, 13);
+        const it = ITEMS[itId(list[i])];
+        TX(c, fitText((on ? '[x] ' : '[  ] ') + (it ? it.cn : list[i]), this.itemW - 25), x + 5, y - 1, '#FFFFFF');
+        try { ui.drawItem({ id: itId(list[i]), count: 1 }, x + this.itemW - 20, y - 4); } catch (e) { }
+      }
+      if (!nar && this.note && u.h >= 215) TC(c, fitText(this.note, u.w - 16), u.w / 2, u.h - 54, this.noteColor);
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
       if (button !== 0) return false;
-      const list = this.list();
+      const list = this.list(), nar = !!this.narrowMode, cols = this.cols, colStep = nar ? 0 : 190;
       for (let i = 0; i < list.length; i++) {
-        const col = i % this.cols, row = (i / this.cols) | 0;
-        const x = 22 + col * 190, y = this.listTop + row * this.rowH - 3;
-        if (mx >= x && mx < x + 180 && my >= y && my < y + 13) {
+        const col = i % cols, row = (i / cols) | 0;
+        const x = this.listX + col * colStep, y = this.listTop + row * this.rowH - 3;
+        if (y > ui.h - (nar ? 42 : 46)) break;
+        if (mx >= x && mx < x + this.itemW && my >= y && my < y + 14) {
           const k = list[i], at = this.t.keys.indexOf(k);
           if (at >= 0) this.t.keys.splice(at, 1); else this.t.keys.push(k);
           Sound.click(); return true;
@@ -29258,22 +29167,37 @@ DataPacks.boot();
     back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
     onEsc() { this.back(); }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, by = u.h - 32, bw = 100, gap = 6;
-      this.widgets = [
-        { x: Math.round(cx - bw * 1.5 - gap), y: by, w: bw, h: 18, gold: true, label: '保存函数', onClick: () => this.save() },
-        { x: Math.round(cx - bw / 2), y: by, w: bw, h: 18, label: '清空', onClick: () => { this.f.lines = []; this.layout(); } },
-        { x: Math.round(cx + bw / 2 + gap), y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
-        { x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() },
-      ];
-      this.snipTop = 96;
-      this.snipH = 17;
-      this.leftW = Math.min(190, Math.floor(u.w * 0.46));
-      this.rightX = this.leftW + 34;
-      this.rightW = u.w - this.rightX - 16;
-      this.maxRows = Math.max(3, Math.floor((u.h - 132) / this.snipH));
+      const u = this.game.ui, cx = u.w / 2, nar = u.w < 320; this.narrowMode = nar;
+      const by = u.h - 30, gap = 4;
+      if (nar) {
+        // 手机竖屏：命令列表和函数内容上下排，不再挤成两条窄栏
+        const bw = Math.floor((u.w - 12 - gap * 2) / 3), x0 = Math.round((u.w - (bw * 3 + gap * 2)) / 2);
+        this.widgets = [
+          { x: x0, y: by, w: bw, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+          { x: x0 + bw + gap, y: by, w: bw, h: 20, label: '清空', onClick: () => { this.f.lines = []; this.layout(); } },
+          { x: x0 + (bw + gap) * 2, y: by, w: bw, h: 20, label: '删除', onClick: () => this.remove() },
+          { x: 4, y: 4, w: 44, h: 16, label: '返回', onClick: () => this.back() },
+        ];
+        this.snipTop = 78; this.snipH = 16; this.snipRows = 6;
+        this.linesTop = 194; this.leftW = u.w - 8; this.rightX = 4; this.rightW = u.w - 8;
+        this.maxRows = Math.max(3, Math.floor((u.h - 194 - 56) / this.snipH));
+      } else {
+        const bw = 100, gap2 = 6;
+        this.widgets = [
+          { x: Math.round(cx - bw * 1.5 - gap2), y: u.h - 32, w: bw, h: 18, gold: true, label: '保存函数', onClick: () => this.save() },
+          { x: Math.round(cx - bw / 2), y: u.h - 32, w: bw, h: 18, label: '清空', onClick: () => { this.f.lines = []; this.layout(); } },
+          { x: Math.round(cx + bw / 2 + gap2), y: u.h - 32, w: bw, h: 18, label: '删除', onClick: () => this.remove() },
+          { x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() },
+        ];
+        this.snipTop = 96; this.snipH = 17;
+        this.leftW = Math.min(190, Math.floor(u.w * 0.46));
+        this.rightX = this.leftW + 34;
+        this.rightW = u.w - this.rightX - 16;
+        this.maxRows = Math.max(3, Math.floor((u.h - 132) / this.snipH));
+      }
     }
     save() {
-      if (!this.f.lines.length) { this.note = '还是空的：点左面的命令加一条'; this.noteColor = '#FF6060'; this.layout(); return; }
+      if (!this.f.lines.length) { this.note = '还是空的：点上面的命令加一条'; this.noteColor = '#FF6060'; this.layout(); return; }
       if (!this.f.name) { let i = 1; while (DEV.fns.some((x) => x.name === 'my_function_' + i)) i++; this.f.name = 'my_function_' + i; }
       if (!DEV.fns.includes(this.f)) DEV.fns.push(this.f);
       this.note = '已记下：游戏里输入 /function ' + (DEV.ns || 'mypack') + ':' + this.f.name; this.noteColor = '#55FF55';
@@ -29286,7 +29210,28 @@ DataPacks.boot();
       return o;
     }
     drawExtra(ui) {
-      const c = ui.ctx, u = ui;
+      const c = ui.ctx, u = ui, nar = !!this.narrowMode;
+      if (nar) {
+        TX(c, '函数名', 6, 35, '#C0C0C0');
+        ui.showInput(50, 26, u.w - 56, 15, this.f.name || '', (v) => { this.f.name = v.trim(); this.layout(); }, { max: 32, onInput: (v) => { this.f.name = v.trim(); } });
+        ui.drawInputText();
+        TX(c, fitText('保存后输入 /function ' + (DEV.ns || 'mypack') + ':名字 执行', u.w - 12), 6, 46, '#909090');
+        TX(c, '点一条加进函数：', 6, 65, '#C0C0C0');
+        for (let i = 0; i < this.snipRows; i++) {
+          const x = 4, y = this.snipTop + i * this.snipH;
+          c.fillStyle = '#222222'; c.fillRect(x, y - 3, this.leftW, 14);
+          c.strokeStyle = '#6b6b6b'; c.strokeRect(x + 0.5, y - 2.5, this.leftW - 1, 13);
+          TX(c, fitText(FN_SNIPPETS[i][0], this.leftW - 10), x + 5, y - 1, '#FFFFFF');
+        }
+        TX(c, '函数现在有 ' + this.f.lines.length + ' 行：', 6, 180, '#C0C0C0');
+        for (let i = 0; i < this.f.lines.length && i < this.maxRows; i++) {
+          const y = this.linesTop + i * this.snipH;
+          TX(c, (i + 1) + '. ' + this.clip(this.f.lines[i], this.rightW - 8), 4, y - 1, '#A0C0FF');
+        }
+        if (this.f.lines.length > this.maxRows) TX(c, '（还有 ' + (this.f.lines.length - this.maxRows) + ' 行没显示）', 4, this.linesTop + this.maxRows * this.snipH, '#808080');
+        if (this.note) TC(c, fitText(this.note, u.w - 12), u.w / 2, u.h - 44, this.noteColor);
+        return;
+      }
       TX(c, '函数名', 20, 48, '#C0C0C0');
       ui.showInput(56, 40, 130, 15, this.f.name || '', (v) => { this.f.name = v.trim(); this.layout(); }, { max: 32, onInput: (v) => { this.f.name = v.trim(); } });
       ui.drawInputText();
@@ -29307,12 +29252,19 @@ DataPacks.boot();
       if (this.f.lines.length > this.maxRows) TX(c, '（还有 ' + (this.f.lines.length - this.maxRows) + ' 行没显示）', this.rightX, this.snipTop + this.maxRows * this.snipH, '#808080');
       if (this.note) {
         if (u.h < 215) TC(c, fitText(this.note, u.w - 16), u.w / 2, 68, this.noteColor);
-        else TC(c, this.note, u.w / 2, u.h - 54, this.noteColor);
+        else TC(c, fitText(this.note, u.w - 16), u.w / 2, u.h - 54, this.noteColor);
       }
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
       if (button !== 0) return false;
+      if (this.narrowMode) {
+        for (let i = 0; i < this.snipRows; i++) {
+          const x = 4, y = this.snipTop + i * this.snipH - 3;
+          if (mx >= x && mx < x + this.leftW && my >= y && my < y + 14) { this.f.lines.push(FN_SNIPPETS[i][1]); Sound.click(); return true; }
+        }
+        return false;
+      }
       const rows = Math.min(FN_SNIPPETS.length, this.maxRows);
       for (let i = 0; i < rows; i++) {
         const x = 22, y = this.snipTop + i * this.snipH - 3;
@@ -29333,7 +29285,17 @@ DataPacks.boot();
     back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
     onEsc() { this.back(); }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, by = u.h - 32;
+      const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
+      if (nar) {
+        const bw = Math.floor((u.w - 12 - 4) / 2), by = u.h - 30;
+        this.widgets = [
+          { x: 6, y: by, w: bw, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+          { x: 10 + bw, y: by, w: bw, h: 20, label: '取消', onClick: () => this.back() },
+          { x: 4, y: 4, w: 44, h: 16, label: '返回', onClick: () => this.back() },
+        ];
+        return;
+      }
+      const by = u.h - 32;
       this.widgets = [
         { x: cx - 104, y: by, w: 100, h: 18, gold: true, label: '保存', onClick: () => this.save() },
         { x: cx + 4, y: by, w: 100, h: 18, label: '取消', onClick: () => this.back() },
@@ -29346,9 +29308,9 @@ DataPacks.boot();
       this.onDone(v); Sound.click(); this.back();
     }
     drawExtra(ui) {
-      const c = ui.ctx, u = ui;
-      TX(c, this.note || '输入后点“保存”', 20, 40, '#A0A0A0');
-      ui.showInput(20, 54, Math.min(360, u.w - 40), 18, this.value, () => this.save(), { max: 80, onInput: (v) => { this.value = v; } });
+      const c = ui.ctx, u = ui, nar = u.w < 320, x = nar ? 6 : 20, w = nar ? u.w - 12 : Math.min(360, u.w - 40);
+      TX(c, fitText(this.note || '输入后点“保存”', u.w - x * 2), x, nar ? 36 : 40, '#A0A0A0');
+      ui.showInput(x, nar ? 52 : 54, w, 18, this.value, () => this.save(), { max: 80, onInput: (v) => { this.value = v; } });
       ui.drawInputText();
     }
   }
@@ -29373,13 +29335,40 @@ DataPacks.boot();
     editName() { this.game.ui.open(new DevTextScreen(this.game, this, '修改器名字（英文）', this.m.name || '', (v) => { this.m.name = devId(v, this.m.name || 'my_modifier'); this.layout(); }, '例 boost_sword')); }
     editText() { this.game.ui.open(new DevTextScreen(this.game, this, '物品上显示的文字', this.m.text || '', (v) => { this.m.text = v; this.layout(); })); }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, gap = 5;
-      const small = u.h < 215; this.small = small;
+      const u = this.game.ui, cx = u.w / 2, gap = 4;
+      const nar = u.w < 320; this.narrow = nar;
+      const small = u.h < 215 && !nar; this.small = small;
+      this.opRects = [];
+      if (nar) {
+        // 手机竖屏：操作方式分两排，名字/数值/文字整行摆放，底部按钮 2×2
+        const ow = Math.floor((u.w - 12 - gap * 2) / 3);
+        for (let i = 0; i < MOD_OPS.length; i++) this.opRects.push({ x: 6 + (i % 3) * (ow + gap), y: 72 + Math.floor(i / 3) * 23, w: ow, h: 20, op: MOD_OPS[i][0] });
+        this.minus10 = { x: 14, y: 126, w: 30, h: 20 };
+        this.minus = { x: 48, y: 126, w: 24, h: 20 };
+        this.valueBox = { x: 76, y: 126, w: 34, h: 20 };
+        this.plus = { x: 114, y: 126, w: 24, h: 20 };
+        this.plus10 = { x: 142, y: 126, w: 30, h: 20 };
+        this.textRect = { x: 6, y: 126, w: u.w - 12 - 48, h: 20 };
+        this.textBtn = { x: u.w - 6 - 44, y: 126, w: 44, h: 20 };
+        const bw = Math.floor((u.w - 12 - gap) / 2), bx1 = 6, bx2 = 6 + bw + gap, by1 = u.h - 52, by2 = u.h - 28;
+        this.widgets = [
+          { x: bx1, y: by1, w: bw, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+          { x: bx2, y: by1, w: bw, h: 20, label: '试用到主手', onClick: () => this.test() },
+          { x: bx1, y: by2, w: bw, h: 20, label: '删除', onClick: () => this.remove() },
+          { x: bx2, y: by2, w: bw, h: 20, label: '返回', onClick: () => this.back() },
+          { x: 6, y: 34, w: u.w - 12, h: 18, label: () => '名字：' + (this.m.name || '（点这里改）'), onClick: () => this.editName() },
+        ];
+        if (this.m.op === 'count' || this.m.op === 'damage') {
+          const max = this.m.op === 'damage' ? 100 : 64, min = this.m.op === 'damage' ? 0 : 1;
+          this.valueSlider = { slider: true, x: 14, y: 154, w: u.w - 28, h: 12, value: (Math.max(min, Math.min(max, Number(this.m.value) || min)) - min) / (max - min), label: () => '拖动快速调', onChange: (v) => { this.m.value = Math.round(min + v * (max - min)); } };
+          this.widgets.push(this.valueSlider);
+        } else this.valueSlider = null;
+        return;
+      }
       const by = u.h - (small ? 26 : 32);
       // 四个底部按钮按屏宽等分，手机 355 宽时不再越出左右屏幕
       const bw = Math.min(86, Math.floor((u.w - 16 - gap * 3) / 4));
       const x0 = Math.round((u.w - (bw * 4 + gap * 3)) / 2);
-      this.opRects = [];
       const ow = Math.min(72, Math.floor((u.w - 40 - 4 * 5) / 5));
       for (let i = 0; i < MOD_OPS.length; i++) this.opRects.push({ x: Math.round(cx - (ow * 5 + 20) / 2) + i * (ow + 5), y: 74, w: ow, h: 18, op: MOD_OPS[i][0] });
       this.minus10 = { x: cx - 140, y: 102, w: 26, h: 16 };
@@ -29387,6 +29376,8 @@ DataPacks.boot();
       this.valueBox = { x: cx - 80, y: 102, w: 48, h: 16 };
       this.plus = { x: cx + 36, y: 102, w: 22, h: 16 };
       this.plus10 = { x: cx + 62, y: 102, w: 26, h: 16 };
+      this.textRect = { x: cx - 120, y: 100, w: 240, h: 20 };
+      this.textBtn = { x: cx + 126, y: 100, w: 46, h: 20 };
       this.widgets = [
         { x: x0, y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
         { x: x0 + (bw + gap), y: by, w: bw, h: 18, label: '试用到主手', onClick: () => this.test() },
@@ -29417,47 +29408,53 @@ DataPacks.boot();
       this.noteColor = out ? '#55FF55' : '#FF6060'; Sound.click(); this.layout();
     }
     drawExtra(ui) {
-      const c = ui.ctx, u = ui;
-      TX(c, '名字是数据包里的英文 ID，游戏里用 /item modify 调用。', 20, 60, '#A0A0A0');
+      const c = ui.ctx, u = ui, nar = !!this.narrow, cx = u.w / 2;
+      if (nar) TX(c, '英文 ID；游戏里用 /item modify 调用', 6, 57, '#A0A0A0');
+      else TX(c, '名字是数据包里的英文 ID，游戏里用 /item modify 调用。', 20, 60, '#A0A0A0');
       for (const r of this.opRects) {
         c.fillStyle = this.m.op === r.op ? '#2f4a2f' : '#222222'; c.fillRect(r.x, r.y, r.w, r.h);
         c.strokeStyle = this.m.op === r.op ? '#55FF55' : '#777777'; c.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-        TC(c, modOpName(r.op), r.x + r.w / 2, r.y + 5, '#FFFFFF');
+        TC(c, modOpName(r.op), r.x + r.w / 2, r.y + (nar ? 6 : 5), '#FFFFFF');
       }
       const textOp = this.m.op === 'name' || this.m.op === 'lore';
       if (textOp) {
-        c.fillStyle = '#222222'; c.fillRect(u.w / 2 - 120, 100, 240, 20);
-        c.strokeStyle = '#777777'; c.strokeRect(u.w / 2 - 119.5, 100.5, 239, 19);
-        TX(c, (this.m.text || '（点右边改文字）').slice(0, 26), u.w / 2 - 114, 105, '#FFFFFF');
-        c.fillStyle = '#333333'; c.fillRect(u.w / 2 + 126, 100, 46, 20);
-        TX(c, '改文字', u.w / 2 + 132, 105, '#FFFF55');
+        const tr = this.textRect, tb = this.textBtn;
+        c.fillStyle = '#222222'; c.fillRect(tr.x, tr.y, tr.w, tr.h);
+        c.strokeStyle = '#777777'; c.strokeRect(tr.x + 0.5, tr.y + 0.5, tr.w - 1, tr.h - 1);
+        TX(c, fitText(this.m.text || '（点右边改文字）', tr.w - 10), tr.x + 4, tr.y + 6, '#FFFFFF');
+        c.fillStyle = '#333333'; c.fillRect(tb.x, tb.y, tb.w, tb.h);
+        TC(c, '改文字', tb.x + tb.w / 2, tb.y + 6, '#FFFF55');
       } else if (this.m.op === 'enchant') {
-        TC(c, '随机附魔：会从原版魔咒里随机挑一个', u.w / 2, 105, '#FFFFFF');
+        TC(c, fitText('随机附魔：会从原版魔咒里随机挑一个', u.w - 12), cx, nar ? 132 : 105, '#FFFFFF');
       } else {
         for (const [b, t] of [[this.minus10, '-10'], [this.minus, '-1'], [this.plus, '+1'], [this.plus10, '+10']]) {
           c.fillStyle = '#2a2a2a'; c.fillRect(b.x, b.y, b.w, b.h);
           c.strokeStyle = '#8a8a8a'; c.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
-          TC(c, t, b.x + b.w / 2, b.y + 5, '#FFFFFF');
+          TC(c, t, b.x + b.w / 2, b.y + (b.h > 16 ? 6 : 5), '#FFFFFF');
         }
         c.fillStyle = '#111111'; c.fillRect(this.valueBox.x, this.valueBox.y, this.valueBox.w, this.valueBox.h);
         c.strokeStyle = '#FFFF55'; c.strokeRect(this.valueBox.x + 0.5, this.valueBox.y + 0.5, this.valueBox.w - 1, this.valueBox.h - 1);
-        TC(c, this.m.op === 'damage' ? (this.m.value + '%') : String(this.m.value), this.valueBox.x + this.valueBox.w / 2, this.valueBox.y + 5, '#FFFF55');
+        TC(c, this.m.op === 'damage' ? (this.m.value + '%') : String(this.m.value), this.valueBox.x + this.valueBox.w / 2, this.valueBox.y + (this.valueBox.h > 16 ? 6 : 5), '#FFFF55');
       }
       const lines = this.m.op === 'count' ? ['把物品数量改成设定值（1–64），点数字可直接输入'] : this.m.op === 'damage' ? ['把耐久改成设定百分比（100% = 全新），点数字可直接输入'] :
         this.m.op === 'name' ? ['给物品改个名字，铁砧也能看到'] : this.m.op === 'lore' ? ['在名字下面加一行紫色说明'] : ['给物品随机附一个原版魔咒'];
-      if (this.small) {
+      if (nar) {
+        TC(c, fitText(lines[0], u.w - 12), cx, 180, '#A0A0A0');
+        if (this.note) TC(c, fitText(this.note, u.w - 12), cx, u.h - 56, this.noteColor);
+      } else if (this.small) {
         const msg = this.note || lines[0];
-        TC(c, fitText(msg, u.w - 16), u.w / 2, 140, this.note ? this.noteColor : '#A0A0A0');
+        TC(c, fitText(msg, u.w - 16), cx, 140, this.note ? this.noteColor : '#A0A0A0');
       } else {
-        TC(c, lines[0], u.w / 2, 148, '#A0A0A0');
-        if (this.note) TC(c, this.note, u.w / 2, u.h - 44, this.noteColor);
+        TC(c, lines[0], cx, 148, '#A0A0A0');
+        if (this.note) TC(c, fitText(this.note, u.w - 16), cx, u.h - 44, this.noteColor);
       }
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
       if (button !== 0) return false;
       for (const r of this.opRects) if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.m.op = r.op; Sound.click(); this.layout(); return true; }
-      if ((this.m.op === 'name' || this.m.op === 'lore') && mx >= ui.w / 2 + 126 && mx < ui.w / 2 + 172 && my >= 100 && my < 120) { this.editText(); return true; }
+      if ((this.m.op === 'name' || this.m.op === 'lore') && ui.hit(this.textRect, mx, my)) { this.editText(); return true; }
+      if ((this.m.op === 'name' || this.m.op === 'lore') && ui.hit(this.textBtn, mx, my)) { this.editText(); return true; }
       if (this.m.op === 'count' || this.m.op === 'damage') {
         const min = this.m.op === 'damage' ? 0 : 1, max = this.m.op === 'damage' ? 100 : 64;
         const set = (d) => { this.m.value = Math.max(min, Math.min(max, (Number(this.m.value) || 0) + d)); Sound.click(); this.layout(); return true; };
@@ -29524,12 +29521,35 @@ DataPacks.boot();
       return 0;
     }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, gap = 5;
-      const small = u.h < 215; this.small = small;
+      const u = this.game.ui, cx = u.w / 2, gap = 4;
+      const nar = u.w < 320; this.narrow = nar;
+      const small = u.h < 215 && !nar; this.small = small;
+      this.minus = {}; this.plus = {};
+      if (nar) {
+        // 手机竖屏：ID/显示名整行按钮，三行数值的 -/+ 放右边，效果和适用整行，底部保存等 2×2
+        const rowY = [86, 112, 138];
+        this.rowY = { max: rowY[0], base: rowY[1], per: rowY[2] };
+        for (const [k, y] of [['max', rowY[0]], ['base', rowY[1]], ['per', rowY[2]]]) {
+          this.minus[k] = { x: u.w - 54, y, w: 22, h: 20 };
+          this.plus[k] = { x: u.w - 28, y, w: 22, h: 20 };
+        }
+        this.effectBtn = { x: 6, y: 166, w: u.w - 12, h: 20 };
+        const supW = { x: 6, y: 190, w: u.w - 12, h: 20, label: () => '适用：' + ENCH_SUP[this.supIdx()][0], onClick: () => { this.e.sup = ENCH_SUP[(this.supIdx() + 1) % ENCH_SUP.length][1].slice(); this.layout(); } };
+        const bw = Math.floor((u.w - 12 - gap) / 2), x1 = 6, x2 = 6 + bw + gap, by1 = u.h - 52, by2 = u.h - 28;
+        this.widgets = [
+          { x: x1, y: by1, w: bw, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+          { x: x2, y: by1, w: bw, h: 20, label: () => this.e.effect === 'protection' ? '试用到盔甲' : '试用到主手', onClick: () => this.test() },
+          { x: x1, y: by2, w: bw, h: 20, label: '删除', onClick: () => this.remove() },
+          { x: x2, y: by2, w: bw, h: 20, label: '返回', onClick: () => this.back() },
+          { x: 6, y: 32, w: u.w - 12, h: 18, label: () => 'ID：' + (this.e.name || '（点这里改）'), onClick: () => this.editName() },
+          { x: 6, y: 54, w: u.w - 12, h: 18, label: () => '显示名：' + (this.e.cn || '（点这里改）'), onClick: () => this.editCn() },
+          supW,
+        ];
+        return;
+      }
       const by = u.h - (small ? 24 : 32);
       const bw = Math.min(86, Math.floor((u.w - 16 - gap * 3) / 4));
       const x0 = Math.round((u.w - (bw * 4 + gap * 3)) / 2);
-      this.minus = {}; this.plus = {};
       const rowY = small ? [86, 107, 128] : [88, 112, 136];
       this.rowY = { max: rowY[0], base: rowY[1], per: rowY[2] };
       const rows = [['max', rowY[0]], ['base', rowY[1]], ['per', rowY[2]]];
@@ -29574,27 +29594,32 @@ DataPacks.boot();
       this.note = '已给' + (eff === 'protection' ? '盔甲' : '主手') + '附上 ' + (this.e.cn || E.key) + ' I'; this.noteColor = '#55FF55'; Sound.click(); this.layout();
     }
     drawExtra(ui) {
-      const c = ui.ctx, u = ui, cx = u.w / 2;
+      const c = ui.ctx, u = ui, cx = u.w / 2, nar = !!this.narrow;
       const eff = this.e.effect || 'damage';
       const baseLbl = eff === 'damage' ? '基础加伤' : eff === 'protection' ? '基础减伤' : '基础击退';
       const ry = this.rowY || { max: 88, base: 112, per: 136 };
       for (const [k, y] of [['max', ry.max], ['base', ry.base], ['per', ry.per]]) {
         const lbl = k === 'max' ? '最高等级' : k === 'base' ? baseLbl : '每级再加';
         const val = k === 'max' ? (this.e.max | 0) : Number(this.e[k]).toFixed(1);
-        TX(c, lbl + '：' + val, cx - 118, y + 4, '#FFFFFF');
+        TX(c, nar ? fitText(lbl + '：' + val, 128) : (lbl + '：' + val), nar ? 6 : cx - 118, y + (nar ? 6 : 4), '#FFFFFF');
         for (const [b, t] of [[this.minus[k], '-'], [this.plus[k], '+']]) {
           c.fillStyle = '#2a2a2a'; c.fillRect(b.x, b.y, b.w, b.h);
           c.strokeStyle = '#8a8a8a'; c.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
-          TC(c, t, b.x + b.w / 2, b.y + 4, '#FFFFFF');
+          TC(c, t, b.x + b.w / 2, b.y + (b.h > 16 ? 6 : 4), '#FFFFFF');
         }
       }
       c.fillStyle = '#222222'; c.fillRect(this.effectBtn.x, this.effectBtn.y, this.effectBtn.w, this.effectBtn.h);
       c.strokeStyle = '#777777'; c.strokeRect(this.effectBtn.x + 0.5, this.effectBtn.y + 0.5, this.effectBtn.w - 1, this.effectBtn.h - 1);
-      TC(c, '效果：' + this.effectName() + '（点这里切换）', this.effectBtn.x + this.effectBtn.w / 2, this.effectBtn.y + 4, '#FFFF55');
+      TC(c, '效果：' + this.effectName() + '（点这里切换）', this.effectBtn.x + this.effectBtn.w / 2, this.effectBtn.y + (nar ? 6 : 4), '#FFFF55');
       const formula = eff === 'damage' ? '伤害 = 基础加伤 + 每级再加 ×（等级-1）；附魔会显示在物品说明里'
         : eff === 'protection' ? '减伤点 = 基础减伤 + 每级再加 ×（等级-1）；1 点约 4% 减伤'
           : '击退 = 基础击退 + 每级再加 ×（等级-1）；数值越大击退越远';
-      if (this.small) {
+      if (nar) {
+        const cut = formula.indexOf('；'), one = cut > 0 ? formula.slice(0, cut) : formula, two = cut > 0 ? formula.slice(cut + 1) : '';
+        TC(c, fitText(one, u.w - 12), cx, 220, '#A0A0A0');
+        if (two) TC(c, fitText(two, u.w - 12), cx, 233, '#A0A0A0');
+        if (this.note) TC(c, fitText(this.note, u.w - 12), cx, 250, this.noteColor);
+      } else if (this.small) {
         const cut = formula.indexOf('；');
         const one = cut > 0 ? formula.slice(0, cut) : formula;
         TC(c, fitText(this.note || one, u.w - 16), cx, 146, this.note ? this.noteColor : '#A0A0A0');
@@ -29647,7 +29672,23 @@ DataPacks.boot();
     editName() { this.game.ui.open(new DevTextScreen(this.game, this, '伤害类型 ID（英文）', this.d.name || '', (v) => { this.d.name = devId(v, this.d.name || 'my_damage'); this.layout(); })); }
     editMsg() { this.game.ui.open(new DevTextScreen(this.game, this, '死亡提示（会接在“玩家”后面）', this.d.msg || '', (v) => { this.d.msg = v; this.layout(); })); }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, by = u.h - 32, bw = 86, gap = 5;
+      const u = this.game.ui, cx = u.w / 2, gap = 4;
+      const nar = u.w < 320; this.narrow = nar;
+      if (nar) {
+        // 手机竖屏：ID/死亡提示整行，饥饿消耗 -/+ 靠右，其他按钮整行，底部三个按钮一排
+        this.minus = { x: u.w - 54, y: 94, w: 22, h: 20 }; this.plus = { x: u.w - 28, y: 94, w: 22, h: 20 };
+        const by = u.h - 30, bw = Math.floor((u.w - 12 - gap * 2) / 3), x0 = 6;
+        this.widgets = [
+          { x: x0, y: by, w: bw, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+          { x: x0 + bw + gap, y: by, w: bw, h: 20, label: '删除', onClick: () => this.remove() },
+          { x: x0 + (bw + gap) * 2, y: by, w: bw, h: 20, label: '返回', onClick: () => this.back() },
+          { x: 6, y: 32, w: u.w - 12, h: 18, label: () => 'ID：' + (this.d.name || '（点这里改）'), onClick: () => this.editName() },
+          { x: 6, y: 54, w: u.w - 12, h: 18, label: () => '死亡提示：' + (this.d.msg || '（点这里改）'), onClick: () => this.editMsg() },
+          { x: 6, y: 128, w: u.w - 12, h: 20, label: () => '计分方式：' + this.scalingName() + '（点这里切换）', onClick: () => { const a = ['never', 'when_caused_by_living_non_player', 'always']; this.d.scaling = a[(a.indexOf(this.d.scaling) + 1) % a.length]; this.layout(); } },
+        ];
+        return;
+      }
+      const by = u.h - 32, bw = 86;
       this.minus = { x: cx + 40, y: 96, w: 20, h: 15 }; this.plus = { x: cx + 130, y: 96, w: 20, h: 15 };
       this.widgets = [
         { x: Math.round(cx - bw * 1.5 - gap), y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
@@ -29658,6 +29699,7 @@ DataPacks.boot();
         { x: cx - 120, y: 124, w: 240, h: 18, label: () => '计分方式：' + this.d.scaling, onClick: () => { const a = ['never', 'when_caused_by_living_non_player', 'always']; this.d.scaling = a[(a.indexOf(this.d.scaling) + 1) % a.length]; this.layout(); } },
       ];
     }
+    scalingName() { return ({ never: '从不', when_caused_by_living_non_player: '非玩家生物造成时', always: '总是' })[this.d.scaling] || this.d.scaling; }
     save() {
       if (!this.d.name) this.d.name = uniqueName(DEV.damageTypes, 'my_damage');
       if (!DEV.damageTypes.includes(this.d)) DEV.damageTypes.push(this.d);
@@ -29666,15 +29708,15 @@ DataPacks.boot();
     }
     remove() { const i = DEV.damageTypes.indexOf(this.d); if (i >= 0) DEV.damageTypes.splice(i, 1); this.back(); }
     drawExtra(ui) {
-      const c = ui.ctx, u = ui, cx = u.w / 2;
-      TX(c, '死亡提示会显示成：玩家' + (this.d.msg || '…'), 20, 82, '#A0A0A0');
-      TX(c, '饥饿消耗：' + Number(this.d.exh).toFixed(1), cx - 118, 100, '#FFFFFF');
+      const c = ui.ctx, u = ui, cx = u.w / 2, nar = !!this.narrow;
+      TX(c, fitText('死亡提示会显示成：玩家' + (this.d.msg || '…'), u.w - 12), nar ? 6 : 20, 82, '#A0A0A0');
+      TX(c, nar ? fitText('饥饿消耗：' + Number(this.d.exh).toFixed(1), 126) : ('饥饿消耗：' + Number(this.d.exh).toFixed(1)), nar ? 6 : cx - 118, nar ? 100 : 100, '#FFFFFF');
       for (const [b, t] of [[this.minus, '-'], [this.plus, '+']]) {
         c.fillStyle = '#2a2a2a'; c.fillRect(b.x, b.y, b.w, b.h);
         c.strokeStyle = '#8a8a8a'; c.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
-        TC(c, t, b.x + b.w / 2, b.y + 4, '#FFFFFF');
+        TC(c, t, b.x + b.w / 2, b.y + (b.h > 16 ? 6 : 4), '#FFFFFF');
       }
-      if (this.note) TC(c, this.note, cx, u.h < 215 ? 113 : u.h - 44, this.noteColor);
+      if (this.note) TC(c, nar ? fitText(this.note, u.w - 12) : this.note, nar ? cx : cx, this.narrow ? 164 : (u.h < 215 ? 113 : u.h - 44), this.noteColor);
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
@@ -29703,17 +29745,18 @@ DataPacks.boot();
     editName() { this.game.ui.open(new DevTextScreen(this.game, this, '预设 ID（英文）', this.f.name || '', (v) => { this.f.name = devId(v, this.f.name || 'my_flat'); this.layout(); })); }
     editCn() { this.game.ui.open(new DevTextScreen(this.game, this, '创建世界时显示的名字', this.f.cn || '', (v) => { this.f.cn = v; this.layout(); })); }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, gap = 5;
-      const small = u.h < 215; this.small = small;
+      const u = this.game.ui, cx = u.w / 2, gap = 4;
+      const nar = u.w < 320; this.narrow = nar;
+      const small = u.h < 215 || nar; this.small = small;
       const by = u.h - (small ? 24 : 32);
       const bw = Math.min(86, Math.floor((u.w - 16 - gap * 3) / 4));
       const bx0 = Math.round((u.w - (bw * 4 + gap * 3)) / 2);
       this.hits = []; this.rowRects = null;
       if (small) {
-        // 短屏：ID/名字按钮上移，层列表固定行高 15，超过 4 层自动分两列，生物群系和提示放在底部按钮上方
+        // 短屏/手机竖屏：ID/名字按钮上移，层列表固定行高 15；竖屏一列放得下 8 层，横屏短屏超过 4 层分两列
         this.top = 68; this.rowH = 15;
-        const n = this.f.layers.length, cols = n <= 4 ? 1 : 2, gapX = 6;
-        const colW = cols === 1 ? Math.min(292, u.w - 16) : Math.floor((u.w - 16 - gapX) / 2);
+        const n = this.f.layers.length, cols = nar ? 1 : (n <= 4 ? 1 : 2), gapX = 6;
+        const colW = cols === 1 ? (nar ? u.w - 16 : Math.min(292, u.w - 16)) : Math.floor((u.w - 16 - gapX) / 2);
         const x0 = Math.round((u.w - (cols * colW + (cols - 1) * gapX)) / 2);
         this.rowRects = [];
         for (let i = 0; i < n; i++) {
@@ -29724,7 +29767,8 @@ DataPacks.boot();
           this.hits.push({ i, kind: 'inc', x: x + colW - 15, y: y - 2, w: 15, h: 14 });
           this.hits.push({ i, kind: 'pick', x: x + 15, y: y - 2, w: colW - 30, h: 14 });
         }
-        this.biomeRect = { x: Math.round(cx - 120), y: 129, w: 240, h: 17 };
+        const rows = Math.ceil(n / cols);
+        this.biomeRect = nar ? { x: 8, y: this.top + rows * this.rowH + 2, w: u.w - 16, h: 17 } : { x: Math.round(cx - 120), y: 129, w: 240, h: 17 };
         this.widgets = [
           { x: bx0, y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() },
           { x: bx0 + (bw + gap), y: by, w: bw, h: 18, label: '加一层', enabled: this.f.layers.length < 8, onClick: () => { this.f.layers.push({ id: (typeof BID !== 'undefined' && BID.stone != null) ? BID.stone : 1, n: 1 }); this.layout(); } },
@@ -29781,8 +29825,9 @@ DataPacks.boot();
       }
       const bcn = (typeof FLAT_BIOME_LIST !== 'undefined' && FLAT_BIOME_LIST.find((x) => x[0] === bk)) ? FLAT_BIOME_LIST.find((x) => x[0] === bk)[1] : this.f.biome;
       if (this.small) {
-        TC(c, fitText('当前生物群系：' + bcn + '（点按钮切换）', u.w - 16), cx, 131, '#FFFFFF');
-        if (this.note) TC(c, fitText(this.note, u.w - 16), cx, 142, this.noteColor);
+        const ty = this.biomeRect ? this.biomeRect.y + 2 : 131;
+        TC(c, fitText('当前生物群系：' + bcn + '（点按钮切换）', u.w - 16), cx, ty, '#FFFFFF');
+        if (this.note) TC(c, fitText(this.note, u.w - 16), cx, ty + 12, this.noteColor);
       } else {
         TC(c, '当前生物群系：' + bcn + '（点按钮切换）', cx, this.top + this.f.layers.length * this.rowH + 6, '#FFFFFF');
         if (this.note) TC(c, this.note, cx, u.h - 44, this.noteColor);
@@ -35398,43 +35443,77 @@ class CommandBlockScreen extends MenuScreen {
   fill(d) { Object.assign(this, d); this.ready = true; if (this.game.ui.screen === this) this.layout(); }
   get prevY() { return this.v.cart ? 150 : 135; }
   layout() {
-    const u = this.game.ui, cx = Math.floor(u.w / 2), on = this.ready, by = Math.floor(u.h / 4) + 132;
-    this.field = { x: cx - 150, y: 50, w: 300, h: 20 };
-    this.prev = { x: cx - 150, y: this.prevY, w: 276, h: 20 };
-    const W = [{ x: cx + 130, y: this.prevY, w: 20, h: 20, label: () => (this.track ? 'O' : 'X'), enabled: on, onClick: () => { this.track = !this.track; } }];
+    const u = this.game.ui, cx = Math.floor(u.w / 2), on = this.ready, nar = u.w < 320, short = u.h < 230;
+    this._nar = nar; this._short = short;
+    let track, by, modeY = 0;
+    if (nar) {
+      this.titleY = 18; this.fieldLabelY = 32; this.prevLabelY = 70;
+      this.field = { x: 4, y: 42, w: u.w - 8, h: 20 };
+      const tw = 24, bw = u.w - 8;
+      this.prev = { x: 4, y: 80, w: bw - tw - 4, h: 20 };
+      track = { x: u.w - 4 - tw, y: 80, w: tw, h: 20 };
+      modeY = 110; by = this.v.cart ? 110 : 166;
+    } else if (short) {
+      this.titleY = 7; this.fieldLabelY = 23; this.prevLabelY = 54;
+      this.field = { x: cx - 150, y: 32, w: 300, h: 18 };
+      this.prev = { x: cx - 150, y: 64, w: 276, h: 18 };
+      track = { x: cx + 130, y: 64, w: 20, h: 18 };
+      modeY = 88; by = u.h - 24;
+    } else {
+      this.titleY = 20; this.fieldLabelY = 40; this.prevLabelY = this.prevY - 10;
+      this.field = { x: cx - 150, y: 50, w: 300, h: 20 };
+      this.prev = { x: cx - 150, y: this.prevY, w: 276, h: 20 };
+      track = { x: cx + 130, y: this.prevY, w: 20, h: 20 };
+      modeY = 165; by = Math.floor(u.h / 4) + 132;
+    }
+    const W = [{ ...track, label: () => (this.track ? 'O' : 'X'), enabled: on, onClick: () => { this.track = !this.track; } }];
     if (!this.v.cart) {
       const NEXT = { sequence: 'auto', auto: 'redstone', redstone: 'sequence' };
-      W.push({ x: cx - 154, y: 165, w: 100, h: 20, label: () => CMD_MODE_CN[this.mode], enabled: on, onClick: () => { this.mode = NEXT[this.mode]; } });
-      W.push({ x: cx - 50, y: 165, w: 100, h: 20, label: () => (this.cond ? '条件制约' : '不受制约'), enabled: on, onClick: () => { this.cond = !this.cond; } });
-      W.push({ x: cx + 54, y: 165, w: 100, h: 20, label: () => (this.auto ? '保持开启' : '红石控制'), enabled: on, onClick: () => { this.auto = !this.auto; } });
+      if (nar) {
+        const bw = u.w - 8, hw = Math.floor((bw - 4) / 2);
+        W.push({ x: 4, y: modeY, w: bw, h: 20, label: () => CMD_MODE_CN[this.mode], enabled: on, onClick: () => { this.mode = NEXT[this.mode]; } });
+        W.push({ x: 4, y: modeY + 24, w: hw, h: 20, label: () => (this.cond ? '条件制约' : '不受制约'), enabled: on, onClick: () => { this.cond = !this.cond; } });
+        W.push({ x: 4 + hw + 4, y: modeY + 24, w: hw, h: 20, label: () => (this.auto ? '保持开启' : '红石控制'), enabled: on, onClick: () => { this.auto = !this.auto; } });
+      } else {
+        W.push({ x: cx - 154, y: modeY, w: 100, h: 20, label: () => CMD_MODE_CN[this.mode], enabled: on, onClick: () => { this.mode = NEXT[this.mode]; } });
+        W.push({ x: cx - 50, y: modeY, w: 100, h: 20, label: () => (this.cond ? '条件制约' : '不受制约'), enabled: on, onClick: () => { this.cond = !this.cond; } });
+        W.push({ x: cx + 54, y: modeY, w: 100, h: 20, label: () => (this.auto ? '保持开启' : '红石控制'), enabled: on, onClick: () => { this.auto = !this.auto; } });
+      }
     }
-    W.push({ x: cx - 154, y: by, w: 150, h: 20, label: '完成', enabled: on, onClick: () => this.done() });
-    W.push({ x: cx + 4, y: by, w: 150, h: 20, label: '取消', onClick: () => this.cancel() });
+    if (nar) {
+      const hw = Math.floor((u.w - 12) / 2);
+      W.push({ x: 4, y: by, w: hw, h: 20, label: '完成', enabled: on, onClick: () => this.done() });
+      W.push({ x: 4 + hw + 4, y: by, w: hw, h: 20, label: '取消', onClick: () => this.cancel() });
+    } else {
+      const bw = Math.min(150, Math.floor((u.w - 20) / 2));
+      W.push({ x: cx - bw - 4, y: by, w: bw, h: 20, label: '完成', enabled: on, onClick: () => this.done() });
+      W.push({ x: cx + 4, y: by, w: bw, h: 20, label: '取消', onClick: () => this.cancel() });
+    }
     this.widgets = W;
     // 第一次可编辑时在用户打开界面的手势里聚焦；之后 resize 不强行弹键盘。
     // sticky：点模式/条件/保持开启等按钮或字段外空白时，命令文字不消失且焦点自动回到命令栏。
     const first = !this._autoFocused && on; if (first) this._autoFocused = true;
-    u.showInput(this.field.x + 4, this.field.y + 6, this.field.w - 8, 10, this.command, () => this.done(), { onInput: (v) => { this.command = v; }, onEsc: () => this.cancel(), max: 32500, autofocus: first, sticky: true });
+    u.showInput(this.field.x + 4, this.field.y + (this.field.h < 20 ? 4 : 6), this.field.w - 8, 10, this.command, () => this.done(), { onInput: (v) => { this.command = v; }, onEsc: () => this.cancel(), max: 32500, autofocus: first, sticky: true });
   }
   done() { if (!this.ready) return; this.v.apply({ command: this.command, mode: this.mode, track: this.track, cond: this.cond, auto: this.auto }); this.game.ui.close(); }
   cancel() { this.game.ui.close(); }
   onEsc() { this.cancel(); }
   drawExtra(ui) {
     if (this.v.valid && !this.v.valid()) { setTimeout(() => { if (ui.screen === this) ui.close(); }, 0); return; }
-    const c = ui.ctx, cx = Math.floor(ui.w / 2);
-    Font.center(c, '设置此方块的控制台命令', cx, 20, '#FFFFFF');
-    Font.draw(c, '控制台命令', cx - 149, 40, '#A0A0A0');
+    const c = ui.ctx, cx = Math.floor(ui.w / 2), fy = this.field.y + (this.field.h < 20 ? 4 : 6);
+    Font.center(c, '设置此方块的控制台命令', cx, this.titleY ?? 20, '#FFFFFF');
+    Font.draw(c, '控制台命令', this.field.x + 1, this.fieldLabelY ?? 40, '#A0A0A0');
     ui.nine('text_field_hl', this.field.x, this.field.y, this.field.w, this.field.h, 1);
     // 输入框被收起时（例如窗口失焦）仍从状态里画命令文字，不能空着像被删光
-    if (!ui.input || ui.input.style.display === 'none') { let cs = this.command || ''; while (cs && Font.width(cs) > this.field.w - 8) cs = cs.slice(1); Font.draw(c, cs, this.field.x + 4, this.field.y + 6, '#E0E0E0'); }
+    if (!ui.input || ui.input.style.display === 'none') { let cs = this.command || ''; while (cs && Font.width(cs) > this.field.w - 8) cs = cs.slice(1); Font.draw(c, cs, this.field.x + 4, fy, '#E0E0E0'); }
     // the previous output (shown only when there is one; "-" while output isn't tracked)
     const out = this.track ? this.output : '-';
     if (out) {
-      Font.draw(c, '上一个输出', cx - 149, 75 + 46 + this.prevY - 135 + 4, '#A0A0A0');
+      Font.draw(c, '上一个输出', this.prev.x + 1, this.prevLabelY ?? (this.prev.y - 11), '#A0A0A0');
       const r = this.prev;
       ui.nine('text_field', r.x, r.y, r.w, r.h, 1);
       let s = out; while (s && Font.width(s) > r.w - 8) s = s.slice(0, -1);
-      Font.draw(c, s, r.x + 4, r.y + 6, '#707070');
+      Font.draw(c, s, r.x + 4, r.y + (r.h < 20 ? 4 : 6), '#707070');
     }
   }
 }
@@ -38182,10 +38261,12 @@ class FollowGateScreen extends MenuScreen {
   onEsc() { this.back(); }
   layout() {
     const u = this.game.ui, cx = u.w / 2, y = Math.floor(u.h / 2) + 10;
+    const bw = Math.min(200, u.w - 8), bx = Math.round(cx - bw / 2);
+    const hw = Math.min(98, Math.floor((bw - 4) / 2));
     this.widgets = [
-      { x: cx - 100, y, w: 200, h: 20, gold: true, label: '去关注', onClick: () => this.go() },
-      { x: cx - 100, y: y + 24, w: 98, h: 20, label: () => (this.checking ? '正在检查…' : '我关注了，检查'), enabled: !this.checking, onClick: () => this.check(false) },
-      { x: cx + 2, y: y + 24, w: 98, h: 20, label: '返回', onClick: () => this.back() },
+      { x: bx, y, w: bw, h: 20, gold: true, label: '去关注', onClick: () => this.go() },
+      { x: bx, y: y + 24, w: hw, h: 20, label: () => (this.checking ? '正在检查…' : '我关注了，检查'), enabled: !this.checking, onClick: () => this.check(false) },
+      { x: bx + bw - hw, y: y + 24, w: hw, h: 20, label: '返回', onClick: () => this.back() },
     ];
   }
   async go() {
@@ -41945,7 +42026,20 @@ class QualityScreen extends MenuScreen {
   }
   cardRects() {
     // (both rows as wide as the longer one; each row centred)
-    const u = this.game.ui, n = Math.max(QUALITY_CARDS.length, SHADER_CARDS.length), w = Math.min(90, Math.floor((u.w - 20) / n) - 4), h = 36;
+    const u = this.game.ui, h = 36;
+    if (u.w < 320) {
+      const gap = 4, w = Math.floor((u.w - 12 - gap) / 2), cols = 2;
+      const x0 = Math.floor((u.w - (2 * w + gap)) / 2), x1 = x0 + w + gap;
+      const qRows = Math.ceil(QUALITY_CARDS.length / cols), sRows = Math.ceil(SHADER_CARDS.length / cols);
+      const qh = qRows * h + (qRows - 1) * gap, sh = sRows * h + (sRows - 1) * gap;
+      const y2 = u.h - 46 - sh, y1 = y2 - 14 - qh;
+      const at = (i) => ({ x: i % 2 ? x1 : x0, y: 0 });
+      return {
+        q: QUALITY_CARDS.map((c, i) => ({ ...c, ...at(i), y: y1 + Math.floor(i / 2) * (h + gap), w, h })),
+        s: SHADER_CARDS.map((c, i) => ({ ...c, ...at(i), y: y2 + Math.floor(i / 2) * (h + gap), w, h })),
+      };
+    }
+    const n = Math.max(QUALITY_CARDS.length, SHADER_CARDS.length), w = Math.min(90, Math.floor((u.w - 20) / n) - 4);
     const x0 = (k) => Math.floor(u.w / 2 - (k * w + (k - 1) * 4) / 2);
     const y1 = u.h - 2 * h - 54, y2 = y1 + h + 14;
     return {
@@ -41955,7 +42049,7 @@ class QualityScreen extends MenuScreen {
   }
   layout() {
     const u = this.game.ui, cx = u.w / 2, R = this.cardRects();
-    this.widgets = [{ x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }];
+    this.widgets = [{ x: 4, y: 4, w: u.w < 320 ? 42 : 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }];
     if (this.phase !== 'pick') return;
     for (const c of R.q) this.widgets.push({ x: c.x, y: c.y, w: c.w, h: c.h, label: '', card: c, kind: 'q', onClick: () => { this.q = c.id; this.apply(); } });
     for (const c of R.s) this.widgets.push({ x: c.x, y: c.y, w: c.w, h: c.h, label: '', card: c, kind: 's', enabled: this.fxOk || c.lv === 0, onClick: () => { this.sh = c.lv; this.apply(); } });
@@ -41965,18 +42059,18 @@ class QualityScreen extends MenuScreen {
   draw(ui) {
     this.tick();
     const c = ui.ctx, cx = ui.w / 2, R = this.cardRects();
-    // the top: what was found
-    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(0, 0, ui.w, 42);
-    Font.center(c, '选择画质和光影（上面就是实时画面）', cx, 4, '#FFFFFF');
+    // the top: what was found (手机窄屏：标题一行、信息一行，别互相盖住)
+    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(0, 0, ui.w, 48);
+    Font.center(c, ui.w < 320 ? '画质与光影' : '选择画质和光影（上面就是实时画面）', cx, 4, '#FFFFFF');
     const hw = this.hw, info = `${hw.gpu.replace(/^ANGLE \(|\)$/g, '').slice(0, 48)}${hw.cores ? ' · ' + hw.cores + ' 线程' : ''}${hw.mem ? ' · ' + hw.mem + ' GB 内存' : ''}`;
     if (this.phase === 'detect') {
       const lv = this.levels[this.li], what = this.levels.length > 1 && lv !== undefined ? `（光影「${SHADER_CARDS[lv].name}」）` : '';
-      Font.center(c, fitText('正在测试你的设备' + what + '… ' + info, ui.w - 8), cx, 18, '#A0A0A0');
+      Font.center(c, fitText('正在测试你的设备' + what + '… ' + info, ui.w - 8), cx, 24, '#A0A0A0');
       const f = Math.min(1, (this.li + Math.min(1, this.got.length / 48)) / this.levels.length);
-      c.fillStyle = '#555555'; c.fillRect(cx - 80, 29, 160, 2); c.fillStyle = '#80FF80'; c.fillRect(cx - 80, 29, Math.round(160 * f), 2);
+      c.fillStyle = '#555555'; c.fillRect(cx - 80, 40, 160, 2); c.fillStyle = '#80FF80'; c.fillRect(cx - 80, 40, Math.round(160 * f), 2);
     } else {
-      Font.center(c, fitText('检测到：' + info, ui.w - 8), cx, 16, '#A0A0A0');
-      Font.center(c, `推荐：${QUALITY_CARDS.find((q) => q.id === this.rec.q).name}画质 + ${SHADER_CARDS[this.rec.sh].name}光影（已经帮你选好）`, cx, 28, '#80FF80');
+      Font.center(c, fitText('检测到：' + info, ui.w - 8), cx, 24, '#A0A0A0');
+      Font.center(c, fitText(`推荐：${QUALITY_CARDS.find((q) => q.id === this.rec.q).name}画质 + ${SHADER_CARDS[this.rec.sh].name}光影（已经帮你选好）`, ui.w - 8), cx, 36, '#80FF80');
     }
     // the bottom: the cards
     c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(0, R.q[0].y - 14, ui.w, ui.h - R.q[0].y + 14);
@@ -42073,16 +42167,24 @@ class FpsTestScreen extends MenuScreen {
     if (this.game.ui.screen === this) this.layout();
   }
   cardRects() {
-    const u = this.game.ui, L = this.options(), w = Math.min(100, Math.floor((u.w - 20) / L.length) - 6), h = 40;
+    const u = this.game.ui, L = this.options();
+    if (u.w < 320) {
+      const cols = Math.min(2, L.length), gap = 6, w = Math.min(120, Math.floor((u.w - 16 - gap * (cols - 1)) / cols)), h = 40;
+      const rows = Math.ceil(L.length / cols), totalH = rows * h + (rows - 1) * gap;
+      const x0 = Math.floor((u.w - (cols * w + (cols - 1) * gap)) / 2), y0 = Math.floor((u.h - totalH) / 2) - 6;
+      return L.map((f, i) => ({ f, x: x0 + (i % cols) * (w + gap), y: y0 + Math.floor(i / cols) * (h + gap), w, h }));
+    }
+    const w = Math.min(100, Math.floor((u.w - 20) / L.length) - 6), h = 40;
     const x0 = Math.floor(u.w / 2 - (L.length * w + (L.length - 1) * 6) / 2), y = Math.floor(u.h / 2) - 6;
     return L.map((f, i) => ({ f, x: x0 + i * (w + 6), y, w, h }));
   }
   layout() {
     const u = this.game.ui, cx = u.w / 2;
-    this.widgets = [{ x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }];
+    this.widgets = [{ x: 4, y: 4, w: u.w < 320 ? 42 : 64, h: 20, label: '< 返回', onClick: () => backToTitle(this.game) }];
     if (this.phase !== 'pick') { this.widgets.push({ x: cx - 50, y: u.h - 28, w: 100, h: 20, label: '跳过', onClick: () => this.skipTest() }); return; }
     for (const k of this.cardRects()) this.widgets.push({ x: k.x, y: k.y, w: k.w, h: k.h, label: '', card: k, onClick: () => { this.sel = k.f; } });
-    this.widgets.push({ x: cx - 100, y: u.h - 30, w: 200, h: 20, gold: true, label: '确定', onClick: () => this.done() });
+    const bw = Math.min(200, u.w - 12);
+    this.widgets.push({ x: Math.round(cx - bw / 2), y: u.h - 30, w: bw, h: 20, gold: true, label: '确定', onClick: () => this.done() });
   }
   // skipped: the setting stays as it was (the test comes no more)
   skipTest() {
@@ -42102,23 +42204,25 @@ class FpsTestScreen extends MenuScreen {
   draw(ui) {
     this.sample(); this.tick();
     super.draw(ui);
-    const c = ui.ctx, cx = ui.w / 2, cy = Math.floor(ui.h / 2);
-    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(0, 0, ui.w, 44);
+    const c = ui.ctx, cx = ui.w / 2, cy = Math.floor(ui.h / 2), nar = ui.w < 320;
+    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(0, 0, ui.w, nar ? 46 : 44);
     Font.center(c, '帧率检测', cx, 6, '#FFFFFF');
     if (this.phase !== 'pick') {
-      Font.center(c, fitText('正在测试你的设备能跑多少帧，找出最合适的帧率上限（约 5 秒）…', ui.w - 8), cx, 20, '#A0A0A0');
+      Font.center(c, fitText('正在测试你的设备能跑多少帧，找出最合适的帧率上限（约 5 秒）…', ui.w - 8), cx, nar ? 25 : 20, '#A0A0A0');
       const f = this.phase === 'test' ? Math.min(1, (performance.now() - this.from) / 4000) : 0;
-      c.fillStyle = '#555555'; c.fillRect(cx - 80, 33, 160, 2); c.fillStyle = '#80FF80'; c.fillRect(cx - 80, 33, Math.round(160 * f), 2);
+      const py = nar ? 37 : 33;
+      c.fillStyle = '#555555'; c.fillRect(cx - 80, py, 160, 2); c.fillStyle = '#80FF80'; c.fillRect(cx - 80, py, Math.round(160 * f), 2);
       const ts = this.ts, k = ts.length, live = k > 10 ? Math.round(10 * 1000 / (ts[k - 1] - ts[k - 11])) : 0;
       c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(cx - 90, cy - 22, 180, 44);
       Font.center(c, this.phase === 'test' ? `当前 ${live || '…'} 帧` : '正在准备画面…', cx, cy - 12, '#FFFFFF');
       Font.center(c, `屏幕刷新率 ${this.hz} Hz`, cx, cy + 4, '#A0A0A0');
     } else {
-      const r = this.res;
-      Font.center(c, fitText(r.measured ? `屏幕刷新率 ${r.hz} Hz，测试中每秒 ${r.fps} 帧，游戏里预计能稳定 ${r.sustain} 帧` : `屏幕刷新率 ${r.hz} Hz（没有测出来，先用 60 帧）`, ui.w - 8), cx, 19, '#A0A0A0');
-      Font.center(c, `推荐帧率上限：${this.label(this.rec)}（已经帮你选好）`, cx, 31, '#80FF80');
-      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(0, cy - 26, ui.w, 72);
-      Font.center(c, '帧率上限', cx, cy - 20, '#FFFFFF');
+      const r = this.res, cards = this.cardRects();
+      Font.center(c, fitText(r.measured ? `屏幕刷新率 ${r.hz} Hz，测试中每秒 ${r.fps} 帧，游戏里预计能稳定 ${r.sustain} 帧` : `屏幕刷新率 ${r.hz} Hz（没有测出来，先用 60 帧）`, ui.w - 8), cx, nar ? 27 : 19, '#A0A0A0');
+      Font.center(c, fitText(`推荐帧率上限：${this.label(this.rec)}（已经帮你选好）`, ui.w - 8), cx, nar ? 37 : 31, '#80FF80');
+      const top = Math.min(...cards.map((k) => k.y)) - 20, bottom = Math.max(...cards.map((k) => k.y + k.h));
+      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(0, top, ui.w, bottom - top + 6);
+      Font.center(c, '帧率上限', cx, top + 6, '#FFFFFF');
       for (const w of this.widgets) {
         const k = w.card; if (!k) continue;
         const sel = this.sel === k.f;
@@ -43361,7 +43465,13 @@ Extras.drawNet = function (ui) {
 class ReconnectScreen extends MenuScreen {
   constructor(game, n, go) { super(game, '连接断开了'); this.n = n; this.go = go; this.pauses = false; this.t0 = performance.now(); this.wait = Math.min(15, 2 * n); this.timer = setTimeout(() => { if (this.game.ui.screen === this) go(); }, this.wait * 1000); }
   layout() { const u = this.game.ui, nar = u.w < 320; this.widgets = [{ x: nar ? 4 : u.w / 2 - 100, y: Math.min(u.h - 24, u.h / 2 + 20), w: nar ? u.w - 8 : 200, h: 20, label: '不等了，回标题画面', onClick: () => { clearTimeout(this.timer); this.game.reconnect = null; this.game.ui.open(new TitleScreen(this.game)); } }]; }
-  drawExtra(ui) { const s = Math.max(0, Math.ceil(this.wait - (performance.now() - this.t0) / 1000)); Font.center(ui.ctx, `网络断了一下，${s > 0 ? s + ' 秒后' : '正在'}重新连接（第 ${this.n} 次，最多 5 次）…`, ui.w / 2, ui.h / 2 - 10, '#FFFFFF'); }
+  drawExtra(ui) {
+    const s = Math.max(0, Math.ceil(this.wait - (performance.now() - this.t0) / 1000)), cx = ui.w / 2, y = ui.h / 2 - 10;
+    if (ui.w < 320) {
+      Font.center(ui.ctx, fitText(`网络断了一下，${s > 0 ? s + ' 秒后' : '正在'}重新连接…`, ui.w - 8), cx, y - 6, '#FFFFFF');
+      Font.center(ui.ctx, `第 ${this.n} 次，最多 5 次`, cx, y + 8, '#A0A0A0');
+    } else Font.center(ui.ctx, fitText(`网络断了一下，${s > 0 ? s + ' 秒后' : '正在'}重新连接（第 ${this.n} 次，最多 5 次）…`, ui.w - 8), cx, y, '#FFFFFF');
+  }
   onEsc() { }
 }
 (() => {
@@ -43515,22 +43625,48 @@ class ItemDexScreen extends FormScreen {
     const q = this.q.trim().toLowerCase();
     return q ? this.all.filter((i) => { const d = ITEMS[i]; return d.key.includes(q) || (d.cn || '').includes(q); }) : this.all;
   }
-  grid() { const u = this.game.ui, cols = Math.max(4, Math.floor((u.w / 2 - 20) / 18)), rows = Math.max(3, Math.floor((u.h - 70) / 18)); return { cols, rows, x: 10, y: 44 }; }
+  grid() {
+    const u = this.game.ui;
+    if (u.w < 320) {
+      // 窄屏：上面全宽物品格子，下面留出详情/合成配方区，不再把详情挤在右边一条 78px 的缝里
+      const cols = Math.max(4, Math.floor((u.w - 8) / 18)), x = Math.floor((u.w - cols * 18) / 2), y = 46;
+      const rows = Math.max(3, Math.floor((u.h - 200) / 18));
+      return { cols, rows, x, y, narrow: true, detailY: y + rows * 18 + 6 };
+    }
+    const cols = Math.max(4, Math.floor((u.w / 2 - 20) / 18)), rows = Math.max(3, Math.floor((u.h - 70) / 18));
+    return { cols, rows, x: 10, y: 44, narrow: false };
+  }
   layout() {
     const u = this.game.ui, G = this.grid(), n = G.cols * G.rows, pages = Math.max(1, Math.ceil(this.shown().length / n));
     this.page = clamp(this.page, 0, pages - 1);
     this.fields = {};
-    this.addField('q', 10, 20, G.cols * 18, '', 24, (v) => { this.page = 0; return v; });
-    this.widgets = [
-      { x: 10, y: u.h - 24, w: 30, h: 18, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
-      { x: 44, y: u.h - 24, w: 30, h: 18, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
-      { x: u.w - 70, y: u.h - 24, w: 60, h: 18, label: '完成', onClick: () => this.back() },
-    ];
+    this.addField('q', G.narrow ? 6 : 10, 20, G.narrow ? u.w - 12 : G.cols * 18, '', 24, (v) => { this.page = 0; return v; });
+    if (G.narrow) {
+      this.widgets = [
+        { x: 6, y: u.h - 24, w: 26, h: 18, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+        { x: 36, y: u.h - 24, w: 26, h: 18, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
+        { x: u.w - 66, y: u.h - 24, w: 60, h: 18, label: '完成', onClick: () => this.back() },
+      ];
+    } else {
+      this.widgets = [
+        { x: 10, y: u.h - 24, w: 30, h: 18, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+        { x: 44, y: u.h - 24, w: 30, h: 18, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
+        { x: u.w - 70, y: u.h - 24, w: 60, h: 18, label: '完成', onClick: () => this.back() },
+      ];
+    }
     const R = this.recipes();
-    if (R.length > 1) this.widgets.push(
-      { x: u.w / 2 + 10, y: u.h - 24, w: 30, h: 18, label: '<', enabled: this.rpage > 0, onClick: () => { this.rpage--; } },
-      { x: u.w / 2 + 44, y: u.h - 24, w: 30, h: 18, label: '>', enabled: this.rpage < R.length - 1, onClick: () => { this.rpage++; } },
-    );
+    if (R.length > 1) {
+      if (G.narrow) {
+        const ay = G.detailY, x2 = u.w - 6 - 24, x1 = x2 - 26;
+        this.widgets.push(
+          { x: x1, y: ay, w: 24, h: 18, label: '<', enabled: this.rpage > 0, onClick: () => { this.rpage--; } },
+          { x: x2, y: ay, w: 24, h: 18, label: '>', enabled: this.rpage < R.length - 1, onClick: () => { this.rpage++; } },
+        );
+      } else this.widgets.push(
+        { x: u.w / 2 + 10, y: u.h - 24, w: 30, h: 18, label: '<', enabled: this.rpage > 0, onClick: () => { this.rpage--; } },
+        { x: u.w / 2 + 44, y: u.h - 24, w: 30, h: 18, label: '>', enabled: this.rpage < R.length - 1, onClick: () => { this.rpage++; } },
+      );
+    }
     this.focus('q');
   }
   back() { this.game.ui.hideInput(); if (this.parent) this.game.ui.open(this.parent); else this.game.ui.close(); }
@@ -43555,29 +43691,30 @@ class ItemDexScreen extends FormScreen {
   }
   wheel(d) { const G = this.grid(), n = G.cols * G.rows, pages = Math.ceil(this.shown().length / n); this.page = clamp(this.page - d, 0, pages - 1); this.layout(); }
   drawExtra(ui) {
-    const c = ui.ctx, G = this.grid(), list = this.shown(), n = G.cols * G.rows;
+    const c = ui.ctx, G = this.grid(), list = this.shown(), n = G.cols * G.rows, nar = G.narrow;
     this.drawFields(ui);
-    if (!this.q && this.field !== 'q') Font.draw(c, '搜索物品（中文名或英文 id）', 14, 26, '#707070');
+    if (!this.q && this.field !== 'q') Font.draw(c, fitText('搜索物品（中文名或英文 id）', (nar ? ui.w - 12 : G.cols * 18) - 8), nar ? 10 : 14, 26, '#707070');
     c.fillStyle = 'rgba(0,0,0,0.4)'; c.fillRect(G.x - 1, G.y - 1, G.cols * 18 + 2, G.rows * 18 + 2);
     list.slice(this.page * n, this.page * n + n).forEach((id, k) => {
       const x = G.x + (k % G.cols) * 18, y = G.y + Math.floor(k / G.cols) * 18;
       if (id === this.sel) { c.fillStyle = 'rgba(255,255,255,0.35)'; c.fillRect(x, y, 18, 18); }
       ui.drawItem({ id, count: 1 }, x + 1, y + 1);
     });
-    Font.draw(c, `${list.length} 个物品`, 80, ui.h - 19, '#A0A0A0');
-    // the right half: the selected item
-    const X = Math.floor(ui.w / 2) + 10, W = ui.w - X - 10;
+    Font.draw(c, fitText(`${list.length} 个物品`, nar ? 58 : 90), nar ? 66 : 80, ui.h - 19, '#A0A0A0');
+    // the right half (or, on a narrow phone, the strip below the grid): the selected item
+    const X = nar ? 6 : Math.floor(ui.w / 2) + 10, W = nar ? ui.w - 12 : ui.w - X - 10, dy = G.detailY || 58;
     this.slotHits = [];
-    if (this.sel === null) { Font.draw(c, '点左边的物品，看它怎么合成、能做什么', X, 50, '#A0A0A0'); return; }
-    const d = ITEMS[this.sel];
-    ui.drawItem({ id: this.sel, count: 1 }, X, 24);
-    Font.draw(c, fitText(d.cn || d.key, W - 22), X + 20, 24, '#FFFFFF'); Font.draw(c, 'minecraft:' + d.key, X + 20, 34, '#707070');
-    const R = this.recipes();
-    if (!R.length) { Font.draw(c, '不能合成：在世界里找到或者从生物身上获得', X, 56, '#A0A0A0'); return; }
+    if (this.sel === null) { Font.draw(c, fitText('点左边的物品，看它怎么合成、能做什么', W), X, nar ? dy + 6 : 50, '#A0A0A0'); return; }
+    const d = ITEMS[this.sel], R = this.recipes();
+    const nameW = W - 20 - (nar && R.length > 1 ? 48 : 0);
+    ui.drawItem({ id: this.sel, count: 1 }, X, nar ? dy : 24);
+    Font.draw(c, fitText(d.cn || d.key, nameW), X + 20, nar ? dy + 1 : 24, '#FFFFFF');
+    Font.draw(c, fitText('minecraft:' + d.key, nameW), X + 20, nar ? dy + 10 : 34, '#707070');
+    if (!R.length) { Font.draw(c, fitText('不能合成：在世界里找到或者从生物身上获得', W), X, nar ? dy + 28 : 56, '#A0A0A0'); return; }
     this.rpage = clamp(this.rpage, 0, R.length - 1);
-    const r = R[this.rpage], y0 = 62, slot = (id, x, y) => { c.fillStyle = '#8B8B8B'; c.fillRect(x - 1, y - 1, 18, 18); if (id !== undefined && id !== null) { ui.drawItem({ id, count: 1 }, x, y); this.slotHits.push({ x, y, id }); } };
+    const r = R[this.rpage], y0 = nar ? dy + 34 : 62, slot = (id, x, y) => { c.fillStyle = '#8B8B8B'; c.fillRect(x - 1, y - 1, 18, 18); if (id !== undefined && id !== null) { ui.drawItem({ id, count: 1 }, x, y); this.slotHits.push({ x, y, id }); } };
     const cyc = (arr) => arr && arr.length ? arr[Math.floor(performance.now() / 1000) % arr.length] : undefined; // (a tag: its items in turn)
-    Font.draw(c, { craft: '合成（工作台）', smelt: '烧炼（熔炉）', smeltInto: '烧炼成', use: '可以用来做' }[r.kind] + `　${this.rpage + 1}/${R.length}`, X, 50, '#FFD24A');
+    Font.draw(c, fitText({ craft: '合成（工作台）', smelt: '烧炼（熔炉）', smeltInto: '烧炼成', use: '可以用来做' }[r.kind] + `　${this.rpage + 1}/${R.length}`, W), X, nar ? dy + 22 : 50, '#FFD24A');
     if (r.kind === 'craft' || r.kind === 'use') {
       const rc = r.r;
       for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
@@ -43694,11 +43831,20 @@ const Photo = {
 class PhotoScreen extends MenuScreen {
   constructor(game, cv) { super(game, null); this.cv = cv; this.pauses = !game.net; this.blurBg = false; this.bgDim = 0.6; this.note = ''; this.inToy = null; Toy.ready().then((v) => { this.inToy = v; if (this.game.ui.screen === this) this.layout(); }); }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
+    const u = this.game.ui, cx = u.w / 2, y = u.h - 26;
+    if (u.w < 320) {
+      const gap = 4, bw = Math.floor((u.w - 8 - gap * 2) / 3), x0 = 4;
+      this.widgets = [
+        { x: x0, y, w: bw, h: 20, gold: true, label: '分享', enabled: this.inToy === true, tip: this.inToy ? ['分享到 B站'] : ['在 B站 App 或网页里才能分享'], onClick: () => this.share() },
+        { x: x0 + bw + gap, y, w: bw, h: 20, label: '保存图片', onClick: () => this.save() },
+        { x: x0 + 2 * (bw + gap), y, w: u.w - 4 - (x0 + 2 * (bw + gap)), h: 20, label: '关闭', onClick: () => this.game.ui.close() },
+      ];
+      return;
+    }
     this.widgets = [
-      { x: cx - 152, y: u.h - 26, w: 98, h: 20, gold: true, label: '分享', enabled: this.inToy === true, tip: this.inToy ? ['分享到 B站'] : ['在 B站 App 或网页里才能分享'], onClick: () => this.share() },
-      { x: cx - 50, y: u.h - 26, w: 98, h: 20, label: '保存图片', onClick: () => this.save() },
-      { x: cx + 52, y: u.h - 26, w: 100, h: 20, label: '关闭', onClick: () => this.game.ui.close() },
+      { x: cx - 152, y, w: 98, h: 20, gold: true, label: '分享', enabled: this.inToy === true, tip: this.inToy ? ['分享到 B站'] : ['在 B站 App 或网页里才能分享'], onClick: () => this.share() },
+      { x: cx - 50, y, w: 98, h: 20, label: '保存图片', onClick: () => this.save() },
+      { x: cx + 52, y, w: 100, h: 20, label: '关闭', onClick: () => this.game.ui.close() },
     ];
   }
   data() { return this.cv.toDataURL('image/jpeg', 0.88); }
@@ -43710,7 +43856,7 @@ class PhotoScreen extends MenuScreen {
   drawExtra(ui) {
     const c = ui.ctx, W = ui.w - 40, H = Math.min(ui.h - 50, W * this.cv.height / this.cv.width), w = H * this.cv.width / this.cv.height;
     c.imageSmoothingEnabled = true; c.drawImage(this.cv, Math.round(ui.w / 2 - w / 2), 10, Math.round(w), Math.round(H)); c.imageSmoothingEnabled = false;
-    if (this.note) Font.center(c, this.note, ui.w / 2, ui.h - 38, '#80FF80');
+    if (this.note) Font.center(c, fitText(this.note, ui.w - 8), ui.w / 2, ui.h - 38, '#80FF80');
   }
   onEsc() { this.game.ui.close(); }
 }
@@ -48780,7 +48926,7 @@ class RoomSettingsScreen extends FormScreen {
     const sizes = [2, 4, 6, 8, 10];
     const compact = u.h < 220;
     const y3 = compact ? 104 : 112;
-    const gap = compact ? 16 : 19;
+    const gap = compact ? 18 : 19;
     this.widgets = [
       { x: bx, y: 86, w: hw, h: 18, label: () => '公开房间：' + (this.public ? '开' : '关'), onClick: () => { this.public = !this.public; } },
       { x: bx + hw + 4, y: 86, w: hw, h: 18, label: () => '人数：' + this.max, tip: ['包括房主；人数越多，房主浏览器负担越大'], onClick: () => { this.max = sizes[(sizes.indexOf(this.max) + 1) % sizes.length]; } },
@@ -49401,6 +49547,16 @@ class LocalGuestRoomScreen extends MenuScreen {
   layout() {
     const u = this.game.ui, cx = u.w / 2, G = this.G, nar = u.w < 320;
     const bx = nar ? 4 : cx - 100, bw = nar ? u.w - 8 : 200, hw = nar ? Math.floor((bw - 4) / 2) : 98;
+    if (nar) {
+      // 手机竖屏：顶部两个按钮等宽，底部“离开房间 / 完成”并排，不再一边空着
+      this.widgets = [
+        { x: bx, y: u.h - 28, w: hw, h: 20, label: '离开房间', onClick: () => this.leave() },
+        { x: bx + hw + 4, y: u.h - 28, w: hw, h: 20, gold: true, label: '完成', onClick: () => this.game.ui.open(this.parent) },
+        { x: bx, y: 30, w: hw, h: 20, label: '复制邀请码', onClick: async () => { this.note = (await copyText(G.code)) ? '邀请码已复制' : '复制失败'; } },
+      ];
+      if (G.sigMode === 'ws') this.widgets.push({ x: bx + hw + 4, y: 30, w: hw, h: 20, gold: true, label: '大厅 / 收音机', tip: ['TinyMC 非经典房间专属：世界大厅、房间收音机、房间语音'], onClick: () => this.game.ui.open(new TinyRoomScreen(this.game, this)) });
+      return;
+    }
     this.widgets = [
       { x: bx, y: u.h - 28, w: bw, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) },
       { x: nar ? bx : cx + 4, y: 30, w: hw, h: 20, label: '复制邀请码', onClick: async () => { this.note = (await copyText(G.code)) ? '邀请码已复制' : '复制失败'; } },
@@ -49411,7 +49567,7 @@ class LocalGuestRoomScreen extends MenuScreen {
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, G = this.G;
     if (!G) { Font.center(c, '不在联机房间', cx, 50, '#A0A0A0'); return; }
-    const nar = ui.w < 320, tx = nar ? 4 : cx - 102, tw = nar ? ui.w - 8 : 100, px = nar ? ui.w - 8 : cx + 4;
+    const nar = ui.w < 320, tx = nar ? 4 : cx - 102, tw = nar ? ui.w - 8 - 46 : 100, px = nar ? ui.w - 8 : cx + 4;
     Font.draw(c, fitText('房间邀请码 ' + G.code + (G.sigMode === 'ws' ? '（TinyMC）' : ''), nar ? ui.w - 8 : 240), tx, 52, '#FFFF55');
     { const hr = (G.roster || []).find((p) => p.host), ha = !!(hr && hr.ad) || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(G.hostName)); Font.draw(c, fitText((ha ? '★ 管理员 · 房主：' : '普通玩家 · 房主：') + (G.hostName || '房主'), nar ? ui.w - 8 : 240), tx, 65, ha ? '#FFD24A' : '#FFFFFF'); }
     Font.draw(c, fitText('定位栏：' + (G.locatorBar === false ? '关' : '开') + '（房主控制）', nar ? ui.w - 8 : 240), tx, 78, G.locatorBar === false ? '#A0A0A0' : '#80FF80');
@@ -49421,7 +49577,9 @@ class LocalGuestRoomScreen extends MenuScreen {
     roster.slice(0, maxRows).forEach((p, i) => {
       const y = top + 11 + i * 14;
       const adn = !!(p.ad || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name)));
-      Font.draw(c, fitText((adn ? '★ ' : '') + (p.name || '玩家') + '（' + (adn ? '管理员' : '普通玩家') + '）' + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tw), tx, y, adn ? '#FFD24A' : '#FFFFFF');
+      const who = nar ? ((adn ? '★ ' : '') + (p.name || '玩家') + (p.host ? '·房主' : '') + (p.self ? '(你)' : '') + (adn ? '·管理员' : ''))
+        : ((adn ? '★ ' : '') + (p.name || '玩家') + '（' + (adn ? '管理员' : '普通玩家') + '）' + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''));
+      Font.draw(c, fitText(who, tw), tx, y, adn ? '#FFD24A' : '#FFFFFF');
       const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
       Font.draw(c, txt, px - (nar ? Font.width(txt) : 0), y, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
     });
@@ -55447,16 +55605,16 @@ function devClearHostile(g, radius) {
       this.name = game.playerName || '玩家';
     }
     layout() {
-      const u = this.game.ui, cx = u.w / 2;
+      const u = this.game.ui, cx = u.w / 2, nar = u.w < 320, bw = nar ? u.w - 16 : 200, bx = nar ? 8 : cx - 100;
       this.fields = {};
-      this.addField('name', cx - 150, 54, 300, '显示名字（最多 16 个字）', 16);
+      this.addField('name', nar ? 8 : cx - 150, 54, nar ? u.w - 16 : 300, '显示名字（最多 16 个字）', 16);
       this.widgets = [
-        { x: cx - 100, y: u.h - 52, w: 200, h: 20, gold: true, label: '保存名字', onClick: () => this.submit() },
-        { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.back() },
+        { x: bx, y: u.h - 52, w: bw, h: 20, gold: true, label: '保存名字', onClick: () => this.submit() },
+        { x: bx, y: u.h - 30, w: bw, h: 20, label: '返回', onClick: () => this.back() },
       ];
       this.focus('name');
     }
-    drawExtra(ui) { this.drawFields(ui); Font.center(ui.ctx, '只改显示名字：聊天、命令和玩家名牌会跟着变', ui.w / 2, 98, '#A0A0A0'); }
+    drawExtra(ui) { this.drawFields(ui); Font.center(ui.ctx, fitText('只改显示名字：聊天、命令和玩家名牌会跟着变', ui.w - 8), ui.w / 2, 98, '#A0A0A0'); }
     submit() {
       const g = this.game, n = String(this.name || '').trim().slice(0, 16) || '玩家';
       g.settings.devName = n === ((typeof Account !== 'undefined' && Account.loggedIn) ? Account.name : '') ? '' : n;
@@ -55483,20 +55641,27 @@ function devClearHostile(g, radius) {
       this.z = String(Math.floor(p.pos[2]));
     }
     layout() {
-      const u = this.game.ui, cx = u.w / 2;
+      const u = this.game.ui, cx = u.w / 2, nar = u.w < 320, bw = nar ? u.w - 16 : 200, bx = nar ? 8 : cx - 100;
       this.fields = {};
-      this.addField('x', cx - 150, 50, 94, 'X', 10);
-      this.addField('y', cx - 48, 50, 94, 'Y（世界高度）', 12);
-      this.addField('z', cx + 54, 50, 94, 'Z', 10);
+      if (nar) {
+        // 手机竖屏：X、Z 一行两格，Y 单独一整行，三项都能看清、能点到
+        this.addField('x', 6, 56, 87, 'X（东西）', 10);
+        this.addField('z', 102, 56, 87, 'Z（南北）', 10);
+        this.addField('y', 6, 100, u.w - 12, 'Y（世界高度，超平坦从 -60 起）', 12);
+      } else {
+        this.addField('x', cx - 150, 50, 94, 'X', 10);
+        this.addField('y', cx - 48, 50, 94, 'Y（世界高度）', 12);
+        this.addField('z', cx + 54, 50, 94, 'Z', 10);
+      }
       this.widgets = [
-        { x: cx - 100, y: u.h - 52, w: 200, h: 20, gold: true, label: '传送', onClick: () => this.go() },
-        { x: cx - 100, y: u.h - 30, w: 200, h: 20, label: '返回', onClick: () => this.back() },
+        { x: bx, y: u.h - 52, w: bw, h: 20, gold: true, label: '传送', onClick: () => this.go() },
+        { x: bx, y: u.h - 30, w: bw, h: 20, label: '返回', onClick: () => this.back() },
       ];
       this.focus('x');
     }
     drawExtra(ui) {
       this.drawFields(ui);
-      Font.center(ui.ctx, this.note || 'Y 是世界高度（超平坦从 -60 起）；Y 留空就放到地表', ui.w / 2, 92, this.note ? '#FF8888' : '#A0A0A0');
+      Font.center(ui.ctx, this.note || (ui.w < 320 ? 'Y 留空就放到地表' : 'Y 是世界高度（超平坦从 -60 起）；Y 留空就放到地表'), ui.w / 2, ui.w < 320 ? 134 : 92, this.note ? '#FF8888' : '#A0A0A0');
     }
     go() {
       const g = this.game, p = g.player, minY = g.world.minY || 0;
@@ -57998,7 +58163,7 @@ function devClearHostile(g, radius) {
       const short = Hh < 230;
       const cell = short ? 17 : 18, gridW = cell * 9 + 1;
       this.short = short; this.cell = cell; this.gridW = gridW;
-      this.gridX = Math.floor((W - gridW) / 2); this.gridY = short ? 50 : 48;
+      this.gridX = Math.floor((W - gridW) / 2); this.gridY = short ? 50 : (narrow ? 70 : 48);
       const self = !e || e.self;
       const rows = [];
       if (e && !self) {
@@ -58048,22 +58213,33 @@ function devClearHostile(g, radius) {
       if (!e) { Font.center(c, '该玩家已离开', ui.w / 2, 90, '#FF5555'); return; }
       const minY = g.world.minY || 0;
       const short = this.short || ui.h < 230;
+      const nar = !short && ui.w < 320;
       const ly1 = short ? 19 : 20, ly2 = short ? 29 : 30, ly3 = short ? 38 : 40;
       const pos = e.pos ? `${e.pos[0].toFixed(1)} / ${(e.pos[1] + minY).toFixed(1)} / ${e.pos[2].toFixed(1)}` : '位置未知';
       const dim = dimLabel(g, e.dim);
       const dist = Math.round(entryDist(g, e));
-      Font.center(c, fitText(`[${roleTagOf(e)}] ${e.name}　${pos}　${dim}　距你 ${dist}m`, ui.w - 8), ui.w / 2, ly1, '#FFE27A');
       const hp = e.health != null ? Number(e.health).toFixed(1) + '/' + (e.maxHealth || 20) : '?';
       const food = e.food != null ? Math.round(e.food) + '/20' : '?';
       const ping = e.ping != null ? Math.round(e.ping) + 'ms' : '—';
-      Font.center(c, fitText(`生命 ${hp}　饥饿 ${food}　模式 ${e.mode != null ? e.mode : '—'}　延迟 ${ping}　XP ${e.xp != null ? Math.round(e.xp) : '—'}`, ui.w - 8), ui.w / 2, ly2, '#C8C8C8');
+      let invY = ly3;
+      if (nar) {
+        // 手机竖屏：状态拆成四行，位置、血量/饥饿/模式/延迟不再挤在一行被截断
+        const modeCn = ({ survival: '生存', creative: '创造', adventure: '冒险', spectator: '旁观' })[e.mode] || (e.mode != null ? e.mode : '—');
+        Font.center(c, fitText(`[${roleTagOf(e)}] ${e.name}　${dim}　距你 ${dist}m`, ui.w - 8), ui.w / 2, 22, '#FFE27A');
+        Font.center(c, fitText(`位置 ${pos}`, ui.w - 8), ui.w / 2, 34, '#C8C8C8');
+        Font.center(c, fitText(`生命 ${hp}　饥饿 ${food}　${modeCn}　${ping}`, ui.w - 8), ui.w / 2, 46, '#C8C8C8');
+        invY = 58;
+      } else {
+        Font.center(c, fitText(`[${roleTagOf(e)}] ${e.name}　${pos}　${dim}　距你 ${dist}m`, ui.w - 8), ui.w / 2, ly1, '#FFE27A');
+        Font.center(c, fitText(`生命 ${hp}　饥饿 ${food}　模式 ${e.mode != null ? e.mode : '—'}　延迟 ${ping}　XP ${e.xp != null ? Math.round(e.xp) : '—'}`, ui.w - 8), ui.w / 2, ly2, '#C8C8C8');
+      }
       const inv = e.inv;
       if (Array.isArray(inv)) {
         const sm = summarizeInv(inv);
         const txt = `物品 ${sm.kinds}种/${sm.count}件：` + (sm.top.slice(0, 5).join(' ') || '空');
-        Font.center(c, fitText(txt, ui.w - 8), ui.w / 2, ly3, '#A8D8FF');
+        Font.center(c, fitText(txt, ui.w - 8), ui.w / 2, invY, '#A8D8FF');
       } else {
-        Font.center(c, e.self ? '物品栏读取中…' : (g.p2pHost ? '物品栏：尚未同步（点击刷新，房客需在房间内）' : '物品栏：仅房主可查看，房客看不到其他人背包'), ui.w / 2, ly3, '#FFAA55');
+        Font.center(c, fitText(e.self ? '物品栏读取中…' : (g.p2pHost ? '物品栏：尚未同步（点击刷新，房客需在房间内）' : '物品栏：仅房主可查看，房客看不到其他人背包'), ui.w - 8), ui.w / 2, invY, '#FFAA55');
       }
       // 物品栏网格：3 行主背包 + 快捷栏，共 36 格
       const cell = this.cell, gx = this.gridX, gy = this.gridY;
@@ -58789,17 +58965,19 @@ function devClearHostile(g, radius) {
     }
     layout() {
       const u = this.game.ui, cx = u.w / 2, y = Math.floor(u.h / 2) + 26, self = this;
+      const bw = Math.min(98, Math.floor((u.w - 12) / 2)), x1 = Math.round(cx - bw - 2), x2 = Math.round(cx + 2);
       this.widgets = [];
       if (this.isFriend && this.friend) {
         this.widgets.push(
-          { x: cx - 102, y, w: 98, h: 20, gold: true, label: '发消息', onClick: () => { try { u.hideInput(); } catch (e) {} u.open(new FriendChatScreen(self.game, self, self.friend, identity())); } },
-          { x: cx + 4, y, w: 98, h: 20, label: '关闭', onClick: () => self.back() });
+          { x: x1, y, w: bw, h: 20, gold: true, label: '发消息', onClick: () => { try { u.hideInput(); } catch (e) {} u.open(new FriendChatScreen(self.game, self, self.friend, identity())); } },
+          { x: x2, y, w: bw, h: 20, label: '关闭', onClick: () => self.back() });
       } else if (this.isSelf) {
-        this.widgets.push({ x: cx - 50, y, w: 100, h: 20, label: '关闭', onClick: () => self.back() });
+        const sw = Math.min(100, u.w - 12);
+        this.widgets.push({ x: Math.round(cx - sw / 2), y, w: sw, h: 20, label: '关闭', onClick: () => self.back() });
       } else {
         this.widgets.push(
-          { x: cx - 102, y, w: 98, h: 20, gold: true, enabled: !this.busy && !this.loading, label: this.busy ? '…' : '加为好友', onClick: () => self.add() },
-          { x: cx + 4, y, w: 98, h: 20, label: '关闭', onClick: () => self.back() });
+          { x: x1, y, w: bw, h: 20, gold: true, enabled: !this.busy && !this.loading, label: this.busy ? '…' : '加为好友', onClick: () => self.add() },
+          { x: x2, y, w: bw, h: 20, label: '关闭', onClick: () => self.back() });
       }
     }
     add() {
@@ -59324,12 +59502,13 @@ function devClearHostile(g, radius) {
     }
     layout() {
       const u = this.game.ui, cx = u.w / 2, hy = Math.floor(u.h / 2), W = Math.min(u.w - 16, 320), x = Math.floor(cx - W / 2), self = this;
+      const bw = Math.min(98, Math.floor((u.w - 12) / 2)), x1 = Math.round(cx - bw - 2), x2 = Math.round(cx + 2);
       this.fields = {};
       this.addField('roomCode', x, hy - 18, W, '房间号（邀请码，3~8 位）', 8, (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8));
       this.addField('text', x, hy + 22, W, '附带留言（可选）', 80);
       this.widgets = [
-        { x: cx - 102, y: hy + 56, w: 98, h: 20, gold: true, enabled: !this.busy, label: this.busy ? '发送中…' : '发送邀请卡', onClick: () => self.send() },
-        { x: cx + 4, y: hy + 56, w: 98, h: 20, label: '取消', onClick: () => self.back() }];
+        { x: x1, y: hy + 56, w: bw, h: 20, gold: true, enabled: !this.busy, label: this.busy ? '发送中…' : '发送邀请卡', onClick: () => self.send() },
+        { x: x2, y: hy + 56, w: bw, h: 20, label: '取消', onClick: () => self.back() }];
     }
     back() { try { this.game.ui.hideInput(); } catch (e) {} this.game.ui.open(this.parent || new TitleScreen(this.game)); }
     onEsc() { this.back(); }

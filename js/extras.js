@@ -341,7 +341,13 @@ Extras.drawNet = function (ui) {
 class ReconnectScreen extends MenuScreen {
   constructor(game, n, go) { super(game, '连接断开了'); this.n = n; this.go = go; this.pauses = false; this.t0 = performance.now(); this.wait = Math.min(15, 2 * n); this.timer = setTimeout(() => { if (this.game.ui.screen === this) go(); }, this.wait * 1000); }
   layout() { const u = this.game.ui, nar = u.w < 320; this.widgets = [{ x: nar ? 4 : u.w / 2 - 100, y: Math.min(u.h - 24, u.h / 2 + 20), w: nar ? u.w - 8 : 200, h: 20, label: '不等了，回标题画面', onClick: () => { clearTimeout(this.timer); this.game.reconnect = null; this.game.ui.open(new TitleScreen(this.game)); } }]; }
-  drawExtra(ui) { const s = Math.max(0, Math.ceil(this.wait - (performance.now() - this.t0) / 1000)); Font.center(ui.ctx, `网络断了一下，${s > 0 ? s + ' 秒后' : '正在'}重新连接（第 ${this.n} 次，最多 5 次）…`, ui.w / 2, ui.h / 2 - 10, '#FFFFFF'); }
+  drawExtra(ui) {
+    const s = Math.max(0, Math.ceil(this.wait - (performance.now() - this.t0) / 1000)), cx = ui.w / 2, y = ui.h / 2 - 10;
+    if (ui.w < 320) {
+      Font.center(ui.ctx, fitText(`网络断了一下，${s > 0 ? s + ' 秒后' : '正在'}重新连接…`, ui.w - 8), cx, y - 6, '#FFFFFF');
+      Font.center(ui.ctx, `第 ${this.n} 次，最多 5 次`, cx, y + 8, '#A0A0A0');
+    } else Font.center(ui.ctx, fitText(`网络断了一下，${s > 0 ? s + ' 秒后' : '正在'}重新连接（第 ${this.n} 次，最多 5 次）…`, ui.w - 8), cx, y, '#FFFFFF');
+  }
   onEsc() { }
 }
 (() => {
@@ -495,22 +501,48 @@ class ItemDexScreen extends FormScreen {
     const q = this.q.trim().toLowerCase();
     return q ? this.all.filter((i) => { const d = ITEMS[i]; return d.key.includes(q) || (d.cn || '').includes(q); }) : this.all;
   }
-  grid() { const u = this.game.ui, cols = Math.max(4, Math.floor((u.w / 2 - 20) / 18)), rows = Math.max(3, Math.floor((u.h - 70) / 18)); return { cols, rows, x: 10, y: 44 }; }
+  grid() {
+    const u = this.game.ui;
+    if (u.w < 320) {
+      // 窄屏：上面全宽物品格子，下面留出详情/合成配方区，不再把详情挤在右边一条 78px 的缝里
+      const cols = Math.max(4, Math.floor((u.w - 8) / 18)), x = Math.floor((u.w - cols * 18) / 2), y = 46;
+      const rows = Math.max(3, Math.floor((u.h - 200) / 18));
+      return { cols, rows, x, y, narrow: true, detailY: y + rows * 18 + 6 };
+    }
+    const cols = Math.max(4, Math.floor((u.w / 2 - 20) / 18)), rows = Math.max(3, Math.floor((u.h - 70) / 18));
+    return { cols, rows, x: 10, y: 44, narrow: false };
+  }
   layout() {
     const u = this.game.ui, G = this.grid(), n = G.cols * G.rows, pages = Math.max(1, Math.ceil(this.shown().length / n));
     this.page = clamp(this.page, 0, pages - 1);
     this.fields = {};
-    this.addField('q', 10, 20, G.cols * 18, '', 24, (v) => { this.page = 0; return v; });
-    this.widgets = [
-      { x: 10, y: u.h - 24, w: 30, h: 18, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
-      { x: 44, y: u.h - 24, w: 30, h: 18, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
-      { x: u.w - 70, y: u.h - 24, w: 60, h: 18, label: '完成', onClick: () => this.back() },
-    ];
+    this.addField('q', G.narrow ? 6 : 10, 20, G.narrow ? u.w - 12 : G.cols * 18, '', 24, (v) => { this.page = 0; return v; });
+    if (G.narrow) {
+      this.widgets = [
+        { x: 6, y: u.h - 24, w: 26, h: 18, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+        { x: 36, y: u.h - 24, w: 26, h: 18, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
+        { x: u.w - 66, y: u.h - 24, w: 60, h: 18, label: '完成', onClick: () => this.back() },
+      ];
+    } else {
+      this.widgets = [
+        { x: 10, y: u.h - 24, w: 30, h: 18, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+        { x: 44, y: u.h - 24, w: 30, h: 18, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
+        { x: u.w - 70, y: u.h - 24, w: 60, h: 18, label: '完成', onClick: () => this.back() },
+      ];
+    }
     const R = this.recipes();
-    if (R.length > 1) this.widgets.push(
-      { x: u.w / 2 + 10, y: u.h - 24, w: 30, h: 18, label: '<', enabled: this.rpage > 0, onClick: () => { this.rpage--; } },
-      { x: u.w / 2 + 44, y: u.h - 24, w: 30, h: 18, label: '>', enabled: this.rpage < R.length - 1, onClick: () => { this.rpage++; } },
-    );
+    if (R.length > 1) {
+      if (G.narrow) {
+        const ay = G.detailY, x2 = u.w - 6 - 24, x1 = x2 - 26;
+        this.widgets.push(
+          { x: x1, y: ay, w: 24, h: 18, label: '<', enabled: this.rpage > 0, onClick: () => { this.rpage--; } },
+          { x: x2, y: ay, w: 24, h: 18, label: '>', enabled: this.rpage < R.length - 1, onClick: () => { this.rpage++; } },
+        );
+      } else this.widgets.push(
+        { x: u.w / 2 + 10, y: u.h - 24, w: 30, h: 18, label: '<', enabled: this.rpage > 0, onClick: () => { this.rpage--; } },
+        { x: u.w / 2 + 44, y: u.h - 24, w: 30, h: 18, label: '>', enabled: this.rpage < R.length - 1, onClick: () => { this.rpage++; } },
+      );
+    }
     this.focus('q');
   }
   back() { this.game.ui.hideInput(); if (this.parent) this.game.ui.open(this.parent); else this.game.ui.close(); }
@@ -535,29 +567,30 @@ class ItemDexScreen extends FormScreen {
   }
   wheel(d) { const G = this.grid(), n = G.cols * G.rows, pages = Math.ceil(this.shown().length / n); this.page = clamp(this.page - d, 0, pages - 1); this.layout(); }
   drawExtra(ui) {
-    const c = ui.ctx, G = this.grid(), list = this.shown(), n = G.cols * G.rows;
+    const c = ui.ctx, G = this.grid(), list = this.shown(), n = G.cols * G.rows, nar = G.narrow;
     this.drawFields(ui);
-    if (!this.q && this.field !== 'q') Font.draw(c, '搜索物品（中文名或英文 id）', 14, 26, '#707070');
+    if (!this.q && this.field !== 'q') Font.draw(c, fitText('搜索物品（中文名或英文 id）', (nar ? ui.w - 12 : G.cols * 18) - 8), nar ? 10 : 14, 26, '#707070');
     c.fillStyle = 'rgba(0,0,0,0.4)'; c.fillRect(G.x - 1, G.y - 1, G.cols * 18 + 2, G.rows * 18 + 2);
     list.slice(this.page * n, this.page * n + n).forEach((id, k) => {
       const x = G.x + (k % G.cols) * 18, y = G.y + Math.floor(k / G.cols) * 18;
       if (id === this.sel) { c.fillStyle = 'rgba(255,255,255,0.35)'; c.fillRect(x, y, 18, 18); }
       ui.drawItem({ id, count: 1 }, x + 1, y + 1);
     });
-    Font.draw(c, `${list.length} 个物品`, 80, ui.h - 19, '#A0A0A0');
-    // the right half: the selected item
-    const X = Math.floor(ui.w / 2) + 10, W = ui.w - X - 10;
+    Font.draw(c, fitText(`${list.length} 个物品`, nar ? 58 : 90), nar ? 66 : 80, ui.h - 19, '#A0A0A0');
+    // the right half (or, on a narrow phone, the strip below the grid): the selected item
+    const X = nar ? 6 : Math.floor(ui.w / 2) + 10, W = nar ? ui.w - 12 : ui.w - X - 10, dy = G.detailY || 58;
     this.slotHits = [];
-    if (this.sel === null) { Font.draw(c, '点左边的物品，看它怎么合成、能做什么', X, 50, '#A0A0A0'); return; }
-    const d = ITEMS[this.sel];
-    ui.drawItem({ id: this.sel, count: 1 }, X, 24);
-    Font.draw(c, fitText(d.cn || d.key, W - 22), X + 20, 24, '#FFFFFF'); Font.draw(c, 'minecraft:' + d.key, X + 20, 34, '#707070');
-    const R = this.recipes();
-    if (!R.length) { Font.draw(c, '不能合成：在世界里找到或者从生物身上获得', X, 56, '#A0A0A0'); return; }
+    if (this.sel === null) { Font.draw(c, fitText('点左边的物品，看它怎么合成、能做什么', W), X, nar ? dy + 6 : 50, '#A0A0A0'); return; }
+    const d = ITEMS[this.sel], R = this.recipes();
+    const nameW = W - 20 - (nar && R.length > 1 ? 48 : 0);
+    ui.drawItem({ id: this.sel, count: 1 }, X, nar ? dy : 24);
+    Font.draw(c, fitText(d.cn || d.key, nameW), X + 20, nar ? dy + 1 : 24, '#FFFFFF');
+    Font.draw(c, fitText('minecraft:' + d.key, nameW), X + 20, nar ? dy + 10 : 34, '#707070');
+    if (!R.length) { Font.draw(c, fitText('不能合成：在世界里找到或者从生物身上获得', W), X, nar ? dy + 28 : 56, '#A0A0A0'); return; }
     this.rpage = clamp(this.rpage, 0, R.length - 1);
-    const r = R[this.rpage], y0 = 62, slot = (id, x, y) => { c.fillStyle = '#8B8B8B'; c.fillRect(x - 1, y - 1, 18, 18); if (id !== undefined && id !== null) { ui.drawItem({ id, count: 1 }, x, y); this.slotHits.push({ x, y, id }); } };
+    const r = R[this.rpage], y0 = nar ? dy + 34 : 62, slot = (id, x, y) => { c.fillStyle = '#8B8B8B'; c.fillRect(x - 1, y - 1, 18, 18); if (id !== undefined && id !== null) { ui.drawItem({ id, count: 1 }, x, y); this.slotHits.push({ x, y, id }); } };
     const cyc = (arr) => arr && arr.length ? arr[Math.floor(performance.now() / 1000) % arr.length] : undefined; // (a tag: its items in turn)
-    Font.draw(c, { craft: '合成（工作台）', smelt: '烧炼（熔炉）', smeltInto: '烧炼成', use: '可以用来做' }[r.kind] + `　${this.rpage + 1}/${R.length}`, X, 50, '#FFD24A');
+    Font.draw(c, fitText({ craft: '合成（工作台）', smelt: '烧炼（熔炉）', smeltInto: '烧炼成', use: '可以用来做' }[r.kind] + `　${this.rpage + 1}/${R.length}`, W), X, nar ? dy + 22 : 50, '#FFD24A');
     if (r.kind === 'craft' || r.kind === 'use') {
       const rc = r.r;
       for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
@@ -674,11 +707,20 @@ const Photo = {
 class PhotoScreen extends MenuScreen {
   constructor(game, cv) { super(game, null); this.cv = cv; this.pauses = !game.net; this.blurBg = false; this.bgDim = 0.6; this.note = ''; this.inToy = null; Toy.ready().then((v) => { this.inToy = v; if (this.game.ui.screen === this) this.layout(); }); }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
+    const u = this.game.ui, cx = u.w / 2, y = u.h - 26;
+    if (u.w < 320) {
+      const gap = 4, bw = Math.floor((u.w - 8 - gap * 2) / 3), x0 = 4;
+      this.widgets = [
+        { x: x0, y, w: bw, h: 20, gold: true, label: '分享', enabled: this.inToy === true, tip: this.inToy ? ['分享到 B站'] : ['在 B站 App 或网页里才能分享'], onClick: () => this.share() },
+        { x: x0 + bw + gap, y, w: bw, h: 20, label: '保存图片', onClick: () => this.save() },
+        { x: x0 + 2 * (bw + gap), y, w: u.w - 4 - (x0 + 2 * (bw + gap)), h: 20, label: '关闭', onClick: () => this.game.ui.close() },
+      ];
+      return;
+    }
     this.widgets = [
-      { x: cx - 152, y: u.h - 26, w: 98, h: 20, gold: true, label: '分享', enabled: this.inToy === true, tip: this.inToy ? ['分享到 B站'] : ['在 B站 App 或网页里才能分享'], onClick: () => this.share() },
-      { x: cx - 50, y: u.h - 26, w: 98, h: 20, label: '保存图片', onClick: () => this.save() },
-      { x: cx + 52, y: u.h - 26, w: 100, h: 20, label: '关闭', onClick: () => this.game.ui.close() },
+      { x: cx - 152, y, w: 98, h: 20, gold: true, label: '分享', enabled: this.inToy === true, tip: this.inToy ? ['分享到 B站'] : ['在 B站 App 或网页里才能分享'], onClick: () => this.share() },
+      { x: cx - 50, y, w: 98, h: 20, label: '保存图片', onClick: () => this.save() },
+      { x: cx + 52, y, w: 100, h: 20, label: '关闭', onClick: () => this.game.ui.close() },
     ];
   }
   data() { return this.cv.toDataURL('image/jpeg', 0.88); }
@@ -690,7 +732,7 @@ class PhotoScreen extends MenuScreen {
   drawExtra(ui) {
     const c = ui.ctx, W = ui.w - 40, H = Math.min(ui.h - 50, W * this.cv.height / this.cv.width), w = H * this.cv.width / this.cv.height;
     c.imageSmoothingEnabled = true; c.drawImage(this.cv, Math.round(ui.w / 2 - w / 2), 10, Math.round(w), Math.round(H)); c.imageSmoothingEnabled = false;
-    if (this.note) Font.center(c, this.note, ui.w / 2, ui.h - 38, '#80FF80');
+    if (this.note) Font.center(c, fitText(this.note, ui.w - 8), ui.w / 2, ui.h - 38, '#80FF80');
   }
   onEsc() { this.game.ui.close(); }
 }
