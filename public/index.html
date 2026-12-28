@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>OpusMC 云端服务器</title>
+<style>
+  :root { color-scheme: dark; --bg:#101418; --panel:#171d23; --line:#2a343d; --text:#e7edf2; --muted:#93a1ae; --ok:#7ed09a; --bad:#ef8f8f; --accent:#e3c06a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 36px 18px 56px; }
+  header { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom:8px; }
+  h1 { margin:0; font-size:24px; letter-spacing:.5px; }
+  .tag { color:var(--muted); font-size:13px; }
+  .lead { color:var(--muted); margin:0 0 22px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:18px; margin:14px 0; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+  .status { display:flex; align-items:center; gap:8px; font-weight:600; }
+  .dot { width:9px; height:9px; border-radius:50%; background:#6b7680; flex:none; }
+  .dot.ok { background:var(--ok); } .dot.bad { background:var(--bad); }
+  .muted { color:var(--muted); font-size:13px; }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:13px; color:#d8e2ea; background:#0d1115; border:1px solid var(--line); border-radius:5px; padding:1px 5px; }
+  pre { margin:10px 0 0; padding:12px; background:#0d1115; border:1px solid var(--line); border-radius:8px; overflow:auto; font-size:12px; line-height:1.55; white-space:pre-wrap; word-break:break-word; }
+  button { appearance:none; border:1px solid #6d5d32; background:#2a2415; color:#f3dea4; border-radius:7px; padding:8px 14px; font:inherit; cursor:pointer; }
+  button:hover { background:#352d1a; } button:disabled { opacity:.55; cursor:default; }
+  .links { display:flex; gap:10px; flex-wrap:wrap; margin-top:6px; }
+  a.btn { display:inline-block; text-decoration:none; color:#f3dea4; border:1px solid #6d5d32; background:#2a2415; border-radius:7px; padding:8px 14px; }
+  a.btn:hover { background:#352d1a; }
+  a { color:#b9d4ef; }
+  h2 { font-size:15px; margin:0 0 8px; }
+  ul { margin:0; padding-left:18px; } li { margin:3px 0; }
+  footer { margin-top:26px; color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>OpusMC 云端服务器</h1>
+    <span class="tag">登录 · 云存档 · 签到 · 反馈 · 联机信令</span>
+  </header>
+  <p class="lead">这是网页版 OpusMC 的云端接口站点，只提供账号与存档等后端服务；游戏本体请从下面的入口打开。</p>
+
+  <div class="panel">
+    <div class="row">
+      <div class="status"><span class="dot" id="dot"></span><span id="state">正在检测服务器…</span></div>
+      <button id="retry" type="button">重新检测</button>
+    </div>
+    <div class="muted" id="summary" style="margin-top:6px">接口地址：<code id="apiurl"></code></div>
+    <pre id="detail">等待返回…</pre>
+  </div>
+
+  <div class="panel">
+    <h2>入口</h2>
+    <div class="links">
+      <a class="btn" href="https://xpz1.fwh.is/">打开网页版游戏</a>
+      <a class="btn" href="/api/probe.php">查看接口探针</a>
+      <a href="https://github.com/xiaopingzai/mc" target="_blank" rel="noopener">GitHub 仓库</a>
+    </div>
+    <p class="muted" style="margin:10px 0 0">游戏里登录界面选择「云端服务器」即使用本站；如果云端暂时不可用，也可以切到「本站服务器」（数据互不影响）。</p>
+  </div>
+
+  <div class="panel">
+    <h2>当前提供的接口</h2>
+    <ul>
+      <li>账号：注册 / 登录 / 识别码 / 资料与皮肤同步 / 永久删除账号</li>
+      <li>云存档：5 GB 站点空间、单账号 50 MB、5 天未更新自动清理，大存档分片上传与下载</li>
+      <li>签到奖励、公告与更新内容、玩家反馈（含管理员回复）</li>
+      <li>正版皮肤查询与图片代理、匿名统计、文字翻译、公开房间与 P2P 信令</li>
+    </ul>
+  </div>
+
+  <footer>OpusMC 二创部署 · 非官方作品 · 与 Mojang、微软无关</footer>
+</div>
+<script>
+(function () {
+  var url = location.origin + '/api/probe.php';
+  var $ = function (id) { return document.getElementById(id); };
+  $('apiurl').textContent = location.origin + '/api';
+  function set(ok, state, detail) {
+    $('dot').className = 'dot ' + (ok ? 'ok' : 'bad');
+    $('state').textContent = state;
+    $('detail').textContent = detail;
+  }
+  function probe() {
+    $('retry').disabled = true;
+    $('dot').className = 'dot';
+    $('state').textContent = '正在检测服务器…';
+    var t0 = performance.now();
+    fetch(url, { cache: 'no-store' }).then(function (r) {
+      var ms = Math.round(performance.now() - t0);
+      return r.text().then(function (text) {
+        var j = null; try { j = JSON.parse(text); } catch (e) { }
+        if (!r.ok || !j || !j.ok) {
+          set(false, '服务器返回异常（HTTP ' + r.status + '）', text.slice(0, 600) || '没有返回内容');
+          return;
+        }
+        var when = j.time ? new Date(j.time).toLocaleString() : new Date().toLocaleString();
+        var lines = [
+          '状态：正常（' + ms + ' ms）',
+          '后端：' + (j.backend || '未知') + ' · 接口版本：' + (j.apiVersion || 1),
+          '单账号云存档上限：' + Math.round((j.cloudQuota || 0) / 1048576) + ' MB · 保留 ' + (j.cloudExpireDays || 5) + ' 天',
+          '服务器时间：' + when,
+          '已启用：' + ((j.features || []).join(' / ') || '基础接口')
+        ];
+        set(true, '服务器运行正常', lines.join('\n'));
+        $('summary').innerHTML = '接口地址：<code>' + location.origin + '/api</code> · 延迟约 ' + ms + ' ms';
+      });
+    }).catch(function (e) {
+      set(false, '连不上服务器', '错误：' + (e && e.message ? e.message : e));
+      $('summary').textContent = '接口地址：' + location.origin + '/api';
+    }).then(function () { $('retry').disabled = false; });
+  }
+  $('retry').addEventListener('click', probe);
+  probe();
+})();
+</script>
+</body>
+</html>

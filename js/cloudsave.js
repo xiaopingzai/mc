@@ -170,7 +170,13 @@ const CloudSave = (() => {
         const bytes = await encryptOMCC(pack(head, batch), key);
         const { status, j } = await post(bytes);
         if (j.full) return { full: true, used: j.used, quota: j.quota };
-        if (status !== 200) throw new Error(j.error || '云存档同步失败');
+        if (status !== 200) {
+          let msg = j.error || '云存档同步失败';
+          if (j.error === 'usage_exceeded') msg = '云端服务器本月的免费额度用完了，等额度恢复后再同步（存档仍保存在这台设备）';
+          else if (status === 503) msg = '云端服务器暂时出错（HTTP 503），等一会儿再同步（存档仍保存在这台设备）';
+          else if (status === 413) msg = '存档分片太大，云端服务器拒收了，请重试';
+          throw new Error(msg);
+        }
         dirtyOf(meta.id).clear(); persist();
         meta.cloud = { rev: j.rev, at: Date.now(), played: meta.lastPlayed, size: j.size, expires: j.expires };
         await DB.putWorld(meta);
@@ -181,9 +187,38 @@ const CloudSave = (() => {
     async list() { return Account.api('/api/cloud'); },
     // the cloud's copy of a world onto this device (chunks after the revision this device has, or all of it)
     async download(wid, progress) {
-      const r = await fetch(Account.apiBase() + '/cloud.php?action=download&wid=' + encodeURIComponent(wid) + '&_t=' + encodeURIComponent(Account.token));
-      if (!r.ok) throw new Error('下载失败');
-      const raw = new Uint8Array(await r.arrayBuffer());
+      // 云端 Functions 单次响应上限 6 MB（base64 编码后），大存档必须按范围分段下载；
+      // 旧后端/本站 PHP 不认识 offset 时会直接返回整包，下面的 Content-Range 判断会自动兼容。
+      const base = Account.apiBase() + '/cloud.php?action=download&wid=' + encodeURIComponent(wid) + '&_t=' + encodeURIComponent(Account.token);
+      const pieces = [];
+      let got = 0, totalSize = 0, done = false;
+      for (let guard = 0; guard < 40 && !done; guard++) {
+        const r = await fetch(base + '&offset=' + got + '&limit=' + CHUNK);
+        if (!r.ok) {
+          let msg = '下载失败（HTTP ' + r.status + '）';
+          try { const j = await r.json(); if (j && j.error) msg = j.error; } catch (e) { }
+          throw new Error(msg);
+        }
+        const cr = r.headers.get('Content-Range');
+        const piece = new Uint8Array(await r.arrayBuffer());
+        if (!cr || !/^bytes\s+\d+-\d+\/(\d+)/i.test(cr)) {
+          // 旧接口：一次返回整包
+          pieces.length = 0; pieces.push(piece); got = piece.length; totalSize = piece.length; done = true;
+          break;
+        }
+        totalSize = Number(/^bytes\s+\d+-\d+\/(\d+)/i.exec(cr)[1]) || 0;
+        if (!piece.length && got < totalSize) throw new Error('下载中断：服务器没有返回数据');
+        pieces.push(piece); got += piece.length;
+        progress && progress(totalSize ? Math.min(1, got / totalSize) : 1);
+        if (got >= totalSize) done = true;
+      }
+      if (!done || !got) throw new Error('下载中断，请重试');
+      let raw;
+      if (pieces.length === 1) raw = pieces[0];
+      else {
+        raw = new Uint8Array(got); let at = 0;
+        for (const piece of pieces) { raw.set(piece, at); at += piece.length; }
+      }
       const plain = await decryptOMCC(raw, await loadCloudKey());
       const { head, chunks } = unpack(plain);
       quiet++;

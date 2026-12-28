@@ -113,6 +113,42 @@ switch ($action) {
         break;
     }
 
+    case 'delete': {
+        // 永久删除账号：账号、登录会话、云存档、未完成分片、签到、本人反馈
+        $u = require_user();
+        $confirm = trim((string)($in['confirm'] ?? ''));
+        if ($confirm === '' || strcasecmp($confirm, (string)$u['name']) !== 0) {
+            err('确认名字不对，账号没有删除');
+        }
+        if (is_admin_name($u['name'])) err('管理员账号不能删除', 403);
+        $uid = $u['id'];
+        @unlink(user_file($uid));
+        foreach (glob(SESS_DIR . '/*.json') ?: [] as $f) {
+            $s = json_read($f, []);
+            if (isset($s['uid']) && $s['uid'] === $uid) @unlink($f);
+        }
+        $cloudDir = CLOUD_DIR . '/' . $uid;
+        if (is_dir($cloudDir)) {
+            foreach (glob($cloudDir . '/*') ?: [] as $f) if (is_file($f)) @unlink($f);
+            // 没传完的分片目录也一起清掉
+            foreach (glob($cloudDir . '/.chunks/*/*') ?: [] as $f) if (is_file($f)) @unlink($f);
+            foreach (glob($cloudDir . '/.chunks/*', GLOB_ONLYDIR) ?: [] as $d) @rmdir($d);
+            @rmdir($cloudDir . '/.chunks');
+            @rmdir($cloudDir);
+        }
+        @unlink(CHECKIN_DIR . '/' . $uid . '.json');
+        $fbDir = DATA_DIR . '/feedback';
+        foreach (glob($fbDir . '/*.json') ?: [] as $f) {
+            $e = json_read($f, null);
+            if (!is_array($e)) continue;
+            $sameUid = isset($e['uid']) && $e['uid'] !== '' && $e['uid'] === $uid;
+            $sameName = empty($e['uid']) && isset($e['name']) && $e['name'] !== '' && strcasecmp((string)$e['name'], (string)$u['name']) === 0;
+            if ($sameUid || $sameName) @unlink($f);
+        }
+        json_out(['ok' => true]);
+        break;
+    }
+
     default:
         err('未知操作', 404);
 }

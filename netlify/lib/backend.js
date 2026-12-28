@@ -20,6 +20,7 @@ const CLOUD_TOTAL = 5 * 1024 * 1024 * 1024;
 const CLOUD_EXPIRE_DAYS = 5;
 const P2P_TIMEOUT = 300; // (HTTP 信令兜底；前台信令走 MQTT，后台节流下 30 秒会把在线房客误判成离开)
 const MAX_CHUNK = 5 * 1024 * 1024;
+const DOWNLOAD_CHUNK = 3.5 * 1024 * 1024; // 单次响应原始字节上限（base64 后仍在 Functions 6 MB 限制内）
 const ICE = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -200,10 +201,20 @@ function createApi({ store, fetchImpl = fetch }) {
   }
   async function listKeys(prefix) {
     try {
+      // 分页拉全：默认 list() 只给第一页，用户/存档多了以后会漏数据
+      const it = store.list({ prefix, paginate: true });
+      if (it && typeof it[Symbol.asyncIterator] === 'function') {
+        const out = [];
+        for await (const page of it) if (page && Array.isArray(page.blobs)) out.push(...page.blobs);
+        return out;
+      }
       const r = await store.list({ prefix });
       return r && Array.isArray(r.blobs) ? r.blobs : [];
     } catch (e) {
-      return [];
+      try {
+        const r = await store.list({ prefix });
+        return r && Array.isArray(r.blobs) ? r.blobs : [];
+      } catch (e2) { return []; }
     }
   }
   async function del(key) {
@@ -276,15 +287,20 @@ function createApi({ store, fetchImpl = fetch }) {
   }
 
   async function cloudUsed(uid) {
+    // Blobs 的 list 结果不带文件大小：用存档元数据里记录的 size，避免每次统计都把所有存档二进制读一遍
     const blobs = await listKeys('cloud/' + uid + '/');
     let total = 0;
     for (const b of blobs) {
-      if (!String(b.key).endsWith('.omcc')) continue;
-      if (typeof b.size === 'number') total += b.size;
-      else {
-        const buf = await getBuf(b.key);
-        total += buf ? buf.length : 0;
+      if (!String(b.key).endsWith('.json')) continue;
+      const m = await getJSON(b.key, null);
+      if (!m) continue;
+      let size = Number(m.size);
+      if (!Number.isFinite(size) || size < 0) {
+        const wid = String(m.wid || String(b.key).split('/').pop().replace(/\.json$/, ''));
+        const buf = safeWid(wid) ? await getBuf('cloud/' + uid + '/' + wid + '.omcc') : null;
+        size = buf ? buf.length : 0;
       }
+      total += size;
     }
     return total;
   }
@@ -303,11 +319,36 @@ function createApi({ store, fetchImpl = fetch }) {
       }
     }
   }
+  async function deleteUserData(u) {
+    const uid = String(u.id || '');
+    if (!uid) return;
+    // 账号记录与登录会话
+    await del('users/' + uid + '.json');
+    await del('index/name/' + String(u.name || '').toLowerCase());
+    if (u.code) await del('index/code/' + normCode(u.code));
+    for (const b of await listKeys('sessions/')) {
+      if (!String(b.key).endsWith('.json')) continue;
+      const s = await getJSON(b.key, null);
+      if (s && s.uid === uid) await del(b.key);
+    }
+    // 云存档、未完成的分片上传、签到记录
+    for (const b of await listKeys('cloud/' + uid + '/')) await del(b.key);
+    for (const b of await listKeys('cloud-chunks/' + uid + '/')) await del(b.key);
+    await del('checkin/' + uid + '.json');
+    // 该账号提交的反馈一并删除（不留名字、截图等个人信息）
+    for (const b of await listKeys('feedback/')) {
+      if (!String(b.key).endsWith('.json')) continue;
+      const e = await getJSON(b.key, null);
+      if (e && (e.uid === uid || (!e.uid && u.name && String(e.name || '').toLowerCase() === String(u.name).toLowerCase()))) await del(b.key);
+    }
+  }
   async function pushCloudBuffer(uid, buf) {
     const head = omccHead(buf);
     if (!head || !head.wid) return { error: '存档包格式不对' };
     const wid = String(head.wid);
     if (!safeWid(wid)) return { error: '存档编号不对' };
+    // 上传前先清掉 5 天没更新的旧存档，避免过期存档还占着配额
+    await cloudCleanup(uid);
     const oldKey = 'cloud/' + uid + '/' + wid + '.omcc';
     const old = await getBuf(oldKey);
     const oldSize = old ? old.length : 0;
@@ -385,15 +426,22 @@ function createApi({ store, fetchImpl = fetch }) {
         await putBuf(key, buf);
         if (index < total - 1) return jsonReply(200, { ok: true, chunk: index, total }, ctx.origin);
         const parts = await listKeys('cloud-chunks/' + uid + '/' + upload + '/');
-        const sorted = parts.filter((b) => /\.chunk|$/.test(b.key)).sort((a, b) => String(a.key).localeCompare(String(b.key)));
-        const bufs = [];
-        for (const p of sorted) {
-          const piece = await getBuf(p.key);
-          if (piece) bufs.push(piece);
+        // 只按 0000..total-1 取分片，不能依赖 list 顺序或把其它键拼进来
+        const partMap = new Map();
+        for (const p of parts) {
+          const key = String(p.key || '');
+          const tail = key.slice(key.lastIndexOf('/') + 1);
+          if (/^\d{4}$/.test(tail)) partMap.set(Number(tail), key);
         }
-        if (bufs.length !== total) {
-          for (const p of parts) await del(p.key);
-          return err(ctx.origin, '分片不完整，请重试');
+        const bufs = [];
+        for (let i = 0; i < total; i++) {
+          const key = partMap.get(i);
+          const piece = key ? await getBuf(key) : null;
+          if (!piece) {
+            for (const p of parts) await del(p.key);
+            return err(ctx.origin, '分片不完整，请重试');
+          }
+          bufs.push(piece);
         }
         buf = Buffer.concat(bufs);
         for (const p of parts) await del(p.key);
@@ -410,8 +458,24 @@ function createApi({ store, fetchImpl = fetch }) {
       if (!safeWid(wid)) return err(ctx.origin, '存档编号不对');
       const buf = await getBuf('cloud/' + uid + '/' + wid + '.omcc');
       if (!buf) return err(ctx.origin, '云端没有这个存档', 404);
+      const filename = 'attachment; filename="' + wid + '.omcc"';
+      // 分片下载：Netlify Functions 单次响应上限 6 MB（base64 后），大存档必须按范围分段取
+      if (ctx.in.offset !== undefined && ctx.in.offset !== null && ctx.in.offset !== '') {
+        const offset = Math.max(0, Math.floor(Number(ctx.in.offset) || 0));
+        if (offset >= buf.length) return err(ctx.origin, '下载范围超出存档大小', 416, { total: buf.length });
+        let limit = Math.floor(Number(ctx.in.limit) || DOWNLOAD_CHUNK);
+        if (!Number.isFinite(limit) || limit <= 0) limit = DOWNLOAD_CHUNK;
+        limit = Math.min(DOWNLOAD_CHUNK, limit);
+        const end = Math.min(buf.length, offset + limit);
+        return binReply(206, buf.subarray(offset, end), 'application/octet-stream', ctx.origin, {
+          'Accept-Ranges': 'bytes',
+          'Content-Range': 'bytes ' + offset + '-' + (end - 1) + '/' + buf.length,
+          'Content-Disposition': filename,
+        });
+      }
       return binReply(200, buf, 'application/octet-stream', ctx.origin, {
-        'Content-Disposition': 'attachment; filename="' + wid + '.omcc"',
+        'Accept-Ranges': 'bytes',
+        'Content-Disposition': filename,
       });
     }
 
@@ -496,6 +560,20 @@ function createApi({ store, fetchImpl = fetch }) {
     if (action === 'logout') {
       const token = String(ctx.in._t || '');
       if (token) await del('sessions/' + sha(token) + '.json');
+      return jsonReply(200, { ok: true }, ctx.origin);
+    }
+    if (action === 'delete') {
+      const auth = await requireUser(ctx);
+      if (auth.error) return auth.error;
+      const u = auth.user;
+      const confirm = String(ctx.in.confirm || '').trim();
+      if (!confirm || confirm.toLowerCase() !== String(u.name || '').toLowerCase()) {
+        return err(ctx.origin, '确认名字不对，账号没有删除');
+      }
+      if (u.super && String(u.name || '').toLowerCase() === ADMIN_NAMES[0]) {
+        return err(ctx.origin, '管理员账号不能删除', 403);
+      }
+      await deleteUserData(u);
       return jsonReply(200, { ok: true }, ctx.origin);
     }
     return err(ctx.origin, '未知操作', 404);
@@ -830,11 +908,37 @@ function createApi({ store, fetchImpl = fetch }) {
 
   async function handleP2P(ctx) {
     const action = String(ctx.action || '');
-    if (action === 'ping') return jsonReply(200, { ok: true, p2p: true, php: true }, ctx.origin);
+    const now = nowSec();
+    if (action === 'ping') return jsonReply(200, { ok: true, p2p: true, php: false }, ctx.origin);
+    // 公开房间列表和 PHP 版一致，不需要先登录（其余写操作仍要求登录，防止被滥用）
+    if (action === 'public') {
+      const rooms = [];
+      const blobs = await listKeys('rooms/');
+      for (const b of blobs) {
+        if (!String(b.key).endsWith('.json')) continue;
+        const room = await getJSON(b.key, null);
+        if (!room || !room.public || !room.host) continue;
+        if (now - Number(room.host.at || 0) > P2P_TIMEOUT) continue;
+        const peers = Array.isArray(room.peers) ? room.peers.length : 0;
+        const max = Math.max(2, Math.min(10, Number(room.max || 4)));
+        rooms.push({
+          code: String(room.code || ''),
+          name: String(room.title || ((room.host.name || '房主') + ' 的世界')),
+          owner: String(room.host.name || '房主'),
+          players: 1 + peers, max,
+          gamemode: String(room.mode || 'survival'),
+          difficulty: String(room.difficulty || 'normal'),
+          started: Number(room.created || 0) * 1000,
+          state: 'running',
+          flat: !!room.flat,
+        });
+      }
+      rooms.sort((a, b) => b.started - a.started);
+      return jsonReply(200, { rooms, capacity: { max: 10, sizes: { 2: 1, 4: 1, 6: 1, 8: 1, 10: 1 } } }, ctx.origin);
+    }
     const auth = await requireUser(ctx);
     if (auth.error) return auth.error;
     const u = auth.user;
-    const now = nowSec();
     if (action === 'host') {
       const name = sanitizeName(ctx.in.name, '房主');
       let code = String(ctx.in.code || '');
@@ -915,31 +1019,6 @@ function createApi({ store, fetchImpl = fetch }) {
       if (isHost) room.host = mine;
       await roomSave(room);
       return jsonReply(200, { messages: inbox }, ctx.origin);
-    }
-    if (action === 'public') {
-      const rooms = [];
-      const blobs = await listKeys('rooms/');
-      for (const b of blobs) {
-        if (!String(b.key).endsWith('.json')) continue;
-        const room = await getJSON(b.key, null);
-        if (!room || !room.public || !room.host) continue;
-        if (now - Number(room.host.at || 0) > P2P_TIMEOUT) continue;
-        const peers = Array.isArray(room.peers) ? room.peers.length : 0;
-        const max = Math.max(2, Math.min(10, Number(room.max || 4)));
-        rooms.push({
-          code: String(room.code || ''),
-          name: String(room.title || ((room.host.name || '房主') + ' 的世界')),
-          owner: String(room.host.name || '房主'),
-          players: 1 + peers, max,
-          gamemode: String(room.mode || 'survival'),
-          difficulty: String(room.difficulty || 'normal'),
-          started: Number(room.created || 0) * 1000,
-          state: 'running',
-          flat: !!room.flat,
-        });
-      }
-      rooms.sort((a, b) => b.started - a.started);
-      return jsonReply(200, { rooms, capacity: { max: 10, sizes: { 2: 1, 4: 1, 6: 1, 8: 1, 10: 1 } } }, ctx.origin);
     }
     if (action === 'leave') {
       const code = String(ctx.in.code || '');
@@ -1065,6 +1144,8 @@ function createApi({ store, fetchImpl = fetch }) {
       case 'probe': return jsonReply(200, {
         ok: true, backend: 'netlify-blobs', php: false, time: nowMs(),
         cloudQuota: CLOUD_QUOTA, cloudExpireDays: CLOUD_EXPIRE_DAYS,
+        apiVersion: 2,
+        features: ['account', 'account-delete', 'cloud-chunk-upload', 'cloud-chunk-download', 'checkin', 'announce', 'news', 'feedback', 'skin', 'skinimage', 'telemetry', 'p2p', 'translate'],
       }, ctx.origin);
       default: return err(ctx.origin, '未知接口', 404);
     }

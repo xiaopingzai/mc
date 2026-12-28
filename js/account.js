@@ -44,8 +44,9 @@ const Account = {
     this.data = this.localData(s.account);
     this.offline = false; this.bili = s.bili;
     this.save();
-    // 已有真实登录态：后台向 PHP 校验，失败则回退本地账号
-    if (this.token && this.token !== 'local') this.refresh().catch(() => this.logoutLocal());
+    // 已有真实登录态：后台向云端/本站校验；只有服务端明确说登录失效（401）才退回本地，
+// 断网、维护、额度用完时先保留本机缓存的账号，等网络恢复再校验，避免一断网就被“退出登录”。
+    if (this.token && this.token !== 'local') this.refresh().catch((e) => { if (e && e.gate) this.logoutLocal(); });
   },
   save() { try { localStorage.setItem('mcjs-account', JSON.stringify({ token: this.token, account: this.data, offline: this.offline, bili: this.bili })); } catch (e) { } },
   get loggedIn() { return !!this.data; },
@@ -66,7 +67,7 @@ const Account = {
   get storeLabel() { return this.store === 'local' ? '本站服务器' : '云端服务器'; },
   cloudBase() {
     const cfg = (window.NET_CONFIG && NET_CONFIG.api) || '';
-    return /^https?:/.test(cfg) ? cfg : 'https://mc-xiaopingzai.netlify.app/api';
+    return /^https?:/.test(cfg) ? cfg : 'https://mc-xiaopingzai-backend.netlify.app/api';
   },
   apiBase() { return this.store === 'local' ? 'api' : this.cloudBase(); },
   // 旧前端路径 → 本站 PHP 端点；返回 null 表示该接口本地降级为空成功
@@ -78,6 +79,7 @@ const Account = {
     if (p === '/api/account/code') return { url: 'account.php?action=code' };
     if (p === '/api/account/update') return { url: 'account.php?action=update' };
     if (p === '/api/account/logout') return { url: 'account.php?action=logout' };
+    if (p === '/api/account/delete') return { url: 'account.php?action=delete' };
     if (p === '/api/account/checkin') return { url: 'checkin.php?action=status' };
     if (p === '/api/account/checkin/claim') return { url: 'checkin.php?action=claim' };
     if (p === '/api/news') return { url: 'news.php' };
@@ -131,7 +133,7 @@ const Account = {
     }
     if (down && this.store !== 'local') {
       throw new Error(down.code === 'usage_exceeded'
-        ? '云端服务器本月的免费额度用完了（服务商那边 12 月 28 日重置）：这期间先点「离线游玩」，或者等额度恢复后再登录'
+        ? '云端服务器本月的免费额度用完了：这期间先点「离线游玩」，或点上面的「本站服务器」注册/登录（两边账号互不影响）'
         : '云端服务器暂时出错（HTTP ' + down.status + '）：等一会儿再试，或先点「离线游玩」');
     }
     if (threw) {
@@ -141,7 +143,7 @@ const Account = {
     }
     throw new Error(this.store === 'local'
       ? '本站没有装账号后端：把 api/ 目录上传到游戏根目录，或切回「云端服务器」'
-      : '云端接口返回的不是账号数据（HTTP ' + (notJson || 0) + '）');
+      : '云端接口返回的不是账号数据（HTTP ' + (notJson || 0) + '）：刷新页面再试，或点上面的「本站服务器」');
   },
   took(j) { if (j && j.token) this.token = j.token; if (j && j.account) { const a = j.account; if (!a.skin || typeof a.skin !== 'object' || Array.isArray(a.skin)) a.skin = {}; if (!a.settings || typeof a.settings !== 'object' || Array.isArray(a.settings)) a.settings = {}; this.data = a; } this.offline = false; this.codeText = undefined; this.save(); this.applySettings(); try { if (typeof Skins !== 'undefined' && Skins.absorbAccount) Skins.absorbAccount(); } catch (e) { } return j; },
   // 本站账号密码登录 / 注册（register=true 时新建账号）
@@ -183,7 +185,13 @@ const Account = {
     this.codeText = j.code;
     return j.code;
   },
-  async remove() { await this.logout(); },
+  async remove(name) {
+    if (this.token && this.token !== 'local') {
+      // confirm 必须和账号名一致，服务端才会真的删除账号、云存档、签到和本人反馈
+      await this.api('/api/account/delete', { confirm: String(name || this.name || '') });
+    }
+    this.logoutLocal();
+  },
   chooseOffline() { this.offline = true; this.save(); },
   async loadGate(force) {
     // 联机必须登录：本地 Node 版也保留账号接口（server.js 的 /api/account.php），不再把默认本地游客当成已登录。
@@ -407,8 +415,8 @@ class AccountAuthScreen extends FormScreen {
       this.widgets = [
         { x: 4, y: by, w: hw, h: 20, gold: true, label: () => (this.busy ? '正在…' : this.register ? '注册' : '登录'), enabled: !this.busy, onClick: () => this.submit() },
         { x: 8 + hw, y: by, w: hw, h: 20, label: () => (this.register ? '去登录' : '去注册'), enabled: !this.busy, onClick: () => { this.register = !this.register; this.title = this.register ? '注册新账号' : '账号登录'; this.layout(); } },
-        { x: 4, y: sy, w: hw, h: 17, gold: Account.store === 'cloud', label: () => '云端服务器', tip: ['账号存在 mc-xiaopingzai.netlify.app'], enabled: !this.busy, onClick: () => this.useStore('cloud') },
-        { x: 8 + hw, y: sy, w: hw, h: 17, gold: Account.store === 'local', label: () => '本站服务器', tip: ['账号存在这台机器的 api/ 目录', '云端注册不了时用这个'], enabled: !this.busy, onClick: () => this.useStore('local') },
+        { x: 4, y: sy, w: hw, h: 17, gold: Account.store === 'cloud', label: () => '云端服务器', tip: ['账号存在云端服务器（mc-xiaopingzai-backend.netlify.app）', '换设备登录同一个账号，存档自动同步'], enabled: !this.busy, onClick: () => this.useStore('cloud') },
+        { x: 8 + hw, y: sy, w: hw, h: 17, gold: Account.store === 'local', label: () => '本站服务器', tip: ['账号存在本站 api/ 目录（PHP 后端）', '云端登录不了时用这个，两边账号互不影响'], enabled: !this.busy, onClick: () => this.useStore('local') },
         { x: 4, y: ry, w: W, h: 18, label: '返回', onClick: () => this.back() },
         { x: 4, y: cy, w: W, h: 16, label: '用识别码登录', tip: ['换个设备、或者忘了密码时用'], onClick: () => this.game.ui.open(new CodeLoginScreen(this.game, this.parent)) },
       ];
@@ -421,8 +429,8 @@ class AccountAuthScreen extends FormScreen {
       { x: cx - 110, y: 116, w: 108, h: 20, gold: true, label: () => (this.busy ? '正在…' : this.register ? '注册' : '登录'), enabled: !this.busy, onClick: () => this.submit() },
       { x: cx + 2, y: 116, w: 108, h: 20, label: () => (this.register ? '已有账号？去登录' : '没有账号？注册'), enabled: !this.busy, onClick: () => { this.register = !this.register; this.title = this.register ? '注册新账号' : '账号登录'; this.layout(); } },
       // 两个存储位置：云端（另一个站点）或本站（这台机器上的 api/）
-      { x: cx - 34, y: 140, w: 84, h: 17, gold: Account.store === 'cloud', label: () => '云端服务器', tip: ['账号存在 mc-xiaopingzai.netlify.app'], enabled: !this.busy, onClick: () => this.useStore('cloud') },
-      { x: cx + 56, y: 140, w: 84, h: 17, gold: Account.store === 'local', label: () => '本站服务器', tip: ['账号存在这台机器的 api/ 目录', '云端注册不了时用这个'], enabled: !this.busy, onClick: () => this.useStore('local') },
+      { x: cx - 34, y: 140, w: 84, h: 17, gold: Account.store === 'cloud', label: () => '云端服务器', tip: ['账号存在云端服务器（mc-xiaopingzai-backend.netlify.app）', '换设备登录同一个账号，存档自动同步'], enabled: !this.busy, onClick: () => this.useStore('cloud') },
+      { x: cx + 56, y: 140, w: 84, h: 17, gold: Account.store === 'local', label: () => '本站服务器', tip: ['账号存在本站 api/ 目录（PHP 后端）', '云端登录不了时用这个，两边账号互不影响'], enabled: !this.busy, onClick: () => this.useStore('local') },
       { x: cx - 100, y: 158, w: 200, h: 18, label: '返回', onClick: () => this.back() },
       { x: cx - 100, y: 178, w: 200, h: 16, label: '用识别码登录', tip: ['换个设备、或者忘了密码时用'], onClick: () => this.game.ui.open(new CodeLoginScreen(this.game, this.parent)) },
     ];
