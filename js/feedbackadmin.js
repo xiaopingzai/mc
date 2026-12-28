@@ -42,19 +42,19 @@ class AdminFeedbackScreen extends MenuScreen {
     if (this.game.ui.screen === this) this.layout();
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
     const W = Math.min(440, u.w - 24);
     this.W = W; this.x0 = Math.round((u.w - W) / 2);
     const w = [];
     // 状态筛选：五个小标签，选中项在下面画一条金线（drawExtra 里画）
-    const tw = Math.min(64, Math.floor((W - 16) / 5));
-    this.tabRects = FB_TABS.map((t, i) => ({ x: this.x0 + 8 + i * (tw + 2), y: 34, w: tw, h: 18, key: t[0] }));
+    const tw = nar ? Math.floor((W - 12) / 5) : Math.min(64, Math.floor((W - 16) / 5));
+    this.tabRects = FB_TABS.map((t, i) => ({ x: this.x0 + (nar ? 4 : 8) + i * (tw + (nar ? 1 : 2)), y: 34, w: tw, h: 18, key: t[0] }));
     for (let i = 0; i < FB_TABS.length; i++) {
       const t = FB_TABS[i], r = this.tabRects[i];
-      w.push({ x: r.x, y: r.y, w: r.w, h: r.h, label: (this.tab === t[0] ? '›' : '') + t[1],
+      w.push({ x: r.x, y: r.y, w: r.w, h: r.h, label: (this.tab === t[0] && !nar ? '›' : '') + t[1],
         onClick: () => { if (this.tab === t[0]) return; this.tab = t[0]; this.page = 0; this.items = null; this.load(); } });
     }
-    const by = u.h - 42, nar = u.w < 320;
+    const by = u.h - 42;
     if (nar) {
       const hw = Math.floor((u.w - 12) / 2), b0 = 4, b1 = u.w - 4 - hw;
       w.push({ x: b0, y: by, w: hw, h: 20, label: '返回', onClick: () => this.back() });
@@ -86,22 +86,33 @@ class AdminFeedbackScreen extends MenuScreen {
       Font.center(c, '玩家在标题界面、暂停菜单、遥测数据页都能提交', cx, 106, '#707070');
       return;
     }
-    let y = 62;
-    for (const it of this.items) { if (y + 38 > ui.h - 50) break; this.drawRow(ui, it, this.x0, y, this.W); y += 38; }
-    if (!this.narrowFB || this.pages() <= 1) Font.center(c, `第 ${this.page + 1} / ${this.pages()} 页，共 ${this.total} 条`, cx, this.narrowFB ? ui.h - 50 : ui.h - 56, '#808080');
+    let y = 62, pages = this.pages();
+    const lim = ui.h - (this.narrowFB ? (pages > 1 ? 68 : 48) : 50);
+    for (const it of this.items) { if (y + 38 > lim) break; this.drawRow(ui, it, this.x0, y, this.W); y += 38; }
+    if (this.narrowFB) {
+      const pn = fitText(`${this.page + 1}/${pages} 页 · ${this.total} 条`, 78);
+      Font.draw(c, pn, ui.w - 4 - Font.width(pn), 15, '#808080');
+    } else Font.center(c, `第 ${this.page + 1} / ${pages} 页，共 ${this.total} 条`, cx, ui.h - 56, '#808080');
   }
   drawRow(ui, it, x0, y, W) {
     const c = ui.ctx, box = { x: x0, y: y - 2, w: W, h: 36 };
     if (ui.hit(box)) { c.fillStyle = 'rgba(255,255,255,0.10)'; c.fillRect(x0, y - 2, W, 36); }
-    const kind = fbKindName(it.kind), st = fbStatusOf(it), time = fbTime(it.at);
-    Font.draw(c, kind, x0 + 2, y, '#E0E0E0');
-    Font.draw(c, st[0], x0 + 2 + Font.width(kind) + 10, y, st[1]);
-    Font.draw(c, time, x0 + W - Font.width(time) - 2, y, '#808080');
-    Font.draw(c, fbWrap(it.text || '（没有文字）', W - 6, 1)[0] || '', x0 + 2, y + 12, '#FFFFFF');
+    const shortKind = { bug: '错误', lag: '卡顿', idea: '建议', other: '其他' };
+    const kind = this.narrowFB ? (shortKind[it.kind] || '其他') : fbKindName(it.kind);
+    const st = fbStatusOf(it), fullTime = fbTime(it.at), time = this.narrowFB ? fullTime.slice(5) : fullTime;
+    const replyW = it.reply ? Font.width('已回复') + 6 : 0, timeX = x0 + W - Font.width(time) - 2;
+    if (it.reply) Font.draw(c, '已回复', timeX - replyW, y, '#55FFFF');
+    Font.draw(c, time, timeX, y, '#808080');
+    const leftMax = Math.max(20, timeX - replyW - 6 - (x0 + 2)), stTxt = st[0];
+    const kd = fitText(kind, Math.max(16, leftMax - Font.width(stTxt) - 8));
+    Font.draw(c, kd, x0 + 2, y, '#E0E0E0');
+    const sx = x0 + 2 + Font.width(kd) + 8;
+    if (leftMax - (sx - x0 - 2) >= 18) Font.draw(c, fitText(stTxt, leftMax - (sx - x0 - 2)), sx, y, st[1]);
+    Font.draw(c, fitText(fbWrap(it.text || '（没有文字）', W - 6, 1)[0] || '', W - 6), x0 + 2, y + 12, '#FFFFFF');
     const meta = [it.name || '匿名', it.build || '', it.mode || ''].filter(Boolean).join(' · ');
-    Font.draw(c, meta, x0 + 2, y + 23, '#707070');
+    const shotW = it.hasShot ? Font.width('有截图') + 6 : 0;
+    Font.draw(c, fitText(meta, W - 4 - shotW), x0 + 2, y + 23, '#707070');
     if (it.hasShot) { const t = '有截图'; Font.draw(c, t, x0 + W - Font.width(t) - 2, y + 23, '#55FFFF'); }
-    if (it.reply) { const t = '已回复'; Font.draw(c, t, x0 + W - Font.width(t) - 2, y, '#55FFFF'); }
     c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(x0, y + 32, W, 1);
     this.rows.push(Object.assign({ it }, box));
   }
@@ -147,14 +158,27 @@ class AdminFeedbackDetailScreen extends MenuScreen {
   }
   say(t, bad) { this.note = t; this.noteColor = bad ? '#FF6060' : '#55FF55'; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
     const W = Math.min(440, u.w - 24);
     this.W = W; this.x0 = Math.round((u.w - W) / 2);
-    this.top = 44; this.viewH = Math.max(40, u.h - this.top - 76);
+    this.top = 44; this.viewH = Math.max(40, u.h - this.top - (nar ? 96 : 76));
     this.buildLines();
-    const by = u.h - 40;
-    const it = this.item || {}, st = it.status || 'new';
+    const it = this.item || {}, st = it.status || 'new', x0 = this.x0;
     const w = [];
+    if (nar) {
+      const by2 = u.h - 52, by1 = u.h - 28, bw3 = Math.floor((W - 8) / 3), bwR = 80;
+      w.push({ x: x0, y: by2, w: bw3, h: 20, label: '处理中', gold: st !== 'doing', enabled: !!this.item && st !== 'doing',
+        tip: ['标记为「处理中」：玩家在「我的反馈」里能看到进度'], onClick: () => this.mark('doing') });
+      w.push({ x: x0 + bw3 + 4, y: by2, w: bw3, h: 20, label: '已处理', gold: st !== 'done', enabled: !!this.item && st !== 'done',
+        tip: ['标记为「已处理」'], onClick: () => this.mark('done') });
+      w.push({ x: x0 + 2 * (bw3 + 4), y: by2, w: bw3, h: 20, gold: true, enabled: !!this.item,
+        label: it.reply ? '改回复…' : '回复…', tip: ['写一段回复（300 字内），玩家能在「我的反馈」里看到'],
+        onClick: () => this.game.ui.open(new FeedbackReplyScreen(this.game, this, it.reply || '')) });
+      w.push({ x: x0, y: by1, w: bwR, h: 20, label: '返回', onClick: () => this.back() });
+      w.push({ x: x0 + bwR + 4, y: by1, w: W - bwR - 4, h: 20, label: '刷新', enabled: !this.busy, onClick: () => this.load() });
+      this.widgets = w; return;
+    }
+    const by = u.h - 40;
     w.push({ x: cx - 158, y: by, w: 62, h: 20, label: '返回', onClick: () => this.back() });
     w.push({ x: cx - 92, y: by, w: 62, h: 20, label: '处理中', gold: st !== 'doing', enabled: !!this.item && st !== 'doing',
       tip: ['标记为「处理中」：玩家在「我的反馈」里能看到进度'], onClick: () => this.mark('doing') });
@@ -170,12 +194,13 @@ class AdminFeedbackDetailScreen extends MenuScreen {
     const W = this.W, it = this.item || this.brief || {};
     const lines = [];
     const push = (t, c) => lines.push({ t: String(t), c: c || '#A0A0A0' });
+    const pushW = (t, c, n = 3) => { for (const l of fbWrap(String(t), W - 10, n)) push(l, c); };
     const st = fbStatusOf(it);
     push(fbKindName(it.kind) + ' · ' + st[0], st[1]);
     push(fbTime(it.at) + (it.name ? ' · ' + it.name : ' · 匿名'), '#808080');
     const who = [it.build, it.mode === 'room' && it.ctx && it.ctx.room ? '房间 ' + it.ctx.room : it.mode, it.dim].filter(Boolean).join(' · ');
-    if (who) push(who, '#707070');
-    if (it.dev) push('设备 ' + it.dev + (it.uid ? ' · 账号 ' + it.uid : ''), '#606060');
+    if (who) pushW(who, '#707070');
+    if (it.dev) pushW('设备 ' + it.dev + (it.uid ? ' · 账号 ' + it.uid : ''), '#606060');
     push('');
     // 正文：列表接口截到 500 字，详情接口是全文
     for (const l of fbWrap(it.text || '（没有文字）', W - 10, 400)) push(l, '#FFFFFF');
@@ -183,7 +208,7 @@ class AdminFeedbackDetailScreen extends MenuScreen {
     if (ctx.settings) {
       const s = ctx.settings;
       push('');
-      push('设置：渲染距离 ' + (s.rd ?? '?') + ' · 预设 ' + (s.preset || '?') + ' · 光影 ' + (s.shaders ?? '?') + (s.dyn ? ' · 动态分辨率' : ''), '#909090');
+      pushW('设置：渲染距离 ' + (s.rd ?? '?') + ' · 预设 ' + (s.preset || '?') + ' · 光影 ' + (s.shaders ?? '?') + (s.dyn ? ' · 动态分辨率' : ''), '#909090');
     }
     if (Array.isArray(ctx.errors) && ctx.errors.length) {
       push('');
@@ -284,10 +309,16 @@ class FeedbackReplyScreen extends FormScreen {
     this.layout();
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, W = Math.min(400, u.w - 40);
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320, W = Math.min(400, u.w - (nar ? 12 : 40));
     this.fields = {}; this.widgets = [];
-    this.addField('reply', cx - W / 2, 68, W, '回复内容（300 字，玩家能在「我的反馈」里看到）', 300, (v) => v.slice(0, 300));
+    this.addField('reply', nar ? 6 : cx - W / 2, 68, W, nar ? '回复内容（300 字内）' : '回复内容（300 字，玩家能在「我的反馈」里看到）', 300, (v) => v.slice(0, 300));
     const by = u.h - 42;
+    if (nar) {
+      const hw = Math.floor((u.w - 12) / 2);
+      this.widgets.push({ x: 4, y: by, w: hw, h: 20, label: '取消', onClick: () => this.back() });
+      this.widgets.push({ x: 8 + hw, y: by, w: hw, h: 20, gold: true, label: () => (this.busy ? '发送中…' : '发送'), enabled: !this.busy, onClick: () => this.send() });
+      return;
+    }
     this.widgets.push({ x: cx - 104, y: by, w: 100, h: 20, label: '取消', onClick: () => this.back() });
     this.widgets.push({ x: cx + 4, y: by, w: 100, h: 20, gold: true, label: () => (this.busy ? '发送中…' : '发送'), enabled: !this.busy, onClick: () => this.send() });
   }

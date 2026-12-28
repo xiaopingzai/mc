@@ -48,14 +48,25 @@ class AgreementScreen extends MenuScreen {
   }
   // the window and its pieces: the check row's parts (box, words, the two links) and the button
   box() {
-    const u = this.game.ui, w = Math.min(290, u.w - 16), h = 132;
+    const u = this.game.ui, nar = u.w < 320, w = Math.min(290, u.w - 16), h = nar ? 150 : 132;
     return { x: Math.floor(u.w / 2 - w / 2), y: Math.floor(u.h / 2 - h / 2), w, h };
   }
   rowParts() {
-    const B = this.box(), parts = [['check', '我已阅读并同意'], ['agreement', '《用户协议》'], ['and', '和'], ['privacy', '《隐私说明》']];
+    const B = this.box(), u = this.game.ui, out = [];
+    if (u.w < 320) {
+      const t0 = '我已阅读并同意', w0 = Font.width(t0), y0 = B.y + 64;
+      const x0 = Math.floor(B.x + B.w / 2 - (12 + w0) / 2);
+      out.push({ k: 'box', x: x0, y: y0 - 1, w: 9, h: 9 }, { k: 'check', t: t0, x: x0 + 12, y: y0, w: w0, h: 9 });
+      const links = [['agreement', '《用户协议》'], ['and', '和'], ['privacy', '《隐私说明》']];
+      const total = links.reduce((s, p) => s + Font.width(p[1]), 0);
+      let x = Math.floor(B.x + B.w / 2 - total / 2);
+      for (const [k, t] of links) { const w = Font.width(t); out.push({ k, t, x, y: y0 + 16, w, h: 9 }); x += w; }
+      return out;
+    }
+    const parts = [['check', '我已阅读并同意'], ['agreement', '《用户协议》'], ['and', '和'], ['privacy', '《隐私说明》']];
     const total = 12 + parts.reduce((s, p) => s + Font.width(p[1]), 0);
     let x = Math.floor(B.x + B.w / 2 - total / 2) + 12;
-    const y = B.y + 70, out = [{ k: 'box', x: x - 12, y: y - 1, w: 9, h: 9 }];
+    const y = B.y + 70; out.push({ k: 'box', x: x - 12, y: y - 1, w: 9, h: 9 });
     for (const [k, t] of parts) { const w = Font.width(t); out.push({ k, t, x, y, w, h: 9 }); x += w; }
     return out;
   }
@@ -78,8 +89,14 @@ class AgreementScreen extends MenuScreen {
     return out;
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2;
-    if (this.viewOnly) { this.widgets = [{ x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => this.done() }, { x: cx - 100, y: u.h - 26, w: 200, h: 20, label: '返回', onClick: () => this.done() }]; return; }
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
+    if (this.viewOnly) {
+      if (nar) {
+        this.titleY = 26;
+        this.widgets = [{ x: 4, y: 4, w: 62, h: 18, label: '< 返回', onClick: () => this.done() }, { x: 6, y: u.h - 26, w: u.w - 12, h: 20, label: '返回', onClick: () => this.done() }];
+      } else this.widgets = [{ x: 6, y: 4, w: 64, h: 20, label: '< 返回', onClick: () => this.done() }, { x: cx - 100, y: u.h - 26, w: 200, h: 20, label: '返回', onClick: () => this.done() }];
+      return;
+    }
     const B = this.box();
     this.widgets = [{ x: cx - 70, y: B.y + B.h - 32, w: 140, h: 20, gold: true, label: '同意并继续', onClick: () => { if (!this.agree) { this.warn = performance.now(); return; } this.game.settings.legalV = LEGAL.v; this.game.saveSettings(); this.done(); } }];
   }
@@ -105,18 +122,22 @@ class AgreementScreen extends MenuScreen {
       Font.draw(c, p.t, p.x, p.y, col);
       if (link) { c.fillStyle = col; c.fillRect(p.x, p.y + 9, p.w, 1); }
     }
-    if (this.warn && performance.now() - this.warn < 1500) Font.center(c, '请先勾选「我已阅读并同意」', cx, B.y + 84, '#FF6060');
-    else Font.center(c, '点蓝色的名字可以查看全文', cx, B.y + 84, '#707070');
+    const hintY = B.y + (ui.w < 320 ? 100 : 84);
+    if (this.warn && performance.now() - this.warn < 1500) Font.center(c, fitText('请先勾选「我已阅读并同意」', B.w - 8), cx, hintY, '#FF6060');
+    else Font.center(c, '点蓝色的名字可以查看全文', cx, hintY, '#707070');
   }
   done() { const n = this.next; this.next = null; n && n(); }
   wheel(d) { this.scroll = clamp(this.scroll - d * 3, 0, Math.max(0, this.lines().length - this.rows())); }
-  rows() { return Math.floor((this.game.ui.h - 24 - 34) / 10); }
+  rows() { return this.game.ui.w < 320 ? Math.floor((this.game.ui.h - 38 - 30) / 10) : Math.floor((this.game.ui.h - 24 - 34) / 10); }
   drawExtra(ui) {
     if (!this.viewOnly) return this.drawWindow(ui);
-    const c = ui.ctx, L = this.lines(), n = this.rows();
-    c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(12, 20, ui.w - 24, n * 10 + 6);
-    L.slice(this.scroll, this.scroll + n).forEach((t, i) => Font.draw(c, t, 18, 24 + i * 10, /^《/.test(t) ? '#FFD24A' : '#E0E0E0'));
-    if (L.length > n) Font.draw(c, `${this.scroll + n < L.length ? '↓ 滑动或滚动查看更多' : '— 完 —'}`, ui.w - 120, 24 + n * 10 - 9, '#808080');
+    const c = ui.ctx, L = this.lines(), n = this.rows(), nar = ui.w < 320, y0 = nar ? 38 : 20;
+    c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(12, y0, ui.w - 24, n * 10 + 6);
+    L.slice(this.scroll, this.scroll + n).forEach((t, i) => Font.draw(c, t, 18, y0 + 4 + i * 10, /^《/.test(t) ? '#FFD24A' : '#E0E0E0'));
+    if (L.length > n) {
+      const ht = fitText(`${this.scroll + n < L.length ? '↓ 滑动或滚动查看更多' : '— 完 —'}`, ui.w - 30);
+      Font.draw(c, ht, ui.w - 12 - Font.width(ht), y0 + n * 10 - 9, '#808080');
+    }
   }
   onEsc() { if (this.viewOnly) this.done(); }
 }

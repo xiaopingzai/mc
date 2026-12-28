@@ -25,35 +25,53 @@ class ImportScreen extends MenuScreen {
     } else if (this.error) { const bw = Math.min(200, u.w - 12); this.widgets.push({ x: Math.floor(cx - bw / 2), y: u.h - 40, w: bw, h: 20, label: '返回', onClick: () => g.ui.open(new WorldListScreen(g)) }); }
   }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2;
+    const c = ui.ctx, cx = ui.w / 2, maxW = ui.w - 12;
     let y = 44;
-    const line = (t, col = '#FFFFFF') => { Font.center(c, t, cx, y, col); y += 11; };
-    if (this.error) { line('导入失败', '#FF5555'); y += 4; line(this.error, '#FFFFFF'); return; }
+    const line = (t, col = '#FFFFFF') => { Font.center(c, fitText(t, maxW), cx, y, col); y += 11; };
+    if (this.error) {
+      line('导入失败', '#FF5555'); y += 4;
+      for (const p of Font.wrap(this.error, maxW)) { if (y + 10 > ui.h - 44) break; Font.center(c, p, cx, y, '#FFFFFF'); y += 11; }
+      return;
+    }
     const s = this.result ? this.result.stats : this.stats;
     if (!this.result) {
       line('正在读取区块…');
-      const bw = 182, bx = Math.floor(cx - bw / 2);
+      const bw = Math.min(182, ui.w - 24), bx = Math.floor(cx - bw / 2);
       c.fillStyle = '#808080'; c.fillRect(bx, y + 2, bw, 3);
       c.fillStyle = '#80FF80'; c.fillRect(bx, y + 2, Math.floor(bw * this.p), 3);
       y += 12;
       if (s) line(`已导入 ${s.chunks} 个区块，区域文件 ${s.regions} 个`, '#A0A0A0');
       return;
     }
+    // 结果：先把所有内容按屏宽折行，再按可用高度收紧行距，避免长文字被左右裁掉或压到按钮上
+    const parts = [];
+    const put = (t, col = '#FFFFFF') => { for (const p of Font.wrap(t, maxW)) parts.push({ t: p, col }); };
+    const blank = () => parts.push(null);
     const m = this.result.meta, dn = { overworld: '主世界', nether: '下界', end: '末地' };
-    line(`“${m.name}” 导入完成`, '#55FF55');
-    line(`原版 ${m.imported.version}，种子 ${m.seed}`, '#A0A0A0');
-    line('区块：' + Object.entries(s.perDim).map(([d, n]) => `${dn[d] || d} ${n}`).join('，') + `；箱子和熔炉 ${s.containers} 个；生物和载具等 ${s.entities || 0} 个`);
-    if (s.entitiesMissing && s.entitiesMissing.length) line('本游戏还没有、没导入的实体：' + s.entitiesMissing.slice(0, 4).map(([n, k]) => `${n} ×${k}`).join('，'), '#A0A0A0');
-    if (s.partial || s.old || s.skipped) line(`未完成生成的区块 ${s.partial} 个（进入后由生成器补全）` + (s.old ? `，无法识别格式 ${s.old} 个` : '') + (s.skipped ? `，无法读取 ${s.skipped} 个` : ''), '#A0A0A0');
+    put(`“${m.name}” 导入完成`, '#55FF55');
+    put(`原版 ${m.imported.version}，种子 ${m.seed}`, '#A0A0A0');
+    put('区块：' + Object.entries(s.perDim).map(([d, n]) => `${dn[d] || d} ${n}`).join('，') + `；箱子和熔炉 ${s.containers} 个；生物和载具等 ${s.entities || 0} 个`);
+    if (s.entitiesMissing && s.entitiesMissing.length) put('本游戏还没有、没导入的实体：' + s.entitiesMissing.slice(0, 4).map(([n, k]) => `${n} ×${k}`).join('，'), '#A0A0A0');
+    if (s.partial || s.old || s.skipped) put(`未完成生成的区块 ${s.partial} 个（进入后由生成器补全）` + (s.old ? `，无法识别格式 ${s.old} 个` : '') + (s.skipped ? `，无法读取 ${s.skipped} 个` : ''), '#A0A0A0');
     if (s.substituted && s.substituted.length) {
-      line(`本游戏还没有、以相近方块代替的：${s.substituted.length} 种`, '#FFFF55');
-      line(s.substituted.slice(0, 5).map(([n, k]) => `${n} ×${k}`).join('，'), '#A0A0A0');
+      put(`本游戏还没有、以相近方块代替的：${s.substituted.length} 种`, '#FFFF55');
+      put(s.substituted.slice(0, 5).map(([n, k]) => `${n} ×${k}`).join('，'), '#A0A0A0');
     }
     if (s.missing.length) {
-      line(`本游戏还没有、以空气代替的：${s.missing.length} 种`, '#FFFF55');
-      line(s.missing.slice(0, 5).map(([n, k]) => `${n} ×${k}`).join('，'), '#A0A0A0');
+      put(`本游戏还没有、以空气代替的：${s.missing.length} 种`, '#FFFF55');
+      put(s.missing.slice(0, 5).map(([n, k]) => `${n} ×${k}`).join('，'), '#A0A0A0');
     }
-    y += 4; line('没探索过的地方会按同一个种子生成，和原版地形一致', '#A0A0A0');
+    blank();
+    put('没探索过的地方会按同一个种子生成，和原版地形一致', '#A0A0A0');
+    const nar = ui.w < 320, yMax = ui.h - (nar ? 66 : 44), top = 32;
+    let nLines = 0; for (const p of parts) if (p) nLines++;
+    const lh = Math.max(8, Math.min(11, Math.floor((yMax - top) / Math.max(1, nLines))));
+    y = top;
+    for (const p of parts) {
+      if (!p) { y += 4; continue; }
+      if (y + lh > yMax + 1) break;
+      Font.center(c, p.t, cx, y, p.col); y += lh;
+    }
   }
   onEsc() { if (this.result || this.error) this.game.ui.open(new WorldListScreen(this.game)); }
 }

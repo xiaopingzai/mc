@@ -1194,7 +1194,7 @@
     }
     drawExtra(ui) {
       const c = ui.ctx, u = ui, nar = !!this.layoutNarrow, vsh = nar && u.h < 200;
-      TX(c, '数据包名字', nar ? 4 : 20, vsh ? 22 : 30, '#C0C0C0');
+      TX(c, '数据包名字', nar ? 8 : 20, vsh ? 22 : 30, '#C0C0C0');
       ui.showInput(nar ? 4 : 20, vsh ? 31 : 38, nar ? u.w - 8 : 220, 15, DEV.name, (v) => { if (v.trim()) DEV.name = v.trim(); this.layout(); }, { max: 40, onInput: (v) => { if (v.trim()) DEV.name = v.trim(); } });
       ui.drawInputText();
       if (!nar) TX(c, '（点这里改；命令名字空间 ' + (DEV.ns || 'mypack') + '）', 248, 44, '#909090');
@@ -1225,7 +1225,7 @@
       const rows = this.rows();
       const maxRows = this.maxRows || Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
       this.scroll = Math.min(this.scroll || 0, Math.max(0, rows.length - maxRows));
-      if (!rows.length) TX(c, nar ? '（还是空的）点上面任一格开始，推荐“+ 合成配方”' : '（还是空的）点上面四个方块随便一个开始，第一次做推荐“+ 合成配方”', nar ? 6 : 24, this.listTop + 4, '#808080');
+      if (!rows.length) TX(c, fitText(nar ? '（空的）点上面任一格开始，推荐“+ 合成配方”' : '（还是空的）点上面四个方块随便一个开始，第一次做推荐“+ 合成配方”', nar ? u.w - 12 : u.w - 24), nar ? 6 : 24, this.listTop + 4, '#808080');
       if (rows.length > maxRows) {
         TX(c, '▲', u.w - 42, this.listTop - 14, this.scroll > 0 ? '#7fdc7f' : '#555555');
         TX(c, '▼', u.w - 24, this.listTop - 14, this.scroll + maxRows < rows.length ? '#7fdc7f' : '#555555');

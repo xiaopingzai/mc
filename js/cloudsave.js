@@ -402,7 +402,16 @@ class CloudScreen extends MenuScreen {
 class CloudConflictScreen extends MenuScreen {
   constructor(game, meta, cloud, then) { super(game, '存档在两台设备上都改过'); this.meta = meta; this.cloud = cloud; this.then = then; this.pauses = false; this.busy = false; this.note = ''; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, y = Math.floor(u.h / 2);
+    const u = this.game.ui, cx = u.w / 2, y = Math.floor(u.h / 2), nar = u.w < 320;
+    if (nar) {
+      const y0 = y - 10;
+      this.widgets = [
+        { x: 4, y: y0, w: u.w - 8, h: 20, label: '用云端的', enabled: !this.busy, tip: ['这台设备上没上传的改动会丢失'], onClick: () => this.pick(true) },
+        { x: 4, y: y0 + 24, w: u.w - 8, h: 20, label: '用这台设备的', enabled: !this.busy, tip: ['云端的那份会被这台设备上的替换'], onClick: () => this.pick(false) },
+        { x: 4, y: y0 + 48, w: u.w - 8, h: 20, label: '先不管（只玩这台设备上的）', enabled: !this.busy, onClick: () => this.then(false) },
+      ];
+      return;
+    }
     this.widgets = [
       { x: cx - 152, y, w: 148, h: 20, label: '用云端的', enabled: !this.busy, tip: ['这台设备上没上传的改动会丢失'], onClick: () => this.pick(true) },
       { x: cx + 4, y, w: 148, h: 20, label: '用这台设备的', enabled: !this.busy, tip: ['云端的那份会被这台设备上的替换'], onClick: () => this.pick(false) },
@@ -415,11 +424,11 @@ class CloudConflictScreen extends MenuScreen {
     catch (e) { this.busy = false; this.note = e.message; this.layout(); }
   }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2, y = Math.floor(ui.h / 2) - 44, cl = this.cloud || {};
-    Font.center(c, `“${this.meta.name}”`, cx, y, '#FFFFFF');
+    const c = ui.ctx, cx = ui.w / 2, nar = ui.w < 320, base = Math.floor(ui.h / 2), y = base - (nar ? 58 : 44), cl = this.cloud || {};
+    Font.center(c, fitText(`“${this.meta.name}”`, ui.w - 8), cx, y, '#FFFFFF');
     Font.center(c, fitText(`云端：${cl.updated ? new Date(cl.updated).toLocaleString() : '?'}，来自 ${cl.device || '另一台设备'}`, ui.w - 8), cx, y + 14, '#A0A0A0');
     Font.center(c, fitText(`这台设备：${new Date(this.meta.lastPlayed).toLocaleString()}`, ui.w - 8), cx, y + 26, '#A0A0A0');
-    if (this.note) Font.center(c, this.note, cx, y + 92, '#FFD24A');
+    if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, base + (nar ? 88 : 54), '#FFD24A');
   }
   onEsc() { }
 }

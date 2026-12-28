@@ -332,8 +332,19 @@ class CompanionScreen extends FormScreen {
 class CompanionSharedScreen extends FormScreen {
   constructor(game, parent) { super(game, '全服共用密钥', parent); this.key = ''; this.busy = false; }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, a = (Companion.status && Companion.status.admin) || {};
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320, a = (Companion.status && Companion.status.admin) || {};
     this.fields = {};
+    if (nar) {
+      const W = u.w - 8, hw = Math.floor((W - 4) / 2);
+      this.addField('key', 4, 94, W, '共用密钥（以 sk- 开头）', 140, (v) => v.trim());
+      this.widgets = [
+        { x: 4, y: 118, w: hw, h: 20, gold: true, label: () => (this.busy ? '正在检查…' : '设为共用密钥'), enabled: !this.busy, onClick: () => this.submit() },
+        { x: 8 + hw, y: 118, w: hw, h: 20, label: '停用', enabled: !!a.sharedTail && !this.busy, tip: ['删掉共用密钥：所有玩家就都不能聊了'], onClick: () => this.remove() },
+        { x: 4, y: 142, w: W, h: 20, gold: true, label: '调整上限…（费用 / 句数）', onClick: () => { this.game.ui.hideInput(); this.game.ui.open(new CompanionLimitsScreen(this.game, this)); } },
+        { x: 4, y: u.h - 28, w: W, h: 20, label: '完成', onClick: () => this.back() },
+      ];
+      return;
+    }
     this.addField('key', cx - 150, 94, 300, a.sharedTail ? `共用密钥（已设置：sk-…${a.sharedTail}，粘贴新的可以替换）` : '共用密钥（以 sk- 开头）', 140, (v) => v.trim());
     this.widgets = [
       { x: cx - 150, y: 118, w: 148, h: 20, gold: true, label: () => (this.busy ? '正在检查…' : '设为共用密钥'), enabled: !this.busy, onClick: () => this.submit() },
@@ -353,11 +364,17 @@ class CompanionSharedScreen extends FormScreen {
   }
   async remove() { try { Companion.status = await Account.api('/api/ai/shared/delete', {}); this.say('共用密钥已停用'); } catch (e) { this.say(e.message, true); } this.layout(); }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2, a = (Companion.status && Companion.status.admin) || {};
+    const c = ui.ctx, cx = ui.w / 2, a = (Companion.status && Companion.status.admin) || {}, nar = ui.w < 320;
     this.drawFields(ui);
-    Font.center(c, fitText('全服玩家都用这个密钥和' + Companion.name + '聊天（费用从这个账户扣，只存在服务器上）', ui.w - 8), cx, 36, '#A0A0A0');
-    Font.center(c, fitText(`今天已花 ${a.yuan ?? 0} 元 / 每天上限 ${a.budget ?? '?'} 元，共 ${a.lines ?? 0} 句；这个小时 ${a.hourYuan ?? 0} / ${a.hourBudget ?? '?'} 元`, ui.w - 8), cx, 50, '#FFD24A');
-    Font.center(c, fitText(`每天：每人 ${a.perDay ?? 30} 句（每分钟 ${a.perMinute ?? 4} 句）、每个地址 ${a.perIp ?? 60} 句、每个网段 ${a.perNet ?? 300} 句`, ui.w - 8), cx, 64, '#A0A0A0');
+    if (nar) {
+      Font.center(c, fitText('全服玩家都用这个密钥和' + Companion.name + '聊天', ui.w - 8), cx, 36, '#A0A0A0');
+      Font.center(c, fitText(`今天已花 ${a.yuan ?? 0} 元 / 每天上限 ${a.budget ?? '?'} 元`, ui.w - 8), cx, 49, '#FFD24A');
+      Font.center(c, fitText(`共 ${a.lines ?? 0} 句 · 这个小时 ${a.hourYuan ?? 0}/${a.hourBudget ?? '?'} 元`, ui.w - 8), cx, 62, '#FFD24A');
+    } else {
+      Font.center(c, fitText('全服玩家都用这个密钥和' + Companion.name + '聊天（费用从这个账户扣，只存在服务器上）', ui.w - 8), cx, 36, '#A0A0A0');
+      Font.center(c, fitText(`今天已花 ${a.yuan ?? 0} 元 / 每天上限 ${a.budget ?? '?'} 元，共 ${a.lines ?? 0} 句；这个小时 ${a.hourYuan ?? 0} / ${a.hourBudget ?? '?'} 元`, ui.w - 8), cx, 50, '#FFD24A');
+      Font.center(c, fitText(`每天：每人 ${a.perDay ?? 30} 句（每分钟 ${a.perMinute ?? 4} 句）、每个地址 ${a.perIp ?? 60} 句、每个网段 ${a.perNet ?? 300} 句`, ui.w - 8), cx, 64, '#A0A0A0');
+    }
     if (a.stopped) Font.center(c, fitText('今天有 ' + a.stopped + ' 个账号一直让' + Companion.name + '做别的事（写代码、翻译等），免费聊天已暂停', ui.w - 8), cx, 168, '#FF8080');
   }
 }
@@ -372,8 +389,20 @@ class CompanionLimitsScreen extends FormScreen {
     this.day = str(a.budgetBase ?? a.budget); this.hour = str(a.hourBudget); this.per = str(a.perDay); this.today = a.boost ? str(a.boost.yuan) : '';
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, num = (v) => v.replace(/[^0-9.]/g, '').slice(0, 6), int = (v) => v.replace(/[^0-9]/g, '').slice(0, 5);
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320, num = (v) => v.replace(/[^0-9.]/g, '').slice(0, 6), int = (v) => v.replace(/[^0-9]/g, '').slice(0, 5);
     this.fields = {};
+    if (nar) {
+      const cw = Math.floor((u.w - 12) / 2), x1 = 4, x2 = 8 + cw, hw = cw;
+      this.addField('day', x1, 84, cw, '每天上限（元）', 6, num);
+      this.addField('hour', x2, 84, cw, '每小时上限（元）', 6, num);
+      this.addField('per', x1, 130, cw, '每人每天（句）', 5, int);
+      this.addField('today', x2, 130, cw, '今天上限（元）', 6, num);
+      this.widgets = [
+        { x: 4, y: u.h - 28, w: hw, h: 20, gold: true, label: () => (this.busy ? '正在保存…' : '保存'), enabled: !this.busy, onClick: () => this.save() },
+        { x: 8 + hw, y: u.h - 28, w: hw, h: 20, label: '完成', onClick: () => this.back() },
+      ];
+      return;
+    }
     this.addField('day', cx - 150, 72, 96, '每天上限（元）', 6, num);
     this.addField('hour', cx - 48, 72, 96, '每小时上限（元）', 6, num);
     this.addField('per', cx + 54, 72, 96, '每人每天（句）', 5, int);
@@ -394,12 +423,20 @@ class CompanionLimitsScreen extends FormScreen {
     this.busy = false; this.layout();
   }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2, a = (Companion.status && Companion.status.admin) || {};
+    const c = ui.ctx, cx = ui.w / 2, a = (Companion.status && Companion.status.admin) || {}, nar = ui.w < 320;
     const b = a.boost;
-    Font.center(c, fitText(`现在：每天 ${a.budget ?? '?'} 元${b ? `（今天临时，0 点后回到 ${a.budgetBase ?? '?'} 元）` : ''} · 每小时 ${a.hourBudget ?? '?'} 元 · 每人每天 ${a.perDay ?? '?'} 句`, ui.w - 8), cx, 34, '#FFD24A');
-    Font.center(c, fitText(`今天已花 ${a.yuan ?? 0} 元，共 ${a.lines ?? 0} 句；这个小时 ${a.hourYuan ?? 0} 元`, ui.w - 8), cx, 46, '#A0A0A0');
-    Font.draw(c, fitText('填了就只用到今晚 0 点；空着 = 不用', ui.w / 2 + 150 - 104), cx - 48, 120, '#A0A0A0');
-    Font.center(c, fitText('空着的格子 = 用服务器原来的设置', ui.w - 8), cx, 144, '#808080');
+    if (nar) {
+      Font.center(c, fitText(`每天上限 ${a.budget ?? '?'} 元 · 每小时上限 ${a.hourBudget ?? '?'} 元`, ui.w - 8), cx, 32, '#FFD24A');
+      Font.center(c, fitText(`每人每天 ${a.perDay ?? '?'} 句 · 今天已花 ${a.yuan ?? 0} 元`, ui.w - 8), cx, 44, '#A0A0A0');
+      Font.center(c, fitText(b ? `今天临时，0 点后回到 ${a.budgetBase ?? '?'} 元` : `这个小时已花 ${a.hourYuan ?? 0} 元`, ui.w - 8), cx, 56, b ? '#FFD24A' : '#A0A0A0');
+      Font.center(c, '今天上限只用到今晚 0 点', cx, 162, '#808080');
+      Font.center(c, '空着的格子 = 用服务器原来的设置', cx, 174, '#808080');
+    } else {
+      Font.center(c, fitText(`现在：每天 ${a.budget ?? '?'} 元${b ? `（今天临时，0 点后回到 ${a.budgetBase ?? '?'} 元）` : ''} · 每小时 ${a.hourBudget ?? '?'} 元 · 每人每天 ${a.perDay ?? '?'} 句`, ui.w - 8), cx, 34, '#FFD24A');
+      Font.center(c, fitText(`今天已花 ${a.yuan ?? 0} 元，共 ${a.lines ?? 0} 句；这个小时 ${a.hourYuan ?? 0} 元`, ui.w - 8), cx, 46, '#A0A0A0');
+      Font.draw(c, fitText('填了就只用到今晚 0 点；空着 = 不用', ui.w / 2 + 150 - 104), cx - 48, 120, '#A0A0A0');
+      Font.center(c, fitText('空着的格子 = 用服务器原来的设置', ui.w - 8), cx, 144, '#808080');
+    }
     this.drawFields(ui);
   }
 }

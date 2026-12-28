@@ -1002,7 +1002,22 @@ class UI {
     this.tile(this.sepName('footer'), 0, bottom, this.w, 2);
   }
   hit(r, mx = this.mouse.x, my = this.mouse.y) { return mx >= r.x && my >= r.y && mx < r.x + r.w && my < r.y + r.h; }
-  dim(a = 0.55) { this.ctx.fillStyle = `rgba(16,16,16,${a})`; this.ctx.fillRect(0, 0, this.w, this.h); }
+  dim(a = 0.55) {
+    if (this._fit) {
+      const f = this._fit, c = this.ctx;
+      c.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+      c.fillStyle = `rgba(16,16,16,${a})`; c.fillRect(0, 0, this.w, this.h);
+      c.setTransform(this.scale * f.k, 0, 0, this.scale * f.k, this.scale * f.ox * (1 - f.k), this.scale * f.oy * (1 - f.k));
+      return;
+    }
+    this.ctx.fillStyle = `rgba(16,16,16,${a})`; this.ctx.fillRect(0, 0, this.w, this.h);
+  }
+  // 超出手机屏幕的容器界面（村民交易、信标等原版大窗口）按比例整体缩到屏幕内，点击坐标也跟着换算
+  screenPoint(scr, mx, my) {
+    const k = scr && scr.fitK;
+    if (k && k < 1) return [scr.x + (mx - scr.x) / k, scr.y + (my - scr.y) / k];
+    return [mx, my];
+  }
   showInput(x, y, w, h, value, onEnter, opts = {}) {
     const el = this.input, s = this.scale / this.dpr;
     const wasShown = el.style.display === 'block', nv = value == null ? '' : String(value);
@@ -1472,7 +1487,21 @@ class UI {
     }
     this.wantBlur = false;
     if (this.screen) {
-      try { this.screen.draw(this); window.__uiDrawnAt = performance.now(); }
+      try {
+        const scr = this.screen, fk = scr.fitK;
+        if (fk && fk < 1) {
+          const raw = this.mouse;
+          this._fit = { k: fk, ox: scr.x, oy: scr.y };
+          c.setTransform(this.scale * fk, 0, 0, this.scale * fk, this.scale * scr.x * (1 - fk), this.scale * scr.y * (1 - fk));
+          this.mouse = { x: scr.x + (raw.x - scr.x) / fk, y: scr.y + (raw.y - scr.y) / fk, down: raw.down, button: raw.button };
+          try { scr.draw(this); }
+          finally {
+            this.mouse = raw; this._fit = null;
+            c.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+          }
+        } else scr.draw(this);
+        window.__uiDrawnAt = performance.now();
+      }
       catch (e) {
         // A screen that throws must not leave the player staring at the panorama with no way back. Keep the
         // canvas usable and let the DOM safety menu (index.html) take over if the interface stays blank.
@@ -1623,7 +1652,7 @@ class UI {
   // ---- input routing -----------------------------------------------------------------------
   mouseMove(ev) {
     [this.mouse.x, this.mouse.y] = this.toGui(ev);
-    if (this.screen && this.screen.mouseMove) this.screen.mouseMove(this, this.mouse.x, this.mouse.y);
+    if (this.screen && this.screen.mouseMove) { const p = this.screenPoint(this.screen, this.mouse.x, this.mouse.y); this.screen.mouseMove(this, p[0], p[1]); }
   }
   mouseDown(ev) {
     [this.mouse.x, this.mouse.y] = this.toGui(ev);
@@ -1636,7 +1665,7 @@ class UI {
     if (this.input && this.input.style.display === 'block' && ev.target !== this.input && !this.inputSticky) this.hideInput();
     this.mouse.down = true; this.mouse.button = ev.button;
     const scr = this.screen;
-    if (scr && scr.mouseDown) scr.mouseDown(this, this.mouse.x, this.mouse.y, ev.button, ev.shiftKey);
+    if (scr && scr.mouseDown) { const p = this.screenPoint(scr, this.mouse.x, this.mouse.y); scr.mouseDown(this, p[0], p[1], ev.button, ev.shiftKey); }
     if (hadSticky && this.screen === scr) {
       const back = () => {
         // 桌面鼠标 mousedown 的默认动作在事件派发后把焦点移回页面；等这一下结束再把焦点放回输入框，
@@ -1651,7 +1680,7 @@ class UI {
   mouseUp(ev) {
     [this.mouse.x, this.mouse.y] = this.toGui(ev);
     this.mouse.down = false;
-    if (this.screen && this.screen.mouseUp) this.screen.mouseUp(this, this.mouse.x, this.mouse.y, ev.button);
+    if (this.screen && this.screen.mouseUp) { const p = this.screenPoint(this.screen, this.mouse.x, this.mouse.y); this.screen.mouseUp(this, p[0], p[1], ev.button); }
   }
   wheel(dy) { if (this.screen && this.screen.wheel) this.screen.wheel(this, dy); }
   key(ev) { if (this.screen && this.screen.key) return this.screen.key(this, ev); return false; }
@@ -1663,7 +1692,16 @@ class UI {
 class ContainerScreen {
   constructor(game, bg, w, h, title) { this.game = game; this.bg = bg; this.gw = w; this.gh = h; this.title = title; this.slots = []; this.dragSlots = null; }
   layout() {
-    const u = this.game.ui; this.x = Math.floor((u.w - this.gw) / 2);
+    const u = this.game.ui;
+    if (this.gw > u.w || this.gh > u.h) {
+      const fk = Math.min(1, (u.w - 2) / this.gw, (u.h - 2) / this.gh);
+      this.fitK = fk;
+      this.x = Math.floor((u.w - this.gw * fk) / 2);
+      this.y = Math.floor((u.h - this.gh * fk) / 2);
+      return;
+    }
+    this.fitK = 1;
+    this.x = Math.floor((u.w - this.gw) / 2);
     // 手机横屏高只有 180：窗口 166 高居中后上方只剩 7px，挂在窗口上沿的“图鉴/整理”页签会被裁掉。
     // 上方留不够 28px 时把窗口贴底，让页签完整露在窗口上方。
     if (u.h - this.gh < 28 && this.gh <= u.h) this.y = u.h - this.gh;
@@ -1819,9 +1857,9 @@ class ContainerScreen {
     this.changed();
   }
   key(ui, ev) {
-    const k = ev.key;
+    const k = ev.key, mp = ui.screenPoint(this, ui.mouse.x, ui.mouse.y);
     if (k >= '1' && k <= '9') {
-      const s = this.slotAt(ui.mouse.x, ui.mouse.y);
+      const s = this.slotAt(mp[0], mp[1]);
       if (s && !s.output) {
         const inv = this.game.player.inv, i = +k - 1;
         const a = s.get(), b = inv.slots[i];
@@ -1830,7 +1868,7 @@ class ContainerScreen {
       return true;
     }
     if (k === 'q' || k === 'Q') {
-      const s = this.slotAt(ui.mouse.x, ui.mouse.y);
+      const s = this.slotAt(mp[0], mp[1]);
       if (s && s.get() && !s.output) { const st = s.get(); const n = ev.ctrlKey ? st.count : 1; this.game.dropFromPlayer({ ...st, count: n }); st.count -= n; if (!st.count) s.set(null); this.changed(); }
       return true;
     }

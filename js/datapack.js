@@ -861,7 +861,7 @@ class PackDetailScreen extends MenuScreen {
       { x: x0, y: by, w: bw, h: 20, gold: true, label: '导出 zip', onClick: () => this.doExport() },
       { x: x0 + bw + gap, y: by, w: bw, h: 20, label: '关闭', onClick: () => this.back() },
     ];
-    this.listTop = 50; this.listBottom = u.h - 46; this.rowH = 17;
+    this.listTop = 50; this.listBottom = u.h - 62; this.rowH = 17;
     this.visible = Math.max(1, Math.floor((this.listBottom - this.listTop) / this.rowH));
     this.list = this.collect();
   }
@@ -902,7 +902,7 @@ class PackDetailScreen extends MenuScreen {
     const st = this.pack.stats || {};
     const bits = [];
     for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
-    Font.center(c, bits.join(' · ') || '这个包没有导入到内容', cx, 26, '#A0A0A0');
+    Font.center(c, fitText(bits.join(' · ') || '这个包没有导入到内容', W - 4), cx, 26, '#A0A0A0');
     let y = this.listTop;
     const maxScroll = Math.max(0, this.list.length - this.visible);
     if (this.scroll > maxScroll) this.scroll = maxScroll;
@@ -911,11 +911,11 @@ class PackDetailScreen extends MenuScreen {
       c.fillStyle = (i & 1) ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.07)';
       c.fillRect(x0, y, W, this.rowH - 1);
       Font.draw(c, '[' + it.tag + ']', x0 + 4, y + 3, '#8AB4F8');
-      Font.draw(c, it.text, x0 + 62, y + 3, '#FFFFFF');
+      Font.draw(c, fitText(it.text, Math.max(20, W - 66)), x0 + 62, y + 3, '#FFFFFF');
     }
     if (!this.list.length) Font.center(c, '包里没有认得出的内容', cx, this.listTop + 14, '#808080');
-    Font.center(c, '共 ' + this.list.length + ' 项' + (maxScroll ? '（滚轮翻页）' : ''), cx, this.listBottom + 2, '#707070');
-    if (this.note) Font.center(c, this.note, cx, this.listBottom + 12, this.noteColor);
+    Font.center(c, fitText('共 ' + this.list.length + ' 项' + (maxScroll ? '（滚轮翻页）' : ''), ui.w - 8), cx, this.listBottom + 2, '#707070');
+    if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, this.listBottom + 12, this.noteColor);
   }
   wheel(ui, dy) {
     const maxScroll = Math.max(0, this.list.length - this.visible);

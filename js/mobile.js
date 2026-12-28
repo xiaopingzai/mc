@@ -489,7 +489,7 @@ const buzz = (g, ms) => { if (touchOn(g) && g.settings.vibrate !== false && navi
 })();
 
 // ---- quick chat: a phrase or an emoticon in one tap (typing on a phone is slow) ----
-const QUICK_PHRASES = ['过来！', '救命！', '这里有钻石', '跟我来', '等等我', '谢谢！', '好的', '天黑了，回家', '小心苦力怕！', '我去挖矿', '我饿了', '晚安'];
+const QUICK_PHRASES = ['过来！', '救命！', '这里有钻石', '跟我来', '等等我', '谢谢！', '好的', '天黑了回家', '小心苦力怕', '我去挖矿', '我饿了', '晚安'];
 const QUICK_EMOTES = ['(^_^)', '(T_T)', '(o_O)', '(>_<)', '(*^▽^*)', '(╯°□°)╯', '♥', '233'];
 class QuickChatScreen extends MenuScreen {
   constructor(game) { super(game, '快捷聊天'); this.pauses = false; this.bgDim = 0.3; this.blurBg = false; this.titleY = 10; }

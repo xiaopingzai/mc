@@ -563,14 +563,14 @@ class MyFeedbackScreen extends MenuScreen {
     const cx = ui.w / 2, W = Math.min(420, ui.w - 32), x0 = Math.round((ui.w - W) / 2);
     if (this.err) {
       const noLogin = this.err.indexOf('登录') >= 0;
-      Font.center(ui.ctx, noLogin ? '登录账号后才能查看自己提交的反馈' : '读取失败：' + this.err, cx, 90, noLogin ? '#FFFF55' : '#FF5555');
-      if (noLogin) Font.center(ui.ctx, '登录入口在标题界面和暂停菜单的账号页', cx, 104, '#A0A0A0');
+      Font.center(ui.ctx, fitText(noLogin ? '登录账号后才能查看自己提交的反馈' : '读取失败：' + this.err, ui.w - 12), cx, 90, noLogin ? '#FFFF55' : '#FF5555');
+      if (noLogin) Font.center(ui.ctx, fitText('登录入口在标题界面和暂停菜单的账号页', ui.w - 12), cx, 104, '#A0A0A0');
       return;
     }
     if (!this.items) { Font.center(ui.ctx, '读取中…', cx, 90, '#A0A0A0'); return; }
     if (!this.items.length) {
       Font.center(ui.ctx, '还没有提交过反馈', cx, 90, '#A0A0A0');
-      Font.center(ui.ctx, '标题界面、暂停菜单和遥测数据页都能提交', cx, 104, '#808080');
+      Font.center(ui.ctx, fitText('标题界面、暂停菜单和遥测数据页都能提交', ui.w - 12), cx, 104, '#808080');
       return;
     }
     this.rows = [];
@@ -582,10 +582,13 @@ class MyFeedbackScreen extends MenuScreen {
   drawItem(ui, it, x0, y, W) {
     const y0 = y;
     const ctx = ui.ctx, st = FB_STATUS[it.status] || FB_STATUS.new, kind = fbKindName(it.kind);
-    Font.draw(ctx, kind, x0, y, '#E0E0E0');
-    Font.draw(ctx, st[0], x0 + Font.width(kind) + 12, y, st[1]);
-    const time = fbTime(it.at);
-    Font.draw(ctx, time, x0 + W - Font.width(time), y, '#808080');
+    const fullTime = fbTime(it.at), time = ui.w < 320 ? fullTime.slice(5) : fullTime, timeX = x0 + W - Font.width(time);
+    Font.draw(ctx, time, timeX, y, '#808080');
+    const leftMax = Math.max(20, timeX - x0 - 6), stTxt = st[0];
+    const kd = fitText(kind, Math.max(18, leftMax - Font.width(stTxt) - 8));
+    Font.draw(ctx, kd, x0, y, '#E0E0E0');
+    const sx = x0 + Font.width(kd) + 8;
+    if (leftMax - (sx - x0) >= 18) Font.draw(ctx, fitText(stTxt, leftMax - (sx - x0)), sx, y, st[1]);
     y += 12;
     for (const line of fbWrap(it.text, W, 2)) { Font.draw(ctx, line, x0, y, '#FFFFFF'); y += 11; }
     if (it.reply) {
@@ -630,11 +633,11 @@ class TelemetryScreen extends MenuScreen {
     if (narrow) {
       // 窄屏：先两行短说明，再把长段落按宽度折行（量小，够放）
       let y = 62;
-      for (const t of ['匿名统计每 5 分钟自动上传一次，不含名字、聊天和存档', '关掉后不再上传；反馈截图走单独的反馈接口']) {
+      for (const t of ['匿名统计每 5 分钟自动上传一次', '不含名字、聊天和存档', '关掉后不再上传；反馈截图走单独的反馈接口']) {
         for (const ln of Font.wrap(t, ui.w - 12)) { Font.center(c, ln, ui.w / 2, y, '#A0A0A0'); y += 11; }
       }
       y += 4;
-      const lines = ['• 统计：设备型号、帧率、内存、区块数量、画质设置', '• 出错：报错信息（只有出错的代码位置）', '• 使用：打开过哪些界面、用过哪些命令', '', '不收集：你的名字、聊天内容、存档、IP 地址', '数据只用来改进游戏，原始数据保存 180 天。'];
+      const lines = ['• 统计：设备型号、帧率、内存、区块数、画质设置', '• 出错：报错信息和出错的代码位置', '• 使用：打开过的界面、用过的命令', '', '不收集：名字、聊天内容、存档、IP 地址', '只用来改进游戏；原始数据保存 180 天'];
       for (const t of lines) { const col = t.startsWith('不收集') ? '#FFFF55' : '#E0E0E0'; for (const ln of Font.wrap(t, ui.w - 12)) { Font.draw(c, ln, 6, y, col); y += 11; } }
       return;
     }

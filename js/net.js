@@ -1185,7 +1185,7 @@ class FormScreen extends MenuScreen {
     const c = ui.ctx;
     for (const k in this.fields) {
       const r = this.fields[k];
-      Font.draw(c, r.label, r.x, r.y - 11, '#A0A0A0');
+      Font.draw(c, fitText(r.label, ui.w - r.x - 4), r.x, r.y - 11, '#A0A0A0');
       // 正在编辑的字段只有在输入框真的显示时才由 drawInputText 画字；点了别处输入框收起后要接着用状态里的值画，
       // 否则文字会从界面上“消失”
       const active = this.field === k && ui.input && ui.input.style.display !== 'none';
@@ -1989,7 +1989,7 @@ class RoomScreen extends MenuScreen {
     const listTop = owner ? 88 : 66;
     this.narrowListTop = listTop;
     const players = (I && I.players) || R.players || [];
-    const n = Math.max(1, Math.floor((h - 56 - listTop) / 38));
+    const n = Math.max(1, Math.floor((h - 56 - (owner ? 22 : 0) - listTop) / 38));
     this.nyRows = n;
     const pages = Math.max(1, Math.ceil(players.length / n));
     this.page = clamp(this.page, 0, pages - 1);
@@ -2006,8 +2006,8 @@ class RoomScreen extends MenuScreen {
       } else if (!owner && p !== this.me) this.widgets.push({ x: 4, y: y + 15, w: 60, h: 18, label: '举报', onClick: () => this.game.ui.open(new ReportScreen(this.game, this, p)) });
     });
     if (pages > 1) this.widgets.push(
-      { x: w - 50, y: listTop - 19, w: 22, h: 14, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
-      { x: w - 26, y: listTop - 19, w: 22, h: 14, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } });
+      { x: w - 52, y: 8, w: 22, h: 14, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+      { x: w - 26, y: 8, w: 22, h: 14, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } });
     const hasBans = owner && I && (I.bans || []).length;
     if (hasBans) this.widgets.push({ x: 4, y: h - 52, w: hw, h: 20, label: `封禁名单（${I.bans.length}）…`, onClick: () => this.game.ui.open(new BanListScreen(this.game, this)) });
     if (owner) this.widgets.push({ x: hasBans ? 8 + hw : 4, y: h - 52, w: hasBans ? hw : W, h: 20, label: '模组权限…', tip: ['逐个房客打开或关闭连锁挖掘、矿透视'], onClick: () => this.game.ui.open(new ModPermScreen(this.game, this, this)) });

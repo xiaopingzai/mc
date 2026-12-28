@@ -691,21 +691,30 @@ function devClearHostile(g, radius) {
       ];
     }
     layout() {
-      const u = this.game.ui;
+      const u = this.game.ui, nar = u.w < 320;
+      this.detectBtn = null;
+      if (nar) {
+        const hw = Math.floor((u.w - 12) / 2), x2 = 8 + hw;
+        this.widgets = [
+          { x: 4, y: u.h - 52, w: hw, h: 18, label: '< 上一页', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+          { x: x2, y: u.h - 52, w: hw, h: 18, label: '下一页 >', enabled: this.page < 2, onClick: () => { this.page++; this.layout(); } },
+          { x: 4, y: u.h - 28, w: u.w - 8, h: 18, label: '返回', onClick: () => this.back() },
+        ];
+        return;
+      }
       this.widgets = [
         { x: 18, y: u.h - 28, w: 62, h: 18, label: '< 上一页', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
         { x: 84, y: u.h - 28, w: 62, h: 18, label: '下一页 >', enabled: this.page < 2, onClick: () => { this.page++; this.layout(); } },
         { x: u.w - 78, y: u.h - 28, w: 62, h: 18, label: '返回', onClick: () => this.back() },
       ];
-      this.detectBtn = null;
       if (u.w >= 360) {
         this.detectBtn = { x: Math.min(u.w - 150, 246), y: u.h - 28, w: 64, h: 18, label: '检测本机', onClick: () => { Sound.click(); this.game.ui.open(new ClientCheckScreen(this.game, this)); } };
         this.widgets.push(this.detectBtn);
       }
     }
     drawExtra(ui) {
-      const c = ui.ctx, u = ui, pages = this.pages();
-      c.fillStyle = 'rgba(8, 14, 22, 0.42)'; c.fillRect(6, 22, u.w - 12, u.h - 56);
+      const c = ui.ctx, u = ui, pages = this.pages(), nar = u.w < 320;
+      c.fillStyle = 'rgba(8, 14, 22, 0.42)'; c.fillRect(6, 22, u.w - 12, u.h - (nar ? 80 : 56));
       if (this.page === 0) {
         c.fillStyle = 'rgba(255, 255, 85, 0.09)'; c.fillRect(8, 37, u.w - 16, 15);
         c.fillStyle = '#FFFF55'; c.fillRect(8, 37, 2, 15);
@@ -716,7 +725,10 @@ function devClearHostile(g, radius) {
         if (!text) continue;
         Font.draw(c, fitText(text, u.w - 24), 12, 30 + i * 14, lines[i][1] || '#D0D0D0', false);
       }
-      Font.center(c, `第 ${this.page + 1} / ${pages.length} 页`, u.w / 2, u.h - 23, '#A0A0A0');
+      if (nar) {
+        const pn = `${this.page + 1}/${pages.length}`;
+        Font.draw(c, pn, u.w - 4 - Font.width(pn), 13, '#A0A0A0');
+      } else Font.center(c, `第 ${this.page + 1} / ${pages.length} 页`, u.w / 2, u.h - 23, '#A0A0A0');
     }
     mouseDown(ui, mx, my, button) {
       if (super.mouseDown(ui, mx, my, button)) return true;
@@ -885,11 +897,37 @@ function devClearHostile(g, radius) {
       else sendNetModPerm(this.game, name, key, !cur[key]);
       this.layout();
     }
-    rows() { return Math.max(1, Math.floor((this.game.ui.h - (TouchDevice.kind === 'phone' ? 86 : 94)) / 24)); }
+    rows() {
+      const u = this.game.ui;
+      if (u.w < 320) return Math.max(1, Math.floor((u.h - 38 - 100) / 38));
+      return Math.max(1, Math.floor((u.h - 38 - 78) / 24));
+    }
     layout() {
-      const u = this.game.ui, cx = u.w / 2, ps = this.players, n = this.rows(), pages = Math.max(1, Math.ceil(ps.length / n));
+      const u = this.game.ui, cx = u.w / 2, ps = this.players, n = this.rows(), pages = Math.max(1, Math.ceil(ps.length / n)), nar = u.w < 320;
       this.page = clamp(this.page, 0, pages - 1);
       this.widgets = [];
+      if (nar) {
+        const W = u.w - 8, bw = Math.floor((W - 4) / 3), gap = 2, bx = (k) => 4 + k * (bw + gap);
+        ps.slice(this.page * n, this.page * n + n).forEach((name, i) => {
+          const y = 38 + i * 38, p = this.perm(name);
+          this.widgets.push(
+            { x: bx(0), y: y + 19, w: bw, h: 16, label: () => '连锁：' + (p.chain ? '开' : '关'), onClick: () => this.set(name, 'chain') },
+            { x: bx(1), y: y + 19, w: bw, h: 16, label: () => '矿透：' + (p.ore ? '开' : '关'), onClick: () => this.set(name, 'ore') },
+            { x: bx(2), y: y + 19, w: bw, h: 16, label: () => '竖砖：' + (p.vslab ? '开' : '关'), onClick: () => this.set(name, 'vslab') },
+          );
+        });
+        if (pages > 1) this.widgets.push(
+          { x: u.w - 52, y: 8, w: 22, h: 14, label: '<', enabled: this.page > 0, onClick: () => { this.page--; this.layout(); } },
+          { x: u.w - 26, y: 8, w: 22, h: 14, label: '>', enabled: this.page < pages - 1, onClick: () => { this.page++; this.layout(); } },
+        );
+        const hw = Math.floor((W - 4) / 2);
+        this.widgets.push(
+          { x: 4, y: u.h - 52, w: hw, h: 20, label: '全部允许', enabled: ps.length > 0, onClick: () => { for (const name of ps) { const p = this.perm(name); if (!p.chain) this.set(name, 'chain'); if (!p.ore) this.set(name, 'ore'); if (!p.vslab) this.set(name, 'vslab'); } this.note = '已允许所有人的连锁、矿透和竖半砖'; this.layout(); } },
+          { x: 8 + hw, y: u.h - 52, w: hw, h: 20, label: '全部禁止', enabled: ps.length > 0, onClick: () => { for (const name of ps) { const p = this.perm(name); if (p.chain) this.set(name, 'chain'); if (p.ore) this.set(name, 'ore'); if (p.vslab) this.set(name, 'vslab'); } this.note = '已禁止所有人的连锁、矿透和竖半砖'; this.layout(); } },
+          { x: 4, y: u.h - 28, w: W, h: 20, label: '完成', onClick: () => this.game.ui.open(this.parent) },
+        );
+        return;
+      }
       ps.slice(this.page * n, this.page * n + n).forEach((name, i) => {
         const y = 38 + i * 24, p = this.perm(name), w = 50, gap = 3;
         this.widgets.push(
@@ -909,7 +947,24 @@ function devClearHostile(g, radius) {
       );
     }
     drawExtra(ui) {
-      const c = ui.ctx, cx = ui.w / 2, ps = this.players, n = this.rows();
+      const c = ui.ctx, cx = ui.w / 2, ps = this.players, n = this.rows(), nar = ui.w < 320, pages = Math.max(1, Math.ceil(ps.length / n));
+      if (nar) {
+        const W = ui.w - 8;
+        Font.draw(c, fitText('房主逐人控制：' + (this.H ? '本地联机房间' : '服务器房间'), ui.w - 64), 4, 25, '#FFFF55');
+        Font.draw(c, `第 ${this.page + 1}/${pages} 页`, ui.w - 4 - Font.width(`第 ${this.page + 1}/${pages} 页`), 25, '#A0A0A0');
+        if (!ps.length) Font.center(c, fitText('现在还没有房客；有人进来后会出现在这里', ui.w - 8), cx, 60, '#A0A0A0');
+        ps.slice(this.page * n, this.page * n + n).forEach((name, i) => {
+          const y = 38 + i * 38;
+          c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(4, y, W, 36);
+          Font.draw(c, fitText(name, W - 8), 8, y + 5, '#FFFFFF');
+        });
+        if (this.note) Font.center(c, fitText(this.note, ui.w - 8), cx, ui.h - 66, '#80FF80');
+        else {
+          Font.center(c, '关闭后房客的模组按钮立即失效', cx, ui.h - 86, '#909090');
+          Font.center(c, '房主开关在 选项 → 开发者调试', cx, ui.h - 74, '#909090');
+        }
+        return;
+      }
       Font.draw(c, '房主逐人控制：', cx - 155, 25, '#FFFF55');
       Font.draw(c, this.H ? '本地联机房间' : '服务器房间', cx - 72, 25, '#A0A0A0');
       if (!ps.length) Font.center(c, '现在还没有房客；有人进来后会出现在这里', cx, 60, '#A0A0A0');
@@ -918,10 +973,9 @@ function devClearHostile(g, radius) {
         c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - 155, y, 320, 18);
         Font.draw(c, fitText(name, 140), cx - 151, y + 5, '#FFFFFF');
       });
-      const pages = Math.max(1, Math.ceil(ps.length / n));
       if (pages > 1) Font.draw(c, `第 ${this.page + 1}/${pages} 页`, cx + 70, 26, '#A0A0A0');
-      Font.center(c, '关闭后，房客的模组按钮会立即失效；房主自己的开关在 选项 → 开发者调试 里', cx, ui.h - 72, '#909090');
-      if (this.note) Font.center(c, this.note, cx, ui.h - 38, '#80FF80');
+      if (this.note) Font.center(c, fitText(this.note, 330), cx, ui.h - 68, '#80FF80');
+      else Font.center(c, fitText('关闭后，房客的模组按钮会立即失效；房主自己的开关在 选项 → 开发者调试 里', 330), cx, ui.h - 68, '#909090');
     }
     onEsc() { this.game.ui.open(this.parent); }
   }

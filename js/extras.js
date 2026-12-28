@@ -93,12 +93,48 @@ class WaypointScreen extends FormScreen {
     return q ? A.filter((wp) => String(wp.name || '').toLowerCase().includes(q)) : A;
   }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, g = this.game, ALL = Waypoints.all(g), A = this.list(), PER = this.per;
+    const u = this.game.ui, cx = u.w / 2, g = this.game, ALL = Waypoints.all(g), A = this.list(), nar = u.w < 320;
+    this.per = nar ? Math.max(2, Math.floor((u.h - 36 - 58) / 36)) : 7;
+    const PER = this.per;
     const pages = Math.max(1, Math.ceil(A.length / PER));
     this.page = Math.max(0, Math.min(pages - 1, this.page)); this.pages = pages;
     if (this.edit >= A.length) this.edit = -1;
     const start = this.page * PER;
     this.fields = {}; this.widgets = [];
+    if (nar) {
+      const W = u.w - 8, x0 = 4;
+      A.slice(start, start + PER).forEach((wp, j) => {
+        const i = start + j, y = 36 + j * 36;
+        if (this.edit === i) {
+          this.addField('name', x0, y, W - 46, '', 16);
+          this.widgets.push({ x: u.w - 4 - 42, y, w: 42, h: 20, label: '确定', onClick: () => { const t = this.name.trim(); if (t) wp.name = t; this.edit = -1; g.ui.hideInput(); this.layout(); } });
+          return;
+        }
+        const bw = 35, gap = 2, by = y + 18, bx = (k) => x0 + k * (bw + gap);
+        this.widgets.push(
+          { x: bx(0), y: by, w: bw, h: 16, label: '改名', onClick: () => { this.edit = i; this.name = wp.name; this.layout(); } },
+          { x: bx(1), y: by, w: bw, h: 16, label: '颜色', onClick: () => { const P = (typeof WP_COLORS !== 'undefined' && WP_COLORS.length) ? WP_COLORS : ['#FFD24A']; const k = P.indexOf(wp.color); wp.color = P[(k + 1) % P.length]; this.layout(); } },
+          { x: bx(2), y: by, w: bw, h: 16, label: '图标', onClick: () => { const P = WP_ICONS; const k = P.indexOf(wp.icon || 'dot'); wp.icon = P[(k + 1) % P.length]; this.layout(); } },
+          { x: bx(3), y: by, w: bw, h: 16, label: wp.show === false ? '显示' : '隐藏', onClick: () => { wp.show = wp.show === false; this.layout(); } },
+          { x: bx(4), y: by, w: bw, h: 16, label: '删除', onClick: () => { const ai = ALL.indexOf(wp); if (ai >= 0) ALL.splice(ai, 1); if (this.edit >= A.length - 1) this.edit = -1; this.layout(); } },
+        );
+      });
+      if (pages > 1) {
+        this.widgets.push(
+          { x: 4, y: 19, w: 24, h: 15, label: '◀', onClick: () => { this.page = (this.page + pages - 1) % pages; this.edit = -1; g.ui.hideInput(); this.layout(); } },
+          { x: u.w - 28, y: 19, w: 24, h: 15, label: '▶', onClick: () => { this.page = (this.page + 1) % pages; this.edit = -1; g.ui.hideInput(); this.layout(); } },
+        );
+      }
+      const hw = Math.floor((u.w - 12) / 2), x2 = 8 + hw, by1 = u.h - 50, by2 = u.h - 26;
+      this.widgets.push(
+        { x: 4, y: by1, w: hw, h: 20, label: '加一个路标', onClick: () => { this.filter = ''; Waypoints.add(g); this.page = Math.floor((Waypoints.all(g).length - 1) / PER); this.layout(); } },
+        { x: x2, y: by1, w: hw, h: 20, label: () => this.filter ? '筛选●' : '筛选', onClick: () => this.openFilter() },
+        { x: 4, y: by2, w: hw, h: 20, label: () => '小地图：' + (Minimap.on(g) ? '开' : '关'), onClick: () => { g.settings.minimap = !Minimap.on(g); g.saveSettings(); } },
+        { x: x2, y: by2, w: hw, h: 20, label: '完成', onClick: () => { g.ui.hideInput(); g.ui.close(); } },
+      );
+      if (this.edit >= 0) this.focus('name');
+      return;
+    }
     A.slice(start, start + PER).forEach((wp, j) => {
       const i = start + j, y = 36 + j * 22;
       if (this.edit === i) { this.addField('name', cx - 150, y, 150, '', 16); this.widgets.push({ x: cx + 2, y, w: 50, h: 20, label: '确定', onClick: () => { const t = this.name.trim(); if (t) wp.name = t; this.edit = -1; g.ui.hideInput(); this.layout(); } }); }
@@ -124,17 +160,43 @@ class WaypointScreen extends FormScreen {
   }
   // 按名字筛选（边打边筛；回车收起输入框，Esc 也收起但保留当前筛选）
   openFilter() {
-    const u = this.game.ui, cx = u.w / 2;
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
     this.filterOpen = true;
-    u.showInput(cx - 100, 22, 200, 12, this.filter, (v) => { this.filter = String(v || '').trim(); this.page = 0; this.edit = -1; this.filterOpen = false; u.hideInput(); this.layout(); }, {
+    u.showInput(nar ? 4 : cx - 100, 22, nar ? u.w - 8 : 200, 12, this.filter, (v) => { this.filter = String(v || '').trim(); this.page = 0; this.edit = -1; this.filterOpen = false; u.hideInput(); this.layout(); }, {
       onInput: (v) => { this.filter = String(v || '').trim(); this.page = 0; this.edit = -1; this.layout(); },
       onEsc: () => { this.filterOpen = false; u.hideInput(); this.layout(); }, max: 20,
     });
     try { u.input.focus(); u.input.select(); } catch (e) { }
   }
   drawExtra(ui) {
-    const c = ui.ctx, cx = ui.w / 2, g = this.game, ALL = Waypoints.all(g), A = this.list(), p = g.player, start = this.page * this.per;
+    const c = ui.ctx, cx = ui.w / 2, g = this.game, ALL = Waypoints.all(g), A = this.list(), p = g.player, start = this.page * this.per, nar = ui.w < 320;
     this.nameRects = [];
+    if (nar) {
+      if (this.filter) Font.draw(c, fitText('筛选：「' + this.filter + '」' + A.length + '/' + ALL.length, ui.w - 8), 4, 8, '#FFD24A');
+      if (this.pages > 1) { const pn = (this.page + 1) + '/' + this.pages; Font.draw(c, pn, ui.w - 4 - Font.width(pn), 8, '#A8B8CC'); }
+      if (!ALL.length) {
+        Font.center(c, '还没有路标：按 B 在脚下添加', cx, 50, '#A0A0A0');
+        Font.center(c, '或点下面「加一个路标」', cx, 62, '#808080');
+      } else if (!A.length) {
+        Font.center(c, fitText('没有名字包含「' + this.filter + '」的路标', ui.w - 8), cx, 50, '#A0A0A0');
+        Font.center(c, '点「筛选」可以修改或清空', cx, 62, '#808080');
+      }
+      A.slice(start, start + this.per).forEach((wp, j) => {
+        const i = start + j, y = 36 + j * 36, x0 = 4, W = ui.w - 8;
+        this.nameRects.push({ x: x0, y, w: W, h: 16, i, wp });
+        if (this.edit === i) return;
+        const same = (wp.dim || 'overworld') === (g.dim || 'overworld');
+        const d = Math.round(Math.hypot(wp.pos[0] - p.pos[0], wp.pos[2] - p.pos[2]));
+        const distTxt = same ? d + 'm' : ({ nether: '下界', end: '末地', overworld: '主世界' }[wp.dim] || '');
+        const distW = Font.width(distTxt), hidden = wp.show === false, hiddenW = hidden ? Font.width('隐藏') + 6 : 0;
+        drawWpSymbol(c, wp.icon, x0 + 6, y + 8, 4.2, wp.color || '#FFD24A');
+        Font.draw(c, fitText(wp.name, Math.max(24, W - 14 - 8 - distW - hiddenW)), x0 + 14, y + 4, hidden ? '#909090' : '#FFFFFF');
+        if (hidden) Font.draw(c, '隐藏', ui.w - 4 - distW - hiddenW, y + 4, '#808080');
+        Font.draw(c, distTxt, ui.w - 4 - distW, y + 4, '#A0A0A0');
+      });
+      this.drawFields(ui);
+      return;
+    }
     if (!ALL.length) Font.center(c, '还没有路标：按 B 在脚下添加，或点下面的按钮', cx, 50, '#A0A0A0');
     else if (!A.length) Font.center(c, '没有名字包含「' + this.filter + '」的路标，点「筛选」可以修改或清空', cx, 50, '#A0A0A0');
     if (this.pages > 1) Font.center(c, (this.page + 1) + '/' + this.pages + ' 页 · 共 ' + A.length + ' 个', cx + 92, 24, '#A8B8CC');
@@ -527,18 +589,19 @@ class ItemDexScreen extends FormScreen {
       const cmd = (c, t) => { g.net.chat(c); msg(t); };
       const rule = (r, t) => { for (const d of ['overworld', 'the_nether', 'the_end']) g.net.chat('/execute in minecraft:' + d + ' run gamerule ' + r); msg(t); };
       const B = (i, label, onClick) => ({ x: cx - bw / 2, y: y0 + i * (rh + gap), w: bw, h: rh, label, onClick });
+      const bbw = Math.min(200, u.w - 8);
       this.widgets = [
         B(0, () => '死亡不掉落：' + (S.keep ? '开' : '关'), () => { S.keep = !S.keep; rule('keep_inventory ' + S.keep, S.keep ? '死亡不掉落：开' : '死亡不掉落：关'); }),
         B(1, '设为白天', () => cmd('/time set day', '已经设成白天')),
         B(2, '设为晴天', () => cmd('/weather clear', '已经放晴')),
         B(3, () => '难度：' + DN[S.diff], () => { S.diff = (S.diff + 1) % 4; cmd('/difficulty ' + DF[S.diff], '难度：' + DN[S.diff]); }),
         B(4, () => '玩家互相伤害（PVP）：' + (S.pvp ? '开' : '关'), () => { S.pvp = !S.pvp; rule('pvp ' + S.pvp, S.pvp ? '玩家可以互相伤害' : '玩家不能互相伤害'); }),
-        { x: cx - 100, y: u.h - 28, w: 200, h: 20, label: '返回房间', onClick: () => g.ui.open(this.parent) },
+        { x: Math.round((u.w - bbw) / 2), y: u.h - 28, w: bbw, h: 20, label: '返回房间', onClick: () => g.ui.open(this.parent) },
       ];
     }
     drawExtra(ui) {
       const S = this.room.quick || (this.room.quick = { keep: true, pvp: true, diff: 2 });
-      Font.center(ui.ctx, '死亡不掉落 / PVP 会对主世界、下界、末地一起生效', ui.w / 2, ui.h - 42, '#A0A0A0');
+      Font.center(ui.ctx, fitText('死亡不掉落 / PVP 对三个维度一起生效', ui.w - 8), ui.w / 2, ui.h - 42, '#A0A0A0');
     }
     onEsc() { this.game.ui.open(this.parent); }
   }
@@ -559,7 +622,7 @@ class ItemDexScreen extends FormScreen {
     const rule = (r, msg) => { for (const d of ['overworld', 'the_nether', 'the_end']) g.net.chat('/execute in minecraft:' + d + ' run gamerule ' + r); this.say(msg); };
     const S = this.quick || (this.quick = { keep: true, pvp: true, diff: 2 });
     const DF = ['peaceful', 'easy', 'normal', 'hard'], DN = ['和平', '简单', '普通', '困难'];
-    if (u.h >= 204) {
+    if (u.w >= 320 && u.h >= 204) {
       const y = u.h - 76;
       this.widgets.push(
         { x: cx - 160, y, w: 62, h: 18, label: () => '死亡不掉落：' + (S.keep ? '开' : '关'), onClick: () => { S.keep = !S.keep; rule('keep_inventory ' + S.keep, S.keep ? '死亡不掉落：开' : '死亡不掉落：关'); } },
@@ -568,6 +631,11 @@ class ItemDexScreen extends FormScreen {
         { x: cx - 12, y, w: 70, h: 18, label: () => '难度：' + DN[S.diff], onClick: () => { S.diff = (S.diff + 1) % 4; cmd('/difficulty ' + DF[S.diff], '难度：' + DN[S.diff]); } },
         { x: cx + 60, y, w: 50, h: 18, label: () => 'PVP：' + (S.pvp ? '开' : '关'), onClick: () => { S.pvp = !S.pvp; rule('pvp ' + S.pvp, S.pvp ? '玩家可以互相伤害' : '玩家不能互相伤害'); } },
       );
+      return;
+    }
+    if (u.w < 320) {
+      // 手机竖屏窄屏：单独一整行放在封禁/模组权限按钮上面
+      this.widgets.push({ x: 4, y: u.h - 74, w: u.w - 8, h: 20, label: '房间规则…', tip: ['死亡不掉落、时间、天气、难度、PVP 快捷开关'], onClick: () => g.ui.open(new RoomRulesScreen(g, this, this)) });
       return;
     }
     // 短屏：左下放“房间规则…”，有封禁名单时把左下分成两格

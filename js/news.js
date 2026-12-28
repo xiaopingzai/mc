@@ -549,17 +549,18 @@ class NewsEditScreen extends FormScreen {
   }
   live() { return !!(this.item && !this.item.draft); }
   layout() {
-    const u = this.game.ui, cx = u.w / 2, fw = Math.min(u.w - 16, 320), fx = Math.floor(cx - fw / 2);
+    const u = this.game.ui, cx = u.w / 2, nar = u.w < 320, fw = Math.min(u.w - 16, 320), fx = Math.floor(cx - fw / 2);
+    this.narrow = nar;
     this.fields = {}; this.addField('ttl', fx, 30, fw, '标题（30 字以内）', 30);
-    const ay = 66, ah = Math.max(36, u.h - ay - 60);
+    const ay = 66, ah = Math.max(36, u.h - ay - (nar ? 92 : 60));
     this.box = { x: fx, y: ay, w: fw, h: ah };
     this.checks = [{ x: fx, y: ay + ah + 5, w: 50, h: 12, k: 'pin', label: '置顶' }, { x: fx + 58, y: ay + ah + 5, w: 50, h: 12, k: 'imp', label: '重要' }];
     // a published one: saved as it is (no one is told again), or published again as new
     const by = u.h - 24, bw = Math.floor((fw - 8) / 3), live = this.live();
     // the gift (cosmetics.js): none, or one of the decorations - each tap the next
     const gifts = [null, ...(typeof Cosmetics !== 'undefined' ? Cosmetics.LIST.map((d) => d.id) : [])];
-    this.giftBtn = { x: fx + fw - 120, y: ay + ah + 4, w: 120, h: 14, label: () => '礼物：' + (this.gift ? Cosmetics.name(this.gift) : '无'),
-      tip: ['玩家在这条公告右上角点「领取」就拿到', '再点一下换下一件'], onClick: () => { this.gift = gifts[(gifts.indexOf(this.gift) + 1) % gifts.length]; } };
+    this.giftBtn = { x: nar ? fx : fx + fw - 120, y: nar ? ay + ah + 30 : ay + ah + 4, w: nar ? fw : 120, h: 14, label: () => '礼物：' + (this.gift ? Cosmetics.name(this.gift) : '无'),
+      tip: ['玩家在这条公告右上角点「领取」就拿到', '再点一下换另一件'], onClick: () => { this.gift = gifts[(gifts.indexOf(this.gift) + 1) % gifts.length]; this.layout(); } };
     this.widgets = [
       this.giftBtn,
       { x: fx, y: by, w: bw, h: 20, label: live ? '保存修改' : '保存草稿', enabled: !this.busy, tip: live ? ['改了以后照样显示，不算新公告'] : ['只有超级管理员看得到'], onClick: () => this.save(live ? {} : { draft: true }) },
@@ -605,9 +606,10 @@ class NewsEditScreen extends FormScreen {
   close() { if (this.ta) { this.ta.remove(); this.ta = null; } }
   submit() { if (this.ta) this.ta.focus(); } // (Enter in the title: on to the body)
   drawExtra(ui) {
-    const c = ui.ctx, b = this.box, body = this.ta ? this.ta.value : this.body;
+    const c = ui.ctx, b = this.box, body = this.ta ? this.ta.value : this.body, nar = !!this.narrow;
     this.drawFields(ui);
-    Font.draw(c, fitText(`正文（可以分段，**两边加两个星号**是加粗，${body.length}/1000）`, b.w), b.x, b.y - 11, '#A0A0A0');
+    const lab = nar ? `正文（分段，**加粗**，${body.length}/1000）` : `正文（可以分段，**两边加两个星号**是加粗，${body.length}/1000）`;
+    Font.draw(c, fitText(lab, b.w), b.x, b.y - 11, '#A0A0A0');
     c.fillStyle = '#000'; c.fillRect(b.x, b.y, b.w, b.h); // (behind the text box)
     for (const k of this.checks) {
       const hov = ui.hit(k);

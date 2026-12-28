@@ -738,14 +738,14 @@ class AdminScreen extends FormScreen {
     this.fields = {}; this.widgets = [];
     const fAdd = (k, x, y, w, label, max, filter) => this.addField(k, x, y, w, label, max, filter);
     if (nar) {
-      this.titleY = 2;
+      this.titleY = 6;
       const bw = u.w - 8, hw = Math.floor((bw - 4) / 2), bx = 4;
-      fAdd('nick', bx, 22, bw, '临时昵称（联机时用这个名字；留空：用 B站名）', 16, (v) => v.replace(/[\s"'\\§]/g, '').slice(0, 16));
-      this.widgets.push({ x: bx, y: 46, w: hw, h: 18, gold: true, label: () => (this.busy === 'nick' ? '…' : '使用'), enabled: !this.busy, onClick: () => this.setNick(this.nick) });
-      this.widgets.push({ x: bx + hw + 4, y: 46, w: hw, h: 18, label: '清除', enabled: !this.busy && !!Account.data.tempNick, onClick: () => this.setNick('') });
-      fAdd('notice', bx, 78, bw, '全服公告（单人和联机的所有人都会在聊天框看到）', 100, (v) => v.slice(0, 100));
-      this.widgets.push({ x: bx, y: 102, w: hw, h: 18, gold: true, label: () => (this.busy === 'notice' ? '…' : '发布'), enabled: !this.busy, onClick: () => this.announce() });
-      this.colorY = sh ? 124 : 134;
+      fAdd('nick', bx, 32, bw, '临时昵称（留空用 B站名）', 16, (v) => v.replace(/[\s"'\\§]/g, '').slice(0, 16));
+      this.widgets.push({ x: bx, y: 57, w: hw, h: 18, gold: true, label: () => (this.busy === 'nick' ? '…' : '使用'), enabled: !this.busy, onClick: () => this.setNick(this.nick) });
+      this.widgets.push({ x: bx + hw + 4, y: 57, w: hw, h: 18, label: '清除', enabled: !this.busy && !!Account.data.tempNick, onClick: () => this.setNick('') });
+      fAdd('notice', bx, 90, bw, '全服公告（所有人聊天框可见）', 100, (v) => v.slice(0, 100));
+      this.widgets.push({ x: bx, y: 114, w: hw, h: 18, gold: true, label: () => (this.busy === 'notice' ? '…' : '发布'), enabled: !this.busy, onClick: () => this.announce() });
+      this.colorY = 148;
       const sw = Math.floor((bw - 6 * 2) / 7);
       this.swatches = ADMIN_COLORS.map((col, i) => ({ x: bx + (i % 7) * (sw + 2), y: this.colorY + Math.floor(i / 7) * 21, w: sw, h: 19, label: '', col, tip: [col ? '昵称颜色 ' + col : '不用颜色（白色）'], enabled: !this.busy, onClick: () => this.setColor(col) }));
       this.widgets.push(...this.swatches);
