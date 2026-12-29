@@ -707,7 +707,7 @@ class CreateWorldScreen extends MenuScreen {
         tip: ['控制死亡不掉落、生物生成、随机刻、伤害与命令反馈等'], onClick: () => this.game.ui.open(new GameRulesScreen(this.game, this)) });
       W.push({ x: cw, y: y + 2 * (rH + rowGap), w: bw2, h: rH,
         label: () => '数据包' + (typeof DataPacks !== 'undefined' && DataPacks.enabledCount() ? '（启用 ' + DataPacks.enabledCount() + '）' : ''),
-        tip: ['导入 zip 数据包：合成 / 熔炉 / 切石 / 锻造配方、函数（/function）、物品标签', '结构、战利品表、进度暂不支持'],
+        tip: ['导入 zip 数据包：合成 / 熔炉 / 切石 / 锻造配方、函数、物品/方块标签', '结构、战利品表、进度、谓词、物品修改器、自定义附魔、伤害类型、超平坦预设都支持'],
         onClick: () => this.game.ui.open(new DataPacksScreen(this.game, this)) });
     }
     if (narrow) {

@@ -2448,7 +2448,7 @@ class CreateWorldScreen extends MenuScreen {
         tip: ['控制死亡不掉落、生物生成、随机刻、伤害与命令反馈等'], onClick: () => this.game.ui.open(new GameRulesScreen(this.game, this)) });
       W.push({ x: cw, y: y + 2 * (rH + rowGap), w: bw2, h: rH,
         label: () => '数据包' + (typeof DataPacks !== 'undefined' && DataPacks.enabledCount() ? '（启用 ' + DataPacks.enabledCount() + '）' : ''),
-        tip: ['导入 zip 数据包：合成 / 熔炉 / 切石 / 锻造配方、函数（/function）、物品标签', '结构、战利品表、进度暂不支持'],
+        tip: ['导入 zip 数据包：合成 / 熔炉 / 切石 / 锻造配方、函数、物品/方块标签', '结构、战利品表、进度、谓词、物品修改器、自定义附魔、伤害类型、超平坦预设都支持'],
         onClick: () => this.game.ui.open(new DataPacksScreen(this.game, this)) });
     }
     if (narrow) {
@@ -26325,6 +26325,13 @@ function rpMdText(s) {
 }
 // 把 fetch 的英文网络错误换成用户看得懂的话
 function rpNetMsg(e, fallback) { const m = String((e && e.message) || e || ''); if (/failed to fetch|networkerror|load failed|network request failed|aborted/i.test(m)) return fallback || '连不上资源站，请检查网络后再试'; return m || fallback || '请求失败'; }
+function rpSite(p) {
+  if (!p) return 'https://modrinth.com/resourcepacks';
+  if (p.site) return p.site;
+  if (p.src === 'cf' || p.cfId) return 'https://www.curseforge.com/minecraft';
+  const type = p.type === 'shader' ? 'shader' : (p.type === 'datapack' ? 'datapack' : 'resourcepack');
+  return 'https://modrinth.com/' + type + '/' + (p.slug || '');
+}
 // 按像素宽度折行（中文逐字，英文按词），\n 保留
 function rpWrap(text, maxW) {
   const out = [];
@@ -26424,7 +26431,8 @@ const RPack = {
     opts = opts || {};
     const limit = opts.limit || 8, offset = opts.offset || 0;
     const idx = opts.sort || 'downloads';
-    const facets = JSON.stringify([['project_type:resourcepack']]);
+    const ptype = opts.type === 'shader' ? 'shader' : (opts.type === 'datapack' ? 'datapack' : 'resourcepack');
+    const facets = JSON.stringify([['project_type:' + ptype]]);
     const j = await this.apiGet('/search?query=' + encodeURIComponent(q || '')
       + '&facets=' + encodeURIComponent(facets) + '&limit=' + limit + '&offset=' + offset + '&index=' + idx, 15000);
     return {
@@ -26452,7 +26460,8 @@ const RPack = {
     opts = opts || {};
     const limit = opts.limit || 8, offset = opts.offset || 0;
     const fields = { downloads: 6, follows: 2, newest: 3, updated: 3 };
-    const j = await this.cfGet('/mods/search?gameId=432&classId=12&searchFilter=' + encodeURIComponent(q || '')
+    const cid = ({ resourcepack: 12, shader: 6552, datapack: 6945 })[opts.type] || 12;
+    const j = await this.cfGet('/mods/search?gameId=432&classId=' + cid + '&searchFilter=' + encodeURIComponent(q || '')
       + '&pageSize=' + limit + '&index=' + offset + '&sortField=' + (fields[opts.sort] || 6) + '&sortOrder=desc', 15000);
     return {
       total: (j.pagination && j.pagination.totalCount) || 0,
@@ -26607,7 +26616,7 @@ const RPack = {
   // 只扫描 zip 目录，把所有原版能识别的文件分类；真正的 JSON/PNG 在 buildPackData 里按需解压
   async parsePackZip(buf, onProgress) {
     const z = this.zipOpen(buf);
-    const P = { z, entries: z.entries, metaEn: null, iconEn: null, soundsJsonEn: null, texMap: {}, texLookup: {}, mcmeta: {}, bs: {}, models: {}, sndFiles: {}, langFiles: {},
+    const P = { z, entries: z.entries, metaEn: null, iconEn: null, soundsJsonEn: null, texMap: {}, texLookup: {}, mcmeta: {}, bs: {}, models: {}, sndFiles: {}, langFiles: {}, fontFiles: {}, particleFiles: {},
       counts: { png: 0, models: 0, bs: 0, sound: 0, lang: 0, font: 0, particle: 0, shader: 0, other: 0 } };
     for (const en of z.entries) {
       const n = en.name;
@@ -26633,6 +26642,10 @@ const RPack = {
       if (m) { P.sndFiles[m[1]] = en; P.counts.sound++; continue; }
       m = n.match(/^assets\/minecraft\/lang\/([a-z]{2,3}_[a-z]{2,4})\.json$/i);
       if (m) { P.langFiles[m[1].toLowerCase()] = en; P.counts.lang++; continue; }
+      m = n.match(/^assets\/minecraft\/font\/(.+)\.json$/i);
+      if (m) { P.fontFiles[m[1]] = en; P.counts.font++; continue; }
+      m = n.match(/^assets\/minecraft\/particles\/(.+)\.json$/i);
+      if (m) { P.particleFiles[m[1]] = en; P.counts.particle++; continue; }
       if (/^assets\/minecraft\/font\//.test(n) || /(^|\/)textures\/font\//.test(n)) { P.counts.font++; continue; }
       if (/^assets\/minecraft\/particles\//.test(n)) { P.counts.particle++; continue; }
       if (/^assets\/minecraft\/shaders\//.test(n)) { P.counts.shader++; continue; }
@@ -26766,6 +26779,8 @@ const RPack = {
       const tex = (s.tex || 0) + (s.custom || 0);
       if (tex) parts.push(tex + '贴图');
       if (s.models) parts.push(s.models + '模型');
+      if (s.font) parts.push(s.font + '字体');
+      if (s.particle) parts.push(s.particle + '粒子');
       if (s.ui) parts.push(s.ui + '界面');
       if (s.sounds) parts.push(s.sounds + '音效');
       if (parts.length) return parts.join(' ');
@@ -26779,6 +26794,8 @@ const RPack = {
     const tex = (s.tex || 0) + (s.custom || 0);
     if (tex) a.push('贴图 ' + tex + (s.anim ? '（动画 ' + s.anim + '）' : ''));
     if (s.models) a.push('模型 ' + s.models + '（方块 ' + (s.blocks || 0) + ' / 物品 ' + (s.items || 0) + '）');
+    if (s.font) a.push('字体 ' + s.font + ' 字');
+    if (s.particle) a.push('粒子贴图 ' + s.particle);
     if (s.ui) a.push('界面/实体图 ' + s.ui);
     if (s.sounds) a.push('音效 ' + s.sounds);
     if (s.lang) a.push('语言 ' + s.lang);
@@ -26796,28 +26813,50 @@ const RPack = {
       Object.assign(ASSETS.anims, this._animsBase);
     }
     const uiImages = {};
-    const allLang = {}, sndFiles = {}, sndEvents = {};
+    const allLang = {}, sndFiles = {}, sndEvents = {}, fontGlyphs = {}, fontImages = {};
+    const atlasCols = (window.ASSETS && ASSETS.cols) || 1;
+    if (window.ASSETS) {
+      if (!this._atlasBaseCount) this._atlasBaseCount = ASSETS.count || 0;
+      if (!this._atlasCap) this._atlasCap = (Math.ceil(this._atlasBaseCount / Math.max(1, atlasCols)) + 3) * Math.max(1, atlasCols);
+      ASSETS.count = this._atlasCap;
+    }
     for (const p of packs) {
       if (p.images) Object.assign(uiImages, p.images);
       if (p.lang && p.lang.zh_cn) Object.assign(allLang, p.lang.zh_cn);
       if (p.snd && p.snd.length) for (const r of p.snd) if (r && r.name && r.blob) sndFiles[r.name] = r.blob;
       if (p.sndEvents) for (const ev in p.sndEvents) sndEvents[ev] = p.sndEvents[ev];
+      if (p.font && p.font.glyphs) {
+        const pre = String(p.id || p.title || 'pack') + '#';
+        for (const ch in p.font.glyphs) { const g = Object.assign({}, p.font.glyphs[ch]); g.i = pre + g.i; fontGlyphs[ch] = g; }
+        if (p.font.images) for (let i = 0; i < p.font.images.length; i++) fontImages[pre + i] = p.font.images[i];
+      }
+    }
+    let fontApplied = 0;
+    if (typeof Font !== 'undefined' && Font.setCustom) {
+      const fk = Object.keys(fontGlyphs);
+      if (fk.length) {
+        const imgs = {};
+        await Promise.all(Object.keys(fontImages).map(async (k) => { try { imgs[k] = await this.loadImg(fontImages[k]); } catch (e) { } }));
+        Font.setCustom({ glyphs: fontGlyphs, imgs }); fontApplied = fk.length;
+      } else Font.setCustom(null);
     }
     const prevUiKeys = this._lastUiKeys || [];
     this._uiImages = uiImages; this._lastUiKeys = Object.keys(uiImages);
     const changedUiKeys = Array.from(new Set(prevUiKeys.concat(this._lastUiKeys)));
     // 图块：按启用顺序叠加覆盖图 + 把新贴图/动画分配到空闲的图集槽位
     let url = base, replaced = 0, skipped = 0, drawn = false, cv = null, cx = null;
+    const cols = atlasCols, count = (window.ASSETS && ASSETS.count) || 0;
     const ensureCv = async () => {
       if (cv) return true;
       try {
         const img = await this.loadImg(base);
-        cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
+        const rows = Math.ceil(count / cols);
+        cv = document.createElement('canvas');
+        cv.width = Math.max(img.width, cols * 16); cv.height = Math.max(img.height, rows * 16);
         cx = cv.getContext('2d'); cx.imageSmoothingEnabled = false; cx.drawImage(img, 0, 0);
         return true;
       } catch (e) { skipped++; return false; }
     };
-    const cols = (window.ASSETS && ASSETS.cols) || 1, count = (window.ASSETS && ASSETS.count) || 0;
     const usedSlots = new Set();
     if (window.ASSETS) {
       for (const k in ASSETS.tiles) usedSlots.add(ASSETS.tiles[k]);
@@ -26923,7 +26962,7 @@ const RPack = {
       await this.rebuildForModels();
     }
     return { packs: packs.length, replaced, skipped, models: modelCount, images: this._lastUiKeys.length, sounds: Object.keys(sndFiles).length,
-      events: Object.keys(sndEvents).length, lang: Object.keys(allLang).length };
+      events: Object.keys(sndEvents).length, lang: Object.keys(allLang).length, font: fontApplied };
   },
   async boot() {
     try {
@@ -27175,6 +27214,88 @@ const RPack = {
     return vm;
   },
   // 把 parsePackZip 扫到的目录真正解成可存档、可渲染的数据（贴图覆盖图、模型、自定义图块、动画、界面、音效、语言）
+  // 自定义字体：解析 assets/minecraft/font/default.json 里的 bitmap / space / reference 提供器
+  async buildFontData(P) {
+    const files = P.fontFiles || {}; if (!Object.keys(files).length) return null;
+    const z = P.z, glyphs = {}, images = [], imgIndex = {}, seen = {};
+    const normId = (id) => String(id || '').replace(/^minecraft:/, '').replace(/^fonts?\//, '');
+    const loadJson = async (id) => {
+      id = normId(id); const en = files[id]; if (!en) return null;
+      if (!(id in seen)) seen[id] = await this.zipJson(z, en);
+      return seen[id];
+    };
+    const addBitmap = async (pr) => {
+      let fp = String(pr.file || '').replace(/^minecraft:/, '').replace(/^textures\//, '');
+      const en = P.texLookup['minecraft:' + fp.toLowerCase()] || P.texMap['assets/minecraft/textures/' + fp];
+      if (!en) return 0;
+      const b = await this.zipBytes(z, en); if (!b) return 0;
+      const dim = this.pngSize(b); if (!dim || !dim[0] || !dim[1] || dim[0] > 4096 || dim[1] > 4096) return 0;
+      let im; try { im = await this.decode(new Blob([b], { type: 'image/png' })); } catch (e) { return 0; }
+      const cv = document.createElement('canvas'); cv.width = dim[0]; cv.height = dim[1];
+      const cx = cv.getContext('2d'); cx.imageSmoothingEnabled = false; cx.drawImage(im, 0, 0);
+      if (im.close) im.close(); else if (im.src) URL.revokeObjectURL(im.src);
+      const data = cx.getImageData(0, 0, dim[0], dim[1]).data;
+      let ii = imgIndex[fp];
+      if (ii === undefined) { ii = imgIndex[fp] = images.length; images.push(cv.toDataURL('image/png')); }
+      const rows = Array.isArray(pr.chars) ? pr.chars : (typeof pr.chars === 'string' ? [pr.chars] : []);
+      const cellH = Math.max(1, (pr.height | 0) || 8);
+      let cols = 0; for (const row of rows) cols = Math.max(cols, Array.from(String(row)).length);
+      if (!rows.length || !cols) return 0;
+      const cellW = Math.floor(dim[0] / cols); if (cellW < 1) return 0;
+      const ascentSrc = pr.ascent != null ? +pr.ascent : (7 * cellH / 8);
+      const scale = 8 / cellH;                    // 原版行高 8 GUI 像素
+      const topGui = 7 - ascentSrc * scale;
+      let n = 0;
+      for (let r = 0; r < rows.length; r++) {
+        const cps = Array.from(String(rows[r]));
+        for (let c = 0; c < cps.length; c++) {
+          const ch = cps[c]; if (!ch || glyphs[ch]) continue;
+          const x0 = c * cellW, y0 = r * cellH;
+          if (y0 + cellH > dim[1]) continue;
+          let right = -1;
+          for (let xx = cellW - 1; xx >= 0 && right < 0; xx--) {
+            for (let yy = 0; yy < cellH; yy++) {
+              if (data[((y0 + yy) * dim[0] + (x0 + xx)) * 4 + 3] > 0) { right = xx; break; }
+            }
+          }
+          const gw = right + 1, dispW = gw * scale;
+          const adv = gw > 0 ? (dispW + 1) : (ch === ' ' ? 4 : 1);
+          glyphs[ch] = { i: ii, x: x0, y: y0, w: gw, h: cellH, dw: Math.max(1, Math.round(dispW * 2)), dh: 16,
+            t: Math.round(topGui * 2), a: Math.round(adv * 100) / 100 };
+          n++;
+        }
+      }
+      return n;
+    };
+    const visit = async (id, depth, active) => {
+      if (depth > 10) return 0;
+      id = normId(id);
+      if (active.has(id)) return 0;
+      active.add(id);
+      const obj = await loadJson(id);
+      if (!obj || !Array.isArray(obj.providers)) { active.delete(id); return 0; }
+      let n = 0;
+      for (const pr of obj.providers) {
+        if (!pr || typeof pr !== 'object') continue;
+        const ty = String(pr.type || '').replace(/^minecraft:/, '');
+        if (ty === 'reference' && pr.id) n += await visit(pr.id, depth + 1, active);
+        else if (ty === 'bitmap') { try { n += await addBitmap(pr); } catch (e) { } }
+        else if (ty === 'space' && pr.advances) {
+          for (const k in pr.advances) {
+            if (glyphs[k]) continue;
+            glyphs[k] = { i: -1, x: 0, y: 0, w: 0, h: 0, dw: 0, dh: 0, t: 0, a: +pr.advances[k] || 0 }; n++;
+          }
+        }
+      }
+      active.delete(id);
+      return n;
+    };
+    let ng = 0;
+    if (files['default']) ng += await visit('default', 0, new Set());
+    if (!ng) for (const id in files) { if (id.indexOf('include/') === 0) continue; ng += await visit(id, 0, new Set()); }
+    if (!ng) return null;
+    return { glyphs, images };
+  },
   async buildPackData(P, baseURL, onProgress) {
     const z = P.z, prog = (phase, a, b) => { if (onProgress) try { onProgress(phase, a, b); } catch (e) { } };
     let meta = null;
@@ -27210,7 +27331,7 @@ const RPack = {
     };
     const IMG = window.RPACK_IMG_MAP || {};
     const tileFiles = [], ctilesMeta = [], uiFiles = {};
-    const seenTile = {};
+    const seenTile = {}; let particleTiles = 0;
     const parseMeta = async (pngPath) => {
       const en = P.mcmeta[pngPath]; if (!en) return null;
       const m = await this.zipJson(z, en); if (!m || !m.animation) return null;
@@ -27254,6 +27375,24 @@ const RPack = {
           const maxF = (this._animsBase && this._animsBase[refKey]) || (((window.ASSETS.anims || {})[refKey]) || 1);
           const framesCap = Math.min(frames, Math.max(1, maxF));
           tileFiles.push({ path: full, tile: tiles[refKey], tileKey: refKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null });
+        }
+      }
+      // 2a-p) 粒子贴图：textures/particle/<名>.png（旧版 particles/）→ 图集里的 p_<名> 图块
+      if (ns === 'minecraft' && !refKey && /^particles?\//.test(relNo)) {
+        const pbase = relNo.split('/').pop(), pkey = 'p_' + pbase, ptiles = window.ASSETS.tiles;
+        if (ptiles[pkey] !== undefined && !seenTile[pkey]) {
+          const info = await pngInfo(en);
+          if (info) {
+            const am = await parseMeta(full);
+            const w = info.w || 16, h = info.h || 16;
+            let total = w > 0 ? Math.max(1, Math.floor(h / w)) : 1;
+            let srcFrames = null, frames = total;
+            if (am && am.frames && am.frames.length) { srcFrames = am.frames.map((x) => (typeof x === 'object' && x) ? (x.index >>> 0) : (x >>> 0)); frames = srcFrames.length; }
+            const maxF = (this._animsBase && this._animsBase[pkey]) || (((window.ASSETS.anims || {})[pkey]) || 1);
+            const framesCap = Math.min(frames, Math.max(1, maxF));
+            seenTile[pkey] = true; particleTiles++;
+            tileFiles.push({ path: full, tile: ptiles[pkey], tileKey: pkey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null });
+          }
         }
       }
       // 2b) 没被模型显式引用、但路径恰好撞上已有方块/物品图块名的贴图（普通材质包）
@@ -27360,6 +27499,9 @@ const RPack = {
         langs = langs || {}; langs[code] = obj;
       }
     }
+    // 7b) 自定义字体（bitmap / space 提供器）
+    let fontData = null, fontGlyphs = 0;
+    try { fontData = await this.buildFontData(P); if (fontData) fontGlyphs = Object.keys(fontData.glyphs).length; } catch (e) { console.warn('字体解析失败', e); }
     // 8) pack.mcmeta / pack.png
     let iconData = null;
     if (P.iconEn && P.iconEn.usize <= 512 * 1024) {
@@ -27374,15 +27516,19 @@ const RPack = {
       else if (d && typeof d.text === 'string') packDesc = d.text;
       else if (d) packDesc = JSON.stringify(d).replace(/[{}"]/g, '').slice(0, 80);
     }
+    const unsupported = {};
+    if (P.counts.font && !fontData) unsupported.font = P.counts.font;
+    if (P.counts.particle) unsupported.particle = P.counts.particle;
+    if (P.counts.shader) unsupported.shader = P.counts.shader;
     const stats = { tex: tileFiles.length, custom: ctilesMeta.length, anim: animCount + ctilesMeta.filter((c) => c.frames > 1).length,
       models: vm ? (vm.count || 0) : 0, blocks: vm ? (vm.blockCount || 0) : 0, items: vm ? (vm.itemCount || 0) : 0,
       ui: uiCount, sounds: snd.length, events: Object.keys(sndEvents).length, lang: langs ? Object.keys(langs.zh_cn || {}).length : 0,
-      format: packFormat, unsupported: { font: P.counts.font, particle: P.counts.particle, shader: P.counts.shader } };
+      font: fontGlyphs, particle: particleTiles, format: packFormat, unsupported };
     const langKeys = langs && langs.zh_cn ? Object.keys(langs.zh_cn).length : 0;
-    const total = tileFiles.length + ctilesMeta.length + uiCount + snd.length + (vm ? (vm.count || 0) : 0) + langKeys;
+    const total = tileFiles.length + ctilesMeta.length + uiCount + snd.length + (vm ? (vm.count || 0) : 0) + langKeys + (fontGlyphs ? 1 : 0);
     return { vm, overlay, tileFiles, ctiles: ctilesMeta, anims: Object.keys(anims).length ? anims : null, images: uiCount ? images : null,
-      snd: snd.length ? snd : null, sndEvents: Object.keys(sndEvents).length ? sndEvents : null, langs, iconData, packDesc, packFormat,
-      meta, stats, total, modelErr, hadContent: !!(P.counts.png || P.counts.models || P.counts.bs || P.counts.sound || P.counts.lang) };
+      snd: snd.length ? snd : null, sndEvents: Object.keys(sndEvents).length ? sndEvents : null, langs, fonts: fontData, iconData, packDesc, packFormat,
+      meta, stats, total, modelErr, hadContent: !!(P.counts.png || P.counts.models || P.counts.bs || P.counts.sound || P.counts.lang || fontData || particleTiles) };
   },
   async makeVMBlob(vm) {
     const json = JSON.stringify(vm);
@@ -27517,17 +27663,18 @@ const RPack = {
   async preparePack(buf, onProgress) {
     const P = await this.parsePackZip(buf, (phase, a, b) => onProgress && onProgress(phase, a, b));
     const c = P.counts;
-    if (!c.png && !c.models && !c.bs && !c.sound && !c.lang) {
-      if (c.font || c.particle || c.shader) throw new Error('这个包只含字体/粒子/着色器，当前引擎不能直接渲染');
-      throw new Error('里面没有能识别的原版材质（贴图、模型、界面、音效），确认是 Java 版资源包');
+    if (!c.png && !c.models && !c.bs && !c.sound && !c.lang && !c.font && !c.particle) {
+      if (c.shader) throw new Error('这个包只含着色器（光影），网页版暂时不能渲染光影包');
+      throw new Error('里面没有能识别的原版材质（贴图、模型、界面、音效、字体、粒子），确认是 Java 版资源包');
     }
     const data = await this.buildPackData(P, this.base(), onProgress);
     const s = data.stats;
     if (!data.total) {
       if (data.modelErr) throw new Error('模型解析失败：' + (data.modelErr.message || data.modelErr));
       if (c.models || c.bs) throw new Error('这是模型类材质包，但里面的方块名和游戏对不上，暂时不能转换');
-      if (c.font || c.particle || c.shader) throw new Error('这个包只含字体/粒子/着色器，当前引擎不能直接渲染');
-      throw new Error('里面没有能识别的原版材质（贴图、模型、界面、音效），确认是 Java 版资源包');
+      if (c.shader) throw new Error('这个包只含着色器（光影），网页版暂时不能渲染光影包');
+      if (c.font || c.particle) throw new Error('包里的字体/粒子没有解析出可用的字形或贴图，确认是 Java 版资源包格式');
+      throw new Error('里面没有能识别的原版材质（贴图、模型、界面、音效、字体、粒子），确认是 Java 版资源包');
     }
     return data;
   },
@@ -27545,7 +27692,7 @@ const RPack = {
       ord: Date.now(),
       ctiles: data.ctiles && data.ctiles.length ? data.ctiles : null,
       anims: data.anims || null, images: data.images || null,
-      snd: data.snd || null, sndEvents: data.sndEvents || null, lang: data.langs || null,
+      snd: data.snd || null, sndEvents: data.sndEvents || null, lang: data.langs || null, font: data.fonts || null,
       packDesc: data.packDesc || '', packFormat: data.packFormat || 0, desc,
       iconData: data.iconData || baseRec.iconData || '',
     });
@@ -27625,13 +27772,17 @@ class PacksScreen extends MenuScreen {
     this.busy = '加载中…'; this.note = ''; this.layout();
     const per = Math.max(1, this.per || 8);
     try {
+      const catType = this.cat || 'resourcepack';
       const r = this.src === 'cf'
-        ? await RPack.searchCF(this.q.trim(), { sort: this.sort, limit: per, offset: this.page * per })
-        : await RPack.search(this.q.trim(), { sort: this.sort, limit: per, offset: this.page * per });
+        ? await RPack.searchCF(this.q.trim(), { sort: this.sort, limit: per, offset: this.page * per, type: catType })
+        : await RPack.search(this.q.trim(), { sort: this.sort, limit: per, offset: this.page * per, type: catType });
       if (tok !== this._tok) return;
       this.hits = r.hits; this.total = r.total; this.sel = -1;
+      for (const h of this.hits) h.type = catType;
       if (this.page > this.maxPage()) { this.page = this.maxPage(); }
       if (!r.hits.length) this.note = this.q ? '没搜到，换个关键词' : '榜单拉取失败，点「刷新」重试';
+      else if (catType === 'shader') this.note = '网页版不渲染光影包，可在版本列表下载 ZIP 给本地启动器使用';
+      else if (catType === 'datapack') this.note = '数据包下载导入后自动启用，对所有存档生效';
       this.firstLoaded = true;
     } catch (e) { if (tok !== this._tok) return; this.hits = []; this.note = rpNetMsg(e, '连不上资源站，请检查网络后再试'); }
     this.busy = ''; this.layout();
@@ -27654,11 +27805,7 @@ class PacksScreen extends MenuScreen {
         this.catRects.push({ x: 4, y, w: 54, h: 18, key: cats[i][0] });
         this.widgets.push({
           x: 4, y, w: 54, h: 18, label: cats[i][1], gold: this.cat === cats[i][0],
-          enabled: cats[i][0] === 'resourcepack',
-          onClick: () => {
-            if (cats[i][0] !== 'resourcepack') { this.note = '光影包/数据包暂未开放'; this.layout(); return; }
-            this.cat = cats[i][0]; this.page = 0; this.load();
-          },
+          onClick: () => { this.cat = cats[i][0]; this.page = 0; this.sel = -1; this.load(); },
         });
       }
       this.searchBox = { x: 63, y: 26, w: w - 63 - 8 - 46, h: 16 };
@@ -27681,7 +27828,7 @@ class PacksScreen extends MenuScreen {
       this.widgets.push({ x: 22, y: h - 20, w: 16, h: 16, label: '›', enabled: this.page < this.maxPage() && !this.busy, onClick: () => { this.page++; this.load(); } });
       this.widgets.push({ x: 42, y: h - 20, w: 46, h: 16, label: '简介', enabled: !!hit, onClick: () => hit && this.game.ui.open(new PackInfoScreen(this.game, this, hit)) });
       this.widgets.push({ x: 90, y: h - 20, w: 62, h: 16, label: '版本列表', gold: true, enabled: !!hit, onClick: () => hit && this.game.ui.open(new PackVersionsScreen(this.game, this, hit)) });
-      this.widgets.push({ x: 154, y: h - 20, w: 52, h: 16, label: '打开网页', enabled: !!hit, onClick: () => hit && window.open(hit.site || ('https://modrinth.com/resourcepack/' + hit.slug), '_blank') });
+      this.widgets.push({ x: 154, y: h - 20, w: 52, h: 16, label: '打开网页', enabled: !!hit, onClick: () => hit && window.open(rpSite(hit), '_blank') });
       this.widgets.push({ x: 208, y: h - 20, w: 50, h: 16, label: '从文件', onClick: () => this.pickFile() });
       this.widgets.push({ x: 260, y: h - 20, w: 40, h: 16, label: '返回', onClick: () => this.back() });
       this.widgets.push({ x: w - 44, y: h - 20, w: 40, h: 16, label: '刷新', onClick: () => { this.load(); } });
@@ -27718,8 +27865,8 @@ class PacksScreen extends MenuScreen {
       for (let i = 0; i < cats.length; i++) {
         const x = 4 + i * 55, y = 21;
         this.catRects.push({ x, y, w: 52, h: 16, key: cats[i][0] });
-        this.widgets.push({ x, y, w: 52, h: 16, label: cats[i][1], gold: this.cat === cats[i][0], enabled: cats[i][0] === 'resourcepack',
-          onClick: () => { if (cats[i][0] !== 'resourcepack') { this.note = '光影包/数据包暂未开放'; this.layout(); return; } this.cat = cats[i][0]; this.page = 0; this.load(); } });
+        this.widgets.push({ x, y, w: 52, h: 16, label: cats[i][1], gold: this.cat === cats[i][0],
+          onClick: () => { this.cat = cats[i][0]; this.page = 0; this.sel = -1; this.load(); } });
       }
       this.searchBox = { x: 171, y: 21, w: w - 171 - 47, h: 16 };
       this.widgets.push({ x: w - 44, y: 21, w: 40, h: 16, label: '搜索', onClick: () => { this.page = 0; this.load(); } });
@@ -27735,7 +27882,7 @@ class PacksScreen extends MenuScreen {
       this.widgets.push({ x: 27, y: fy, w: 20, h: 16, label: '›', enabled: this.page < this.maxPage() && !this.busy, onClick: () => { this.page++; this.load(); } });
       this.widgets.push({ x: 50, y: fy, w: 54, h: 16, label: '简介', enabled: !!hit, onClick: () => hit && this.game.ui.open(new PackInfoScreen(this.game, this, hit)) });
       this.widgets.push({ x: 107, y: fy, w: 64, h: 16, label: '版本列表', gold: true, enabled: !!hit, onClick: () => hit && this.game.ui.open(new PackVersionsScreen(this.game, this, hit)) });
-      this.widgets.push({ x: 174, y: fy, w: 60, h: 16, label: '打开网页', enabled: !!hit, onClick: () => hit && window.open(hit.site || ('https://modrinth.com/resourcepack/' + hit.slug), '_blank') });
+      this.widgets.push({ x: 174, y: fy, w: 60, h: 16, label: '打开网页', enabled: !!hit, onClick: () => hit && window.open(rpSite(hit), '_blank') });
       this.widgets.push({ x: 237, y: fy, w: 54, h: 16, label: '从文件', onClick: () => this.pickFile() });
       this.widgets.push({ x: 294, y: fy, w: 56, h: 16, label: '返回', onClick: () => this.back() });
       this.widgets.push({ x: 353, y: fy, w: 58, h: 16, label: '刷新', onClick: () => { this.load(); } });
@@ -27774,8 +27921,8 @@ class PacksScreen extends MenuScreen {
       for (let i = 0; i < cats.length; i++) {
         const x = 4 + i * (cw3 + 2), y = 40;
         this.catRects.push({ x, y, w: cw3, h: 16, key: cats[i][0] });
-        this.widgets.push({ x, y, w: cw3, h: 16, label: cats[i][1], gold: this.cat === cats[i][0], enabled: cats[i][0] === 'resourcepack',
-          onClick: () => { if (cats[i][0] !== 'resourcepack') { this.note = '光影包/数据包暂未开放'; this.layout(); return; } this.cat = cats[i][0]; this.page = 0; this.load(); } });
+        this.widgets.push({ x, y, w: cw3, h: 16, label: cats[i][1], gold: this.cat === cats[i][0],
+          onClick: () => { this.cat = cats[i][0]; this.page = 0; this.sel = -1; this.load(); } });
       }
       this.searchBox = { x: 4, y: 59, w: w - 8 - 44, h: 16 };
       this.widgets.push({ x: w - 44, y: 59, w: 40, h: 16, label: '搜索', onClick: () => { this.page = 0; this.load(); } });
@@ -27791,7 +27938,7 @@ class PacksScreen extends MenuScreen {
       this.widgets.push({ x: 42, y: rA, w: 62, h: 16, label: '简介', enabled: !!hit, onClick: () => hit && this.game.ui.open(new PackInfoScreen(this.game, this, hit)) });
       this.widgets.push({ x: 106, y: rA, w: 79, h: 16, label: '版本列表', gold: true, enabled: !!hit, onClick: () => hit && this.game.ui.open(new PackVersionsScreen(this.game, this, hit)) });
       this.widgets.push({ x: 4, y: rB, w: 50, h: 16, label: '从文件', onClick: () => this.pickFile() });
-      this.widgets.push({ x: 56, y: rB, w: 52, h: 16, label: '打开网页', enabled: !!hit, onClick: () => hit && window.open(hit.site || ('https://modrinth.com/resourcepack/' + hit.slug), '_blank') });
+      this.widgets.push({ x: 56, y: rB, w: 52, h: 16, label: '打开网页', enabled: !!hit, onClick: () => hit && window.open(rpSite(hit), '_blank') });
       this.widgets.push({ x: 110, y: rB, w: 40, h: 16, label: '返回', onClick: () => this.back() });
       this.widgets.push({ x: 152, y: rB, w: 37, h: 16, label: '刷新', onClick: () => { this.load(); } });
     } else {
@@ -28146,14 +28293,14 @@ class PackInfoScreen extends MenuScreen {
         { x: 4, y: btnTop, w: 52, h: 16, label: () => this.trBusy ? '翻译中…' : (this.showZh ? '看原文' : '翻译中文'), gold: !this.showZh, enabled: !this.trBusy, onClick: () => this.toggleTr() },
         { x: 60, y: btnTop, w: 48, h: 16, label: '复制原文', onClick: () => this.copy() },
         { x: 112, y: btnTop, w: 62, h: 16, label: '版本列表', gold: true, onClick: () => this.game.ui.open(new PackVersionsScreen(this.game, this.parent, this.pack)) },
-        { x: 178, y: btnTop, w: 52, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(this.pack.site || ('https://modrinth.com/resourcepack/' + this.pack.slug), '_blank') },
+        { x: 178, y: btnTop, w: 52, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(rpSite(this.pack), '_blank') },
         { x: 234, y: btnTop, w: 40, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
       ];
     } else {
       this.widgets = [
         { x: 4, y: btnTop, w: 62, h: 16, label: () => this.trBusy ? '翻译中…' : (this.showZh ? '看原文' : '翻译中文'), gold: !this.showZh, enabled: !this.trBusy, onClick: () => this.toggleTr() },
         { x: 70, y: btnTop, w: 58, h: 16, label: '复制原文', onClick: () => this.copy() },
-        { x: 132, y: btnTop, w: 59, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(this.pack.site || ('https://modrinth.com/resourcepack/' + this.pack.slug), '_blank') },
+        { x: 132, y: btnTop, w: 59, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(rpSite(this.pack), '_blank') },
         { x: 4, y: h - 20, w: 92, h: 16, label: '版本列表', gold: true, onClick: () => this.game.ui.open(new PackVersionsScreen(this.game, this.parent, this.pack)) },
         { x: 100, y: h - 20, w: 91, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
       ];
@@ -28223,7 +28370,8 @@ class PackInfoScreen extends MenuScreen {
 class PackVersionsScreen extends MenuScreen {
   constructor(game, parent, pack) {
     super(game, '版本列表');
-    this.parent = parent; this.pack = pack; this.titleY = 8; this.bgDim = 0.72;
+    this.parent = parent; this.pack = pack; this.packType = (pack && pack.type) || 'resourcepack';
+    this.titleY = 8; this.bgDim = 0.72;
     this.list = []; this.sel = 0; this.page = 0; this.busy = ''; this.note = ''; this.prog = null; this.per = 8;
     this.layout();
     setTimeout(() => this.load(), 0);
@@ -28233,6 +28381,8 @@ class PackVersionsScreen extends MenuScreen {
     try {
       this.list = this.pack.cfId ? await RPack.versionsCF(this.pack.cfId) : await RPack.versions(this.pack.slug);
       if (!this.list.length) this.note = '这个包没有 zip 版本';
+      else if (this.packType === 'shader') this.note = '网页版不渲染光影包，可点「下载光影包」保存 ZIP 给本地启动器使用';
+      else if (this.packType === 'datapack') this.note = '下载后自动导入数据包并启用';
     } catch (e) { this.note = rpNetMsg(e, '取版本失败，请检查网络后再试'); }
     this.busy = ''; this.layout();
   }
@@ -28257,8 +28407,8 @@ class PackVersionsScreen extends MenuScreen {
       this.widgets = [
         { x: 4, y: this.btnTop, w: 24, h: 16, label: '‹', enabled: this.page > 0 && !this.busy, onClick: () => { this.page--; this.layout(); } },
         { x: 31, y: this.btnTop, w: 24, h: 16, label: '›', enabled: (this.page + 1) * this.per < this.list.length && !this.busy, onClick: () => { this.page++; this.layout(); } },
-        { x: instX, y: this.btnTop, w: instW, h: 16, label: () => this.busy ? '请稍候…' : '下载并导入', gold: true, enabled: !!this.list[this.sel] && !this.busy, onClick: () => this.install() },
-        { x: openX, y: this.btnTop, w: ow, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(this.pack.site || ('https://modrinth.com/resourcepack/' + this.pack.slug), '_blank') },
+        { x: instX, y: this.btnTop, w: instW, h: 16, label: () => this.busy ? '请稍候…' : (this.packType === 'shader' ? '下载光影包' : (this.packType === 'datapack' ? '下载并导入数据包' : '下载并导入')), gold: true, enabled: !!this.list[this.sel] && !this.busy, onClick: () => this.install() },
+        { x: openX, y: this.btnTop, w: ow, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(rpSite(this.pack), '_blank') },
         { x: retX, y: this.btnTop, w: rw, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
       ];
     } else {
@@ -28266,14 +28416,46 @@ class PackVersionsScreen extends MenuScreen {
       this.widgets = [
         { x: 4, y: this.btnTop, w: 22, h: 16, label: '‹', enabled: this.page > 0 && !this.busy, onClick: () => { this.page--; this.layout(); } },
         { x: 29, y: this.btnTop, w: 22, h: 16, label: '›', enabled: (this.page + 1) * this.per < this.list.length && !this.busy, onClick: () => { this.page++; this.layout(); } },
-        { x: 54, y: this.btnTop, w: w - 58, h: 16, label: () => this.busy ? '请稍候…' : '下载并导入', gold: true, enabled: !!this.list[this.sel] && !this.busy, onClick: () => this.install() },
-        { x: 4, y: h - 20, w: half, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(this.pack.site || ('https://modrinth.com/resourcepack/' + this.pack.slug), '_blank') },
+        { x: 54, y: this.btnTop, w: w - 58, h: 16, label: () => this.busy ? '请稍候…' : (this.packType === 'shader' ? '下载光影包' : (this.packType === 'datapack' ? '下载并导入数据包' : '下载并导入')), gold: true, enabled: !!this.list[this.sel] && !this.busy, onClick: () => this.install() },
+        { x: 4, y: h - 20, w: half, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(rpSite(this.pack), '_blank') },
         { x: w - 4 - half, y: h - 20, w: half, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
       ];
     }
   }
   async install() {
     const v = this.list[this.sel]; if (!v) return;
+    if (this.packType === 'shader') {
+      this.busy = '正在下载光影包…'; this.note = ''; this.layout();
+      try {
+        const blob = await RPack.download(v, (phase, a, b) => { this.busy = phase === 'dl' ? ('下载中 ' + Math.round((a || 0) / 1024) + ' KB') : '处理中…'; this.layout(); });
+        const a = document.createElement('a'); const u = URL.createObjectURL(blob);
+        a.href = u; a.download = String(v.file || ((this.pack.title || 'shader') + '.zip')).replace(/[\\/:*?"<>|]/g, '_');
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => { try { URL.revokeObjectURL(u); } catch (e) { } }, 5000);
+        this.busy = '';
+        this.note = '已开始下载「' + a.download + '」，放到本地启动器的光影包目录即可使用（网页版不渲染光影）';
+        this.layout(); this.game.ui.message('光影包已开始下载', '#55FF55');
+      } catch (e) {
+        this.busy = ''; this.note = '更新下载失败：' + (e.message || e); this.layout();
+        this.game.ui.message(this.note, '#FF5555');
+      }
+      return;
+    }
+    if (this.packType === 'datapack') {
+      if (typeof DataPacks === 'undefined' || !DataPacks.addZip) { this.note = '当前版本没有数据包模块'; this.layout(); return; }
+      this.busy = '正在下载数据包…'; this.note = ''; this.layout();
+      try {
+        const blob = await RPack.download(v, (phase, a, b) => { this.busy = phase === 'dl' ? ('下载中 ' + Math.round((a || 0) / 1024) + ' KB') : '处理中…'; this.layout(); });
+        const pack = await DataPacks.addZip(await blob.arrayBuffer(), v.file || this.pack.title || '数据包');
+        const st = pack.stats || {};
+        this.busy = '';
+        this.note = '已导入数据包「' + pack.name + '」：配方 ' + (st.recipes || 0) + '、函数 ' + (st.functions || 0) + '、进度 ' + (st.advancements || 0) + '、战利品 ' + (st.loot || 0) + '，已启用';
+        this.layout(); this.game.ui.message('已导入数据包「' + pack.name + '」', '#55FF55');
+      } catch (e) {
+        this.busy = ''; this.note = '数据包导入失败：' + (e.message || e); this.layout();
+        this.game.ui.message(this.note, '#FF5555');
+      }
+      return;
+    }
     this.busy = '连接中…'; this.note = ''; this.prog = null; this.layout();
     try {
       const rec = await RPack.installVersion(this.pack, v, (phase, a, b) => {

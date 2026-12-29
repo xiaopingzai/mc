@@ -7041,6 +7041,13 @@ window.__opusLangLoadedHook = function () {
 // Unifont. Each (string, colour) pair is rendered once into a small cached canvas.
 const Font = {
   img: null, atlas: null, index: new Map(), adv: null, cache: new Map(),
+  // 资源包自定义字体（assets/minecraft/font/*.json 的 bitmap / space 提供器）：字符 → 字形图块
+  custom: null, customImgs: null,
+  setCustom(data) {
+    if (!data || !data.glyphs || !Object.keys(data.glyphs).length) { this.custom = null; this.customImgs = null; }
+    else { this.custom = data.glyphs; this.customImgs = data.imgs || null; }
+    this.cache.clear();
+  },
   // colour emoji (emoji.js: the AI companion's set, 2026-11-01): drawn as pictures over the tinted text; ZWJ and
   // variation selectors take no room
   emo: null, emoImg: null, noEmo: false,
@@ -7065,6 +7072,7 @@ const Font = {
   },
   charW(c) {
     if (c === '\uFE0F' || c === '\u200D' || c === '\uFE0E') return 0;
+    if (this.custom) { const g = this.custom[c]; if (g) return g.a; }
     if (this.emo && this.emo.has(c)) return 9;
     const i = this.index.get(c);
     if (i !== undefined) return this.adv[i] / 2;
@@ -7091,6 +7099,11 @@ const Font = {
     let px = 0; const emo = [];
     for (const c of String(str)) {
       if (this.charW(c) === 0) continue;
+      if (this.custom && this.custom[c]) {
+        const g = this.custom[c], im = this.customImgs && this.customImgs[g.i];
+        if (g.w > 0 && im) x.drawImage(im, g.x, g.y, g.w, g.h, px, g.t || 0, g.dw, g.dh);
+        px += g.a * 2; continue;
+      }
       if (this.emo && this.emo.has(c)) { emo.push([this.emo.get(c), px]); px += this.charW(c) * 2; continue; }
       const i = this.index.get(c), j = i === undefined && this.index2 ? this.index2.get(c) : undefined;
       if (i !== undefined) x.drawImage(this.atlas, (i % cols) * cell, Math.floor(i / cols) * cell, cell, cell, px, 0, cell, cell);
