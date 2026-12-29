@@ -383,7 +383,208 @@ class StructureBlockScreen extends MenuScreen {
   }
   draw(ui) {
     if (this.bgDim) ui.dim(this.bgDim);
-    const c = ui.ctx, cx = ui.w / 2, p = this.panel || { x: cx - 158, y: 1, w: 316, h: 240 };
+    this.drawPanel(ui);
+    for (const w of this.widgets) ui.button(w);
+    this.drawFields(ui);
+    const p = this.panel(), cx = ui.w / 2;
+    Font.center(ui.ctx, STRUCT_MODE_CN[STRUCT_MODES[this.mode]] + '模式 · 原版结构方块', cx, p.y + 25, '#909090');
+    if (this.mode === 2) {
+      if (this.rows[0]) Font.center(ui.ctx, '最近：' + this.rows[0].name + '（' + this.rows[0].w + '×' + this.rows[0].h + '×' + this.rows[0].d + '）', cx, p.y + 137, '#808080');
+    }
+    for (const w of this.widgets) if (w.tip && ui.hit(w)) ui.tooltip(w.tip.map(t => ({ text: t })), ui.mouse.x, ui.mouse.y);
+  }
+  say(text, bad) { this.note = text; this.noteColor = bad ? '#FF6060' : '#A0A0A0'; }
+  setMode(i) {
+    if (i === this.mode) return;
+    this.mode = i;
+    const w = this.game.world, id = w.getBlock(this.x, this.y, this.z);
+    w.setMeta(this.x, this.y, this.z, Features.withProp(id, w.getMeta(this.x, this.y, this.z), 'mode', STRUCT_MODES[i]));
+    if (this.game.flushMesh) this.game.flushMesh();
+    this.layout();
+  }
+  back() { this.game.ui.close(); }
+  onEsc() { this.back(); }
+  close() { this.game.structBox = null; this.game.ui.hideInput(); }
+  dims() {
+    const ox = parseInt(this.ox, 10) || 0, oy = parseInt(this.oy, 10) || 0, oz = parseInt(this.oz, 10) || 0;
+    const sw = clamp(parseInt(this.w, 10) || 1, 1, 48), sh = clamp(parseInt(this.h, 10) || 1, 1, 48), sd = clamp(parseInt(this.d, 10) || 1, 1, 48);
+    return [ox, oy, oz, sw, sh, sd];
+  }
+  async doSave() {
+    const g = this.game, w = g.world;
+    try {
+      const [ox, oy, oz, sw, sh, sd] = this.dims();
+      const bx = this.x + ox, by = this.y + oy, bz = this.z + oz;
+      const blocks = new Array(sw * sh * sd).fill(null).map(() => [0, 0]); let noChunk = 0;
+      for (let j = 0; j < sh; j++) for (let k = 0; k < sd; k++) for (let i = 0; i < sw; i++) {
+        const X = bx + i, Y = by + j, Z = bz + k;
+        if (!w.getChunk(X >> 4, Z >> 4)) { noChunk++; continue; }
+        blocks[(j * sd + k) * sw + i] = [w.getBlock(X, Y, Z), w.getMeta(X, Y, Z)];
+      }
+      const data = SF.makeNbt({ w: sw, h: sh, d: sd, blocks });
+      const rec = await SF.put(this.name, data, sw, sh, sd);
+      STRUCT_CACHE.set(this.name, { w: sw, h: sh, d: sd, blocks });
+      this.say('已保存「' + this.name + '」（' + sw + '×' + sh + '×' + sd + '，' + (rec.size / 1024).toFixed(0) + ' KB，3 天后过期）' + (noChunk ? '，' + noChunk + ' 格未加载' : ''));
+      await this.refresh();
+    } catch (e) { this.say(e.message || String(e), true); }
+    Sound.click();
+  }
+  async resolve(name) {
+    let st = STRUCT_CACHE.get(name);
+    if (st) return st;
+    const rec = await SF.get(name);
+    const data = rec.data;
+    let buf = data;
+    if (new Uint8Array(data)[0] === 0x1f && new Uint8Array(data)[1] === 0x8b) buf = await sfGunzip(data);
+    st = SF.readNbt(buf);
+    STRUCT_CACHE.set(name, st);
+    return st;
+  }
+  async doLoad() {
+    const g = this.game, w = g.world;
+    try {
+      const st = await this.resolve(this.name);
+      const [ox, oy, oz] = this.dims();
+      const bx = this.x + ox, by = this.y + oy, bz = this.z + oz;
+      const rot = this.rot, ow = st.w, od = st.d;
+      const tw = (rot === 1 || rot === 3) ? od : ow, td = (rot === 1 || rot === 3) ? ow : od;
+      let placed = 0, skipped = 0;
+      for (let j = 0; j < st.h; j++) for (let i = 0; i < ow; i++) for (let k = 0; k < od; k++) {
+        let tx, tz;
+        if (rot === 1) { tx = k; tz = ow - 1 - i; }
+        else if (rot === 2) { tx = ow - 1 - i; tz = od - 1 - k; }
+        else if (rot === 3) { tx = od - 1 - k; tz = i; }
+        else { tx = i; tz = k; }
+        const X = bx + tx, Y = by + j, Z = bz + tz;
+        if (X < bx || Z < bz || X >= bx + tw || Z >= bz + td) continue;
+        if (!w.getChunk(X >> 4, Z >> 4)) { skipped++; continue; }
+        const cell = st.blocks[(j * od + k) * ow + i] || [0, 0];
+        if (w.setBlock(X, Y, Z, cell[0], cell[1], 2)) placed++;
+      }
+      if (g.flushMesh) g.flushMesh();
+      this.say('已加载「' + this.name + '」：' + placed + ' 格' + (skipped ? '（' + skipped + ' 格区块未加载）' : ''));
+    } catch (e) { this.say(e.message || String(e), true); }
+    Sound.click();
+  }
+  async doExport() {
+    try {
+      const r = await SF.exportFile(this.name);
+      this.say('已导出 ' + SF.safeName(this.name) + '.nbt（' + (r.gz / 1024).toFixed(0) + ' KB gzip）');
+    } catch (e) { this.say(e.message || String(e), true); }
+    Sound.click();
+  }
+  async doImport() {
+    try {
+      this.say('选择结构文件…');
+      const r = await SF.pickImport();
+      if (!r) return;
+      if (r.error) throw r.error;
+      const data = SF.makeNbt(r.struct);
+      const rec = await SF.put(r.name, data, r.struct.w, r.struct.h, r.struct.d);
+      this.name = r.name;
+      STRUCT_CACHE.set(r.name, r.struct);
+      this.say('已导入「' + r.name + '」（' + r.struct.w + '×' + r.struct.h + '×' + r.struct.d + '，' + (rec.size / 1024).toFixed(0) + ' KB）');
+      await this.refresh();
+      this.layout();
+    } catch (e) { this.say(e.message || String(e), true); }
+    Sound.click();
+  }
+}
+if (BID.structure_block !== undefined) BLOCKS[BID.structure_block].onUse = (g, x, y, z) => {
+  g.ui.open(new StructureBlockScreen(g, x, y, z));
+  return true;
+};
+
+// 结构方块界面里的"显示边界"：世界里的那个蓝色线框（game.js 每帧调）
+Game.prototype.drawStructBox = function () {
+  const b = this.structBox;
+  if (!b) return;
+  const r = this.renderer, v = [];
+  const x0 = b.x0, y0 = b.y0, z0 = b.z0, x1 = b.x1 + 1, y1 = b.y1 + 1, z1 = b.z1 + 1;
+  const L = (a, c) => v.push(a[0], a[1], a[2], 0.35, 0.7, 1, 1, c[0], c[1], c[2], 0.35, 0.7, 1, 1);
+  const c = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]];
+  for (let i = 0; i < 4; i++) { L(c[i], c[(i + 1) % 4]); L(c[i + 4], c[(i + 1) % 4 + 4]); L(c[i], c[i + 4]); }
+  r.gl.enable(r.gl.DEPTH_TEST);
+  r.drawLines(v, [0.35, 0.7, 1, 0.95]);
+};
+
+// ---- 更多“能放但不能用”的方块：潜影盒 / 末影箱 / 唱片机 / 拼图方块 -------------------------
+// 潜影盒：和箱子共用 27 格容器；方块实体按 chest 结构保存，破坏后 contents 仍随方块实体走。
+for (const k in BID) if (/_shulker_box$/.test(k) || k === 'shulker_box') {
+  BLOCKS[BID[k]].onUse = (g, x, y, z, t) => {
+    const be = g.getBlockEntity(x, y, z, 'chest');
+    g.ui.open(new ChestScreen(g, [be], BLOCKS[t.id].cn));
+    Sound.chest([x + 0.5, y + 0.5, z + 0.5], true);
+    return true;
+  };
+}
+if (BID.ender_chest !== undefined) BLOCKS[BID.ender_chest].onUse = (g, x, y, z) => {
+  if (!g.player.enderSlots) g.player.enderSlots = new Array(27).fill(null);
+  const be = { type: 'ender_chest', pos: [x, y, z], slots: g.player.enderSlots };
+  g.ui.open(new ChestScreen(g, [be], '末影箱'));
+  Sound.chest([x + 0.5, y + 0.5, z + 0.5], true);
+  return true;
+};
+if (BID.jukebox !== undefined) BLOCKS[BID.jukebox].onUse = (g, x, y, z) => {
+  const be = g.getBlockEntity(x, y, z, 'jukebox');
+  const held = g.player.inv.slots[g.player.inv.sel];
+  const disc = held && ITEMS[held.id] && /^music_disc_/.test(ITEMS[held.id].key || '');
+  if (disc) {
+    if (be.disc) g.dropItem(x + 0.5, y + 1, z + 0.5, be.disc);
+    be.disc = held; g.player.inv.slots[g.player.inv.sel] = null;
+    g.ui.message('已放入唱片：' + ITEMS[held.id].cn, '#AAAAAA');
+    Sound.click();
+  } else if (be.disc) {
+    g.dropItem(x + 0.5, y + 1, z + 0.5, be.disc); be.disc = null;
+    g.ui.message('已取出唱片', '#AAAAAA'); Sound.click();
+  } else g.ui.message('手里没有唱片', '#FF5555');
+  return true;
+};
+
+// 拼图方块：原版 1.16+ 的 Jigsaw GUI，可编辑 name / target / pool / final_state / joint。
+// 这里把值保存在方块实体里；结构引擎仍按模板生成，但玩家放置的拼图方块不再是“点了没反应”。
+class JigsawBlockScreen extends MenuScreen {
+  constructor(game, x, y, z) {
+    super(game, null);
+    this.x = x; this.y = y; this.z = z;
+    const be = game.getBlockEntity(x, y, z, 'jigsaw');
+    this.name = be.name || 'minecraft:empty';
+    this.target = be.target || 'minecraft:empty';
+    this.pool = be.pool || 'minecraft:empty';
+    this.final_state = be.final_state || 'minecraft:air';
+    this.joint = be.joint || 'aligned';
+    this.note = ''; this.field = null; this.fields = {};
+    this.bgDim = 0.3; this.blurBg = false;
+    this.layout();
+  }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2, y0 = 34;
+    this.fields = {
+      name: { x: cx - 144, y: y0 + 10, w: 288, label: '名称', max: 64 },
+      target: { x: cx - 144, y: y0 + 42, w: 288, label: '目标', max: 64 },
+      pool: { x: cx - 144, y: y0 + 74, w: 288, label: '目标池', max: 64 },
+      final_state: { x: cx - 144, y: y0 + 106, w: 288, label: '最终状态', max: 64 },
+      joint: { x: cx - 144, y: y0 + 138, w: 288, label: '拼接类型（aligned / rollable）', max: 16 },
+    };
+    this.widgets = [
+      { x: cx - 144, y: y0 + 168, w: 140, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+      { x: cx + 4, y: y0 + 168, w: 140, h: 20, label: '< 返回', onClick: () => this.back() },
+    ];
+  }
+  focus(k) {
+    const u = this.game.ui, b = this.fields[k]; if (!b) return;
+    this.field = k;
+    u.showInput(b.x + 4, b.y + 4, b.w - 8, 12, this[k], () => { this.field = null; u.hideInput(); }, {
+      onInput: (v) => { this[k] = v; }, onEsc: () => { this.field = null; u.hideInput(); }, max: b.max,
+    });
+  }
+  mouseDown(ui, mx, my, btn) {
+    for (const k in this.fields) { const r = this.fields[k]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(k); return; } }
+    super.mouseDown(ui, mx, my, btn);
+  }
+  draw(ui) {
+    if (this.bgDim) ui.dim(this.bgDim);
+    const c = ui.ctx, cx = ui.w / 2, p = { x: cx - 158, y: 1, w: 316, h: 240 };
     c.fillStyle = 'rgba(8,8,8,0.94)'; c.fillRect(p.x, p.y, p.w, p.h);
     c.strokeStyle = '#000'; c.lineWidth = 2; c.strokeRect(p.x + 1, p.y + 1, p.w - 2, p.h - 2);
     c.strokeStyle = '#5a5a5a'; c.lineWidth = 1; c.strokeRect(p.x + 2, p.y + 2, p.w - 4, p.h - 4);
@@ -392,10 +593,10 @@ class StructureBlockScreen extends MenuScreen {
       const r = this.fields[k];
       Font.draw(c, r.label, r.x, r.y - 9, '#A0A0A0');
       ui.nine(this.field === k ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
-      if (this.field !== k) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + (r.h < 20 ? 3 : 4), '#E0E0E0');
+      if (this.field !== k) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + 4, '#E0E0E0');
     }
     for (const w of this.widgets) ui.button(w);
-    if (this.note) Font.center(c, fitText(this.note, p.w - 8), cx, p.y + p.h - 10, '#A0A0A0');
+    if (this.note) Font.center(c, this.note, cx, p.y + p.h - 10, '#A0A0A0');
   }
   save() {
     const be = this.game.getBlockEntity(this.x, this.y, this.z, 'jigsaw');

@@ -766,6 +766,16 @@ class Renderer {
         try { this.entityTex[k] = this.tex2D(this.images[k], rep.has(k)); n++; } catch (e) { delete this.entityTex[k]; }
       }
     }
+    for (const ck of ['grass_color', 'foliage_color']) {
+      if (!keys.includes(ck) || !this.images[ck]) continue;
+      try {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+        const x = c.getContext('2d'); x.drawImage(this.images[ck], 0, 0);
+        if (ck === 'grass_color') this.grassMap = x.getImageData(0, 0, 256, 256).data;
+        else this.foliageMap = x.getImageData(0, 0, 256, 256).data;
+        this._cmap = {};
+      } catch (e) { }
+    }
     if (keys.includes('clouds') && this.images.clouds) {
       try {
         const c = document.createElement('canvas'); c.width = 256; c.height = 256;
@@ -4111,7 +4121,9 @@ Object.assign(Sound, {
     if (this.pending.has(name)) return this.pending.get(name);
     if (!window.SOUNDS || !this.ctx) return Promise.resolve(null);
     let data;
-    if (SOUNDS.files) {
+    const rpBlob = window.RPack && RPack.soundBlobs && RPack.soundBlobs[name];
+    if (rpBlob) data = rpBlob.arrayBuffer();
+    else if (SOUNDS.files) {
       const b64 = SOUNDS.files[name];
       if (!b64) return Promise.resolve(null);
       const bin = atob(b64), arr = new Uint8Array(bin.length);
@@ -4144,7 +4156,7 @@ Object.assign(Sound, {
   // play a vanilla sound event; returns false when unavailable so callers can fall back
   ev(event, pos, vol = 1, pitch = 1) {
     if (!this.ctx || !this.packReady) return false;
-    const list = SOUNDS.events[event];
+    const list = (window.RPack && RPack.soundEvents && RPack.soundEvents[event] && RPack.soundEvents[event].length) ? RPack.soundEvents[event] : SOUNDS.events[event];
     if (!list || !list.length) return false;
     if (this.idle) return true; // (asleep: dropped, not queued - Sound.sleep)
     if (this.onPlay) this.onPlay(event, pos, vol); // (subtitles)
@@ -4201,7 +4213,7 @@ function armorEquipSound(k) {
 Sound.loops = new Set();
 Sound.loop = function (event) {
   const S = this, h = { update() {}, stop() {} };
-  const list = window.SOUNDS && SOUNDS.events[event];
+  const list = (window.RPack && RPack.soundEvents && RPack.soundEvents[event] && RPack.soundEvents[event].length) ? RPack.soundEvents[event] : (window.SOUNDS && SOUNDS.events[event]);
   if (!S.ctx || !S.packReady || !list || !list.length || S.idle) return h;
   const pick = list[0], c = S.ctx, g = c.createGain(), pan = c.createStereoPanner ? c.createStereoPanner() : null;
   g.gain.value = 0;

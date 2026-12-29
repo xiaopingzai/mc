@@ -177,7 +177,9 @@ Object.assign(Sound, {
     if (this.pending.has(name)) return this.pending.get(name);
     if (!window.SOUNDS || !this.ctx) return Promise.resolve(null);
     let data;
-    if (SOUNDS.files) {
+    const rpBlob = window.RPack && RPack.soundBlobs && RPack.soundBlobs[name];
+    if (rpBlob) data = rpBlob.arrayBuffer();
+    else if (SOUNDS.files) {
       const b64 = SOUNDS.files[name];
       if (!b64) return Promise.resolve(null);
       const bin = atob(b64), arr = new Uint8Array(bin.length);
@@ -210,7 +212,7 @@ Object.assign(Sound, {
   // play a vanilla sound event; returns false when unavailable so callers can fall back
   ev(event, pos, vol = 1, pitch = 1) {
     if (!this.ctx || !this.packReady) return false;
-    const list = SOUNDS.events[event];
+    const list = (window.RPack && RPack.soundEvents && RPack.soundEvents[event] && RPack.soundEvents[event].length) ? RPack.soundEvents[event] : SOUNDS.events[event];
     if (!list || !list.length) return false;
     if (this.idle) return true; // (asleep: dropped, not queued - Sound.sleep)
     if (this.onPlay) this.onPlay(event, pos, vol); // (subtitles)
@@ -267,7 +269,7 @@ function armorEquipSound(k) {
 Sound.loops = new Set();
 Sound.loop = function (event) {
   const S = this, h = { update() {}, stop() {} };
-  const list = window.SOUNDS && SOUNDS.events[event];
+  const list = (window.RPack && RPack.soundEvents && RPack.soundEvents[event] && RPack.soundEvents[event].length) ? RPack.soundEvents[event] : (window.SOUNDS && SOUNDS.events[event]);
   if (!S.ctx || !S.packReady || !list || !list.length || S.idle) return h;
   const pick = list[0], c = S.ctx, g = c.createGain(), pan = c.createStereoPanner ? c.createStereoPanner() : null;
   g.gain.value = 0;

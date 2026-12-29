@@ -759,6 +759,27 @@ const Skins = (() => {
     armOf(g, left) { const l = lookOf(g, g.player), m = modelInfo(l); if (m.hd || m.slim) initModels(g.renderer); return 'arm' + (left ? '_left' : '') + (m.hd ? '_' + m.hd : '') + (m.slim ? '_slim' : ''); },
     setPreview(l) { preview = l; },
     preview() { return preview; },
+    // Java 服务器（OpusBridge）用的真实皮肤：当前选择的皮肤画成 64×64 PNG，附带纤细手臂标记
+    async netSkin(g) {
+      const l = lookOf(g, g.player) || {};
+      let cv = null;
+      if (l.skin) {
+        try { await load(l.skin); cv = canv.get(l.skin) || null; } catch (e) { }
+      }
+      if (!cv && g.renderer && g.renderer.images && g.renderer.images.steve && g.renderer.images.steve.width) {
+        try {
+          const img = g.renderer.images.steve;
+          cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
+          cv.getContext('2d').drawImage(img, 0, 0, 64, 64);
+        } catch (e) { cv = null; }
+      }
+      if (!cv) return null;
+      try {
+        const out = document.createElement('canvas'); out.width = 64; out.height = 64;
+        const c = out.getContext('2d'); c.imageSmoothingEnabled = false; c.drawImage(cv, 0, 0, 64, 64);
+        return { png: out.toDataURL('image/png'), slim: !!(l.slim || cv.slim) };
+      } catch (e) { return null; }
+    },
     // what this player wears, for the others in a room (and the decorations it owns: cosmetics.js)
     mine(g) {
       const l = lookOf(g, g.player) || {}, cp0 = Capes.of(g, g.player);
@@ -914,6 +935,16 @@ const Skins = (() => {
   NetClient.prototype.tick = function () {
     const r = nt.call(this);
     try {
+      // Java 服（OpusBridge）：换了皮肤后同步给服务器，Java 端的 Mannequin 也会换
+      if (this.bridge && this.ws && this.ws.readyState === 1 && this.g && this.g.player) {
+        const tc = this.g.tickCount | 0;
+        if (tc % 20 === 0) {
+          const k = Skins.key(this.g);
+          if (this._skinKey === undefined) this._skinKey = k;
+          else if (k !== this._skinKey) { this._skinKey = k; this.sendBridgeSkin(); }
+        }
+        this.sendBridgeState(false);
+      }
       if (this.room && this.ws && this.ws.readyState === 1 && this.g && this.g.player) {
         const tc = this.g.tickCount | 0;
         if (tc % 10 === 0) {

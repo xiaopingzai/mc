@@ -355,60 +355,118 @@ const RPack = {
     }
     return k === undefined ? -1 : k;
   },
-  async unzipTextures(buf, onProgress) {
-    this._iconBlob = null;
-    const dv = new DataView(buf), u8 = new Uint8Array(buf);
+  // ============ 统一 zip 读取与资源包解析 ============
+  zipOpen(buf) {
+    const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     let eocd = -1;
     for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
     if (eocd < 0) throw new Error('不是有效的 zip');
-    let n = dv.getUint16(eocd + 10, true), off = dv.getUint32(eocd + 16, true);
-    const files = [];
-    const dec = new TextDecoder();
-    let seen = 0, iconInfo = null, texEntries = 0, modelEntries = 0;
+    const n = dv.getUint16(eocd + 10, true); let off = dv.getUint32(eocd + 16, true);
+    const dec = new TextDecoder(), entries = [], byName = {};
     for (let i = 0; i < n && off + 46 <= u8.length; i++) {
       if (dv.getUint32(off, true) !== 0x02014b50) break;
       const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), usize = dv.getUint32(off + 24, true);
       const nlen = dv.getUint16(off + 28, true), elen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true);
-      const lho = dv.getUint32(off + 42, true), name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
+      const lho = dv.getUint32(off + 42, true);
+      const name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
       off += 46 + nlen + elen + clen;
-      if (/\/models\/block\//.test(name) || /^assets\/minecraft\/blockstates\//.test(name)) { modelEntries++; continue; }
-      if (!/\.png$/i.test(name)) continue;
-      if (/(^|\/)pack\.png$/i.test(name) && !iconInfo) { iconInfo = { method, csize, lho, usize }; continue; }
-      if (!/assets\/minecraft\/textures\/(blocks?|items?)\//.test(name)) continue;
-      const k = this.tileOf(name);
-      if (k < 0) continue;
-      if (usize > 8 * 1024 * 1024) continue;
-      texEntries++;
-      const lnlen = dv.getUint16(lho + 26, true), lelen = dv.getUint16(lho + 28, true), start = lho + 30 + lnlen + lelen;
-      const raw = u8.subarray(start, start + csize);
-      let data = raw;
-      if (method === 8) {
-        data = null;
-        if (typeof DecompressionStream !== 'undefined') {
-          try {
-            data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
-          } catch (e) { data = null; }
-        }
-        if (!data) {
-          try { data = rpInflateRaw(raw); } catch (e) { data = null; }
-        }
-        if (!data) continue;
-      } else if (method !== 0) continue;
-      files.push({ path: name, tile: k, blob: new Blob([data], { type: 'image/png' }) });
-      if (onProgress && (++seen % 100 === 0)) onProgress(files.length, seen);
-      if (seen % 40 === 0) await new Promise((r) => setTimeout(r, 0));
+      if (!name || name.endsWith('/')) continue;
+      const en = { name, method, csize, usize, lho };
+      entries.push(en); byName[name] = en;
     }
-    if (!files.length && texEntries > 0) throw new Error('有 ' + texEntries + ' 张贴图解不开：手机浏览器不支持解压，换个浏览器（Chrome/Edge 最新版）再试');
-    this._modelEntries = modelEntries;
-    if (iconInfo && iconInfo.usize <= 512 * 1024) {
-      try {
-        const lnlen = dv.getUint16(iconInfo.lho + 26, true), lelen = dv.getUint16(iconInfo.lho + 28, true);
-        const start = iconInfo.lho + 30 + lnlen + lelen, raw = u8.subarray(start, start + iconInfo.csize);
-        let data = raw;
-        if (iconInfo.method === 8) data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
-        else if (iconInfo.method !== 0) data = null;
-        if (data) this._iconBlob = new Blob([data], { type: 'image/png' });
-      } catch (e) { }
+    return { u8, dv, entries, byName };
+  },
+  zipRaw(z, en) {
+    if (!en || en.lho === undefined || en.lho + 30 > z.u8.length) return null;
+    const dv = z.dv;
+    if (dv.getUint32(en.lho, true) !== 0x04034b50) return null;
+    const lnlen = dv.getUint16(en.lho + 26, true), lelen = dv.getUint16(en.lho + 28, true);
+    const start = en.lho + 30 + lnlen + lelen;
+    if (start + en.csize > z.u8.length) return null;
+    return z.u8.subarray(start, start + en.csize);
+  },
+  async zipBytes(z, en) {
+    if (!en) return null;
+    const raw = this.zipRaw(z, en); if (!raw) return null;
+    if (en.method === 0) return raw.slice();
+    if (en.method !== 8) return null;
+    let data = null;
+    if (typeof DecompressionStream !== 'undefined') {
+      try { data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); } catch (e) { data = null; }
+    }
+    if (!data) { try { data = rpInflateRaw(raw); } catch (e) { data = null; } }
+    return data ? data.slice() : null;
+  },
+  async zipJson(z, en) {
+    const b = await this.zipBytes(z, en); if (!b) return null;
+    try { return JSON.parse(new TextDecoder().decode(b)); } catch (e) { return null; }
+  },
+  pngSize(u8) {
+    if (!u8 || u8.length < 24 || u8[0] !== 0x89 || u8[1] !== 0x50) return null;
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    return [dv.getUint32(16), dv.getUint32(20)];
+  },
+  // 只扫描 zip 目录，把所有原版能识别的文件分类；真正的 JSON/PNG 在 buildPackData 里按需解压
+  async parsePackZip(buf, onProgress) {
+    const z = this.zipOpen(buf);
+    const P = { z, entries: z.entries, metaEn: null, iconEn: null, soundsJsonEn: null, texMap: {}, texLookup: {}, mcmeta: {}, bs: {}, models: {}, sndFiles: {}, langFiles: {},
+      counts: { png: 0, models: 0, bs: 0, sound: 0, lang: 0, font: 0, particle: 0, shader: 0, other: 0 } };
+    for (const en of z.entries) {
+      const n = en.name;
+      if (n === 'pack.mcmeta') { P.metaEn = en; continue; }
+      if (n === 'pack.png') { P.iconEn = en; continue; }
+      if (n === 'assets/minecraft/sounds.json') { P.soundsJsonEn = en; continue; }
+      let m = n.match(/^assets\/[^/]+\/textures\/.+\.png$/i);
+      if (m) {
+        P.texMap[n] = en; P.counts.png++;
+        const t = n.match(/^assets\/([^/]+)\/textures\/(.+)\.png$/i);
+        if (t) {
+          const ns = t[1].toLowerCase(), rel = t[2].replace(/^blocks\//, 'block/').replace(/^items\//, 'item/');
+          P.texLookup[ns + ':' + rel.toLowerCase()] = en;
+        }
+        continue;
+      }
+      if (/^assets\/minecraft\/textures\/.+\.png\.mcmeta$/i.test(n)) { P.mcmeta[n.slice(0, -7)] = en; continue; }
+      m = n.match(/^assets\/minecraft\/blockstates\/([^/]+)\.json$/);
+      if (m) { P.bs[m[1]] = en; P.counts.bs++; continue; }
+      m = n.match(/^assets\/minecraft\/models\/(block|item)\/(.+)\.json$/);
+      if (m) { P.models[m[1] + '/' + m[2]] = en; P.counts.models++; continue; }
+      m = n.match(/^assets\/minecraft\/sounds\/(.+)\.(ogg|oga|wav)$/i);
+      if (m) { P.sndFiles[m[1]] = en; P.counts.sound++; continue; }
+      m = n.match(/^assets\/minecraft\/lang\/([a-z]{2,3}_[a-z]{2,4})\.json$/i);
+      if (m) { P.langFiles[m[1].toLowerCase()] = en; P.counts.lang++; continue; }
+      if (/^assets\/minecraft\/font\//.test(n) || /(^|\/)textures\/font\//.test(n)) { P.counts.font++; continue; }
+      if (/^assets\/minecraft\/particles\//.test(n)) { P.counts.particle++; continue; }
+      if (/^assets\/minecraft\/shaders\//.test(n)) { P.counts.shader++; continue; }
+    }
+    if (onProgress) onProgress('scan', z.entries.length, z.entries.length);
+    return P;
+  },
+  texEntry(P, ns, path) {
+    const key = ns + ':' + String(path || '').toLowerCase();
+    return P.texLookup[key] || null;
+  },
+  pkModelKey(r) {
+    let n = String(r || '').replace(/^minecraft:/, '').replace(/^models\//, '');
+    if (n.indexOf('block/') !== 0 && n.indexOf('item/') !== 0) n = 'block/' + n;
+    return n;
+  },
+  async unzipTextures(buf, onProgress) {
+    // 兼容旧记录/旧调用：只抽方块物品贴图，新导入统一走 parsePackZip + buildPackData
+    this._iconBlob = null;
+    const P = await this.parsePackZip(buf), z = P.z;
+    let icon = null;
+    if (P.iconEn && P.iconEn.usize <= 512 * 1024) { const b = await this.zipBytes(z, P.iconEn); if (b) icon = new Blob([b], { type: 'image/png' }); }
+    this._iconBlob = icon;
+    this._modelEntries = P.counts.models + P.counts.bs;
+    const files = [];
+    for (const en of z.entries) {
+      if (!/assets\/minecraft\/textures\/(blocks?|items?)\/.*\.png$/i.test(en.name)) continue;
+      const k = this.tileOf(en.name); if (k < 0 || en.usize > 8 * 1024 * 1024) continue;
+      const data = await this.zipBytes(z, en); if (!data) continue;
+      files.push({ path: en.name, tile: k, blob: new Blob([data], { type: 'image/png' }) });
+      if (onProgress && files.length % 40 === 0) onProgress(files.length, P.counts.png);
     }
     return files;
   },
@@ -423,7 +481,7 @@ const RPack = {
     }
     return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('贴图解码失败')); i.src = URL.createObjectURL(blob); });
   },
-  // 界面贴图覆盖：先恢复原版图，再按已启用材质包叠加（Programmer Art 旧界面 / High Contrast 高对比度）
+  // 界面贴图覆盖：先恢复原版图，再按已启用材质包叠加（Programmer Art 旧界面 / High Contrast 高对比度 / 本地包）
   async applyUiImages(images, base) {
     if (!images) return 0;
     if (base) this._uiBase = Object.assign({}, base);
@@ -438,11 +496,10 @@ const RPack = {
     }
     return n;
   },
-  // 把材质包贴图压进图集（按 16x16 图块对齐，动画贴图只取第一帧）
   loadImg(url) {
     return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('图集读取失败')); i.src = url; });
   },
-  // 把一批贴图画成“透明底覆盖图”，存这一张就够，不用每次重解压 zip
+  // 把一批贴图画成“透明底覆盖图”，支持纵向动画帧
   async buildOverlay(files, baseURL, onProgress) {
     const base = await this.loadImg(baseURL);
     const cv = document.createElement('canvas'); cv.width = base.width; cv.height = base.height;
@@ -453,12 +510,20 @@ const RPack = {
       const f = files[i];
       let im;
       try { im = await this.decode(f.blob); } catch (e) { continue; }
-      const sw = im.width, sh = im.height > im.width ? im.width : im.height; // 动画贴图只取第一帧
-      cx.drawImage(im, 0, 0, sw, sh, (f.tile % cols) * 16, Math.floor(f.tile / cols) * 16, 16, 16);
+      const sw = 16, frames = Math.max(1, f.frames || 1);
+      const srcFrames = f.srcFrames && f.srcFrames.length ? f.srcFrames : null;
+      for (let k = 0; k < frames; k++) {
+        const fidx = srcFrames ? (srcFrames[k] >>> 0) : k;
+        const sy = fidx * sw;
+        if (sy + sw > im.height) break;
+        const slot = f.tile + k;
+        if (slot < 0 || slot >= ASSETS.count) break;
+        cx.drawImage(im, 0, sy, sw, sw, (slot % cols) * 16, Math.floor(slot / cols) * 16, 16, 16);
+      }
       if (im.close) im.close(); else URL.revokeObjectURL(im.src);
       n++;
-      if (onProgress && n % 100 === 0) onProgress(n, files.length);
-      if (n % 60 === 0) await new Promise((r) => setTimeout(r, 0));
+      if (onProgress && n % 60 === 0) onProgress(n, files.length);
+      if (n % 50 === 0) await new Promise((r) => setTimeout(r, 0));
     }
     return await new Promise((res) => cv.toBlob((b) => res(b), 'image/png'));
   },
@@ -472,23 +537,24 @@ const RPack = {
   },
   async makeOverlayFor(p) {
     if (p.overlay) return p.overlay;
+    if (p.overlay === null) return null;
     if (!p.zip) return null;
     const files = await this.unzipTextures(await p.zip.arrayBuffer());
-    if (!files.length) return null;
+    if (!files.length) { p.overlay = null; await this.put(p); return null; }
     const ov = await this.buildOverlay(files, this.base());
     if (!ov) return null;
     p.overlay = ov; p.count = files.length;
     await this.put(p);
     return ov;
   },
-  // 空间不足时：把原 zip 丢掉，只留覆盖图（材质包照常生效）
   async slim() {
     let freed = 0;
     for (const p of await this.all()) {
       if (!p.zip) continue;
       try {
-        if (!p.overlay) await this.makeOverlayFor(p);
-        if (!p.overlay) continue;
+        if (!p.overlay && p.overlay !== null) await this.makeOverlayFor(p);
+        // 新管线：模型/界面/音效/贴图/动画信息已经从 zip 解出来单独存了，原 zip 不是必需
+        if (!p.overlay && !p.stats && !p.vm && !p.images && !p.ctiles && !p.anims && !p.snd && !p.lang) continue;
         freed += p.zip.size || 0;
         p.zip = null; p.slim = true; p.changed = Date.now();
         await this.put(p);
@@ -496,50 +562,155 @@ const RPack = {
     }
     return freed;
   },
+  countLabel(p) {
+    const s = p && p.stats;
+    if (s) {
+      const parts = [];
+      const tex = (s.tex || 0) + (s.custom || 0);
+      if (tex) parts.push(tex + '贴图');
+      if (s.models) parts.push(s.models + '模型');
+      if (s.ui) parts.push(s.ui + '界面');
+      if (s.sounds) parts.push(s.sounds + '音效');
+      if (parts.length) return parts.join(' ');
+      return (p.count || 0) + ' 项';
+    }
+    return p.model ? (p.count || 0) + ' 个模型' : (p.count || 0) + ' 张';
+  },
+  statsText(p) {
+    const s = p && p.stats; if (!s) return p.desc || '';
+    const a = [];
+    const tex = (s.tex || 0) + (s.custom || 0);
+    if (tex) a.push('贴图 ' + tex + (s.anim ? '（动画 ' + s.anim + '）' : ''));
+    if (s.models) a.push('模型 ' + s.models + '（方块 ' + (s.blocks || 0) + ' / 物品 ' + (s.items || 0) + '）');
+    if (s.ui) a.push('界面/实体图 ' + s.ui);
+    if (s.sounds) a.push('音效 ' + s.sounds);
+    if (s.lang) a.push('语言 ' + s.lang);
+    if (s.format) a.push('原版格式 ' + s.format);
+    return a.join('，') || '未识别到可渲染内容';
+  },
   async applyLive(live, onProgress) {
     const packs = (await this.all()).filter((p) => p.enabled);
     const base = this.base();
-    let url = base, replaced = 0, skipped = 0;
+    if (window.ASSETS) {
+      if (!this._tilesBase) { this._tilesBase = Object.assign({}, ASSETS.tiles); this._animsBase = Object.assign({}, ASSETS.anims || {}); }
+      for (const k in ASSETS.tiles) if (!(k in this._tilesBase)) delete ASSETS.tiles[k];
+      Object.assign(ASSETS.tiles, this._tilesBase);
+      for (const k in ASSETS.anims) if (!(k in this._animsBase)) delete ASSETS.anims[k];
+      Object.assign(ASSETS.anims, this._animsBase);
+    }
     const uiImages = {};
-    for (const p of packs) if (p.images) Object.assign(uiImages, p.images);
+    const allLang = {}, sndFiles = {}, sndEvents = {};
+    for (const p of packs) {
+      if (p.images) Object.assign(uiImages, p.images);
+      if (p.lang && p.lang.zh_cn) Object.assign(allLang, p.lang.zh_cn);
+      if (p.snd && p.snd.length) for (const r of p.snd) if (r && r.name && r.blob) sndFiles[r.name] = r.blob;
+      if (p.sndEvents) for (const ev in p.sndEvents) sndEvents[ev] = p.sndEvents[ev];
+    }
     const prevUiKeys = this._lastUiKeys || [];
     this._uiImages = uiImages; this._lastUiKeys = Object.keys(uiImages);
     const changedUiKeys = Array.from(new Set(prevUiKeys.concat(this._lastUiKeys)));
-    if (packs.length) {
-      const img = await this.loadImg(base);
-      const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
-      const cx = cv.getContext('2d'); cx.imageSmoothingEnabled = false; cx.drawImage(img, 0, 0);
-      const cols = (window.ASSETS && ASSETS.cols) || 1;
-      for (const p of packs) {
-        if (p.overlay) {
-          try {
-            const o = await this.decode(p.overlay);
-            cx.drawImage(o, 0, 0);
-            replaced += p.count || 0;
-          } catch (e) { skipped++; }
-          continue;
+    // 图块：按启用顺序叠加覆盖图 + 把新贴图/动画分配到空闲的图集槽位
+    let url = base, replaced = 0, skipped = 0, drawn = false, cv = null, cx = null;
+    const ensureCv = async () => {
+      if (cv) return true;
+      try {
+        const img = await this.loadImg(base);
+        cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
+        cx = cv.getContext('2d'); cx.imageSmoothingEnabled = false; cx.drawImage(img, 0, 0);
+        return true;
+      } catch (e) { skipped++; return false; }
+    };
+    const cols = (window.ASSETS && ASSETS.cols) || 1, count = (window.ASSETS && ASSETS.count) || 0;
+    const usedSlots = new Set();
+    if (window.ASSETS) {
+      for (const k in ASSETS.tiles) usedSlots.add(ASSETS.tiles[k]);
+      // 原版动画占用的后续帧层没有单独的 tiles 键，也必须保留，否则会把水/火/岩浆动画的帧层覆盖掉
+      for (const k in ASSETS.anims) {
+        const c = ASSETS.anims[k] || 0, s0 = ASSETS.tiles[k];
+        if (s0 !== undefined && c > 1) for (let j = 0; j < c; j++) usedSlots.add(s0 + j);
+      }
+    }
+    const freeSlots = [];
+    for (let i = 0; i < count; i++) if (!usedSlots.has(i)) freeSlots.push(i);
+    const takeRun = (n) => {
+      for (let i = 0; i + n <= freeSlots.length; i++) {
+        let ok = true;
+        for (let j = 1; j < n; j++) if (freeSlots[i + j] !== freeSlots[i] + j) { ok = false; break; }
+        if (ok) { const s = freeSlots[i]; freeSlots.splice(i, n); return s; }
+      }
+      return -1;
+    };
+    for (const p of packs) {
+      if (p.ctiles && p.ctiles.length && window.ASSETS) {
+        for (const ct of p.ctiles) {
+          if (!ct || !ct.key || !ct.blob) continue;
+          const frames = Math.max(1, ct.frames || 1);
+          let slot, cap = frames;
+          if (ct.key.indexOf('rp:') === 0) {
+            if (ASSETS.tiles[ct.key] === undefined) {
+              slot = takeRun(frames);
+              if (slot < 0) { skipped++; continue; }
+              ASSETS.tiles[ct.key] = slot;
+            } else slot = ASSETS.tiles[ct.key];
+          } else {
+            if (ASSETS.tiles[ct.key] === undefined) { skipped++; continue; }
+            slot = ASSETS.tiles[ct.key];
+            const maxF = (this._animsBase && this._animsBase[ct.key]) || 1;
+            cap = Math.min(frames, maxF);
+          }
+          ASSETS.anims[ct.key] = cap > 1 ? cap : 0;
+          if (!(await ensureCv())) continue;
+          let im; try { im = await this.decode(ct.blob); } catch (e) { skipped++; continue; }
+          const srcFrames = ct.srcFrames || null;
+          for (let k = 0; k < cap; k++) {
+            const fidx = srcFrames ? (srcFrames[k] >>> 0) : k, sy = fidx * 16;
+            if (sy + 16 > im.height) break;
+            const s2 = slot + k; if (s2 < 0 || s2 >= count) break;
+            cx.drawImage(im, 0, sy, 16, 16, (s2 % cols) * 16, Math.floor(s2 / cols) * 16, 16, 16);
+          }
+          if (im.close) im.close(); else if (im.src) URL.revokeObjectURL(im.src);
+          drawn = true; replaced++;
         }
-        if (!p.zip) { skipped++; continue; }
+      }
+      if (p.anims && window.ASSETS) for (const k in p.anims) if (ASSETS.tiles[k] !== undefined && !(p.ctiles && p.ctiles.some((c) => c.key === k))) ASSETS.anims[k] = p.anims[k] || 0;
+      if (p.overlay && p.overlay !== null) {
+        if (!(await ensureCv())) continue;
+        try { const o = await this.decode(p.overlay); cx.drawImage(o, 0, 0); drawn = true; replaced += (p.stats ? (p.stats.tex || 0) : (p.count || 0)); } catch (e) { skipped++; }
+        continue;
+      }
+      if (p.overlay === undefined && p.zip) {
+        // 旧记录兼容：现场解 zip 贴图
         try {
           const files = await this.unzipTextures(await p.zip.arrayBuffer());
+          if (!files.length) continue;
+          if (!(await ensureCv())) continue;
           for (let i = 0; i < files.length; i++) {
-            const f = files[i];
-            let im;
+            const f = files[i]; let im;
             try { im = await this.decode(f.blob); } catch (e) { skipped++; continue; }
-            const sw = im.width, sh = im.height > im.width ? im.width : im.height;
-            cx.drawImage(im, 0, 0, sw, sh, (f.tile % cols) * 16, Math.floor(f.tile / cols) * 16, 16, 16);
+            const sw = 16, sy = 0;
+            cx.drawImage(im, 0, sy, sw, sw, (f.tile % cols) * 16, Math.floor(f.tile / cols) * 16, 16, 16);
             if (im.close) im.close(); else URL.revokeObjectURL(im.src);
-            replaced++;
-            if (onProgress && replaced % 40 === 0) onProgress(replaced, files.length);
+            replaced++; drawn = true;
             if (replaced % 40 === 0) await new Promise((r) => setTimeout(r, 0));
           }
-        } catch (e) { console.warn('材质包读取失败', p.title, e); }
+        } catch (e) { console.warn('材质包读取失败', p.title, e); skipped++; }
       }
-      if (replaced) url = cv.toDataURL('image/png');
     }
-    window.ASSETS.strip = url;
+    if (cv && drawn) url = cv.toDataURL('image/png');
+    if (window.ASSETS) ASSETS.strip = url;
     window.__RPACK_N = replaced;
+    if (typeof initAnimTable === 'function') { try { initAnimTable(); } catch (e) { } }
     const modelCount = await this.applyModels(packs);
+    // 语言包键（给 zhT / 动态文本用）
+    if (typeof EXTRA !== 'undefined') {
+      if (!this._langBase) this._langBase = Object.assign({}, EXTRA.lang || {});
+      EXTRA.lang = Object.assign({}, this._langBase, allLang);
+      if (typeof window.__opusLangLoadedHook === 'function') { try { window.__opusLangLoadedHook(); } catch (e) { } }
+    }
+    // 音效事件与音频文件索引
+    this.soundEvents = sndEvents;
+    this.soundBlobs = sndFiles;
+    if (window.Sound) { try { if (Sound.buffers && Sound.buffers.clear) { Sound.buffers.clear(); Sound.cacheBytes = 0; } if (Sound.pending && Sound.pending.clear) Sound.pending.clear(); } catch (e) { } }
     if (window.game && window.game.renderer && window.game.renderer.images && this._uiBase) {
       try {
         await this.applyUiImages(window.game.renderer.images, this._uiBase);
@@ -554,7 +725,8 @@ const RPack = {
       await window.game.renderer.reloadTiles(url);
       await this.rebuildForModels();
     }
-    return { packs: packs.length, replaced, skipped, models: modelCount };
+    return { packs: packs.length, replaced, skipped, models: modelCount, images: this._lastUiKeys.length, sounds: Object.keys(sndFiles).length,
+      events: Object.keys(sndEvents).length, lang: Object.keys(allLang).length };
   },
   async boot() {
     try {
@@ -568,112 +740,182 @@ const RPack = {
       if (r.packs) console.log('[材质包] ' + r.packs + ' 个已启用，替换 ' + r.replaced + ' 张贴图');
     } catch (e) { console.warn('[材质包] 启动应用失败', e); }
   },
-  // ============ 模型类材质包（Xray 这类靠改方块模型生效的包）============
-  // 解析 zip 里的 blockstates/*.json 与 models/block/*.json，转成引擎的 VMODELS 格式：
-  // 模型按 parent 链合并 elements/textures，方块状态按 variants / multipart 转成引擎的选择表。
+  // 兼容旧调用：读取 zip 里的 blockstates 与所有模型 JSON
   async scanModelZip(buf, onProgress) {
-    const dv = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder();
-    let eocd = -1;
-    for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-    if (eocd < 0) throw new Error('不是有效的 zip');
-    const n = dv.getUint16(eocd + 10, true); let off = dv.getUint32(eocd + 16, true);
-    const entries = [];
-    for (let i = 0; i < n && off + 46 <= u8.length; i++) {
-      if (dv.getUint32(off, true) !== 0x02014b50) break;
-      const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), usize = dv.getUint32(off + 24, true);
-      const nlen = dv.getUint16(off + 28, true), elen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true);
-      const lho = dv.getUint32(off + 42, true);
-      const name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
-      off += 46 + nlen + elen + clen;
-      if ((/^assets\/minecraft\/blockstates\/.+\.json$/).test(name) || (/^assets\/minecraft\/models\/block\/.+\.json$/).test(name)) {
-        entries.push({ name, method, csize, usize, lho });
-      }
-    }
-    const bs = {}, models = {};
+    const P = await this.parsePackZip(buf), bs = {}, models = {};
     let done = 0;
-    for (const en of entries) {
-      if (en.usize > 2 * 1024 * 1024) continue;
-      const lnlen = dv.getUint16(en.lho + 26, true), lelen = dv.getUint16(en.lho + 28, true);
-      const start = en.lho + 30 + lnlen + lelen;
-      const raw = u8.subarray(start, start + en.csize);
-      let data = raw;
-      if (en.method === 8) {
-        data = null;
-        if (typeof DecompressionStream !== 'undefined') {
-          try { data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); } catch (e) { data = null; }
-        }
-        if (!data) { try { data = rpInflateRaw(raw); } catch (e) { data = null; } }
-        if (!data) continue;
-      } else if (en.method !== 0) continue;
-      let obj;
-      try { obj = JSON.parse(new TextDecoder().decode(data)); } catch (e) { continue; }
-      if (en.name.indexOf('/blockstates/') >= 0) bs[en.name] = obj; else models[en.name.replace(/^assets\/minecraft\//, '').replace(/\.json$/, '')] = obj;
-      if (onProgress && (++done % 40 === 0)) onProgress(done, entries.length);
-      if (done % 40 === 0) await new Promise((r) => setTimeout(r, 0));
+    for (const path in P.bs) {
+      if (P.bs[path].usize > 2 * 1024 * 1024) continue;
+      const obj = await this.zipJson(P.z, P.bs[path]); if (obj) bs[path] = obj;
+      if (onProgress && (++done % 30 === 0)) onProgress(done, P.counts.models + P.counts.bs);
+    }
+    for (const key in P.models) {
+      if (P.models[key].usize > 2 * 1024 * 1024) continue;
+      const obj = await this.zipJson(P.z, P.models[key]); if (obj) models[key] = obj;
+      if (onProgress && (++done % 30 === 0)) onProgress(done, P.counts.models + P.counts.bs);
+      if (done % 30 === 0) await new Promise((r) => setTimeout(r, 0));
     }
     return { bs, models };
   },
-  buildVMData(raw) {
+  buildVMData(raw, P) {
     if (!raw || !raw.bs || !raw.models) return null;
-    const models = raw.models;
+    const models = raw.models, TPL = window.RPACK_MODELS || {};
+    const baseModels = (typeof VM !== 'undefined' && VM.data && VM.data.models) || [];
+    const baseIn = {}; for (const m of baseModels) baseIn[m.name] = m;
+    const baseItems = (typeof VM !== 'undefined' && VM.data && VM.data.items) || {};
     const norm = (r) => String(r || '').replace(/^minecraft:/, '');
-    const mkey = (r) => { const n = norm(r); return n.indexOf('models/') === 0 ? n : 'models/' + n; };
+    const mkey = (r) => this.pkModelKey(r);
+    const lookup = (ns, path) => {
+      if (!P || !P.texLookup) return null;
+      let n = String(path || '').toLowerCase();
+      const tries = [n];
+      if (n.indexOf('block/') === 0) tries.push('blocks/' + n.slice(6)); else if (n.indexOf('blocks/') === 0) tries.push('block/' + n.slice(7));
+      if (n.indexOf('item/') === 0) tries.push('items/' + n.slice(5)); else if (n.indexOf('items/') === 0) tries.push('item/' + n.slice(6));
+      if (n.indexOf('/') < 0) tries.push('block/' + n, 'item/' + n);
+      for (const t of tries) { const e = P.texLookup[ns + ':' + t]; if (e) return e; }
+      return null;
+    };
+    const ctx = { refs: {}, texLookup: P && P.texLookup };
+    const tileFor = (fullRef, texs) => {
+      let t = fullRef, d = 0;
+      if (typeof t !== 'string') return null;
+      while (t && t[0] === '#' && d < 10) {
+        const nxt = texs && texs[t.slice(1)];
+        if (!nxt || nxt === t) return null;
+        t = nxt; d++;
+      }
+      if (!t || typeof t !== 'string' || t[0] === '#') return null;
+      let ns = 'minecraft', path = norm(t).replace(/^textures\//, '');
+      if (/^[a-z0-9_.-]+:/.test(path)) { const q = path.split(':'); ns = q[0].toLowerCase(); path = q[1]; }
+      path = path.replace(/^blocks\//, 'block/').replace(/^items\//, 'item/');
+      const parts = path.split('/'), base = parts[parts.length - 1], tiles = (window.ASSETS && ASSETS.tiles) || {};
+      let key = null;
+      if (ns === 'minecraft') {
+        const dir = parts.length === 2 ? parts[0] : null;
+        if (dir === 'block' || !dir) {
+          const cands = [base, this.alias(base)];
+          if (parts.length > 2) { const pre = base.replace(/_(top|side|bottom|front|end|inner|outer|overlay)$/i, ''); cands.push(pre); }
+          for (const c of cands) if (tiles[c] !== undefined) { key = c; break; }
+        } else if (dir === 'item') {
+          if (tiles['i_' + base] !== undefined) key = 'i_' + base;
+          else if (tiles[base] !== undefined) key = base;
+        }
+      }
+      if (key) { ctx.refs[key] = { ns, path }; return key; }
+      // 没有现成图块：只有 zip 里真的有这张贴图才建自定义图块
+      if (lookup(ns, path)) { const k = 'rp:' + ns + ':' + path; ctx.refs[k] = { ns, path }; return k; }
+      // 非方块/物品贴图但名字正好命中已有图块（少数旧包）
+      if (ns === 'minecraft' && tiles[base] !== undefined) return base;
+      return null;
+    };
     const memo = new Map();
     const resolve = (key, stack) => {
+      key = mkey(key);
       if (memo.has(key)) return memo.get(key);
-      const m = models[key];
-      if (!m) return { elements: [], textures: {}, ao: true };
-      const chain = (stack || []).concat(key);
-      let base = { elements: [], textures: {}, ao: true };
-      if (m.parent && chain.length < 10) {
-        const p = resolve(mkey(m.parent), chain);
-        base = { elements: p.elements, textures: Object.assign({}, p.textures), ao: p.ao };
+      const chain = stack || [];
+      if (chain.indexOf(key) >= 0 || chain.length > 12) return { elements: [], textures: {}, display: {}, ao: true };
+      const m = models[key] || TPL[key];
+      if (!m) {
+        const bm = baseIn[key];
+        if (bm) {
+          const o = { elements: bm.elements || [], textures: {}, display: bm.display || {}, ao: bm.ao !== false, compiledElements: true, gen: !!bm.gen, layers: bm.layers || null, name: key };
+          memo.set(key, o); return o;
+        }
+        return { elements: [], textures: {}, display: {}, ao: true };
       }
-      if (Array.isArray(m.elements)) base.elements = m.elements;
+      let base = { elements: [], textures: {}, display: {}, ao: true, gen: false, entity: false, compiledElements: false, tints: null, light: 'side' };
+      const par = m.parent ? norm(m.parent) : null;
+      if (par) {
+        if (par === 'builtin/generated') base.gen = true;
+        else if (par === 'builtin/entity') base.entity = true;
+        else {
+          const p = resolve(par, chain.concat(key));
+          if (p) {
+            base = Object.assign({}, p, { textures: Object.assign({}, p.textures), display: Object.assign({}, p.display), tints: p.tints || null });
+          }
+        }
+      }
+      if (Array.isArray(m.elements)) { base.elements = m.elements; base.compiledElements = false; }
       if (m.ambientocclusion !== undefined) base.ao = !!m.ambientocclusion;
       if (m.textures) for (const k in m.textures) base.textures[k] = m.textures[k];
+      if (m.display) for (const k in m.display) base.display[k] = m.display[k];
+      if (m.tints) base.tints = m.tints;
+      if (m.gui_light === 'front') base.light = 'front';
+      if (!m.elements && base.compiledElements) { /* 父级是原版烘焙模型：图形保留，只继承显示变换与子贴图覆盖 */ }
       memo.set(key, base); return base;
     };
-    const texName = (t, texs) => {
-      let d = 0;
-      while (t && t[0] === '#' && d < 8) { t = texs[t.slice(1)]; d++; }
-      if (!t) return null;
-      return norm(t).split('/').pop();
+    const convDisplay = (disp, fallback) => {
+      if (!disp || !Object.keys(disp).length) disp = (TPL[fallback] && TPL[fallback].display) || {};
+      const out = {};
+      for (const k in disp) {
+        const d = disp[k] || {};
+        out[k] = { r: d.rotation || d.r || [0, 0, 0], t: d.translation || d.t || [0, 0, 0], s: d.scale || d.s || [1, 1, 1] };
+      }
+      return out;
+    };
+    const normTints = (tints) => {
+      if (!Array.isArray(tints)) return null;
+      return tints.map((t) => {
+        if (typeof t === 'number') return { type: 'minecraft:constant', value: t };
+        if (t && typeof t === 'object') { const o = Object.assign({}, t); if (!o.type && o.value !== undefined) o.type = 'minecraft:constant'; return o; }
+        return null;
+      });
     };
     const conv = (key) => {
-      const r = resolve(key), els = [];
-      for (const el of (r.elements || [])) {
-        const e = { from: el.from, to: el.to };
-        if (el.rotation) e.rot = el.rotation;
-        if (el.shade === false) e.shade = false;
-        const fs = {};
-        for (const dn in (el.faces || {})) {
-          const f = el.faces[dn]; if (!f) continue;
-          const tex = texName(f.texture, r.textures); if (!tex) continue;
-          fs[dn] = { uv: f.uv || [0, 0, 16, 16], tex, cull: f.cullface || null, tint: -1, rot: f.rotation || 0 };
+      const r = resolve(key);
+      if (r.entity) return null;
+      const isGen = !!(r.gen && r.layers !== null) || !!r.gen;
+      if (isGen) {
+        const rawLayers = [], rawTints = [];
+        for (let i = 0; i < 5; i++) {
+          const v = r.textures['layer' + i]; if (!v) continue;
+          const tk = tileFor(v, r.textures); if (!tk) continue;
+          rawLayers.push(tk); rawTints.push(r.tints && r.tints[i] ? r.tints[i] : null);
         }
-        e.faces = fs;
-        if (Object.keys(fs).length) els.push(e);
+        if (!rawLayers.length) return null;
+        const tints = rawTints.some((x) => x) ? normTints(rawTints.map((x) => x || { type: 'minecraft:constant', value: 0xFFFFFF })) : (r.tints ? normTints(r.tints) : null);
+        return { name: key, ao: false, gen: true, light: 'front', layers: rawLayers, tints, display: convDisplay(r.display, 'item/generated') };
       }
-      // Xray 的方块模型是一层贴着方块边界的 0.5 像素薄壳：画出来只是线框，透视没有意义。
-      // 这里把“所有面都是薄片”的模型直接清空 —— 方块完全不可见，矿石/实体保持原样，才是真正的 X 光。
-      const thin = els.length > 0 && els.every((e) => {
-        const d = [e.to[0] - e.from[0], e.to[1] - e.from[1], e.to[2] - e.from[2]];
-        return Math.min(d[0], d[1], d[2]) <= 1.01 && Math.max(d[0], d[1], d[2]) >= 15;
-      });
-      return { name: key, ao: r.ao !== false, elements: thin ? [] : els };
+      let els = [];
+      if (r.compiledElements) {
+        els = (r.elements || []).map((e) => JSON.parse(JSON.stringify(e)));
+      } else {
+        for (const el of (r.elements || [])) {
+          const e = { from: el.from, to: el.to };
+          if (el.rotation) e.rot = el.rotation;
+          if (el.shade === false) e.shade = false;
+          const fs = {};
+          for (const dn in (el.faces || {})) {
+            const f = el.faces[dn]; if (!f) continue;
+            const tex = tileFor(f.texture, r.textures); if (!tex) continue;
+            fs[dn] = { uv: f.uv || [0, 0, 16, 16], tex, cull: f.cullface || null, tint: f.tintindex !== undefined ? f.tintindex : -1, rot: f.rotation || 0 };
+          }
+          e.faces = fs;
+          if (Object.keys(fs).length) els.push(e);
+        }
+        // Xray 的方块模型是一层贴着方块边界的 0.5 像素薄壳：清空后地块完全不可见，矿石/实体保持原样
+        const thin = els.length > 0 && els.every((e) => {
+          const d = [e.to[0] - e.from[0], e.to[1] - e.from[1], e.to[2] - e.from[2]];
+          return Math.min(d[0], d[1], d[2]) <= 1.01 && Math.max(d[0], d[1], d[2]) >= 15;
+        });
+        if (thin) { els = []; r.thin = true; }
+      }
+      return { name: key, ao: r.ao !== false, gen: false, light: r.light || 'side', elements: els, display: convDisplay(r.display, 'block/block'), tints: r.tints ? normTints(r.tints) : null };
     };
     const idx = new Map(), list = [];
     const get = (name) => {
+      name = mkey(name);
       if (idx.has(name)) return idx.get(name);
-      const i = list.length; idx.set(name, i); list.push(conv(name)); return i;
+      const c = conv(name);
+      if (!c) return -1;
+      const i = list.length; idx.set(name, i); list.push(c); return i;
     };
     const blocks = {};
     let matched = 0;
-    for (const path in raw.bs) {
-      const key = path.split('/').pop().replace(/\.json$/, '');
-      if (typeof BID !== 'undefined' && BID[key] === undefined) continue;
-      const item = raw.bs[path], out = {};
+    for (const id in raw.bs) {
+      if (typeof BID !== 'undefined' && BID[id] === undefined) continue;
+      const item = raw.bs[id], out = {};
+      if (!item) continue;
       if (item.variants) {
         const vars = [];
         for (const cond in item.variants) {
@@ -683,8 +925,8 @@ const RPack = {
           const arr = [];
           for (const v of arr0) {
             if (!v || !v.model) continue;
-            const name = mkey(v.model); if (!models[name]) continue;
-            arr.push({ m: get(name), x: v.x || 0, y: v.y || 0, uvlock: !!v.uvlock, w: v.weight || 1 });
+            const mi = get(v.model); if (mi < 0) continue;
+            arr.push({ m: mi, x: v.x || 0, y: v.y || 0, uvlock: !!v.uvlock, w: v.weight || 1 });
           }
           if (arr.length) vars.push([props, arr]);
         }
@@ -696,17 +938,254 @@ const RPack = {
           const arr = [];
           for (const v of arr0) {
             if (!v || !v.model) continue;
-            const name = mkey(v.model); if (!models[name]) continue;
-            arr.push({ m: get(name), x: v.x || 0, y: v.y || 0, uvlock: !!v.uvlock, w: v.weight || 1 });
+            const mi = get(v.model); if (mi < 0) continue;
+            arr.push({ m: mi, x: v.x || 0, y: v.y || 0, uvlock: !!v.uvlock, w: v.weight || 1 });
           }
           if (arr.length) mp.push([part.when || {}, arr]);
         }
         if (mp.length) out.multipart = mp;
       }
-      if (out.variants || out.multipart) { blocks[key] = out; matched++; }
+      if (out.variants || out.multipart) { blocks[id] = out; matched++; }
     }
-    if (!matched) return null;
-    return { models: list, blocks, count: matched };
+    // 物品模型：models/item/*.json；方块物品（内置 item.m 指向 block/xxx）也跟随包内 block 模型更新
+    const items = {}; let itemCount = 0;
+    const overrideItem = (ik, baseEnt, modelName) => {
+      const mi = get(modelName); if (mi < 0) return false;
+      const m = list[mi];
+      if (!(m && (m.gen ? (m.layers && m.layers.length) : (m.elements && m.elements.length)))) return false;
+      const ent = { m: mi };
+      const tints = m.tints || (baseEnt && baseEnt.tints) || null;
+      if (tints) ent.tints = tints;
+      if (baseEnt && baseEnt.special) ent.special = baseEnt.special;
+      items[ik] = ent; itemCount++;
+      return true;
+    };
+    for (const key in models) {
+      if (key.indexOf('item/') !== 0) continue;
+      const ik = key.slice(5);
+      if (!(ik in baseItems)) continue;
+      overrideItem(ik, baseItems[ik], key);
+    }
+    for (const ik in baseItems) {
+      if (items[ik]) continue;
+      const bm = baseModels[baseItems[ik].m];
+      if (!bm || !bm.name || bm.name.indexOf('block/') !== 0) continue;
+      if (models[bm.name]) overrideItem(ik, baseItems[ik], bm.name);
+    }
+    if (!matched && !itemCount) return null;
+    const vm = { models: list, blocks, items, count: matched + itemCount, blockCount: matched, itemCount, refs: ctx.refs, baseN: baseModels.length };
+    vm._refs = ctx.refs;
+    return vm;
+  },
+  // 把 parsePackZip 扫到的目录真正解成可存档、可渲染的数据（贴图覆盖图、模型、自定义图块、动画、界面、音效、语言）
+  async buildPackData(P, baseURL, onProgress) {
+    const z = P.z, prog = (phase, a, b) => { if (onProgress) try { onProgress(phase, a, b); } catch (e) { } };
+    let meta = null;
+    if (P.metaEn) meta = await this.zipJson(z, P.metaEn);
+    // 1) 模型 JSON
+    const raw = { bs: {}, models: {} };
+    let done = 0, tot = P.counts.models + P.counts.bs;
+    for (const key in P.models) {
+      const en = P.models[key]; if (en.usize > 2 * 1024 * 1024) continue;
+      const o = await this.zipJson(z, en); if (o) raw.models[key] = o;
+      if (++done % 20 === 0) { prog('models', done, tot); await new Promise((r) => setTimeout(r, 0)); }
+    }
+    for (const id in P.bs) {
+      const en = P.bs[id]; if (en.usize > 2 * 1024 * 1024) continue;
+      const o = await this.zipJson(z, en); if (o && (o.variants || o.multipart)) raw.bs[id] = o;
+      if (++done % 20 === 0) { prog('models', done, tot); await new Promise((r) => setTimeout(r, 0)); }
+    }
+    let vm = null, modelErr = null;
+    try { vm = (typeof VM !== 'undefined' && VM.ready) ? this.buildVMData(raw, P) : null; } catch (e) { modelErr = e; console.warn('模型解析失败', e); }
+    if (vm) { delete vm._refs; }
+    const refs = vm && vm.refs ? vm.refs : {};
+    // 2) 把模型引用到的贴图路径变成实际 zip 条目
+    const refByPath = {};
+    for (const key in refs) { const r = refs[key]; if (r) refByPath[r.ns + ':' + r.path.toLowerCase()] = key; }
+    const findRefKey = (ns, path) => {
+      if (refByPath[ns + ':' + path.toLowerCase()] !== undefined) return refByPath[ns + ':' + path.toLowerCase()];
+      const parts = path.split('/');
+      if (parts.length === 2) {
+        const alt = parts[0] === 'block' ? ['block', 'blocks'] : parts[0] === 'item' ? ['item', 'items'] : null;
+        if (alt) for (const d of alt) { const k = refByPath[ns + ':' + (d + '/' + parts[1]).toLowerCase()]; if (k !== undefined) return k; }
+      }
+      return undefined;
+    };
+    const IMG = window.RPACK_IMG_MAP || {};
+    const tileFiles = [], ctilesMeta = [], uiFiles = {};
+    const seenTile = {};
+    const parseMeta = async (pngPath) => {
+      const en = P.mcmeta[pngPath]; if (!en) return null;
+      const m = await this.zipJson(z, en); if (!m || !m.animation) return null;
+      const a = m.animation;
+      return { frametime: a.frametime || 1, interpolate: !!a.interpolate, frames: Array.isArray(a.frames) ? a.frames : null };
+    };
+    const pngInfo = async (en) => {
+      const b = await this.zipBytes(z, en); if (!b) return null;
+      const dim = this.pngSize(b);
+      return { bytes: b, w: dim ? dim[0] : 0, h: dim ? dim[1] : 0 };
+    };
+    const texFiles = Object.keys(P.texMap);
+    let ti = 0;
+    for (const full of texFiles) {
+      const en = P.texMap[full], m = full.match(/^assets\/([^/]+)\/textures\/(.+)\.png$/i); if (!m) continue;
+      const ns = m[1].toLowerCase(), relNo = m[2], rel = relNo + '.png', relNoKey = relNo.replace(/^blocks\//, 'block/').replace(/^items\//, 'item/'), relKey = relNoKey + '.png';
+      if (++ti % 50 === 0) { prog('textures', ti, texFiles.length); await new Promise((r) => setTimeout(r, 0)); }
+      // 2a) 模型引用的图块（含自定义新贴图）
+      const refKey0 = findRefKey(ns, relNo); const refKey = refKey0 !== undefined ? refKey0 : findRefKey(ns, relNoKey);
+      if (refKey !== undefined) {
+        const info = await pngInfo(en); if (!info) continue;
+        if (refKey.indexOf('rp:') === 0) {
+          const am = await parseMeta(full);
+          const srcFrames = am && am.frames ? am.frames.map((x) => (typeof x === 'object' && x) ? (x.index >>> 0) : (x >>> 0)) : null;
+          const w = info.w || 16, h = info.h || 16;
+          let frames = w > 0 ? Math.max(1, Math.floor(h / w)) : 1;
+          if (srcFrames && srcFrames.length) frames = srcFrames.length;
+          ctilesMeta.push({ key: refKey, path: full, blob: new Blob([info.bytes], { type: 'image/png' }), frames, srcFrames: frames > 1 ? srcFrames : null });
+        } else {
+          const tiles = window.ASSETS.tiles;
+          if (tiles[refKey] === undefined || seenTile[refKey]) continue;
+          seenTile[refKey] = true;
+          const am = await parseMeta(full);
+          const w = info.w || 16, h = info.h || 16;
+          let total = w > 0 ? Math.max(1, Math.floor(h / w)) : 1;
+          let srcFrames = null, frames = total;
+          if (am && am.frames && am.frames.length) {
+            srcFrames = am.frames.map((x) => (typeof x === 'object' && x) ? (x.index >>> 0) : (x >>> 0));
+            frames = srcFrames.length;
+          }
+          const maxF = (this._animsBase && this._animsBase[refKey]) || (((window.ASSETS.anims || {})[refKey]) || 1);
+          const framesCap = Math.min(frames, Math.max(1, maxF));
+          tileFiles.push({ path: full, tile: tiles[refKey], tileKey: refKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null });
+        }
+      }
+      // 2b) 没被模型显式引用、但路径恰好撞上已有方块/物品图块名的贴图（普通材质包）
+      if (ns === 'minecraft' && !refKey) {
+        const k = this.tileOf(full);
+        if (k >= 0) {
+          const dir = relNo.split('/')[0], parts = relNo.split('/');
+          const tileKey = Object.keys(window.ASSETS.tiles).find((x) => window.ASSETS.tiles[x] === k) || null;
+          if (tileKey && seenTile[tileKey]) { /* 已被模型引用过 */ }
+          else if (parts.length === 2 && (dir === 'block' || dir === 'blocks' || dir === 'item' || dir === 'items')) {
+            const info = await pngInfo(en);
+            if (info) {
+              const am = await parseMeta(full);
+              const w = info.w || 16, h = info.h || 16;
+              let total = w > 0 ? Math.max(1, Math.floor(h / w)) : 1;
+              let srcFrames = null, frames = total;
+              if (am && am.frames && am.frames.length) { srcFrames = am.frames.map((x) => (typeof x === 'object' && x) ? (x.index >>> 0) : (x >>> 0)); frames = srcFrames.length; }
+              const maxF = (this._animsBase && this._animsBase[tileKey]) || (((window.ASSETS.anims || {})[tileKey]) || 1);
+              const framesCap = Math.min(frames, Math.max(1, maxF));
+              // 避免同一图块被多张路径重复覆盖：保持 zip 中靠前/靠后一致，这里按出现顺序后到的忽略
+              if (!seenTile[tileKey]) { seenTile[tileKey] = true; tileFiles.push({ path: full, tile: k, tileKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null }); }
+            }
+          }
+        }
+      }
+      // 2c) 界面/实体/环境/字体外贴图（通过 RPACK_IMG_MAP 映射）
+      if (ns === 'minecraft') {
+        const keys = IMG[rel] || IMG[relKey] || (rel.indexOf('block/') === 0 ? IMG['blocks/' + rel.slice(6)] : rel.indexOf('blocks/') === 0 ? IMG['block/' + rel.slice(7)] : null) || IMG[relNo] || IMG[relNo.replace(/^blocks\//, 'block/').replace(/^items\//, 'item/')];
+        if (keys && keys.length) uiFiles[full] = { keys, en };
+      }
+    }
+    if (tileFiles.length || ctilesMeta.length) prog('textures', texFiles.length, texFiles.length);
+    // 3) 动画表（已有图块）
+    const anims = {}; let animCount = 0;
+    for (const f of tileFiles) {
+      const baseAnim = this._animsBase && this._animsBase[f.tileKey] ? this._animsBase[f.tileKey] : 0;
+      if (f.frames > 1) { anims[f.tileKey] = f.frames; animCount++; }
+      else if (baseAnim) { anims[f.tileKey] = 0; }
+    }
+    // 4) 覆盖图
+    let overlay = null;
+    if (tileFiles.length) {
+      prog('overlay', 0, tileFiles.length);
+      const base = this.base();
+      if (base) {
+        try { overlay = await this.buildOverlay(tileFiles.map((f) => ({ tile: f.tile, blob: f.blob, frames: f.frames, srcFrames: f.srcFrames })), base, (n, t) => prog('overlay', n, t)); } catch (e) { console.warn('覆盖图生成失败', e); }
+      }
+    }
+    // 5) 界面/实体/环境贴图 → data URL
+    const images = {}; let uiCount = 0;
+    let uiDone = 0; const uiTot = Object.keys(uiFiles).length;
+    for (const full in uiFiles) {
+      const u = uiFiles[full];
+      if (++uiDone % 20 === 0) { prog('ui', uiDone, uiTot); await new Promise((r) => setTimeout(r, 0)); }
+      const b = await this.zipBytes(z, u.en); if (!b) continue;
+      let im; try { im = await this.decode(new Blob([b], { type: 'image/png' })); } catch (e) { continue; }
+      const cw = Math.min(im.width || 16, 256), ch = Math.min(im.height || 16, 256);
+      let dataUrl = null;
+      try {
+        const c = document.createElement('canvas'); c.width = 16; c.height = 16;
+        const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
+        // 动画/多帧图只取第一帧（第一帧通常按原尺寸，动态界面这里不做逐帧动画）
+        x.drawImage(im, 0, 0, Math.min(16, im.width), Math.min(16, im.height), 0, 0, 16, 16);
+        dataUrl = c.toDataURL('image/png');
+      } catch (e) { dataUrl = null; }
+      if (im.close) im.close(); else if (im.src) URL.revokeObjectURL(im.src);
+      if (!dataUrl) continue;
+      for (const key of u.keys) { if (key in (window.ASSETS.images || {})) { images[key] = dataUrl; uiCount++; } }
+    }
+    // 6) 音效
+    const snd = [], sndEvents = {};
+    if (P.sndFiles && (P.counts.sound || P.soundsJsonEn)) {
+      let sj = null;
+      if (P.soundsJsonEn) sj = await this.zipJson(z, P.soundsJsonEn);
+      const fileIndex = {};
+      for (const nm in P.sndFiles) {
+        const en = P.sndFiles[nm]; if (en.usize > 6 * 1024 * 1024) continue;
+        if (onProgress) prog('sounds', snd.length, Object.keys(P.sndFiles).length);
+        const b = await this.zipBytes(z, en); if (!b) continue;
+        const low = nm.toLowerCase();
+        snd.push({ name: low, blob: new Blob([b], { type: 'audio/ogg' }) });
+        fileIndex[low] = low;
+      }
+      const eventNames = sj && typeof sj === 'object' ? Object.keys(sj) : [];
+      for (const ev of eventNames) {
+        const def = sj[ev]; if (!def || !Array.isArray(def.sounds)) continue;
+        const arr = [];
+        for (const s of def.sounds) {
+          const nm = typeof s === 'string' ? s : (s && s.name); if (!nm) continue;
+          const low = nm.toLowerCase(); if (!fileIndex[low]) continue;
+          arr.push({ name: low, volume: (s && s.volume !== undefined) ? s.volume : 1, pitch: (s && typeof s.pitch === 'number') ? s.pitch : 1, weight: (s && s.weight) || 1, type: s && s.type || null });
+        }
+        if (arr.length) sndEvents[ev] = arr;
+      }
+      // 没写 sounds.json 的资源包：给 event=文件名 兜底，方便 /playsound 或按路径播
+      if (!eventNames.length) for (const r of snd) sndEvents[r.name] = [{ name: r.name, volume: 1, pitch: 1, weight: 1 }];
+    }
+    // 7) 语言
+    let langs = null;
+    if (P.counts.lang) {
+      for (const code in P.langFiles) {
+        if (code !== 'zh_cn' && code !== 'en_us') continue;
+        const obj = await this.zipJson(z, P.langFiles[code]); if (!obj || typeof obj !== 'object') continue;
+        langs = langs || {}; langs[code] = obj;
+      }
+    }
+    // 8) pack.mcmeta / pack.png
+    let iconData = null;
+    if (P.iconEn && P.iconEn.usize <= 512 * 1024) {
+      const b = await this.zipBytes(z, P.iconEn);
+      if (b) { try { const im = await this.decode(new Blob([b], { type: 'image/png' })); const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d').drawImage(im, 0, 0, 64, 64); iconData = c.toDataURL('image/png'); if (im.close) im.close(); } catch (e) { } }
+    }
+    let packDesc = '', packFormat = 0;
+    if (meta && meta.pack) {
+      packFormat = typeof meta.pack.pack_format === 'number' ? meta.pack.pack_format : (Array.isArray(meta.pack.supported_formats) ? (meta.pack.supported_formats[0] | 0) : (typeof meta.pack.min_format === 'number' ? meta.pack.min_format : 0));
+      const d = meta.pack.description;
+      if (typeof d === 'string') packDesc = d;
+      else if (d && typeof d.text === 'string') packDesc = d.text;
+      else if (d) packDesc = JSON.stringify(d).replace(/[{}"]/g, '').slice(0, 80);
+    }
+    const stats = { tex: tileFiles.length, custom: ctilesMeta.length, anim: animCount + ctilesMeta.filter((c) => c.frames > 1).length,
+      models: vm ? (vm.count || 0) : 0, blocks: vm ? (vm.blockCount || 0) : 0, items: vm ? (vm.itemCount || 0) : 0,
+      ui: uiCount, sounds: snd.length, events: Object.keys(sndEvents).length, lang: langs ? Object.keys(langs.zh_cn || {}).length : 0,
+      format: packFormat, unsupported: { font: P.counts.font, particle: P.counts.particle, shader: P.counts.shader } };
+    const langKeys = langs && langs.zh_cn ? Object.keys(langs.zh_cn).length : 0;
+    const total = tileFiles.length + ctilesMeta.length + uiCount + snd.length + (vm ? (vm.count || 0) : 0) + langKeys;
+    return { vm, overlay, tileFiles, ctiles: ctilesMeta, anims: Object.keys(anims).length ? anims : null, images: uiCount ? images : null,
+      snd: snd.length ? snd : null, sndEvents: Object.keys(sndEvents).length ? sndEvents : null, langs, iconData, packDesc, packFormat,
+      meta, stats, total, modelErr, hadContent: !!(P.counts.png || P.counts.models || P.counts.bs || P.counts.sound || P.counts.lang) };
   },
   async makeVMBlob(vm) {
     const json = JSON.stringify(vm);
@@ -735,40 +1214,52 @@ const RPack = {
   },
   async applyModels(packs) {
     if (typeof VM === 'undefined' || !VM.ready) return 0;
-    let models = [], blocks = null;
+    if (!VM._rpBase) VM._rpBase = { n: VM.data.models.length, blocks: VM.data.blocks, items: Object.assign({}, VM.data.items || {}) };
+    const baseItems = VM._rpBase.items || {};
+    const baseN = VM._rpBase.n;
+    let list = [], outBlocks = null, outItems = null, total = 0;
     for (const p of (packs || [])) {
       if (!p.vm) continue;
       const d = await this.readVM(p);
-      if (d && d.blocks && Object.keys(d.blocks).length) { models = d.models || []; blocks = d.blocks; break; }
-    }
-    if (!VM._rpBase) VM._rpBase = { n: VM.data.models.length, blocks: VM.data.blocks };
-    VM.data.models.length = VM._rpBase.n;
-    for (const m of models) VM.data.models.push(m);
-    if (blocks) {
-      const base = VM._rpBase.n, out = {};
-      for (const k in blocks) {
-        const src = blocks[k], o = {};
-        if (src.variants) o.variants = src.variants.map(([c, arr]) => [c, arr.map((v) => Object.assign({}, v, { m: v.m + base }))]);
-        if (src.multipart) o.multipart = src.multipart.map(([w, arr]) => [w, arr.map((v) => Object.assign({}, v, { m: v.m + base }))]);
-        out[k] = o;
+      if (!d || (!d.blocks && !d.items)) continue;
+      const ms = d.models || [];
+      const off = baseN + list.length;
+      for (const m of ms) list.push(m);
+      if (d.blocks && Object.keys(d.blocks).length) {
+        if (!outBlocks) outBlocks = Object.assign({}, VM._rpBase.blocks || {});
+        for (const k in d.blocks) {
+          const src = d.blocks[k], o = {};
+          if (src.variants) o.variants = src.variants.map(([c, arr]) => [c, arr.map((v) => Object.assign({}, v, { m: v.m + off }))]);
+          if (src.multipart) o.multipart = src.multipart.map(([w, arr]) => [w, arr.map((v) => Object.assign({}, v, { m: v.m + off }))]);
+          outBlocks[k] = o;
+        }
+        total += Object.keys(d.blocks).length;
       }
-      VM.data.blocks = Object.assign({}, VM._rpBase.blocks, out);
-      this._vmOn = true;
-    } else {
-      VM.data.blocks = VM._rpBase.blocks;
-      this._vmOn = false;
+      if (d.items && Object.keys(d.items).length) {
+        if (!outItems) outItems = Object.assign({}, baseItems);
+        for (const ik in d.items) {
+          const src = d.items[ik]; if (!src || typeof src.m !== 'number') continue;
+          if (!(ik in baseItems)) continue;
+          const ent = Object.assign({}, src, { m: src.m + off });
+          outItems[ik] = ent;
+        }
+        total += Object.keys(d.items).length;
+      }
     }
+    VM.data.models.length = baseN;
+    for (const m of list) VM.data.models.push(m);
+    VM.data.blocks = outBlocks || VM._rpBase.blocks;
+    VM.data.items = outItems || baseItems;
+    this._vmOn = !!(outBlocks && Object.keys(outBlocks).length);
     VM.baked.clear();
     if (window.vmResetCache) window.vmResetCache();
-    // 模型透视包开启时自动打开内置「矿透视」轮廓：地形已隐藏，矿石会隔墙描边，
-    // 手机上也一眼能看到矿。关掉材质包时恢复玩家原来的开关。
     const g = window.game;
     if (g && typeof g.modSet === 'function') {
       if (this._vmOn && !this._oreSaved) { this._oreSaved = { on: g.modUse('ore') }; }
       if (this._vmOn) g.modSet('ore', true);
       else if (this._oreSaved) { g.modSet('ore', !!this._oreSaved.on); this._oreSaved = null; }
     }
-    return this._vmOn ? Object.keys(blocks).length : 0;
+    return total;
   },
   // 下载：带进度、超时、失败重试
   async download(v, onProgress) {
@@ -826,53 +1317,67 @@ const RPack = {
       return await this.blobDataUrl(await r.blob());
     } catch (e) { return ''; }
   },
+  async preparePack(buf, onProgress) {
+    const P = await this.parsePackZip(buf, (phase, a, b) => onProgress && onProgress(phase, a, b));
+    const c = P.counts;
+    if (!c.png && !c.models && !c.bs && !c.sound && !c.lang) {
+      if (c.font || c.particle || c.shader) throw new Error('这个包只含字体/粒子/着色器，当前引擎不能直接渲染');
+      throw new Error('里面没有能识别的原版材质（贴图、模型、界面、音效），确认是 Java 版资源包');
+    }
+    const data = await this.buildPackData(P, this.base(), onProgress);
+    const s = data.stats;
+    if (!data.total) {
+      if (data.modelErr) throw new Error('模型解析失败：' + (data.modelErr.message || data.modelErr));
+      if (c.models || c.bs) throw new Error('这是模型类材质包，但里面的方块名和游戏对不上，暂时不能转换');
+      if (c.font || c.particle || c.shader) throw new Error('这个包只含字体/粒子/着色器，当前引擎不能直接渲染');
+      throw new Error('里面没有能识别的原版材质（贴图、模型、界面、音效），确认是 Java 版资源包');
+    }
+    return data;
+  },
+  async makeLocalRec(baseRec, buf, size, data) {
+    const packed = data.vm ? await this.makeVMBlob(data.vm) : null;
+    const keepZip = await this.haveRoom(size);
+    const stats = data.stats || {};
+    const pureModel = !!(stats.models && !stats.tex && !stats.custom && !stats.ui && !stats.sounds);
+    const desc = this.statsText({ stats }) + (data.packDesc ? ' · ' + data.packDesc.slice(0, 48) : '');
+    const rec = Object.assign({}, baseRec, {
+      size, zip: keepZip ? buf : null,
+      overlay: data.overlay || null,
+      vm: packed ? packed.blob : null, vmGz: packed ? packed.gz : false,
+      model: pureModel, enabled: true, changed: Date.now(), count: data.total, stats,
+      ord: Date.now(),
+      ctiles: data.ctiles && data.ctiles.length ? data.ctiles : null,
+      anims: data.anims || null, images: data.images || null,
+      snd: data.snd || null, sndEvents: data.sndEvents || null, lang: data.langs || null,
+      packDesc: data.packDesc || '', packFormat: data.packFormat || 0, desc,
+      iconData: data.iconData || baseRec.iconData || '',
+    });
+    if (data.iconData) rec.icon = '';
+    await this.put(rec);
+    return rec;
+  },
   async installVersion(hit, v, onProgress) {
     const blob = await this.download(v, onProgress);
     if (blob.size > this.MAX) throw new Error('包太大（' + (blob.size / 1048576).toFixed(1) + 'MB，上限 60MB）');
     const buf = await blob.arrayBuffer();
-    const files = await this.unzipTextures(buf, (n2, seen) => onProgress && onProgress('zip', n2, seen));
-    let vm = null;
-    if (!files.length && this._modelEntries) {
-      const raw = await this.scanModelZip(buf, (n2, seen) => onProgress && onProgress('ov', n2, seen));
-      vm = this.buildVMData(raw);
-      if (!vm) throw new Error('这是模型类材质包，但里面的方块名和游戏对不上，暂时不能转换');
-    }
-    if (!files.length && !vm) throw new Error('这个版本里没有能识别的方块/物品贴图（可能是光影包或纯音效包）');
-    let iconData = await this.iconData(hit.icon);
-    if (!iconData && this._iconBlob) iconData = await this.blobDataUrl(this._iconBlob);
-    const overlay = vm ? null : await this.buildOverlay(files, this.base(), (n2, tt) => onProgress && onProgress('ov', n2, tt));
-    const packed = vm ? await this.makeVMBlob(vm) : null;
-    const keepZip = overlay ? await this.haveRoom(blob.size) : true;
-    const rec = {
-      id: hit.id, title: hit.title, slug: hit.slug, desc: hit.desc, icon: hit.icon || '', iconData,
-      author: hit.author, version: v.name, game: v.game, size: blob.size, zip: keepZip ? blob : null,
-      overlay: overlay || null, vm: packed ? packed.blob : null, vmGz: packed ? packed.gz : false, model: !!vm,
-      enabled: true, changed: Date.now(), count: vm ? vm.count : files.length, ord: Date.now(),
-    };
-    await this.put(rec);
+    const data = await this.preparePack(buf, onProgress);
+    let iconData = data.iconData || await this.iconData(hit.icon);
+    const rec = await this.makeLocalRec({
+      id: hit.id, title: hit.title, slug: hit.slug, desc: hit.desc, icon: hit.icon || '', iconData: iconData || '',
+      author: hit.author, version: v.name, game: v.game,
+    }, blob, blob.size, data);
     return rec;
   },
   async importFile(file, onProgress) {
     if (file.size > this.MAX) throw new Error('文件太大（上限 60MB）');
     const buf = await file.arrayBuffer();
-    const files = await this.unzipTextures(buf, (n2, seen) => onProgress && onProgress('zip', n2, seen));
-    let vm = null;
-    if (!files.length && this._modelEntries) {
-      const raw = await this.scanModelZip(buf, (n2, seen) => onProgress && onProgress('ov', n2, seen));
-      vm = this.buildVMData(raw);
-      if (!vm) throw new Error('这是模型类材质包，但里面的方块名和游戏对不上，暂时不能转换');
-    }
-    if (!files.length && !vm) throw new Error('里面没有能识别的方块/物品贴图（确认是 Java 版材质包）');
-    const overlay = vm ? null : await this.buildOverlay(files, this.base(), (n2, tt) => onProgress && onProgress('ov', n2, tt));
-    const packed = vm ? await this.makeVMBlob(vm) : null;
-    const keepZip = overlay ? await this.haveRoom(file.size) : true;
-    const rec = {
+    const data = await this.preparePack(buf, onProgress);
+    let iconData = data.iconData || '';
+    if (!iconData) { try { const raw = await this.zipBytes(this.zipOpen(buf), this.zipOpen(buf).byName['pack.png']); if (raw) iconData = await this.blobDataUrl(new Blob([raw], { type: 'image/png' })); } catch (e) { } }
+    const rec = await this.makeLocalRec({
       id: 'local_' + Date.now(), title: file.name.replace(/\.zip$/i, ''), slug: '',
-      desc: vm ? '模型包（已转换）' : '本地导入', icon: '', iconData: (await this.blobDataUrl(this._iconBlob)) || '', author: '', size: file.size,
-      zip: keepZip ? file : null, overlay: overlay || null, vm: packed ? packed.blob : null, vmGz: packed ? packed.gz : false, model: !!vm,
-      enabled: true, changed: Date.now(), count: vm ? vm.count : files.length, game: [], ord: Date.now(),
-    };
-    await this.put(rec);
+      desc: '', icon: '', iconData: iconData || '', author: '', game: [],
+    }, file, file.size, data);
     return rec;
   },
   // 导出：把原 zip 存到本机（换设备/换浏览器时转移用）
@@ -1159,7 +1664,7 @@ class PacksScreen extends MenuScreen {
         this.iconBox(c, p, r.x + 3, y + 1, 16);
         const sz = p.size ? (p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(p.size / 1024)) + 'KB') : '';
         const vv = p.version ? String(p.version).replace(p.title, '').trim() : '';
-        const cnt = p.model ? (p.count || 0) + ' 个模型' : (p.count || 0) + ' 张';
+        const cnt = RPack.countLabel(p);
         const right = [cnt, sz, vv].filter(Boolean).join('  ');
         const rw = Font.width(right);
         Font.draw(c, fitText(p.title, Math.max(30, r.w - 30 - rw - 48 - 6)), r.x + 23, y + 2, on ? '#FFFFA0' : '#FFFFFF');
@@ -1214,7 +1719,7 @@ class PacksScreen extends MenuScreen {
         this.iconBox(c, p, r.x + 3, y + 1, 16);
         Font.draw(c, fitText(p.title, 92), r.x + 23, y + 3, on ? '#FFFFA0' : '#FFFFFF');
         Font.draw(c, p.enabled ? '启用' : '停用', 122, y + 3, p.enabled ? '#7CFF7C' : '#9A9A9A');
-        const cnt = (p.count || 0) + (p.model ? '模' : '张');
+        const cnt = RPack.countLabel(p);
         Font.draw(c, cnt, r.x + r.w - 4 - Font.width(cnt), y + 3, '#8A8A8A');
         const sz = p.size ? (p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(p.size / 1024)) + 'KB') : '';
         if (sz) Font.draw(c, sz, r.x + r.w - 4 - Font.width(sz), y + 14, '#7FB7FF');
@@ -1236,7 +1741,7 @@ class PacksScreen extends MenuScreen {
     this.busy = p.enabled ? '正在应用…' : '正在恢复…'; this.layout();
     try {
       const r = await RPack.applyLive(true);
-      this.note = r.packs ? '已应用 ' + r.packs + ' 个（' + r.replaced + ' 张贴图）' : '已停用全部，恢复原版贴图';
+      this.note = r.packs ? ('已应用 ' + r.packs + ' 个（贴图 ' + r.replaced + '，模型 ' + (r.models || 0) + '，界面 ' + (r.images || 0) + '，音效 ' + (r.sounds || 0) + '）') : '已停用全部，恢复原版贴图';
     } catch (e) { this.note = '应用失败：' + (e.message || e) + '，重启后生效'; }
     this.busy = ''; this.layout();
     this.game.ui.message(this.note, '#55FF55');
@@ -1276,10 +1781,16 @@ class PacksScreen extends MenuScreen {
   async importOne(file) {
     this.busy = '正在读取…'; this.note = ''; this.layout();
     try {
-      const rec = await RPack.importFile(file, () => { this.busy = '正在识别贴图…'; this.layout(); });
+      const PH = { scan: '扫描压缩包…', models: '解析模型…', textures: '识别贴图…', overlay: '生成贴图覆盖图…', ui: '识别界面/实体贴图…', sounds: '解析音效…' };
+      let lastPh = '';
+      const onProg = (phase, a, b) => {
+        const txt = PH[phase] || '正在识别…';
+        if (txt !== lastPh) { lastPh = txt; this.busy = txt; this.layout(); }
+      };
+      const rec = await RPack.importFile(file, onProg);
       this.busy = '正在应用…'; this.layout();
       const r = await RPack.applyLive(true);
-      this.note = '已导入「' + rec.title + '」：识别 ' + rec.count + ' 张，应用 ' + r.replaced + ' 张';
+      this.note = '已导入「' + rec.title + '」：' + RPack.countLabel(rec) + '，已应用 ' + r.replaced + ' 张贴图/' + (r.models || 0) + ' 个模型';
       this.busy = ''; await this.refreshInstalled(); this.tab = 'installed'; this.isel = 0; this.layout();
       this.game.ui.message(this.note, '#55FF55');
     } catch (e) {
@@ -1393,7 +1904,7 @@ class PacksScreen extends MenuScreen {
         Font.draw(c, p.enabled ? '启用' : '停用', 146, y + 2, p.enabled ? '#7CFF7C' : '#9A9A9A');
         const vv = p.version ? String(p.version).replace(p.title, '').trim() : '';
         if (vv) Font.draw(c, fitText(vv, 62), 170, y + 2, '#9A9A9A');
-        Font.draw(c, p.model ? (p.count || 0) + ' 个模型' : (p.count || 0) + ' 张', 234, y + 2, '#8A8A8A');
+        Font.draw(c, fitText(RPack.countLabel(p), Math.max(20, w - 236)), 234, y + 2, '#8A8A8A');
         const sz = p.size ? (p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(p.size / 1024)) + 'KB') : '';
         Font.draw(c, sz, w - 10 - Font.width(sz), y + 11, '#7FB7FF');
         const dt = new Date(p.changed || Date.now());

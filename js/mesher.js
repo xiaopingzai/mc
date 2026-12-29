@@ -113,7 +113,8 @@ for (let i = 0; i < MAX_BLOCKS; i++) {
 const FLUID_INSET = 1 / 256;
 const ANIM_FRAMES = new Uint8Array(4096);
 function initAnimTable() {
-  for (const k in ASSETS.anims) ANIM_FRAMES[ASSETS.tiles[k]] = ASSETS.anims[k];
+  ANIM_FRAMES.fill(0);
+  for (const k in ASSETS.anims) if (ASSETS.tiles[k] !== undefined) ANIM_FRAMES[ASSETS.tiles[k]] = ASSETS.anims[k] || 0;
 }
 
 class MeshBuffer {

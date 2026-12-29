@@ -178,7 +178,11 @@ class NetClient {
       }
       case 'biomes': this.biomes = m.list.map((n) => Math.max(VB_BASE, vbiomeIndex(n))); break;
       // (the render distance again once in the game: the room service passes on a hello of its own, without it)
-      case 'login': this.eid = m.eid; this.enterWorld(m, true); this.sentRd = null; this.sendSettings(); break;
+      case 'login':
+        this.eid = m.eid; this.bridge = m.bridge === true; this.bridgeVersion = m.bridgeVersion || '';
+        this.enterWorld(m, true); this.sentRd = null; this.sendSettings();
+        if (this.bridge) { this._skinKey = null; this._stateSig = null; this.sendBridgeSkin(); this.sendBridgeState(true); }
+        break;
       case 'respawn': this.enterWorld(m, false); break;
       case 'pos': {
         const r = m.rel || {};
@@ -811,6 +815,30 @@ class NetClient {
   }
 }
 
+// ---- OpusBridge（Java 服）：把当前皮肤、血量、饥饿、模式同步给服务器 ----
+NetClient.prototype.sendBridgeSkin = function () {
+  if (!this.bridge || this._skinBusy) return;
+  const g = this.g;
+  if (typeof Skins === 'undefined' || !Skins.netSkin || !g || !g.player) return;
+  this._skinBusy = true;
+  try { this._skinKey = Skins.key(g); } catch (e) { }
+  Promise.resolve().then(() => Skins.netSkin(g)).then((sk) => {
+    this._skinBusy = false;
+    if (sk && sk.png && this.ws && this.ws.readyState === 1 && !this.closed) this.send({ t: 'skin', png: sk.png, slim: !!sk.slim });
+  }).catch(() => { this._skinBusy = false; });
+};
+NetClient.prototype.sendBridgeState = function (force) {
+  if (!this.bridge) return;
+  const g = this.g, p = g && g.player; if (!p || g.state !== 'play') return;
+  const mode = g.mode === 'adventure' ? 'adventure' : g.mode;
+  const hp = Math.max(0, Math.min(20, Math.round((+p.health || 0) * 100) / 100));
+  const food = Math.max(0, Math.min(20, Math.round(+p.food || 0)));
+  const sat = Math.max(0, Math.min(20, Math.round((+p.saturation || 0) * 100) / 100));
+  const sig = [mode, hp, food, sat].join('|');
+  if (!force && sig === this._stateSig) return;
+  this._stateSig = sig;
+  this.send({ t: 'state', mode, hp, food, sat });
+};
 // ---- windows: slot rules and the screen methods that send clicks ----
 // the result slot of the kinds shown as plain rows
 const NET_OUTPUT = { anvil: 2, grindstone: 2, smithing: 3, cartography_table: 2, stonecutter: 1, loom: 3 };
@@ -1765,18 +1793,18 @@ class DirectConnectScreen extends MenuScreen {
 }
 
 // 服务器开发指南：写在游戏里的开服步骤（Paper + OpusBridge），手机横屏、竖屏、桌面都分页显示
-const OPUSBRIDGE_JAR_NAME = 'OpusBridge-1.5.0.jar';
+const OPUSBRIDGE_JAR_NAME = 'OpusBridge-1.6.0.jar';
 const SERVER_GUIDE_ITEMS = [
   { k: 'p', t: '网页版 OpusMC 的玩家想进你自己的服务器，只要在 Paper 服务器上装一个 OpusBridge 插件，不用多开端口。' },
   { k: 'h', t: '一、准备什么' },
   { k: 'b', t: '服务端：Paper 26.2 或 26.3（Java 21 / 25 都能运行）' },
-  { k: 'b', t: '插件：OpusBridge-1.5.0.jar，点下面的「下载插件」保存' },
+  { k: 'b', t: '插件：OpusBridge-1.6.0.jar，点下面的「下载插件」保存' },
   { k: 'b', t: '端口：Java 玩家和网页玩家共用服务器原来那一个端口，server.properties 不用改' },
   { k: 'b', t: '网页端：20261227j 及以上（多人游戏 → Java 服务器）' },
   { k: 'h', t: '二、安装插件' },
   { k: 'n', t: '1. 打开服务器根目录里的 plugins 文件夹' },
   { k: 'n', t: '2. 有旧版 OpusBridge-*.jar 的话先删掉' },
-  { k: 'n', t: '3. 把 OpusBridge-1.5.0.jar 放进去' },
+  { k: 'n', t: '3. 把 OpusBridge-1.6.0.jar 放进去' },
   { k: 'n', t: '4. 重启整个服务器（面板服点「重启」）' },
   { k: 'n', t: '5. 控制台出现「共享端口模式已启动：对外仍然只有 xxx 这一个端口」就是成功了' },
   { k: 'n', t: '6. 游戏里输入 /opusbridge 或 /ob 可以查看网页桥状态' },
@@ -1800,7 +1828,7 @@ const SERVER_GUIDE_ITEMS = [
   { k: 'h', t: '五、常见问题' },
   { k: 'b', t: '连不上：先看控制台有没有 OpusBridge 启动提示、/ob 看状态；再确认地址没多空格，网页能访问服务器端口。' },
   { k: 'b', t: '插件没生效或自动停用：服务端必须是 Paper 26.2 / 26.3，1.12.2 等老版本用不了。' },
-  { k: 'b', t: '能进服但看不到生物、方块不同步：插件要用 1.5.0，网页端用最新版。' },
+  { k: 'b', t: '能进服但看不到生物、方块不同步：插件要用 1.6.0，网页端用最新版。' },
   { k: 'b', t: '提示服务器需要密码进不去：config.yml 的 password 必须留空。' },
   { k: 'b', t: '插件在哪下载：点本页的「下载插件」；想发给朋友可以点「复制下载地址」。' },
 ];
@@ -2844,6 +2872,7 @@ function netRecipe(o) {
 // the game mode on a server: an operator's switch (F3 + F4 / F3 + N, the pause menu) asks the server (/gamemode)
 Game.prototype.requestMode = function (m) {
   if (!this.net) { this.setMode(m); return; }
+  if (this.net.bridge) { this.net.chat('/gamemode ' + m); return; } // 自己的 OpusBridge 服务器：网页玩家可以切自己的模式
   if ((this.net.opLevel | 0) < 2) { this.ui.message('[调试]：无法切换游戏模式；没有权限', '#FF5555'); return; }
   this.net.chat('/gamemode ' + m);
 };

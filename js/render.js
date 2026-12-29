@@ -450,6 +450,16 @@ class Renderer {
         try { this.entityTex[k] = this.tex2D(this.images[k], rep.has(k)); n++; } catch (e) { delete this.entityTex[k]; }
       }
     }
+    for (const ck of ['grass_color', 'foliage_color']) {
+      if (!keys.includes(ck) || !this.images[ck]) continue;
+      try {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+        const x = c.getContext('2d'); x.drawImage(this.images[ck], 0, 0);
+        if (ck === 'grass_color') this.grassMap = x.getImageData(0, 0, 256, 256).data;
+        else this.foliageMap = x.getImageData(0, 0, 256, 256).data;
+        this._cmap = {};
+      } catch (e) { }
+    }
     if (keys.includes('clouds') && this.images.clouds) {
       try {
         const c = document.createElement('canvas'); c.width = 256; c.height = 256;

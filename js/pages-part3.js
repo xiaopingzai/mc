@@ -13847,7 +13847,208 @@ class StructureBlockScreen extends MenuScreen {
   }
   draw(ui) {
     if (this.bgDim) ui.dim(this.bgDim);
-    const c = ui.ctx, cx = ui.w / 2, p = this.panel || { x: cx - 158, y: 1, w: 316, h: 240 };
+    this.drawPanel(ui);
+    for (const w of this.widgets) ui.button(w);
+    this.drawFields(ui);
+    const p = this.panel(), cx = ui.w / 2;
+    Font.center(ui.ctx, STRUCT_MODE_CN[STRUCT_MODES[this.mode]] + '模式 · 原版结构方块', cx, p.y + 25, '#909090');
+    if (this.mode === 2) {
+      if (this.rows[0]) Font.center(ui.ctx, '最近：' + this.rows[0].name + '（' + this.rows[0].w + '×' + this.rows[0].h + '×' + this.rows[0].d + '）', cx, p.y + 137, '#808080');
+    }
+    for (const w of this.widgets) if (w.tip && ui.hit(w)) ui.tooltip(w.tip.map(t => ({ text: t })), ui.mouse.x, ui.mouse.y);
+  }
+  say(text, bad) { this.note = text; this.noteColor = bad ? '#FF6060' : '#A0A0A0'; }
+  setMode(i) {
+    if (i === this.mode) return;
+    this.mode = i;
+    const w = this.game.world, id = w.getBlock(this.x, this.y, this.z);
+    w.setMeta(this.x, this.y, this.z, Features.withProp(id, w.getMeta(this.x, this.y, this.z), 'mode', STRUCT_MODES[i]));
+    if (this.game.flushMesh) this.game.flushMesh();
+    this.layout();
+  }
+  back() { this.game.ui.close(); }
+  onEsc() { this.back(); }
+  close() { this.game.structBox = null; this.game.ui.hideInput(); }
+  dims() {
+    const ox = parseInt(this.ox, 10) || 0, oy = parseInt(this.oy, 10) || 0, oz = parseInt(this.oz, 10) || 0;
+    const sw = clamp(parseInt(this.w, 10) || 1, 1, 48), sh = clamp(parseInt(this.h, 10) || 1, 1, 48), sd = clamp(parseInt(this.d, 10) || 1, 1, 48);
+    return [ox, oy, oz, sw, sh, sd];
+  }
+  async doSave() {
+    const g = this.game, w = g.world;
+    try {
+      const [ox, oy, oz, sw, sh, sd] = this.dims();
+      const bx = this.x + ox, by = this.y + oy, bz = this.z + oz;
+      const blocks = new Array(sw * sh * sd).fill(null).map(() => [0, 0]); let noChunk = 0;
+      for (let j = 0; j < sh; j++) for (let k = 0; k < sd; k++) for (let i = 0; i < sw; i++) {
+        const X = bx + i, Y = by + j, Z = bz + k;
+        if (!w.getChunk(X >> 4, Z >> 4)) { noChunk++; continue; }
+        blocks[(j * sd + k) * sw + i] = [w.getBlock(X, Y, Z), w.getMeta(X, Y, Z)];
+      }
+      const data = SF.makeNbt({ w: sw, h: sh, d: sd, blocks });
+      const rec = await SF.put(this.name, data, sw, sh, sd);
+      STRUCT_CACHE.set(this.name, { w: sw, h: sh, d: sd, blocks });
+      this.say('已保存「' + this.name + '」（' + sw + '×' + sh + '×' + sd + '，' + (rec.size / 1024).toFixed(0) + ' KB，3 天后过期）' + (noChunk ? '，' + noChunk + ' 格未加载' : ''));
+      await this.refresh();
+    } catch (e) { this.say(e.message || String(e), true); }
+    Sound.click();
+  }
+  async resolve(name) {
+    let st = STRUCT_CACHE.get(name);
+    if (st) return st;
+    const rec = await SF.get(name);
+    const data = rec.data;
+    let buf = data;
+    if (new Uint8Array(data)[0] === 0x1f && new Uint8Array(data)[1] === 0x8b) buf = await sfGunzip(data);
+    st = SF.readNbt(buf);
+    STRUCT_CACHE.set(name, st);
+    return st;
+  }
+  async doLoad() {
+    const g = this.game, w = g.world;
+    try {
+      const st = await this.resolve(this.name);
+      const [ox, oy, oz] = this.dims();
+      const bx = this.x + ox, by = this.y + oy, bz = this.z + oz;
+      const rot = this.rot, ow = st.w, od = st.d;
+      const tw = (rot === 1 || rot === 3) ? od : ow, td = (rot === 1 || rot === 3) ? ow : od;
+      let placed = 0, skipped = 0;
+      for (let j = 0; j < st.h; j++) for (let i = 0; i < ow; i++) for (let k = 0; k < od; k++) {
+        let tx, tz;
+        if (rot === 1) { tx = k; tz = ow - 1 - i; }
+        else if (rot === 2) { tx = ow - 1 - i; tz = od - 1 - k; }
+        else if (rot === 3) { tx = od - 1 - k; tz = i; }
+        else { tx = i; tz = k; }
+        const X = bx + tx, Y = by + j, Z = bz + tz;
+        if (X < bx || Z < bz || X >= bx + tw || Z >= bz + td) continue;
+        if (!w.getChunk(X >> 4, Z >> 4)) { skipped++; continue; }
+        const cell = st.blocks[(j * od + k) * ow + i] || [0, 0];
+        if (w.setBlock(X, Y, Z, cell[0], cell[1], 2)) placed++;
+      }
+      if (g.flushMesh) g.flushMesh();
+      this.say('已加载「' + this.name + '」：' + placed + ' 格' + (skipped ? '（' + skipped + ' 格区块未加载）' : ''));
+    } catch (e) { this.say(e.message || String(e), true); }
+    Sound.click();
+  }
+  async doExport() {
+    try {
+      const r = await SF.exportFile(this.name);
+      this.say('已导出 ' + SF.safeName(this.name) + '.nbt（' + (r.gz / 1024).toFixed(0) + ' KB gzip）');
+    } catch (e) { this.say(e.message || String(e), true); }
+    Sound.click();
+  }
+  async doImport() {
+    try {
+      this.say('选择结构文件…');
+      const r = await SF.pickImport();
+      if (!r) return;
+      if (r.error) throw r.error;
+      const data = SF.makeNbt(r.struct);
+      const rec = await SF.put(r.name, data, r.struct.w, r.struct.h, r.struct.d);
+      this.name = r.name;
+      STRUCT_CACHE.set(r.name, r.struct);
+      this.say('已导入「' + r.name + '」（' + r.struct.w + '×' + r.struct.h + '×' + r.struct.d + '，' + (rec.size / 1024).toFixed(0) + ' KB）');
+      await this.refresh();
+      this.layout();
+    } catch (e) { this.say(e.message || String(e), true); }
+    Sound.click();
+  }
+}
+if (BID.structure_block !== undefined) BLOCKS[BID.structure_block].onUse = (g, x, y, z) => {
+  g.ui.open(new StructureBlockScreen(g, x, y, z));
+  return true;
+};
+
+// 结构方块界面里的"显示边界"：世界里的那个蓝色线框（game.js 每帧调）
+Game.prototype.drawStructBox = function () {
+  const b = this.structBox;
+  if (!b) return;
+  const r = this.renderer, v = [];
+  const x0 = b.x0, y0 = b.y0, z0 = b.z0, x1 = b.x1 + 1, y1 = b.y1 + 1, z1 = b.z1 + 1;
+  const L = (a, c) => v.push(a[0], a[1], a[2], 0.35, 0.7, 1, 1, c[0], c[1], c[2], 0.35, 0.7, 1, 1);
+  const c = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]];
+  for (let i = 0; i < 4; i++) { L(c[i], c[(i + 1) % 4]); L(c[i + 4], c[(i + 1) % 4 + 4]); L(c[i], c[i + 4]); }
+  r.gl.enable(r.gl.DEPTH_TEST);
+  r.drawLines(v, [0.35, 0.7, 1, 0.95]);
+};
+
+// ---- 更多“能放但不能用”的方块：潜影盒 / 末影箱 / 唱片机 / 拼图方块 -------------------------
+// 潜影盒：和箱子共用 27 格容器；方块实体按 chest 结构保存，破坏后 contents 仍随方块实体走。
+for (const k in BID) if (/_shulker_box$/.test(k) || k === 'shulker_box') {
+  BLOCKS[BID[k]].onUse = (g, x, y, z, t) => {
+    const be = g.getBlockEntity(x, y, z, 'chest');
+    g.ui.open(new ChestScreen(g, [be], BLOCKS[t.id].cn));
+    Sound.chest([x + 0.5, y + 0.5, z + 0.5], true);
+    return true;
+  };
+}
+if (BID.ender_chest !== undefined) BLOCKS[BID.ender_chest].onUse = (g, x, y, z) => {
+  if (!g.player.enderSlots) g.player.enderSlots = new Array(27).fill(null);
+  const be = { type: 'ender_chest', pos: [x, y, z], slots: g.player.enderSlots };
+  g.ui.open(new ChestScreen(g, [be], '末影箱'));
+  Sound.chest([x + 0.5, y + 0.5, z + 0.5], true);
+  return true;
+};
+if (BID.jukebox !== undefined) BLOCKS[BID.jukebox].onUse = (g, x, y, z) => {
+  const be = g.getBlockEntity(x, y, z, 'jukebox');
+  const held = g.player.inv.slots[g.player.inv.sel];
+  const disc = held && ITEMS[held.id] && /^music_disc_/.test(ITEMS[held.id].key || '');
+  if (disc) {
+    if (be.disc) g.dropItem(x + 0.5, y + 1, z + 0.5, be.disc);
+    be.disc = held; g.player.inv.slots[g.player.inv.sel] = null;
+    g.ui.message('已放入唱片：' + ITEMS[held.id].cn, '#AAAAAA');
+    Sound.click();
+  } else if (be.disc) {
+    g.dropItem(x + 0.5, y + 1, z + 0.5, be.disc); be.disc = null;
+    g.ui.message('已取出唱片', '#AAAAAA'); Sound.click();
+  } else g.ui.message('手里没有唱片', '#FF5555');
+  return true;
+};
+
+// 拼图方块：原版 1.16+ 的 Jigsaw GUI，可编辑 name / target / pool / final_state / joint。
+// 这里把值保存在方块实体里；结构引擎仍按模板生成，但玩家放置的拼图方块不再是“点了没反应”。
+class JigsawBlockScreen extends MenuScreen {
+  constructor(game, x, y, z) {
+    super(game, null);
+    this.x = x; this.y = y; this.z = z;
+    const be = game.getBlockEntity(x, y, z, 'jigsaw');
+    this.name = be.name || 'minecraft:empty';
+    this.target = be.target || 'minecraft:empty';
+    this.pool = be.pool || 'minecraft:empty';
+    this.final_state = be.final_state || 'minecraft:air';
+    this.joint = be.joint || 'aligned';
+    this.note = ''; this.field = null; this.fields = {};
+    this.bgDim = 0.3; this.blurBg = false;
+    this.layout();
+  }
+  layout() {
+    const u = this.game.ui, cx = u.w / 2, y0 = 34;
+    this.fields = {
+      name: { x: cx - 144, y: y0 + 10, w: 288, label: '名称', max: 64 },
+      target: { x: cx - 144, y: y0 + 42, w: 288, label: '目标', max: 64 },
+      pool: { x: cx - 144, y: y0 + 74, w: 288, label: '目标池', max: 64 },
+      final_state: { x: cx - 144, y: y0 + 106, w: 288, label: '最终状态', max: 64 },
+      joint: { x: cx - 144, y: y0 + 138, w: 288, label: '拼接类型（aligned / rollable）', max: 16 },
+    };
+    this.widgets = [
+      { x: cx - 144, y: y0 + 168, w: 140, h: 20, gold: true, label: '保存', onClick: () => this.save() },
+      { x: cx + 4, y: y0 + 168, w: 140, h: 20, label: '< 返回', onClick: () => this.back() },
+    ];
+  }
+  focus(k) {
+    const u = this.game.ui, b = this.fields[k]; if (!b) return;
+    this.field = k;
+    u.showInput(b.x + 4, b.y + 4, b.w - 8, 12, this[k], () => { this.field = null; u.hideInput(); }, {
+      onInput: (v) => { this[k] = v; }, onEsc: () => { this.field = null; u.hideInput(); }, max: b.max,
+    });
+  }
+  mouseDown(ui, mx, my, btn) {
+    for (const k in this.fields) { const r = this.fields[k]; if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) { this.focus(k); return; } }
+    super.mouseDown(ui, mx, my, btn);
+  }
+  draw(ui) {
+    if (this.bgDim) ui.dim(this.bgDim);
+    const c = ui.ctx, cx = ui.w / 2, p = { x: cx - 158, y: 1, w: 316, h: 240 };
     c.fillStyle = 'rgba(8,8,8,0.94)'; c.fillRect(p.x, p.y, p.w, p.h);
     c.strokeStyle = '#000'; c.lineWidth = 2; c.strokeRect(p.x + 1, p.y + 1, p.w - 2, p.h - 2);
     c.strokeStyle = '#5a5a5a'; c.lineWidth = 1; c.strokeRect(p.x + 2, p.y + 2, p.w - 4, p.h - 4);
@@ -13856,10 +14057,10 @@ class StructureBlockScreen extends MenuScreen {
       const r = this.fields[k];
       Font.draw(c, r.label, r.x, r.y - 9, '#A0A0A0');
       ui.nine(this.field === k ? 'text_field_hl' : 'text_field', r.x, r.y, r.w, r.h, 1);
-      if (this.field !== k) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + (r.h < 20 ? 3 : 4), '#E0E0E0');
+      if (this.field !== k) Font.draw(c, String(this[k] || ''), r.x + 4, r.y + 4, '#E0E0E0');
     }
     for (const w of this.widgets) ui.button(w);
-    if (this.note) Font.center(c, fitText(this.note, p.w - 8), cx, p.y + p.h - 10, '#A0A0A0');
+    if (this.note) Font.center(c, this.note, cx, p.y + p.h - 10, '#A0A0A0');
   }
   save() {
     const be = this.game.getBlockEntity(this.x, this.y, this.z, 'jigsaw');
@@ -25959,6 +26160,14 @@ window.VANILLA_PACKS = [{"id":"builtin:programmer_art","title":"Programmer Art",
 
 ;
 
+/* ===== js/rpackdata.js ===== */
+/* 由 .tools/gen_rpackdata.py 生成：原版资源包导入用的贴图映射与模型父模板（勿手改） */
+window.RPACK_IMG_MAP={"colormap/foliage.png":["foliage_color"],"colormap/grass.png":["grass_color"],"entity/banner/banner_base.png":["banner_base"],"entity/banner/base.png":["banner_pattern_base"],"entity/beacon/beacon_beam.png":["beacon_beam"],"entity/blaze/blaze.png":["blaze"],"entity/boat/acacia.png":["boat_acacia"],"entity/boat/bamboo.png":["boat_bamboo"],"entity/boat/birch.png":["boat_birch"],"entity/boat/cherry.png":["boat_cherry"],"entity/boat/dark_oak.png":["boat_dark_oak"],"entity/boat/jungle.png":["boat_jungle"],"entity/boat/mangrove.png":["boat_mangrove"],"entity/boat/oak.png":["boat_oak"],"entity/boat/pale_oak.png":["boat_pale_oak"],"entity/boat/poplar.png":["boat_poplar"],"entity/boat/spruce.png":["boat_spruce"],"entity/cat/cat_all_black.png":["cat_all_black"],"entity/cat/cat_black.png":["cat_black"],"entity/cat/cat_british_shorthair.png":["cat_british_shorthair"],"entity/cat/cat_calico.png":["cat_calico"],"entity/cat/cat_jellie.png":["cat_jellie"],"entity/cat/cat_persian.png":["cat_persian"],"entity/cat/cat_ragdoll.png":["cat_ragdoll"],"entity/cat/cat_red.png":["cat_red"],"entity/cat/cat_siamese.png":["cat_siamese"],"entity/cat/cat_tabby.png":["cat_tabby"],"entity/cat/cat_white.png":["cat_white"],"entity/chest/copper.png":["chest_copper"],"entity/chest/copper_exposed.png":["chest_copper_exposed"],"entity/chest/copper_exposed_left.png":["chest_copper_exposed_left"],"entity/chest/copper_exposed_right.png":["chest_copper_exposed_right"],"entity/chest/copper_left.png":["chest_copper_left"],"entity/chest/copper_oxidized.png":["chest_copper_oxidized"],"entity/chest/copper_oxidized_left.png":["chest_copper_oxidized_left"],"entity/chest/copper_oxidized_right.png":["chest_copper_oxidized_right"],"entity/chest/copper_right.png":["chest_copper_right"],"entity/chest/copper_weathered.png":["chest_copper_weathered"],"entity/chest/copper_weathered_left.png":["chest_copper_weathered_left"],"entity/chest/copper_weathered_right.png":["chest_copper_weathered_right"],"entity/chest/ender.png":["chest_ender"],"entity/chest/normal.png":["chest_normal"],"entity/chest/normal_left.png":["chest_left"],"entity/chest/normal_right.png":["chest_right"],"entity/chest/trapped.png":["chest_trapped"],"entity/chest/trapped_left.png":["chest_trapped_left"],"entity/chest/trapped_right.png":["chest_trapped_right"],"entity/chest_boat/acacia.png":["chest_boat_acacia"],"entity/chest_boat/bamboo.png":["chest_boat_bamboo"],"entity/chest_boat/birch.png":["chest_boat_birch"],"entity/chest_boat/cherry.png":["chest_boat_cherry"],"entity/chest_boat/dark_oak.png":["chest_boat_dark_oak"],"entity/chest_boat/jungle.png":["chest_boat_jungle"],"entity/chest_boat/mangrove.png":["chest_boat_mangrove"],"entity/chest_boat/oak.png":["chest_boat_oak"],"entity/chest_boat/pale_oak.png":["chest_boat_pale_oak"],"entity/chest_boat/poplar.png":["chest_boat_poplar"],"entity/chest_boat/spruce.png":["chest_boat_spruce"],"entity/chicken/chicken_temperate.png":["chicken"],"entity/conduit/base.png":["conduit_base"],"entity/copper_golem/copper_golem.png":["copper_golem"],"entity/copper_golem/copper_golem_exposed.png":["copper_golem_exposed"],"entity/copper_golem/copper_golem_oxidized.png":["copper_golem_oxidized"],"entity/copper_golem/copper_golem_weathered.png":["copper_golem_weathered"],"entity/cow/cow_temperate.png":["cow"],"entity/creeper/creeper.png":["creeper"],"entity/decorated_pot/decorated_pot_base.png":["decorated_pot_base"],"entity/decorated_pot/decorated_pot_side.png":["decorated_pot_side"],"entity/enchantment/enchanting_table_book.png":["enchanting_book"],"entity/end_crystal/end_crystal.png":["end_crystal"],"entity/end_crystal/end_crystal_beam.png":["end_crystal_beam"],"entity/end_portal/end_gateway_beam.png":["end_gateway_beam"],"entity/end_portal/end_portal.png":["end_portal_tex"],"entity/enderdragon/dragon.png":["dragon"],"entity/enderdragon/dragon_exploding.png":["dragon_exploding"],"entity/enderdragon/dragon_eyes.png":["dragon_eyes"],"entity/enderdragon/dragon_fireball.png":["dragon_fireball"],"entity/enderman/enderman.png":["enderman"],"entity/enderman/enderman_eyes.png":["enderman_eyes"],"entity/equipment/humanoid/chainmail.png":["armor_chainmail"],"entity/equipment/humanoid/copper.png":["armor_copper"],"entity/equipment/humanoid/diamond.png":["armor_diamond"],"entity/equipment/humanoid/gold.png":["armor_golden"],"entity/equipment/humanoid/iron.png":["armor_iron"],"entity/equipment/humanoid/leather.png":["armor_leather"],"entity/equipment/humanoid/leather_overlay.png":["armor_leather_overlay"],"entity/equipment/humanoid/netherite.png":["armor_netherite"],"entity/equipment/humanoid/turtle_scute.png":["armor_turtle"],"entity/equipment/humanoid_leggings/chainmail.png":["armor_chainmail_legs"],"entity/equipment/humanoid_leggings/copper.png":["armor_copper_legs"],"entity/equipment/humanoid_leggings/diamond.png":["armor_diamond_legs"],"entity/equipment/humanoid_leggings/gold.png":["armor_golden_legs"],"entity/equipment/humanoid_leggings/iron.png":["armor_iron_legs"],"entity/equipment/humanoid_leggings/leather.png":["armor_leather_legs"],"entity/equipment/humanoid_leggings/leather_overlay.png":["armor_leather_legs_overlay"],"entity/equipment/humanoid_leggings/netherite.png":["armor_netherite_legs"],"entity/equipment/wings/elytra.png":["elytra_wings"],"entity/fishing/fishing_hook.png":["fishing_hook"],"entity/ghast/ghast.png":["ghast"],"entity/ghast/ghast_shooting.png":["ghast_shooting"],"entity/hoglin/hoglin.png":["hoglin"],"entity/iron_golem/iron_golem.png":["iron_golem"],"entity/minecart/minecart.png":["minecart"],"entity/pig/pig_temperate.png":["pig"],"entity/piglin/piglin.png":["piglin"],"entity/piglin/zombified_piglin.png":["zombified_piglin"],"entity/player/wide/steve.png":["steve"],"entity/projectiles/arrow.png":["arrow_entity"],"entity/projectiles/arrow_spectral.png":["arrow_spectral"],"entity/projectiles/arrow_tipped.png":["arrow_tipped"],"entity/sheep/sheep.png":["sheep"],"entity/sheep/sheep_wool.png":["sheep_wool"],"entity/shield/base.png":["shield_base"],"entity/shield/shield_base.png":["shield_base"],"entity/shield/shield_base_nopattern.png":["shield_base"],"entity/shulker/shulker.png":["shulker"],"entity/shulker/shulker_black.png":["shulker_black"],"entity/shulker/shulker_blue.png":["shulker_blue"],"entity/shulker/shulker_brown.png":["shulker_brown"],"entity/shulker/shulker_cyan.png":["shulker_cyan"],"entity/shulker/shulker_gray.png":["shulker_gray"],"entity/shulker/shulker_green.png":["shulker_green"],"entity/shulker/shulker_light_blue.png":["shulker_light_blue"],"entity/shulker/shulker_light_gray.png":["shulker_light_gray"],"entity/shulker/shulker_lime.png":["shulker_lime"],"entity/shulker/shulker_magenta.png":["shulker_magenta"],"entity/shulker/shulker_orange.png":["shulker_orange"],"entity/shulker/shulker_pink.png":["shulker_pink"],"entity/shulker/shulker_purple.png":["shulker_purple"],"entity/shulker/shulker_red.png":["shulker_red"],"entity/shulker/shulker_white.png":["shulker_white"],"entity/shulker/shulker_yellow.png":["shulker_yellow"],"entity/skeleton/skeleton.png":["skeleton"],"entity/skeleton/wither_skeleton.png":["wither_skeleton"],"entity/slime/magmacube.png":["magma_cube"],"entity/spider/spider.png":["spider"],"entity/spider/spider_eyes.png":["spider_eyes"],"entity/strider/strider.png":["strider"],"entity/strider/strider_cold.png":["strider_cold"],"entity/trident/trident.png":["trident"],"entity/villager/profession/armorer.png":["vp_armorer"],"entity/villager/profession/butcher.png":["vp_butcher"],"entity/villager/profession/cartographer.png":["vp_cartographer"],"entity/villager/profession/cleric.png":["vp_cleric"],"entity/villager/profession/farmer.png":["vp_farmer"],"entity/villager/profession/fisherman.png":["vp_fisherman"],"entity/villager/profession/fletcher.png":["vp_fletcher"],"entity/villager/profession/leatherworker.png":["vp_leatherworker"],"entity/villager/profession/librarian.png":["vp_librarian"],"entity/villager/profession/mason.png":["vp_mason"],"entity/villager/profession/nitwit.png":["vp_nitwit"],"entity/villager/profession/shepherd.png":["vp_shepherd"],"entity/villager/profession/toolsmith.png":["vp_toolsmith"],"entity/villager/profession/weaponsmith.png":["vp_weaponsmith"],"entity/villager/type/desert.png":["vt_desert"],"entity/villager/type/jungle.png":["vt_jungle"],"entity/villager/type/plains.png":["vt_plains"],"entity/villager/type/savanna.png":["vt_savanna"],"entity/villager/type/snow.png":["vt_snow"],"entity/villager/type/swamp.png":["vt_swamp"],"entity/villager/type/taiga.png":["vt_taiga"],"entity/villager/villager.png":["villager"],"entity/zombie/zombie.png":["zombie"],"entity/zombie_villager/profession/armorer.png":["zvp_armorer"],"entity/zombie_villager/profession/butcher.png":["zvp_butcher"],"entity/zombie_villager/profession/cartographer.png":["zvp_cartographer"],"entity/zombie_villager/profession/cleric.png":["zvp_cleric"],"entity/zombie_villager/profession/farmer.png":["zvp_farmer"],"entity/zombie_villager/profession/fisherman.png":["zvp_fisherman"],"entity/zombie_villager/profession/fletcher.png":["zvp_fletcher"],"entity/zombie_villager/profession/leatherworker.png":["zvp_leatherworker"],"entity/zombie_villager/profession/librarian.png":["zvp_librarian"],"entity/zombie_villager/profession/mason.png":["zvp_mason"],"entity/zombie_villager/profession/nitwit.png":["zvp_nitwit"],"entity/zombie_villager/profession/shepherd.png":["zvp_shepherd"],"entity/zombie_villager/profession/toolsmith.png":["zvp_toolsmith"],"entity/zombie_villager/profession/weaponsmith.png":["zvp_weaponsmith"],"entity/zombie_villager/type/desert.png":["zvt_desert"],"entity/zombie_villager/type/jungle.png":["zvt_jungle"],"entity/zombie_villager/type/plains.png":["zvt_plains"],"entity/zombie_villager/type/savanna.png":["zvt_savanna"],"entity/zombie_villager/type/snow.png":["zvt_snow"],"entity/zombie_villager/type/swamp.png":["zvt_swamp"],"entity/zombie_villager/type/taiga.png":["zvt_taiga"],"entity/zombie_villager/zombie_villager.png":["zombie_villager"],"environment/celestial/moon/first_quarter.png":["moon2"],"environment/celestial/moon/full_moon.png":["moon4"],"environment/celestial/moon/new_moon.png":["moon0"],"environment/celestial/moon/third_quarter.png":["moon6"],"environment/celestial/moon/waning_crescent.png":["moon7"],"environment/celestial/moon/waning_gibbous.png":["moon5"],"environment/celestial/moon/waxing_crescent.png":["moon1"],"environment/celestial/moon/waxing_gibbous.png":["moon3"],"environment/celestial/sun.png":["sun"],"environment/clouds.png":["clouds"],"environment/end_sky.png":["end_sky"],"environment/rain.png":["rain"],"environment/snow.png":["snowfall"],"gui/book.png":["book_gui"],"gui/container/anvil.png":["gui_anvil"],"gui/container/beacon.png":["gui_beacon"],"gui/container/brewing_stand.png":["gui_brewing_stand"],"gui/container/cartography_table.png":["gui_cartography_table"],"gui/container/crafter.png":["gui_crafter"],"gui/container/crafting_table.png":["crafting_table"],"gui/container/creative_inventory/tab_inventory.png":["tab_inventory"],"gui/container/creative_inventory/tab_item_search.png":["tab_item_search"],"gui/container/creative_inventory/tab_items.png":["tab_items"],"gui/container/dispenser.png":["gui_dispenser"],"gui/container/enchanting_table.png":["gui_enchanting_table"],"gui/container/furnace.png":["furnace"],"gui/container/generic_54.png":["generic_54"],"gui/container/grindstone.png":["gui_grindstone"],"gui/container/hopper.png":["gui_hopper"],"gui/container/horse.png":["gui_horse"],"gui/container/inventory.png":["inventory"],"gui/container/loom.png":["gui_loom"],"gui/container/shulker_box.png":["gui_shulker_box"],"gui/container/smithing.png":["gui_smithing"],"gui/container/stonecutter.png":["gui_stonecutter"],"gui/container/villager.png":["villager_gui"],"gui/footer_separator.png":["footer_sep"],"gui/header_separator.png":["header_sep"],"gui/inworld_footer_separator.png":["inworld_footer_sep"],"gui/inworld_header_separator.png":["inworld_header_sep"],"gui/inworld_menu_background.png":["options_bg","menu_bg"],"gui/inworld_menu_list_background.png":["inworld_list_bg"],"gui/menu_background.png":["menu_bg"],"gui/menu_list_background.png":["menu_list_bg"],"gui/recipe_book.png":["recipe_book"],"gui/sprites/boss_bar/notched_10_background.png":["boss_n10_bg"],"gui/sprites/boss_bar/notched_10_progress.png":["boss_n10_fg"],"gui/sprites/boss_bar/red_background.png":["boss_bg","boss_red_bg"],"gui/sprites/boss_bar/red_progress.png":["boss_fg","boss_red_fg"],"gui/sprites/container/anvil/error.png":["anvil_error"],"gui/sprites/container/anvil/text_field.png":["anvil_text_field"],"gui/sprites/container/anvil/text_field_disabled.png":["anvil_text_field_disabled"],"gui/sprites/container/beacon/button.png":["beacon_button"],"gui/sprites/container/beacon/button_disabled.png":["beacon_button_disabled"],"gui/sprites/container/beacon/button_highlighted.png":["beacon_button_highlighted"],"gui/sprites/container/beacon/button_selected.png":["beacon_button_selected"],"gui/sprites/container/beacon/cancel.png":["beacon_cancel"],"gui/sprites/container/beacon/confirm.png":["beacon_confirm"],"gui/sprites/container/brewing_stand/brew_progress.png":["brewing_stand_brew_progress"],"gui/sprites/container/brewing_stand/bubbles.png":["brewing_stand_bubbles"],"gui/sprites/container/brewing_stand/fuel_length.png":["brewing_stand_fuel_length"],"gui/sprites/container/bundle/bundle_progressbar_border.png":["bundle_bundle_progressbar_border"],"gui/sprites/container/bundle/bundle_progressbar_fill.png":["bundle_bundle_progressbar_fill"],"gui/sprites/container/bundle/bundle_progressbar_full.png":["bundle_bundle_progressbar_full"],"gui/sprites/container/bundle/slot_background.png":["bundle_slot_background"],"gui/sprites/container/bundle/slot_highlight_back.png":["bundle_slot_highlight_back"],"gui/sprites/container/bundle/slot_highlight_front.png":["bundle_slot_highlight_front"],"gui/sprites/container/cartography_table/duplicated_map.png":["cartography_table_duplicated_map"],"gui/sprites/container/cartography_table/error.png":["cartography_table_error"],"gui/sprites/container/cartography_table/locked.png":["cartography_table_locked"],"gui/sprites/container/cartography_table/map.png":["cartography_table_map"],"gui/sprites/container/cartography_table/scaled_map.png":["cartography_table_scaled_map"],"gui/sprites/container/crafter/disabled_slot.png":["crafter_disabled_slot"],"gui/sprites/container/crafter/powered_redstone.png":["crafter_powered_redstone"],"gui/sprites/container/crafter/unpowered_redstone.png":["crafter_unpowered_redstone"],"gui/sprites/container/creative_inventory/scroller.png":["scroller"],"gui/sprites/container/creative_inventory/scroller_disabled.png":["scroller_disabled"],"gui/sprites/container/creative_inventory/tab_bottom_selected_1.png":["tab_bottom_selected_1"],"gui/sprites/container/creative_inventory/tab_bottom_selected_2.png":["tab_bottom_selected_2"],"gui/sprites/container/creative_inventory/tab_bottom_selected_3.png":["tab_bottom_selected_3"],"gui/sprites/container/creative_inventory/tab_bottom_selected_4.png":["tab_bottom_selected_4"],"gui/sprites/container/creative_inventory/tab_bottom_selected_5.png":["tab_bottom_selected_5"],"gui/sprites/container/creative_inventory/tab_bottom_selected_6.png":["tab_bottom_selected_6"],"gui/sprites/container/creative_inventory/tab_bottom_selected_7.png":["tab_bottom_selected_7"],"gui/sprites/container/creative_inventory/tab_bottom_unselected_1.png":["tab_bottom_unselected_1"],"gui/sprites/container/creative_inventory/tab_bottom_unselected_2.png":["tab_bottom_unselected_2"],"gui/sprites/container/creative_inventory/tab_bottom_unselected_3.png":["tab_bottom_unselected_3"],"gui/sprites/container/creative_inventory/tab_bottom_unselected_4.png":["tab_bottom_unselected_4"],"gui/sprites/container/creative_inventory/tab_bottom_unselected_5.png":["tab_bottom_unselected_5"],"gui/sprites/container/creative_inventory/tab_bottom_unselected_6.png":["tab_bottom_unselected_6"],"gui/sprites/container/creative_inventory/tab_bottom_unselected_7.png":["tab_bottom_unselected_7"],"gui/sprites/container/creative_inventory/tab_top_selected_1.png":["tab_top_selected_1"],"gui/sprites/container/creative_inventory/tab_top_selected_2.png":["tab_top_selected_2"],"gui/sprites/container/creative_inventory/tab_top_selected_3.png":["tab_top_selected_3"],"gui/sprites/container/creative_inventory/tab_top_selected_4.png":["tab_top_selected_4"],"gui/sprites/container/creative_inventory/tab_top_selected_5.png":["tab_top_selected_5"],"gui/sprites/container/creative_inventory/tab_top_selected_6.png":["tab_top_selected_6"],"gui/sprites/container/creative_inventory/tab_top_selected_7.png":["tab_top_selected_7"],"gui/sprites/container/creative_inventory/tab_top_unselected_1.png":["tab_top_unselected_1"],"gui/sprites/container/creative_inventory/tab_top_unselected_2.png":["tab_top_unselected_2"],"gui/sprites/container/creative_inventory/tab_top_unselected_3.png":["tab_top_unselected_3"],"gui/sprites/container/creative_inventory/tab_top_unselected_4.png":["tab_top_unselected_4"],"gui/sprites/container/creative_inventory/tab_top_unselected_5.png":["tab_top_unselected_5"],"gui/sprites/container/creative_inventory/tab_top_unselected_6.png":["tab_top_unselected_6"],"gui/sprites/container/creative_inventory/tab_top_unselected_7.png":["tab_top_unselected_7"],"gui/sprites/container/enchanting_table/enchantment_slot.png":["enchanting_table_enchantment_slot"],"gui/sprites/container/enchanting_table/enchantment_slot_disabled.png":["enchanting_table_enchantment_slot_disabled"],"gui/sprites/container/enchanting_table/enchantment_slot_highlighted.png":["enchanting_table_enchantment_slot_highlighted"],"gui/sprites/container/enchanting_table/level_1.png":["enchanting_table_level_1"],"gui/sprites/container/enchanting_table/level_1_disabled.png":["enchanting_table_level_1_disabled"],"gui/sprites/container/enchanting_table/level_2.png":["enchanting_table_level_2"],"gui/sprites/container/enchanting_table/level_2_disabled.png":["enchanting_table_level_2_disabled"],"gui/sprites/container/enchanting_table/level_3.png":["enchanting_table_level_3"],"gui/sprites/container/enchanting_table/level_3_disabled.png":["enchanting_table_level_3_disabled"],"gui/sprites/container/furnace/burn_progress.png":["burn_progress"],"gui/sprites/container/furnace/lit_progress.png":["lit_progress"],"gui/sprites/container/grindstone/error.png":["grindstone_error"],"gui/sprites/container/horse/chest_slots.png":["horse_chest_slots"],"gui/sprites/container/inventory/effect_background.png":["effect_bg"],"gui/sprites/container/inventory/effect_background_ambient.png":["effect_bg_ambient"],"gui/sprites/container/loom/error.png":["loom_error"],"gui/sprites/container/loom/pattern.png":["loom_pattern"],"gui/sprites/container/loom/pattern_highlighted.png":["loom_pattern_highlighted"],"gui/sprites/container/loom/pattern_selected.png":["loom_pattern_selected"],"gui/sprites/container/loom/scroller.png":["loom_scroller"],"gui/sprites/container/loom/scroller_disabled.png":["loom_scroller_disabled"],"gui/sprites/container/slot.png":["slot_frame"],"gui/sprites/container/slot/amethyst_shard.png":["slot_amethyst_shard"],"gui/sprites/container/slot/axe.png":["slot_axe"],"gui/sprites/container/slot/banner.png":["slot_banner"],"gui/sprites/container/slot/banner_pattern.png":["slot_banner_pattern"],"gui/sprites/container/slot/boots.png":["slot_boots"],"gui/sprites/container/slot/brewing_fuel.png":["slot_brewing_fuel"],"gui/sprites/container/slot/chestplate.png":["slot_chestplate"],"gui/sprites/container/slot/diamond.png":["slot_diamond"],"gui/sprites/container/slot/dye.png":["slot_dye"],"gui/sprites/container/slot/emerald.png":["slot_emerald"],"gui/sprites/container/slot/helmet.png":["slot_helmet"],"gui/sprites/container/slot/hoe.png":["slot_hoe"],"gui/sprites/container/slot/horse_armor.png":["slot_horse_armor"],"gui/sprites/container/slot/ingot.png":["slot_ingot"],"gui/sprites/container/slot/lapis_lazuli.png":["slot_lapis_lazuli"],"gui/sprites/container/slot/leggings.png":["slot_leggings"],"gui/sprites/container/slot/llama_armor.png":["slot_llama_armor"],"gui/sprites/container/slot/nautilus_armor.png":["slot_nautilus_armor"],"gui/sprites/container/slot/nautilus_armor_inventory.png":["slot_nautilus_armor_inventory"],"gui/sprites/container/slot/pickaxe.png":["slot_pickaxe"],"gui/sprites/container/slot/potion.png":["slot_potion"],"gui/sprites/container/slot/quartz.png":["slot_quartz"],"gui/sprites/container/slot/redstone_dust.png":["slot_redstone_dust"],"gui/sprites/container/slot/saddle.png":["slot_saddle"],"gui/sprites/container/slot/shield.png":["slot_shield"],"gui/sprites/container/slot/shovel.png":["slot_shovel"],"gui/sprites/container/slot/smithing_template_armor_trim.png":["slot_smithing_template_armor_trim"],"gui/sprites/container/slot/smithing_template_netherite_upgrade.png":["slot_smithing_template_netherite_upgrade"],"gui/sprites/container/slot/spear.png":["slot_spear"],"gui/sprites/container/slot/sword.png":["slot_sword"],"gui/sprites/container/smithing/error.png":["smithing_error"],"gui/sprites/container/stonecutter/recipe.png":["stonecutter_recipe"],"gui/sprites/container/stonecutter/recipe_highlighted.png":["stonecutter_recipe_highlighted"],"gui/sprites/container/stonecutter/recipe_selected.png":["stonecutter_recipe_selected"],"gui/sprites/container/stonecutter/scroller.png":["stonecutter_scroller"],"gui/sprites/container/stonecutter/scroller_disabled.png":["stonecutter_scroller_disabled"],"gui/sprites/container/villager/experience_bar_background.png":["vxp_bg"],"gui/sprites/container/villager/experience_bar_current.png":["vxp_cur"],"gui/sprites/container/villager/experience_bar_result.png":["vxp_res"],"gui/sprites/container/villager/out_of_stock.png":["out_of_stock"],"gui/sprites/container/villager/scroller.png":["v_scroller"],"gui/sprites/container/villager/scroller_disabled.png":["v_scroller_dis"],"gui/sprites/container/villager/trade_arrow.png":["trade_arrow"],"gui/sprites/container/villager/trade_arrow_out_of_stock.png":["trade_arrow_out"],"gui/sprites/hud/air.png":["air"],"gui/sprites/hud/air_bursting.png":["air_bursting"],"gui/sprites/hud/air_empty.png":["air_empty"],"gui/sprites/hud/armor_empty.png":["armor_empty"],"gui/sprites/hud/armor_full.png":["armor_full"],"gui/sprites/hud/armor_half.png":["armor_half"],"gui/sprites/hud/crosshair.png":["crosshair"],"gui/sprites/hud/crosshair_attack_indicator_background.png":["attack_bg"],"gui/sprites/hud/crosshair_attack_indicator_full.png":["attack_full"],"gui/sprites/hud/crosshair_attack_indicator_progress.png":["attack_progress"],"gui/sprites/hud/effect_background.png":["effect_bg"],"gui/sprites/hud/effect_background_ambient.png":["effect_bg_ambient"],"gui/sprites/hud/experience_bar_background.png":["xp_bg"],"gui/sprites/hud/experience_bar_progress.png":["xp_fg"],"gui/sprites/hud/food_empty.png":["food_empty"],"gui/sprites/hud/food_empty_hunger.png":["food_empty_hunger"],"gui/sprites/hud/food_full.png":["food_full"],"gui/sprites/hud/food_full_hunger.png":["food_full_hunger"],"gui/sprites/hud/food_half.png":["food_half"],"gui/sprites/hud/food_half_hunger.png":["food_half_hunger"],"gui/sprites/hud/heart/absorbing_full.png":["heart_absorbing_full"],"gui/sprites/hud/heart/absorbing_full_blinking.png":["heart_absorbing_full_blinking"],"gui/sprites/hud/heart/absorbing_half.png":["heart_absorbing_half"],"gui/sprites/hud/heart/absorbing_half_blinking.png":["heart_absorbing_half_blinking"],"gui/sprites/hud/heart/absorbing_hardcore_full.png":["heart_absorbing_hardcore_full"],"gui/sprites/hud/heart/absorbing_hardcore_full_blinking.png":["heart_absorbing_hardcore_full_blinking"],"gui/sprites/hud/heart/absorbing_hardcore_half.png":["heart_absorbing_hardcore_half"],"gui/sprites/hud/heart/absorbing_hardcore_half_blinking.png":["heart_absorbing_hardcore_half_blinking"],"gui/sprites/hud/heart/container.png":["heart_container"],"gui/sprites/hud/heart/container_blinking.png":["heart_container_blinking","heart_container_blink"],"gui/sprites/hud/heart/container_hardcore.png":["heart_container_hardcore"],"gui/sprites/hud/heart/container_hardcore_blinking.png":["heart_container_hardcore_blinking"],"gui/sprites/hud/heart/frozen_full.png":["heart_frozen_full"],"gui/sprites/hud/heart/frozen_full_blinking.png":["heart_frozen_full_blinking"],"gui/sprites/hud/heart/frozen_half.png":["heart_frozen_half"],"gui/sprites/hud/heart/frozen_half_blinking.png":["heart_frozen_half_blinking"],"gui/sprites/hud/heart/frozen_hardcore_full.png":["heart_frozen_hardcore_full"],"gui/sprites/hud/heart/frozen_hardcore_full_blinking.png":["heart_frozen_hardcore_full_blinking"],"gui/sprites/hud/heart/frozen_hardcore_half.png":["heart_frozen_hardcore_half"],"gui/sprites/hud/heart/frozen_hardcore_half_blinking.png":["heart_frozen_hardcore_half_blinking"],"gui/sprites/hud/heart/full.png":["heart_full"],"gui/sprites/hud/heart/full_blinking.png":["heart_full_blinking","heart_full_blink"],"gui/sprites/hud/heart/half.png":["heart_half"],"gui/sprites/hud/heart/half_blinking.png":["heart_half_blinking","heart_half_blink"],"gui/sprites/hud/heart/hardcore_full.png":["heart_hardcore_full"],"gui/sprites/hud/heart/hardcore_full_blinking.png":["heart_hardcore_full_blinking"],"gui/sprites/hud/heart/hardcore_half.png":["heart_hardcore_half"],"gui/sprites/hud/heart/hardcore_half_blinking.png":["heart_hardcore_half_blinking"],"gui/sprites/hud/heart/poisoned_full.png":["heart_poisoned_full","heart_poison_full"],"gui/sprites/hud/heart/poisoned_full_blinking.png":["heart_poisoned_full_blinking"],"gui/sprites/hud/heart/poisoned_half.png":["heart_poisoned_half"],"gui/sprites/hud/heart/poisoned_half_blinking.png":["heart_poisoned_half_blinking"],"gui/sprites/hud/heart/poisoned_hardcore_full.png":["heart_poisoned_hardcore_full"],"gui/sprites/hud/heart/poisoned_hardcore_full_blinking.png":["heart_poisoned_hardcore_full_blinking"],"gui/sprites/hud/heart/poisoned_hardcore_half.png":["heart_poisoned_hardcore_half"],"gui/sprites/hud/heart/poisoned_hardcore_half_blinking.png":["heart_poisoned_hardcore_half_blinking"],"gui/sprites/hud/heart/vehicle_container.png":["heart_vehicle_container"],"gui/sprites/hud/heart/vehicle_full.png":["heart_vehicle_full"],"gui/sprites/hud/heart/vehicle_half.png":["heart_vehicle_half"],"gui/sprites/hud/heart/withered_full.png":["heart_withered_full"],"gui/sprites/hud/heart/withered_full_blinking.png":["heart_withered_full_blinking"],"gui/sprites/hud/heart/withered_half.png":["heart_withered_half"],"gui/sprites/hud/heart/withered_half_blinking.png":["heart_withered_half_blinking"],"gui/sprites/hud/heart/withered_hardcore_full.png":["heart_withered_hardcore_full"],"gui/sprites/hud/heart/withered_hardcore_full_blinking.png":["heart_withered_hardcore_full_blinking"],"gui/sprites/hud/heart/withered_hardcore_half.png":["heart_withered_hardcore_half"],"gui/sprites/hud/heart/withered_hardcore_half_blinking.png":["heart_withered_hardcore_half_blinking"],"gui/sprites/hud/hotbar.png":["hotbar"],"gui/sprites/hud/hotbar_attack_indicator_background.png":["attack_bg"],"gui/sprites/hud/hotbar_attack_indicator_progress.png":["attack_progress"],"gui/sprites/hud/hotbar_offhand_left.png":["hotbar_offhand_left"],"gui/sprites/hud/hotbar_offhand_right.png":["hotbar_offhand_left"],"gui/sprites/hud/hotbar_selection.png":["hotbar_sel"],"gui/sprites/hud/jump_bar_background.png":["jump_bar_bg"],"gui/sprites/hud/jump_bar_cooldown.png":["jump_bar_cooldown"],"gui/sprites/hud/jump_bar_progress.png":["jump_bar_progress"],"gui/sprites/icon/accessibility.png":["icon_accessibility"],"gui/sprites/icon/language.png":["icon_language"],"gui/sprites/recipe_book/button.png":["rb_button"],"gui/sprites/recipe_book/button_highlighted.png":["rb_button_hl"],"gui/sprites/recipe_book/filter_disabled.png":["rb_filter_disabled"],"gui/sprites/recipe_book/filter_disabled_highlighted.png":["rb_filter_disabled_hl"],"gui/sprites/recipe_book/filter_enabled.png":["rb_filter_enabled"],"gui/sprites/recipe_book/filter_enabled_highlighted.png":["rb_filter_enabled_hl"],"gui/sprites/recipe_book/page_backward.png":["rb_page_backward"],"gui/sprites/recipe_book/page_backward_highlighted.png":["rb_page_backward_hl"],"gui/sprites/recipe_book/page_forward.png":["rb_page_forward"],"gui/sprites/recipe_book/page_forward_highlighted.png":["rb_page_forward_hl"],"gui/sprites/recipe_book/slot_craftable.png":["rb_slot_craftable"],"gui/sprites/recipe_book/slot_many_craftable.png":["rb_slot_many_craftable"],"gui/sprites/recipe_book/slot_many_uncraftable.png":["rb_slot_many_uncraftable"],"gui/sprites/recipe_book/slot_uncraftable.png":["rb_slot_uncraftable"],"gui/sprites/recipe_book/tab.png":["rb_tab"],"gui/sprites/recipe_book/tab_selected.png":["rb_tab_selected"],"gui/sprites/server_list/join.png":["wl_join"],"gui/sprites/server_list/join_highlighted.png":["wl_join_hl"],"gui/sprites/widget/button.png":["button"],"gui/sprites/widget/button_disabled.png":["button_dis"],"gui/sprites/widget/button_highlighted.png":["button_hl"],"gui/sprites/widget/page_backward.png":["widget_page_backward","rb_page_backward"],"gui/sprites/widget/page_backward_highlighted.png":["widget_page_backward_highlighted","rb_page_backward_hl"],"gui/sprites/widget/page_forward.png":["widget_page_forward","rb_page_forward"],"gui/sprites/widget/page_forward_highlighted.png":["widget_page_forward_highlighted","rb_page_forward_hl"],"gui/sprites/widget/scroller.png":["scroller","wscroller"],"gui/sprites/widget/scroller_background.png":["wscroller_bg"],"gui/sprites/widget/slider.png":["slider"],"gui/sprites/widget/slider_handle.png":["slider_handle"],"gui/sprites/widget/slider_handle_highlighted.png":["slider_handle_hl"],"gui/sprites/widget/tab.png":["tab"],"gui/sprites/widget/tab_highlighted.png":["tab_hl"],"gui/sprites/widget/tab_selected.png":["tab_sel"],"gui/sprites/widget/tab_selected_highlighted.png":["tab_sel_hl"],"gui/sprites/widget/text_field.png":["text_field"],"gui/sprites/widget/text_field_highlighted.png":["text_field_hl"],"gui/tab_header_background.png":["tab_header_bg"],"misc/nausea.png":["nausea"],"misc/powder_snow_outline.png":["powder_snow_outline"],"misc/pumpkinblur.png":["pumpkinblur"],"misc/shadow.png":["shadow"],"misc/spyglass_scope.png":["spyglass_scope"],"misc/underwater.png":["underwater"],"misc/unknown_server.png":["unknown_server"],"misc/vignette.png":["vignette"],"mob_effect/absorption.png":["eff_absorption"],"mob_effect/bad_omen.png":["eff_bad_omen"],"mob_effect/blindness.png":["eff_blindness"],"mob_effect/breath_of_the_nautilus.png":["eff_breath_of_the_nautilus"],"mob_effect/conduit_power.png":["eff_conduit_power"],"mob_effect/darkness.png":["eff_darkness"],"mob_effect/dolphins_grace.png":["eff_dolphins_grace"],"mob_effect/fire_resistance.png":["eff_fire_resistance"],"mob_effect/glowing.png":["eff_glowing"],"mob_effect/haste.png":["eff_haste"],"mob_effect/health_boost.png":["eff_health_boost"],"mob_effect/hero_of_the_village.png":["eff_hero_of_the_village"],"mob_effect/hunger.png":["eff_hunger"],"mob_effect/infested.png":["eff_infested"],"mob_effect/instant_damage.png":["eff_instant_damage"],"mob_effect/instant_health.png":["eff_instant_health"],"mob_effect/invisibility.png":["eff_invisibility"],"mob_effect/jump_boost.png":["eff_jump_boost"],"mob_effect/levitation.png":["eff_levitation"],"mob_effect/luck.png":["eff_luck"],"mob_effect/mining_fatigue.png":["eff_mining_fatigue"],"mob_effect/nausea.png":["eff_nausea"],"mob_effect/night_vision.png":["eff_night_vision"],"mob_effect/oozing.png":["eff_oozing"],"mob_effect/poison.png":["eff_poison"],"mob_effect/raid_omen.png":["eff_raid_omen"],"mob_effect/regeneration.png":["eff_regeneration"],"mob_effect/resistance.png":["eff_resistance"],"mob_effect/saturation.png":["eff_saturation"],"mob_effect/slow_falling.png":["eff_slow_falling"],"mob_effect/slowness.png":["eff_slowness"],"mob_effect/speed.png":["eff_speed"],"mob_effect/strength.png":["eff_strength"],"mob_effect/trial_omen.png":["eff_trial_omen"],"mob_effect/unluck.png":["eff_unluck"],"mob_effect/water_breathing.png":["eff_water_breathing"],"mob_effect/weakness.png":["eff_weakness"],"mob_effect/weaving.png":["eff_weaving"],"mob_effect/wind_charged.png":["eff_wind_charged"],"mob_effect/wither.png":["eff_wither"]};
+window.RPACK_MODELS={"block/big_dripleaf":{"parent":"block/block","textures":{"top":"minecraft:block/big_dripleaf_top","stem":"minecraft:block/big_dripleaf_stem","side":"minecraft:block/big_dripleaf_side","tip":"minecraft:block/big_dripleaf_tip","particle":"block/big_dripleaf_top"},"elements":[{"from":[0,15,0],"to":[16,15,16],"shade_direction_override":"up","faces":{"down":{"uv":[0,16,16,0],"texture":"#top"},"up":{"uv":[0,0,16,16],"texture":"#top"}}},{"from":[0,11,0],"to":[16,15,0.002],"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,4],"texture":"#tip","cullface":"north"},"south":{"uv":[16,0,0,4],"texture":"#tip"}}},{"from":[0,11,0],"to":[0.002,15,16],"shade_direction_override":"up","faces":{"east":{"uv":[16,0,0,4],"texture":"#side"},"west":{"uv":[0,0,16,4],"texture":"#side","cullface":"west"}}},{"from":[15.998,11,0],"to":[16,15,16],"shade_direction_override":"up","faces":{"east":{"uv":[16,0,0,4],"texture":"#side","cullface":"east"},"west":{"uv":[0,0,16,4],"texture":"#side"}}},{"from":[5,0,12],"to":[11,15,12],"rotation":{"origin":[8,8,12],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[3,0,14,16],"texture":"#stem"},"south":{"uv":[3,0,14,16],"texture":"#stem"}}},{"from":[5,0,12],"to":[11,15,12],"rotation":{"origin":[8,8,12],"axis":"y","angle":-45,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[3,0,14,16],"texture":"#stem"},"south":{"uv":[3,0,14,16],"texture":"#stem"}}}]},"block/block":{"gui_light":"side","display":{"gui":{"rotation":[30,225,0],"translation":[0,0,0],"scale":[0.625,0.625,0.625]},"ground":{"rotation":[0,0,0],"translation":[0,3,0],"scale":[0.25,0.25,0.25]},"fixed":{"rotation":[0,0,0],"translation":[0,0,0],"scale":[0.5,0.5,0.5]},"on_shelf":{"rotation":[0,180,0],"translation":[0,0,0],"scale":[1,1,1]},"thirdperson_righthand":{"rotation":[75,45,0],"translation":[0,2.5,0],"scale":[0.375,0.375,0.375]},"firstperson_righthand":{"rotation":[0,45,0],"translation":[0,0,0],"scale":[0.4,0.4,0.4]},"firstperson_lefthand":{"rotation":[0,225,0],"translation":[0,0,0],"scale":[0.4,0.4,0.4]}}},"block/button":{"textures":{"particle":"#texture"},"elements":[{"from":[5,0,6],"to":[11,2,10],"faces":{"down":{"uv":[5,6,11,10],"texture":"#texture","cullface":"down"},"up":{"uv":[5,6,11,10],"texture":"#texture"},"north":{"uv":[5,14,11,16],"texture":"#texture"},"south":{"uv":[5,14,11,16],"texture":"#texture"},"west":{"uv":[6,14,10,16],"texture":"#texture"},"east":{"uv":[6,14,10,16],"texture":"#texture"}}}]},"block/button_inventory":{"parent":"block/block","textures":{"particle":"#texture"},"elements":[{"from":[5,6,6],"to":[11,10,10],"faces":{"down":{"uv":[5,6,11,10],"texture":"#texture"},"up":{"uv":[5,10,11,6],"texture":"#texture"},"north":{"uv":[5,12,11,16],"texture":"#texture"},"south":{"uv":[5,12,11,16],"texture":"#texture"},"west":{"uv":[6,12,10,16],"texture":"#texture"},"east":{"uv":[6,12,10,16],"texture":"#texture"}}}]},"block/button_pressed":{"textures":{"particle":"#texture"},"elements":[{"from":[5,0,6],"to":[11,1.02,10],"faces":{"down":{"uv":[5,6,11,10],"texture":"#texture","cullface":"down"},"up":{"uv":[5,6,11,10],"texture":"#texture"},"north":{"uv":[5,14,11,15],"texture":"#texture"},"south":{"uv":[5,14,11,15],"texture":"#texture"},"west":{"uv":[6,14,10,15],"texture":"#texture"},"east":{"uv":[6,14,10,15],"texture":"#texture"}}}]},"block/calibrated_sculk_sensor":{"parent":"block/block","gui_light":"front","display":{"gui":{"rotation":[30,45,0],"translation":[0,0,0],"scale":[0.625,0.625,0.625]},"head":{"rotation":[0,-180,0],"translation":[0,0,0],"scale":[1,1,1]},"thirdperson_lefthand":{"rotation":[75,-45,0],"translation":[0,2.5,0],"scale":[0.375,0.375,0.375]}},"textures":{"amethyst":"block/calibrated_sculk_sensor_amethyst","bottom":"block/sculk_sensor_bottom","side":"block/sculk_sensor_side","calibrated_side":"block/calibrated_sculk_sensor_input_side","tendrils":"block/sculk_sensor_tendril_inactive","top":"block/calibrated_sculk_sensor_top","particle":"block/sculk_sensor_bottom"},"elements":[{"from":[0,0,0],"to":[16,8,16],"faces":{"north":{"uv":[0,8,16,16],"texture":"#side","cullface":"north"},"east":{"uv":[0,8,16,16],"texture":"#side","cullface":"east"},"south":{"uv":[0,8,16,16],"texture":"#calibrated_side","cullface":"south"},"west":{"uv":[0,8,16,16],"texture":"#side","cullface":"west"},"up":{"uv":[0,0,16,16],"texture":"#top"},"down":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"down"}}},{"from":[-1,8,3],"to":[7,16,3],"rotation":{"angle":45,"axis":"y","origin":[3,12,3]},"faces":{"north":{"uv":[4,8,12,16],"texture":"#tendrils"},"south":{"uv":[12,8,4,16],"texture":"#tendrils"}}},{"from":[9,8,3],"to":[17,16,3],"rotation":{"angle":-45,"axis":"y","origin":[13,12,3]},"faces":{"north":{"uv":[12,8,4,16],"texture":"#tendrils"},"south":{"uv":[4,8,12,16],"texture":"#tendrils"}}},{"from":[9,8,13],"to":[17,16,13],"rotation":{"angle":45,"axis":"y","origin":[13,12,13]},"faces":{"north":{"uv":[12,8,4,16],"texture":"#tendrils"},"south":{"uv":[4,8,12,16],"texture":"#tendrils"}}},{"from":[-1,8,13],"to":[7,16,13],"rotation":{"angle":-45,"axis":"y","origin":[3,12,13]},"faces":{"north":{"uv":[4,8,12,16],"texture":"#tendrils"},"south":{"uv":[12,8,4,16],"texture":"#tendrils"}}},{"from":[8,8,0],"to":[8,20,16],"rotation":{"angle":45,"axis":"y","origin":[8,9,8],"rescale":true},"shade_direction_override":"up","faces":{"east":{"uv":[0,4,16,16],"texture":"#amethyst"},"west":{"uv":[0,4,16,16],"texture":"#amethyst"}}},{"from":[0,8,8],"to":[16,20,8],"rotation":{"angle":45,"axis":"y","origin":[8,9,8],"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[0,4,16,16],"texture":"#amethyst"},"south":{"uv":[0,4,16,16],"texture":"#amethyst"}}}]},"block/carpet":{"parent":"block/thin_block","textures":{"particle":"#wool"},"elements":[{"from":[0,0,0],"to":[16,1,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#wool","cullface":"down"},"up":{"uv":[0,0,16,16],"texture":"#wool"},"north":{"uv":[0,15,16,16],"texture":"#wool","cullface":"north"},"south":{"uv":[0,15,16,16],"texture":"#wool","cullface":"south"},"west":{"uv":[0,15,16,16],"texture":"#wool","cullface":"west"},"east":{"uv":[0,15,16,16],"texture":"#wool","cullface":"east"}}}]},"block/coral_fan":{"ambientocclusion":false,"textures":{"particle":"#fan"},"elements":[{"from":[8,0,0],"to":[24,0,16],"rotation":{"origin":[8,0,0],"axis":"z","angle":22.5,"rescale":false},"shade_direction_override":"up","faces":{"up":{"uv":[0,0,16,16],"texture":"#fan","rotation":90},"down":{"uv":[0,16,16,0],"texture":"#fan","rotation":270}}},{"from":[-8,0,0],"to":[8,0,16],"rotation":{"origin":[8,0,0],"axis":"z","angle":-22.5,"rescale":false},"shade_direction_override":"up","faces":{"up":{"uv":[0,0,16,16],"texture":"#fan","rotation":270},"down":{"uv":[0,16,16,0],"texture":"#fan","rotation":90}}},{"from":[0,0,8],"to":[16,0,24],"rotation":{"origin":[0,0,8],"axis":"x","angle":-22.5,"rescale":false},"shade_direction_override":"up","faces":{"up":{"uv":[16,16,0,0],"texture":"#fan"},"down":{"uv":[16,0,0,16],"texture":"#fan"}}},{"from":[0,0,-8],"to":[16,0,8],"rotation":{"origin":[0,0,8],"axis":"x","angle":22.5,"rescale":false},"shade_direction_override":"up","faces":{"up":{"uv":[0,0,16,16],"texture":"#fan"},"down":{"uv":[0,16,16,0],"texture":"#fan"}}}]},"block/coral_wall_fan":{"ambientocclusion":false,"textures":{"particle":"#fan"},"elements":[{"from":[0,8,0],"to":[16,8,16],"rotation":{"origin":[8,8,14],"axis":"x","angle":22.5,"rescale":true},"shade_direction_override":"up","faces":{"up":{"uv":[0,0,16,16],"texture":"#fan"},"down":{"uv":[16,16,0,0],"texture":"#fan"}}},{"from":[0,8,0],"to":[16,8,16],"rotation":{"origin":[8,8,14],"axis":"x","angle":-22.5,"rescale":true},"shade_direction_override":"up","faces":{"up":{"uv":[0,0,16,16],"texture":"#fan"},"down":{"uv":[16,16,0,0],"texture":"#fan"}}}]},"block/crafter":{"parent":"block/block","textures":{"bottom":"block/crafter_bottom","top":"block/crafter_top","north":"block/crafter_north","south":"block/crafter_south","west":"block/crafter_west","east":"block/crafter_east","particle":"#north"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"down"},"up":{"uv":[0,0,16,16],"rotation":180,"texture":"#top","cullface":"up"},"north":{"uv":[0,0,16,16],"texture":"#north","cullface":"north"},"south":{"uv":[0,0,16,16],"texture":"#south","cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#west","cullface":"west"},"east":{"uv":[0,0,16,16],"texture":"#east","cullface":"east"}}}]},"block/crafter_crafting":{"parent":"block/crafter_triggered","textures":{"top":"block/crafter_top_crafting","north":"block/crafter_north_crafting","east":"block/crafter_east_crafting","west":"block/crafter_west_crafting"}},"block/crafter_triggered":{"parent":"block/crafter","textures":{"top":"block/crafter_top_triggered","south":"block/crafter_south_triggered","west":"block/crafter_west_triggered","east":"block/crafter_east_triggered"}},"block/crop":{"ambientocclusion":false,"textures":{"particle":"#crop"},"elements":[{"from":[4,-1,0],"to":[4,15,16],"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#crop"},"east":{"uv":[16,0,0,16],"texture":"#crop"}}},{"from":[12,-1,0],"to":[12,15,16],"shade_direction_override":"up","faces":{"west":{"uv":[16,0,0,16],"texture":"#crop"},"east":{"uv":[0,0,16,16],"texture":"#crop"}}},{"from":[0,-1,4],"to":[16,15,4],"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#crop"},"south":{"uv":[16,0,0,16],"texture":"#crop"}}},{"from":[0,-1,12],"to":[16,15,12],"shade_direction_override":"up","faces":{"north":{"uv":[16,0,0,16],"texture":"#crop"},"south":{"uv":[0,0,16,16],"texture":"#crop"}}}]},"block/cross":{"ambientocclusion":false,"textures":{"particle":"#cross"},"elements":[{"from":[0.8,0,8],"to":[15.2,16,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#cross"},"south":{"uv":[0,0,16,16],"texture":"#cross"}}},{"from":[8,0,0.8],"to":[8,16,15.2],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#cross"},"east":{"uv":[0,0,16,16],"texture":"#cross"}}}]},"block/cross_emissive":{"ambientocclusion":false,"textures":{"particle":"#cross"},"elements":[{"from":[0.8,0,8],"to":[15.2,16,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#cross"},"south":{"uv":[0,0,16,16],"texture":"#cross"}}},{"from":[8,0,0.8],"to":[8,16,15.2],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#cross"},"east":{"uv":[0,0,16,16],"texture":"#cross"}}},{"from":[0.8,0,8],"to":[15.2,16,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","light_emission":15,"faces":{"north":{"uv":[0,0,16,16],"texture":"#cross_emissive"},"south":{"uv":[0,0,16,16],"texture":"#cross_emissive"}}},{"from":[8,0,0.8],"to":[8,16,15.2],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","light_emission":15,"faces":{"west":{"uv":[0,0,16,16],"texture":"#cross_emissive"},"east":{"uv":[0,0,16,16],"texture":"#cross_emissive"}}}]},"block/cube":{"parent":"block/block","elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"texture":"#down","cullface":"down"},"up":{"texture":"#up","cullface":"up"},"north":{"texture":"#north","cullface":"north"},"south":{"texture":"#south","cullface":"south"},"west":{"texture":"#west","cullface":"west"},"east":{"texture":"#east","cullface":"east"}}}]},"block/cube_all":{"parent":"block/cube","textures":{"particle":"#all","down":"#all","up":"#all","north":"#all","east":"#all","south":"#all","west":"#all"}},"block/cube_all_inner_faces":{"parent":"block/cube_all","elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"north":{"uv":[0,0,16,16],"texture":"#all","cullface":"north"},"east":{"uv":[0,0,16,16],"texture":"#all","cullface":"east"},"south":{"uv":[0,0,16,16],"texture":"#all","cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#all","cullface":"west"},"up":{"uv":[0,0,16,16],"texture":"#all","cullface":"up"},"down":{"uv":[0,0,16,16],"texture":"#all","cullface":"down"}}},{"from":[15.998,0.002,0.002],"to":[0.002,15.998,15.998],"faces":{"north":{"uv":[16,0,0,16],"texture":"#all","cullface":"south"},"east":{"uv":[16,0,0,16],"texture":"#all","cullface":"west"},"south":{"uv":[16,0,0,16],"texture":"#all","cullface":"north"},"west":{"uv":[16,0,0,16],"texture":"#all","cullface":"east"},"up":{"uv":[16,0,0,16],"texture":"#all","cullface":"up"},"down":{"uv":[16,0,0,16],"texture":"#all","cullface":"down"}}}]},"block/cube_bottom_top":{"parent":"block/cube","textures":{"particle":"#side","down":"#bottom","up":"#top","north":"#side","east":"#side","south":"#side","west":"#side"}},"block/cube_bottom_top_inner_faces":{"parent":"block/cube_bottom_top","elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"north":{"uv":[0,0,16,16],"texture":"#side","cullface":"north"},"east":{"uv":[0,0,16,16],"texture":"#side","cullface":"east"},"south":{"uv":[0,0,16,16],"texture":"#side","cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#side","cullface":"west"},"up":{"uv":[0,0,16,16],"texture":"#top","cullface":"up"},"down":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"down"}}},{"from":[15.998,0.002,0.002],"to":[0.002,15.998,15.998],"faces":{"north":{"uv":[16,0,0,16],"texture":"#side","cullface":"south"},"east":{"uv":[16,0,0,16],"texture":"#side","cullface":"west"},"south":{"uv":[16,0,0,16],"texture":"#side","cullface":"north"},"west":{"uv":[16,0,0,16],"texture":"#side","cullface":"east"},"up":{"uv":[16,0,0,16],"texture":"#top","cullface":"up"},"down":{"uv":[16,0,0,16],"texture":"#bottom","cullface":"down"}}}]},"block/cube_column":{"parent":"block/cube","textures":{"particle":"#side","down":"#end","up":"#end","north":"#side","east":"#side","south":"#side","west":"#side"}},"block/cube_column_horizontal":{"parent":"block/block","elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"texture":"#down","cullface":"down"},"up":{"texture":"#up","rotation":180,"cullface":"up"},"north":{"texture":"#north","cullface":"north"},"south":{"texture":"#south","cullface":"south"},"west":{"texture":"#west","cullface":"west"},"east":{"texture":"#east","cullface":"east"}}}],"textures":{"particle":"#side","down":"#end","up":"#end","north":"#side","east":"#side","south":"#side","west":"#side"}},"block/cube_column_mirrored":{"parent":"block/cube_mirrored","textures":{"particle":"#side","down":"#end","up":"#end","north":"#side","east":"#side","south":"#side","west":"#side"}},"block/cube_column_uv_locked_x":{"parent":"block/block","elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"texture":"#down","rotation":90,"cullface":"down"},"up":{"texture":"#up","rotation":90,"cullface":"up"},"north":{"texture":"#north","rotation":90,"cullface":"north"},"south":{"texture":"#south","rotation":90,"cullface":"south"},"west":{"texture":"#west","cullface":"west"},"east":{"texture":"#east","cullface":"east"}}}],"textures":{"particle":"#side","down":"#side","up":"#side","north":"#side","east":"#end","south":"#side","west":"#end"}},"block/cube_column_uv_locked_y":{"parent":"block/block","elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"texture":"#down","cullface":"down"},"up":{"texture":"#up","cullface":"up"},"north":{"texture":"#north","cullface":"north"},"south":{"texture":"#south","cullface":"south"},"west":{"texture":"#west","cullface":"west"},"east":{"texture":"#east","cullface":"east"}}}],"textures":{"particle":"#side","down":"#end","up":"#end","north":"#side","east":"#side","south":"#side","west":"#side"}},"block/cube_column_uv_locked_z":{"parent":"block/block","elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"texture":"#down","cullface":"down"},"up":{"texture":"#up","cullface":"up"},"north":{"texture":"#north","cullface":"north"},"south":{"texture":"#south","cullface":"south"},"west":{"texture":"#west","rotation":90,"cullface":"west"},"east":{"texture":"#east","rotation":90,"cullface":"east"}}}],"textures":{"particle":"#side","down":"#side","up":"#side","north":"#end","east":"#side","south":"#end","west":"#side"}},"block/cube_directional":{"parent":"block/block","elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"texture":"#down","cullface":"down","rotation":180},"up":{"texture":"#up","cullface":"up"},"north":{"texture":"#north","cullface":"north"},"south":{"texture":"#south","cullface":"south"},"west":{"texture":"#west","cullface":"west","rotation":270},"east":{"texture":"#east","cullface":"east","rotation":90}}}]},"block/cube_mirrored":{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"uv":[16,0,0,16],"texture":"#down","cullface":"down"},"up":{"uv":[16,0,0,16],"texture":"#up","cullface":"up"},"north":{"uv":[16,0,0,16],"texture":"#north","cullface":"north"},"south":{"uv":[16,0,0,16],"texture":"#south","cullface":"south"},"west":{"uv":[16,0,0,16],"texture":"#west","cullface":"west"},"east":{"uv":[16,0,0,16],"texture":"#east","cullface":"east"}}}]},"block/cube_mirrored_all":{"parent":"block/cube_mirrored","textures":{"particle":"#all","down":"#all","up":"#all","north":"#all","east":"#all","south":"#all","west":"#all"}},"block/cube_north_west_mirrored":{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"texture":"#down","cullface":"down"},"up":{"texture":"#up","cullface":"up"},"north":{"uv":[16,0,0,16],"texture":"#north","cullface":"north"},"south":{"texture":"#south","cullface":"south"},"west":{"uv":[16,0,0,16],"texture":"#west","cullface":"west"},"east":{"texture":"#east","cullface":"east"}}}]},"block/cube_north_west_mirrored_all":{"parent":"block/cube_north_west_mirrored","textures":{"particle":"#all","down":"#all","up":"#all","north":"#all","east":"#all","south":"#all","west":"#all"}},"block/cube_top":{"parent":"block/cube","textures":{"particle":"#side","down":"#side","up":"#top","north":"#side","east":"#side","south":"#side","west":"#side"}},"block/custom_fence_inventory":{"parent":"block/block","display":{"gui":{"rotation":[30,135,0],"translation":[0,0,0],"scale":[0.625,0.625,0.625]},"fixed":{"rotation":[0,90,0],"translation":[0,0,0],"scale":[0.5,0.5,0.5]},"on_shelf":{"rotation":[0,90,0],"translation":[0,0,0],"scale":[1,1,1]}},"textures":{"particle":"#texture"},"elements":[{"from":[6,0,0],"to":[10,16,4],"faces":{"north":{"uv":[0,0,4,16],"texture":"#texture"},"east":{"uv":[0,0,4,16],"texture":"#texture"},"south":{"uv":[0,0,4,16],"texture":"#texture"},"west":{"uv":[0,0,4,16],"texture":"#texture"},"up":{"uv":[4,0,8,4],"texture":"#texture"},"down":{"uv":[4,0,8,4],"texture":"#texture","cullface":"down"}},"__comment":"Left post"},{"from":[6,0,12],"to":[10,16,16],"faces":{"north":{"uv":[0,0,4,16],"texture":"#texture"},"east":{"uv":[0,0,4,16],"texture":"#texture"},"south":{"uv":[0,0,4,16],"texture":"#texture"},"west":{"uv":[0,0,4,16],"texture":"#texture"},"up":{"uv":[4,0,8,4],"texture":"#texture"},"down":{"uv":[4,0,8,4],"texture":"#texture","cullface":"down"}},"__comment":"Right post"},{"from":[7,12,4],"to":[9,15,12],"faces":{"east":{"uv":[8,0,16,3],"texture":"#texture"},"west":{"uv":[8,0,16,3],"texture":"#texture"},"up":{"uv":[11,7,13,15],"texture":"#texture"},"down":{"uv":[11,15,13,7],"texture":"#texture"}},"__comment":"Top bar"},{"from":[7,12,-2],"to":[9,15,0],"faces":{"north":{"uv":[13,4,15,7],"texture":"#texture"},"east":{"uv":[8,0,10,3],"texture":"#texture"},"west":{"uv":[8,0,10,3],"texture":"#texture"},"up":{"uv":[11,7,13,9],"texture":"#texture"},"down":{"uv":[11,7,13,9],"texture":"#texture"}},"__comment":"Top bar left"},{"from":[7,12,16],"to":[9,15,18],"faces":{"east":{"uv":[14,0,16,3],"texture":"#texture"},"south":{"uv":[13,4,15,7],"texture":"#texture"},"west":{"uv":[14,0,16,3],"texture":"#texture"},"up":{"uv":[11,13,13,15],"texture":"#texture"},"down":{"uv":[11,13,13,15],"texture":"#texture"}},"__comment":"Top bar right"},{"from":[7,6,4],"to":[9,9,12],"faces":{"east":{"uv":[8,0,16,3],"texture":"#texture"},"west":{"uv":[8,0,16,3],"texture":"#texture"},"up":{"uv":[11,7,13,15],"texture":"#texture"},"down":{"uv":[11,15,13,7],"texture":"#texture"}},"__comment":"Lower bar"},{"from":[7,6,-2],"to":[9,9,0],"faces":{"north":{"uv":[13,4,15,7],"texture":"#texture"},"east":{"uv":[8,0,10,3],"texture":"#texture"},"west":{"uv":[8,0,10,3],"texture":"#texture"},"up":{"uv":[11,13,13,15],"texture":"#texture"},"down":{"uv":[11,13,13,15],"texture":"#texture"}},"__comment":"Lower bar left"},{"from":[7,6,16],"to":[9,9,18],"faces":{"east":{"uv":[14,0,16,3],"texture":"#texture"},"south":{"uv":[13,4,15,7],"texture":"#texture"},"west":{"uv":[14,0,16,3],"texture":"#texture"},"up":{"uv":[11,13,13,15],"texture":"#texture"},"down":{"uv":[11,13,13,15],"texture":"#texture"}},"__comment":"Lower bar right"}]},"block/custom_fence_post":{"textures":{"particle":"#particle"},"elements":[{"from":[6,0,6],"to":[10,16,10],"faces":{"up":{"uv":[4,0,8,4],"texture":"#texture","cullface":"up"},"down":{"uv":[4,0,8,4],"texture":"#texture","cullface":"down"},"north":{"uv":[0,0,4,16],"texture":"#texture"},"east":{"uv":[0,0,4,16],"texture":"#texture"},"south":{"uv":[0,0,4,16],"texture":"#texture"},"west":{"uv":[0,0,4,16],"texture":"#texture"}},"__comment":"Center post special"}]},"block/custom_fence_side_east":{"textures":{"particle":"#texture"},"elements":[{"name":"top bar","from":[7,12,7],"to":[16,15,9],"faces":{"north":{"uv":[4,4,13,7],"texture":"#texture"},"east":{"uv":[13,4,15,7],"texture":"#texture","cullface":"east"},"south":{"uv":[4,4,13,7],"texture":"#texture"},"up":{"uv":[13,7,15,16],"rotation":270,"texture":"#texture"},"down":{"uv":[13,7,15,16],"rotation":90,"texture":"#texture"}}},{"name":"lower bar","from":[7,6,7],"to":[16,9,9],"faces":{"north":{"uv":[4,4,13,7],"texture":"#texture"},"east":{"uv":[13,4,15,7],"texture":"#texture","cullface":"east"},"south":{"uv":[4,4,13,7],"texture":"#texture"},"up":{"uv":[13,7,15,16],"rotation":270,"texture":"#texture"},"down":{"uv":[13,7,15,16],"rotation":90,"texture":"#texture"}}}],"groups":[{"name":"east","origin":[0,0,0],"color":0,"children":[0,1]}]},"block/custom_fence_side_north":{"textures":{"particle":"#texture"},"elements":[{"name":"top bar","from":[7,12,0],"to":[9,15,9],"faces":{"north":{"uv":[13,4,15,7],"rotation":180,"texture":"#texture","cullface":"north"},"east":{"uv":[4,4,13,7],"texture":"#texture"},"west":{"uv":[4,4,13,7],"texture":"#texture"},"up":{"uv":[13,7,15,16],"texture":"#texture"},"down":{"uv":[13,7,15,16],"texture":"#texture"}}},{"name":"lower bar","from":[7,6,0],"to":[9,9,9],"faces":{"north":{"uv":[13,4,15,7],"rotation":180,"texture":"#texture","cullface":"north"},"east":{"uv":[4,4,13,7],"texture":"#texture"},"west":{"uv":[4,4,13,7],"texture":"#texture"},"up":{"uv":[13,7,15,16],"texture":"#texture"},"down":{"uv":[13,7,15,16],"texture":"#texture"}}}],"groups":[{"name":"north","origin":[0,0,0],"color":0,"children":[0,1]}]},"block/custom_fence_side_south":{"textures":{"particle":"#texture"},"elements":[{"name":"top bar","from":[7,12,7],"to":[9,15,16],"faces":{"east":{"uv":[4,4,13,7],"texture":"#texture"},"south":{"uv":[13,4,15,7],"texture":"#texture","cullface":"south"},"west":{"uv":[4,4,13,7],"texture":"#texture"},"up":{"uv":[13,7,15,16],"texture":"#texture"},"down":{"uv":[13,7,15,16],"texture":"#texture"}}},{"name":"lower bar","from":[7,6,7],"to":[9,9,16],"faces":{"east":{"uv":[4,4,13,7],"texture":"#texture"},"south":{"uv":[13,4,15,7],"texture":"#texture","cullface":"south"},"west":{"uv":[4,4,13,7],"texture":"#texture"},"up":{"uv":[13,7,15,16],"texture":"#texture"},"down":{"uv":[13,7,15,16],"texture":"#texture"}}}],"groups":[{"name":"south","origin":[0,0,0],"color":0,"children":[0,1]}]},"block/custom_fence_side_west":{"textures":{"particle":"#texture"},"elements":[{"name":"top bar","from":[0,12,7],"to":[9,15,9],"faces":{"north":{"uv":[4,4,13,7],"texture":"#texture"},"south":{"uv":[4,4,13,7],"texture":"#texture"},"west":{"uv":[15,4,13,7],"texture":"#texture","cullface":"west"},"up":{"uv":[13,7,15,16],"rotation":270,"texture":"#texture"},"down":{"uv":[13,7,15,16],"rotation":90,"texture":"#texture"}}},{"name":"lower bar","from":[0,6,7],"to":[9,9,9],"faces":{"north":{"uv":[4,4,13,7],"texture":"#texture"},"south":{"uv":[4,4,13,7],"texture":"#texture"},"west":{"uv":[15,4,13,7],"texture":"#texture","cullface":"west"},"up":{"uv":[13,7,15,16],"rotation":270,"texture":"#texture"},"down":{"uv":[13,7,15,16],"rotation":90,"texture":"#texture"}}}],"groups":[{"name":"west","origin":[0,0,0],"color":0,"children":[0,1]}]},"block/door_bottom_left":{"ambientocclusion":false,"textures":{"particle":"#bottom"},"elements":[{"from":[0,0,0],"to":[3,16,16],"faces":{"down":{"uv":[16,13,0,16],"texture":"#bottom","cullface":"down","rotation":90},"north":{"uv":[3,0,0,16],"texture":"#bottom","cullface":"north"},"south":{"uv":[0,0,3,16],"texture":"#bottom","cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"west"},"east":{"uv":[16,0,0,16],"texture":"#bottom"}}}]},"block/door_bottom_left_open":{"ambientocclusion":false,"textures":{"particle":"#bottom"},"elements":[{"from":[0,0,0],"to":[3,16,16],"faces":{"down":{"uv":[0,16,16,13],"texture":"#bottom","cullface":"down","rotation":90},"north":{"uv":[0,0,3,16],"texture":"#bottom","cullface":"north"},"south":{"uv":[0,0,3,16],"texture":"#bottom","cullface":"south"},"west":{"uv":[16,0,0,16],"texture":"#bottom","cullface":"west"},"east":{"uv":[0,0,16,16],"texture":"#bottom"}}}]},"block/door_bottom_right":{"ambientocclusion":false,"textures":{"particle":"#bottom"},"elements":[{"from":[0,0,0],"to":[3,16,16],"faces":{"down":{"uv":[0,13,16,16],"texture":"#bottom","cullface":"down","rotation":90},"north":{"uv":[3,0,0,16],"texture":"#bottom","cullface":"north"},"south":{"uv":[0,0,3,16],"texture":"#bottom","cullface":"south"},"west":{"uv":[16,0,0,16],"texture":"#bottom","cullface":"west"},"east":{"uv":[0,0,16,16],"texture":"#bottom"}}}]},"block/door_bottom_right_open":{"ambientocclusion":false,"textures":{"particle":"#bottom"},"elements":[{"from":[0,0,0],"to":[3,16,16],"faces":{"down":{"uv":[16,16,0,13],"texture":"#bottom","cullface":"down","rotation":90},"north":{"uv":[3,0,0,16],"texture":"#bottom","cullface":"north"},"south":{"uv":[3,0,0,16],"texture":"#bottom","cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"west"},"east":{"uv":[16,0,0,16],"texture":"#bottom"}}}]},"block/door_top_left":{"ambientocclusion":false,"textures":{"particle":"#top"},"elements":[{"from":[0,0,0],"to":[3,16,16],"faces":{"up":{"uv":[0,3,16,0],"texture":"#top","cullface":"up","rotation":90},"north":{"uv":[3,0,0,16],"texture":"#top","cullface":"north"},"south":{"uv":[0,0,3,16],"texture":"#top","cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#top","cullface":"west"},"east":{"uv":[16,0,0,16],"texture":"#top"}}}]},"block/door_top_left_open":{"ambientocclusion":false,"textures":{"particle":"#top"},"elements":[{"from":[0,0,0],"to":[3,16,16],"faces":{"up":{"uv":[0,3,16,0],"texture":"#top","cullface":"up","rotation":270},"north":{"uv":[0,0,3,16],"texture":"#top","cullface":"north"},"south":{"uv":[0,0,3,16],"texture":"#top","cullface":"south"},"west":{"uv":[16,0,0,16],"texture":"#top","cullface":"west"},"east":{"uv":[0,0,16,16],"texture":"#top"}}}]},"block/door_top_right":{"ambientocclusion":false,"textures":{"particle":"#top"},"elements":[{"from":[0,0,0],"to":[3,16,16],"faces":{"up":{"uv":[0,0,16,3],"texture":"#top","cullface":"up","rotation":270},"north":{"uv":[3,0,0,16],"texture":"#top","cullface":"north"},"south":{"uv":[0,0,3,16],"texture":"#top","cullface":"south"},"west":{"uv":[16,0,0,16],"texture":"#top","cullface":"west"},"east":{"uv":[0,0,16,16],"texture":"#top"}}}]},"block/door_top_right_open":{"ambientocclusion":false,"textures":{"particle":"#top"},"elements":[{"from":[0,0,0],"to":[3,16,16],"faces":{"up":{"uv":[0,0,16,3],"texture":"#top","cullface":"up","rotation":90},"north":{"uv":[3,0,0,16],"texture":"#top","cullface":"north"},"south":{"uv":[3,0,0,16],"texture":"#top","cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#top","cullface":"west"},"east":{"uv":[16,0,0,16],"texture":"#top"}}}]},"block/dried_ghast":{"parent":"block/block","display":{"gui":{"rotation":[30,225,0],"translation":[0.4,1.6,0],"scale":[0.8,0.8,0.8]}},"elements":[{"name":"body","from":[3,0,3],"to":[13,10,13],"rotation":{"angle":0,"axis":"y","origin":[11,0,11]},"faces":{"north":{"uv":[0,0,10,10],"texture":"#north"},"east":{"uv":[0,0,10,10],"texture":"#east"},"south":{"uv":[0,0,10,10],"texture":"#south"},"west":{"uv":[0,0,10,10],"texture":"#west"},"up":{"uv":[0,0,10,10],"rotation":180,"texture":"#top"},"down":{"uv":[10,0,0,10],"texture":"#bottom","cullface":"down"}}},{"name":"left_tent_1","from":[0,0,5],"to":[3,1,7],"rotation":{"angle":0,"axis":"y","origin":[8,0,13]},"faces":{"north":{"uv":[1,1.5,2.5,2],"texture":"#tentacles"},"east":{"uv":[0,1.5,1,2],"texture":"#tentacles"},"south":{"uv":[3.5,1.5,5,2],"texture":"#tentacles"},"west":{"uv":[2.5,1.5,3.5,2],"texture":"#tentacles","cullface":"west"},"up":{"uv":[2.5,1.5,1.5,0],"rotation":90,"texture":"#tentacles"},"down":{"uv":[2.5,1.5,3.5,0],"rotation":90,"texture":"#tentacles","cullface":"down"}}},{"name":"left_tent_2","from":[0,0,9],"to":[3,1,11],"rotation":{"angle":0,"axis":"y","origin":[8,0,17]},"faces":{"north":{"uv":[1,3.5,2.5,4],"texture":"#tentacles"},"east":{"uv":[0,3.5,1,4],"texture":"#tentacles"},"south":{"uv":[3.5,3.5,5,4],"texture":"#tentacles"},"west":{"uv":[2.5,3.5,3.5,4],"texture":"#tentacles","cullface":"west"},"up":{"uv":[2.5,3.5,1.5,2],"rotation":90,"texture":"#tentacles"},"down":{"uv":[2.5,3.5,3.5,2],"rotation":90,"texture":"#tentacles","cullface":"down"}}},{"name":"right_tent_1","from":[13,0,5],"to":[16,1,7],"rotation":{"angle":0,"axis":"y","origin":[8,0,13]},"faces":{"north":{"uv":[2.5,7.5,1,8],"texture":"#tentacles"},"east":{"uv":[3.5,7.5,2.5,8],"texture":"#tentacles","cullface":"east"},"south":{"uv":[5,7.5,3.5,8],"texture":"#tentacles"},"west":{"uv":[1,7.5,0,8],"texture":"#tentacles"},"up":{"uv":[2.5,6,1.5,7.5],"rotation":90,"texture":"#tentacles"},"down":{"uv":[2.5,6,3.5,7.5],"rotation":90,"texture":"#tentacles","cullface":"down"}}},{"name":"right_tent_2","from":[13,0,9],"to":[16,1,11],"rotation":{"angle":0,"axis":"y","origin":[8,0,17]},"faces":{"north":{"uv":[2.5,5.5,1,6],"texture":"#tentacles"},"east":{"uv":[3.5,5.5,2.5,6],"texture":"#tentacles","cullface":"east"},"south":{"uv":[5,5.5,3.5,6],"texture":"#tentacles"},"west":{"uv":[1,5.5,0,6],"texture":"#tentacles"},"up":{"uv":[2.5,4,1.5,5.5],"rotation":90,"texture":"#tentacles"},"down":{"uv":[2.5,4,3.5,5.5],"rotation":90,"texture":"#tentacles","cullface":"down"}}},{"name":"back_tent_2","from":[9,0,13],"to":[11,1,16],"rotation":{"angle":0,"axis":"y","origin":[10.5,0.5,14.5]},"faces":{"north":{"uv":[6,2.5,5,3],"texture":"#tentacles"},"east":{"uv":[7.5,2.5,6,3],"texture":"#tentacles"},"south":{"uv":[8.5,2.5,7.5,3],"texture":"#tentacles","cullface":"south"},"west":{"uv":[10,2.5,8.5,3],"texture":"#tentacles"},"up":{"uv":[6,2.5,7.5,1.5],"rotation":90,"texture":"#tentacles"},"down":{"uv":[7.5,1.5,9,2.5],"rotation":270,"texture":"#tentacles","cullface":"down"}}},{"name":"back_tent_1","from":[5,0,13],"to":[7,1,16],"rotation":{"angle":0,"axis":"y","origin":[5.5,0.5,14.5]},"faces":{"north":{"uv":[6,1,5,1.5],"texture":"#tentacles"},"east":{"uv":[7.5,1,6,1.5],"texture":"#tentacles"},"south":{"uv":[8.5,1,7.5,1.5],"texture":"#tentacles","cullface":"south"},"west":{"uv":[10,1,8.5,1.5],"texture":"#tentacles"},"up":{"uv":[6,1,7.5,0],"rotation":90,"texture":"#tentacles"},"down":{"uv":[7.5,0,9,1],"rotation":270,"texture":"#tentacles","cullface":"down"}}}]},"block/fence_inventory":{"parent":"block/block","display":{"gui":{"rotation":[30,135,0],"translation":[0,0,0],"scale":[0.625,0.625,0.625]},"fixed":{"rotation":[0,90,0],"translation":[0,0,0],"scale":[0.5,0.5,0.5]},"on_shelf":{"rotation":[0,90,0],"translation":[0,0,0],"scale":[1,1,1]}},"textures":{"particle":"#texture"},"elements":[{"from":[6,0,0],"to":[10,16,4],"faces":{"down":{"uv":[6,0,10,4],"texture":"#texture","cullface":"down"},"up":{"uv":[6,0,10,4],"texture":"#texture"},"north":{"uv":[6,0,10,16],"texture":"#texture"},"south":{"uv":[6,0,10,16],"texture":"#texture"},"west":{"uv":[0,0,4,16],"texture":"#texture"},"east":{"uv":[0,0,4,16],"texture":"#texture"}},"__comment":"Left post"},{"from":[6,0,12],"to":[10,16,16],"faces":{"down":{"uv":[6,12,10,16],"texture":"#texture","cullface":"down"},"up":{"uv":[6,12,10,16],"texture":"#texture"},"north":{"uv":[6,0,10,16],"texture":"#texture"},"south":{"uv":[6,0,10,16],"texture":"#texture"},"west":{"uv":[12,0,16,16],"texture":"#texture"},"east":{"uv":[12,0,16,16],"texture":"#texture"}},"__comment":"Right post"},{"from":[7,12,0],"to":[9,15,16],"faces":{"down":{"uv":[7,0,9,16],"texture":"#texture"},"up":{"uv":[7,0,9,16],"texture":"#texture"},"west":{"uv":[0,1,16,4],"texture":"#texture"},"east":{"uv":[0,1,16,4],"texture":"#texture"}},"__comment":"Top bar"},{"from":[7,12,-2],"to":[9,15,0],"faces":{"down":{"uv":[7,0,9,2],"texture":"#texture"},"up":{"uv":[7,14,9,16],"texture":"#texture"},"north":{"uv":[7,1,9,4],"texture":"#texture"},"west":{"uv":[14,1,16,4],"texture":"#texture"},"east":{"uv":[0,1,2,4],"texture":"#texture"}},"__comment":"Top bar left"},{"from":[7,12,16],"to":[9,15,18],"faces":{"down":{"uv":[7,14,9,16],"texture":"#texture"},"up":{"uv":[7,0,9,2],"texture":"#texture"},"south":{"uv":[7,1,9,4],"texture":"#texture"},"west":{"uv":[0,1,2,4],"texture":"#texture"},"east":{"uv":[14,1,16,4],"texture":"#texture"}},"__comment":"Top bar right"},{"from":[7,6,0],"to":[9,9,16],"faces":{"down":{"uv":[7,0,9,16],"texture":"#texture"},"up":{"uv":[7,0,9,16],"texture":"#texture"},"west":{"uv":[0,7,16,10],"texture":"#texture"},"east":{"uv":[0,7,16,10],"texture":"#texture"}},"__comment":"Lower bar"},{"from":[7,6,-2],"to":[9,9,0],"faces":{"down":{"uv":[7,0,9,2],"texture":"#texture"},"up":{"uv":[7,14,9,16],"texture":"#texture"},"north":{"uv":[7,7,9,10],"texture":"#texture"},"west":{"uv":[14,7,16,10],"texture":"#texture"},"east":{"uv":[0,7,2,10],"texture":"#texture"}},"__comment":"Lower bar left"},{"from":[7,6,16],"to":[9,9,18],"faces":{"down":{"uv":[7,14,9,16],"texture":"#texture"},"up":{"uv":[7,0,9,2],"texture":"#texture"},"south":{"uv":[7,7,9,10],"texture":"#texture"},"west":{"uv":[0,7,2,10],"texture":"#texture"},"east":{"uv":[14,7,16,10],"texture":"#texture"}},"__comment":"Lower bar right"}]},"block/fence_post":{"textures":{"particle":"#texture"},"elements":[{"from":[6,0,6],"to":[10,16,10],"faces":{"down":{"uv":[6,6,10,10],"texture":"#texture","cullface":"down"},"up":{"uv":[6,6,10,10],"texture":"#texture","cullface":"up"},"north":{"uv":[6,0,10,16],"texture":"#texture"},"south":{"uv":[6,0,10,16],"texture":"#texture"},"west":{"uv":[6,0,10,16],"texture":"#texture"},"east":{"uv":[6,0,10,16],"texture":"#texture"}},"__comment":"Center post"}]},"block/fence_side":{"textures":{"particle":"#texture"},"elements":[{"from":[7,12,0],"to":[9,15,9],"faces":{"down":{"uv":[7,0,9,9],"texture":"#texture"},"up":{"uv":[7,0,9,9],"texture":"#texture"},"north":{"uv":[7,1,9,4],"texture":"#texture","cullface":"north"},"west":{"uv":[0,1,9,4],"texture":"#texture"},"east":{"uv":[0,1,9,4],"texture":"#texture"}},"__comment":"top bar"},{"from":[7,6,0],"to":[9,9,9],"faces":{"down":{"uv":[7,0,9,9],"texture":"#texture"},"up":{"uv":[7,0,9,9],"texture":"#texture"},"north":{"uv":[7,7,9,10],"texture":"#texture","cullface":"north"},"west":{"uv":[0,7,9,10],"texture":"#texture"},"east":{"uv":[0,7,9,10],"texture":"#texture"}},"__comment":"lower bar"}]},"block/flower_pot_cross":{"ambientocclusion":false,"textures":{"particle":"block/flower_pot","flowerpot":"block/flower_pot","dirt":"block/dirt"},"elements":[{"from":[5,0,5],"to":[6,6,11],"faces":{"down":{"uv":[5,5,6,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[5,5,6,11],"texture":"#flowerpot"},"north":{"uv":[10,10,11,16],"texture":"#flowerpot"},"south":{"uv":[5,10,6,16],"texture":"#flowerpot"},"west":{"uv":[5,10,11,16],"texture":"#flowerpot"},"east":{"uv":[5,10,11,16],"texture":"#flowerpot"}}},{"from":[10,0,5],"to":[11,6,11],"faces":{"down":{"uv":[10,5,11,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[10,5,11,11],"texture":"#flowerpot"},"north":{"uv":[5,10,6,16],"texture":"#flowerpot"},"south":{"uv":[10,10,11,16],"texture":"#flowerpot"},"west":{"uv":[5,10,11,16],"texture":"#flowerpot"},"east":{"uv":[5,10,11,16],"texture":"#flowerpot"}}},{"from":[6,0,5],"to":[10,6,6],"faces":{"down":{"uv":[6,10,10,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,5,10,6],"texture":"#flowerpot"},"north":{"uv":[6,10,10,16],"texture":"#flowerpot"},"south":{"uv":[6,10,10,16],"texture":"#flowerpot"}}},{"from":[6,0,10],"to":[10,6,11],"faces":{"down":{"uv":[6,5,10,6],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,10,10,11],"texture":"#flowerpot"},"north":{"uv":[6,10,10,16],"texture":"#flowerpot"},"south":{"uv":[6,10,10,16],"texture":"#flowerpot"}}},{"from":[6,0,6],"to":[10,4,10],"faces":{"down":{"uv":[6,12,10,16],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,6,10,10],"texture":"#dirt"}}},{"from":[2.6,4,8],"to":[13.4,16,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#plant"},"south":{"uv":[0,0,16,16],"texture":"#plant"}}},{"from":[8,4,2.6],"to":[8,16,13.4],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#plant"},"east":{"uv":[0,0,16,16],"texture":"#plant"}}}]},"block/flower_pot_cross_emissive":{"ambientocclusion":false,"textures":{"particle":"block/flower_pot","flowerpot":"block/flower_pot","dirt":"block/dirt"},"elements":[{"from":[5,0,5],"to":[6,6,11],"faces":{"down":{"uv":[5,5,6,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[5,5,6,11],"texture":"#flowerpot"},"north":{"uv":[10,10,11,16],"texture":"#flowerpot"},"south":{"uv":[5,10,6,16],"texture":"#flowerpot"},"west":{"uv":[5,10,11,16],"texture":"#flowerpot"},"east":{"uv":[5,10,11,16],"texture":"#flowerpot"}}},{"from":[10,0,5],"to":[11,6,11],"faces":{"down":{"uv":[10,5,11,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[10,5,11,11],"texture":"#flowerpot"},"north":{"uv":[5,10,6,16],"texture":"#flowerpot"},"south":{"uv":[10,10,11,16],"texture":"#flowerpot"},"west":{"uv":[5,10,11,16],"texture":"#flowerpot"},"east":{"uv":[5,10,11,16],"texture":"#flowerpot"}}},{"from":[6,0,5],"to":[10,6,6],"faces":{"down":{"uv":[6,10,10,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,5,10,6],"texture":"#flowerpot"},"north":{"uv":[6,10,10,16],"texture":"#flowerpot"},"south":{"uv":[6,10,10,16],"texture":"#flowerpot"}}},{"from":[6,0,10],"to":[10,6,11],"faces":{"down":{"uv":[6,5,10,6],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,10,10,11],"texture":"#flowerpot"},"north":{"uv":[6,10,10,16],"texture":"#flowerpot"},"south":{"uv":[6,10,10,16],"texture":"#flowerpot"}}},{"from":[6,0,6],"to":[10,4,10],"faces":{"down":{"uv":[6,12,10,16],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,6,10,10],"texture":"#dirt"}}},{"from":[2.6,4,8],"to":[13.4,16,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#plant"},"south":{"uv":[0,0,16,16],"texture":"#plant"}}},{"from":[8,4,2.6],"to":[8,16,13.4],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#plant"},"east":{"uv":[0,0,16,16],"texture":"#plant"}}},{"from":[2.6,4,8],"to":[13.4,16,8],"light_emission":15,"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#cross_emissive"},"south":{"uv":[0,0,16,16],"texture":"#cross_emissive"}}},{"from":[8,4,2.6],"to":[8,16,13.4],"light_emission":15,"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#cross_emissive"},"east":{"uv":[0,0,16,16],"texture":"#cross_emissive"}}}]},"block/flowerbed_1":{"ambientocclusion":false,"textures":{"particle":"#flowerbed"},"elements":[{"from":[0,2.99,0],"to":[8,2.99,8],"faces":{"up":{"uv":[0,0,8,8],"texture":"#flowerbed"},"down":{"uv":[0,8,8,0],"texture":"#flowerbed"}}},{"from":[4.25,0,-2.6],"to":[4.25,2.99,-1.6],"rotation":{"angle":-45,"axis":"y","origin":[0,0,0]},"shade_direction_override":"north","faces":{"east":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1},"west":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1}}},{"from":[3.75,0,-2.1],"to":[4.75,2.99,-2.1],"rotation":{"angle":-45,"axis":"y","origin":[0,0,0]},"shade_direction_override":"north","faces":{"north":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1},"south":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1}}},{"from":[4.9,0,2.3],"to":[4.9,2.99,3.3],"rotation":{"angle":-45,"axis":"y","origin":[0,0,0]},"shade_direction_override":"north","faces":{"east":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1},"west":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1}}},{"from":[4.4,0,2.8],"to":[5.4,2.99,2.8],"rotation":{"angle":-45,"axis":"y","origin":[0,0,0]},"shade_direction_override":"north","faces":{"north":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1},"south":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1}}},{"from":[9.15,0,-0.45],"to":[9.15,2.99,0.55],"rotation":{"angle":-45,"axis":"y","origin":[0,0,0]},"shade_direction_override":"north","faces":{"east":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1},"west":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1}}},{"from":[8.65,0,0.05],"to":[9.65,2.99,0.05],"rotation":{"angle":-45,"axis":"y","origin":[0,0,0]},"shade_direction_override":"north","faces":{"north":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1},"south":{"uv":[0,4,1,7],"texture":"#stem","tintindex":1}}}]},"block/flowerbed_2":{"ambientocclusion":false,"textures":{"particle":"#flowerbed"},"elements":[{"from":[0,1,8],"to":[8,1,16],"faces":{"up":{"uv":[0,8,8,16],"texture":"#flowerbed"},"down":{"uv":[0,16,8,8],"texture":"#flowerbed"}}},{"from":[0,1,8],"to":[8,1,16],"faces":{"up":{"uv":[0,8,8,16],"texture":"#flowerbed"},"down":{"uv":[0,16,8,8],"texture":"#flowerbed"}}},{"from":[10.15,0,5.25],"to":[11.15,1,5.25],"rotation":{"angle":-45,"axis":"y","origin":[0,0,1]},"shade_direction_override":"north","faces":{"north":{"uv":[0,6,1,7],"texture":"#stem","tintindex":1},"south":{"uv":[0,6,1,7],"texture":"#stem","tintindex":1}}},{"from":[10.65,0,4.75],"to":[10.65,1,5.75],"rotation":{"angle":-45,"axis":"y","origin":[0,0,1]},"shade_direction_override":"north","faces":{"east":{"uv":[0,6,1,7],"texture":"#stem","tintindex":1},"west":{"uv":[0,6,1,7],"texture":"#stem","tintindex":1}}}]},"block/flowerbed_3":{"ambientocclusion":false,"textures":{"particle":"#flowerbed"},"elements":[{"from":[8,2,8],"to":[16,2,16],"faces":{"up":{"uv":[8,8,16,16],"texture":"#flowerbed"},"down":{"uv":[8,16,16,8],"texture":"#flowerbed"}}},{"from":[17.65,0,1.9],"to":[18.65,2,1.9],"rotation":{"angle":-45,"axis":"y","origin":[0.5,0,0.5]},"shade_direction_override":"north","faces":{"north":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1},"south":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1}}},{"from":[18.15,0,1.4],"to":[18.15,2,2.4],"rotation":{"angle":-45,"axis":"y","origin":[0.5,0,0.5]},"shade_direction_override":"north","faces":{"east":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1},"west":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1}}},{"from":[17.65,0,-3.35],"to":[17.65,2,-2.35],"rotation":{"angle":-45,"axis":"y","origin":[0,0,0]},"shade_direction_override":"north","faces":{"east":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1},"west":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1}}},{"from":[17.15,0,-2.85],"to":[18.15,2,-2.85],"rotation":{"angle":-45,"axis":"y","origin":[0,0,0]},"shade_direction_override":"north","faces":{"north":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1},"south":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1}}},{"from":[13.4,0,-0.5],"to":[13.4,2,0.5],"rotation":{"angle":-45,"axis":"y","origin":[0,0,0]},"shade_direction_override":"north","faces":{"east":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1},"west":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1}}},{"from":[12.9,0,0],"to":[13.9,2,0],"rotation":{"angle":-45,"axis":"y","origin":[0,0,0]},"shade_direction_override":"north","faces":{"north":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1},"south":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1}}}]},"block/flowerbed_4":{"ambientocclusion":false,"textures":{"particle":"#flowerbed"},"elements":[{"from":[8,2,0],"to":[16,2,8],"faces":{"up":{"uv":[8,0,16,8],"texture":"#flowerbed"},"down":{"uv":[8,8,16,0],"texture":"#flowerbed"}}},{"from":[12.4,0,-7.7],"to":[12.4,2,-6.7],"rotation":{"angle":-45,"axis":"y","origin":[-1,0,-3]},"shade_direction_override":"north","faces":{"east":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1},"west":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1}}},{"from":[11.9,0,-7.2],"to":[12.9,2,-7.2],"rotation":{"angle":-45,"axis":"y","origin":[-1,0,-3]},"shade_direction_override":"north","faces":{"north":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1},"south":{"uv":[0,5,1,7],"texture":"#stem","tintindex":1}}}]},"block/inner_stairs":{"textures":{"particle":"#side"},"elements":[{"from":[0,0,0],"to":[16,8,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"down"},"up":{"uv":[0,0,16,16],"texture":"#top"},"north":{"uv":[0,8,16,16],"texture":"#side","cullface":"north"},"south":{"uv":[0,8,16,16],"texture":"#side","cullface":"south"},"west":{"uv":[0,8,16,16],"texture":"#side","cullface":"west"},"east":{"uv":[0,8,16,16],"texture":"#side","cullface":"east"}}},{"from":[8,8,0],"to":[16,16,16],"faces":{"up":{"uv":[8,0,16,16],"texture":"#top","cullface":"up"},"north":{"uv":[0,0,8,8],"texture":"#side","cullface":"north"},"south":{"uv":[8,0,16,8],"texture":"#side","cullface":"south"},"west":{"uv":[0,0,16,8],"texture":"#side"},"east":{"uv":[0,0,16,8],"texture":"#side","cullface":"east"}}},{"from":[0,8,8],"to":[8,16,16],"faces":{"up":{"uv":[0,8,8,16],"texture":"#top","cullface":"up"},"north":{"uv":[8,0,16,8],"texture":"#side"},"south":{"uv":[0,0,8,8],"texture":"#side","cullface":"south"},"west":{"uv":[8,0,16,8],"texture":"#side","cullface":"west"}}}]},"block/leaves":{"parent":"block/block","textures":{"particle":"#all"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#all","tintindex":0,"cullface":"down"},"up":{"uv":[0,0,16,16],"texture":"#all","tintindex":0,"cullface":"up"},"north":{"uv":[0,0,16,16],"texture":"#all","tintindex":0,"cullface":"north"},"south":{"uv":[0,0,16,16],"texture":"#all","tintindex":0,"cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#all","tintindex":0,"cullface":"west"},"east":{"uv":[0,0,16,16],"texture":"#all","tintindex":0,"cullface":"east"}}}]},"block/mossy_carpet_side":{"ambientocclusion":true,"textures":{"particle":"#side"},"elements":[{"from":[0,0,0.1],"to":[16,16,0.1],"faces":{"north":{"uv":[16,0,0,16],"texture":"#side"},"south":{"uv":[0,0,16,16],"texture":"#side"}}}]},"block/observer":{"parent":"block/block","textures":{"bottom":"block/observer_back","side":"block/observer_side","top":"block/observer_top","front":"block/observer_front","particle":"block/observer_front"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#top","cullface":"down"},"up":{"uv":[0,16,16,0],"texture":"#top","cullface":"up"},"north":{"uv":[0,0,16,16],"texture":"#front","cullface":"north"},"south":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#side","cullface":"west"},"east":{"uv":[0,0,16,16],"texture":"#side","cullface":"east"}}}]},"block/orientable":{"parent":"block/orientable_with_bottom","textures":{"bottom":"#top"}},"block/orientable_vertical":{"parent":"block/cube","textures":{"particle":"#side","down":"#side","up":"#front","north":"#side","east":"#side","south":"#side","west":"#side"}},"block/orientable_with_bottom":{"parent":"block/cube","display":{"firstperson_righthand":{"rotation":[0,135,0],"translation":[0,0,0],"scale":[0.4,0.4,0.4]}},"textures":{"particle":"#front","down":"#bottom","up":"#top","north":"#front","east":"#side","south":"#side","west":"#side"}},"block/outer_stairs":{"textures":{"particle":"#side"},"elements":[{"from":[0,0,0],"to":[16,8,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"down"},"up":{"uv":[0,0,16,16],"texture":"#top"},"north":{"uv":[0,8,16,16],"texture":"#side","cullface":"north"},"south":{"uv":[0,8,16,16],"texture":"#side","cullface":"south"},"west":{"uv":[0,8,16,16],"texture":"#side","cullface":"west"},"east":{"uv":[0,8,16,16],"texture":"#side","cullface":"east"}}},{"from":[8,8,8],"to":[16,16,16],"faces":{"up":{"uv":[8,8,16,16],"texture":"#top","cullface":"up"},"north":{"uv":[0,0,8,8],"texture":"#side"},"south":{"uv":[8,0,16,8],"texture":"#side","cullface":"south"},"west":{"uv":[8,0,16,8],"texture":"#side"},"east":{"uv":[0,0,8,8],"texture":"#side","cullface":"east"}}}]},"block/piston_extended":{"textures":{"particle":"#side"},"elements":[{"from":[0,0,4],"to":[16,16,16],"faces":{"down":{"uv":[0,4,16,16],"texture":"#side","cullface":"down","rotation":180},"up":{"uv":[0,4,16,16],"texture":"#side","cullface":"up"},"north":{"uv":[0,0,16,16],"texture":"#inside"},"south":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"south"},"west":{"uv":[0,4,16,16],"texture":"#side","cullface":"west","rotation":270},"east":{"uv":[0,4,16,16],"texture":"#side","cullface":"east","rotation":90}}}]},"block/pointed_dripstone":{"ambientocclusion":true,"textures":{"particle":"#cross"},"elements":[{"from":[0.8,0,8],"to":[15.2,16,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#cross"},"south":{"uv":[0,0,16,16],"texture":"#cross"}}},{"from":[8,0,0.8],"to":[8,16,15.2],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#cross"},"east":{"uv":[0,0,16,16],"texture":"#cross"}}}]},"block/pressure_plate_down":{"textures":{"particle":"#texture"},"elements":[{"from":[1,0,1],"to":[15,0.5,15],"faces":{"down":{"uv":[1,1,15,15],"texture":"#texture","cullface":"down"},"up":{"uv":[1,1,15,15],"texture":"#texture"},"north":{"uv":[1,15,15,15.5],"texture":"#texture"},"south":{"uv":[1,15,15,15.5],"texture":"#texture"},"west":{"uv":[1,15,15,15.5],"texture":"#texture"},"east":{"uv":[1,15,15,15.5],"texture":"#texture"}}}]},"block/pressure_plate_up":{"parent":"block/thin_block","textures":{"particle":"#texture"},"elements":[{"from":[1,0,1],"to":[15,1,15],"faces":{"down":{"uv":[1,1,15,15],"texture":"#texture","cullface":"down"},"up":{"uv":[1,1,15,15],"texture":"#texture"},"north":{"uv":[1,15,15,16],"texture":"#texture"},"south":{"uv":[1,15,15,16],"texture":"#texture"},"west":{"uv":[1,15,15,16],"texture":"#texture"},"east":{"uv":[1,15,15,16],"texture":"#texture"}}}]},"block/rail_curved":{"ambientocclusion":false,"textures":{"particle":"#rail"},"elements":[{"from":[0,1,0],"to":[16,1,16],"faces":{"down":{"uv":[0,16,16,0],"texture":"#rail"},"up":{"uv":[0,0,16,16],"texture":"#rail"}}}]},"block/rail_flat":{"ambientocclusion":false,"textures":{"particle":"#rail"},"elements":[{"from":[0,1,0],"to":[16,1,16],"faces":{"down":{"uv":[0,16,16,0],"texture":"#rail"},"up":{"uv":[0,0,16,16],"texture":"#rail"}}}]},"block/redstone_dust_side":{"ambientocclusion":false,"textures":{"particle":"block/redstone_dust_dot","overlay":{"sprite":"block/redstone_dust_overlay","force_translucent":true}},"elements":[{"from":[0,0.25,0],"to":[16,0.25,8],"shade_direction_override":"up","faces":{"up":{"uv":[0,0,16,8],"texture":"#line","tintindex":0},"down":{"uv":[0,8,16,0],"texture":"#line","tintindex":0}}},{"from":[0,0.25,0],"to":[16,0.25,8],"shade_direction_override":"up","faces":{"up":{"uv":[0,0,16,8],"texture":"#overlay"},"down":{"uv":[0,8,16,0],"texture":"#overlay"}}}]},"block/redstone_dust_side_alt":{"ambientocclusion":false,"textures":{"particle":"block/redstone_dust_dot","overlay":{"sprite":"block/redstone_dust_overlay","force_translucent":true}},"elements":[{"from":[0,0.25,8],"to":[16,0.25,16],"shade_direction_override":"up","faces":{"up":{"uv":[0,8,16,16],"texture":"#line","tintindex":0},"down":{"uv":[0,16,16,8],"texture":"#line","tintindex":0}}},{"from":[0,0.25,8],"to":[16,0.25,16],"shade_direction_override":"up","faces":{"up":{"uv":[0,8,16,16],"texture":"#overlay"},"down":{"uv":[0,16,16,8],"texture":"#overlay"}}}]},"block/sculk_sensor":{"parent":"block/block","textures":{"bottom":"block/sculk_sensor_bottom","side":"block/sculk_sensor_side","tendrils":"block/sculk_sensor_tendril_inactive","top":"block/sculk_sensor_top","particle":"block/sculk_sensor_bottom"},"elements":[{"from":[0,0,0],"to":[16,8,16],"faces":{"north":{"uv":[0,8,16,16],"texture":"#side","cullface":"north"},"east":{"uv":[0,8,16,16],"texture":"#side","cullface":"east"},"south":{"uv":[0,8,16,16],"texture":"#side","cullface":"south"},"west":{"uv":[0,8,16,16],"texture":"#side","cullface":"west"},"up":{"uv":[0,0,16,16],"texture":"#top"},"down":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"down"}}},{"from":[-1,8,3],"to":[7,16,3],"rotation":{"angle":45,"axis":"y","origin":[3,12,3]},"faces":{"north":{"uv":[4,8,12,16],"texture":"#tendrils"},"south":{"uv":[12,8,4,16],"texture":"#tendrils"}}},{"from":[9,8,3],"to":[17,16,3],"rotation":{"angle":-45,"axis":"y","origin":[13,12,3]},"faces":{"north":{"uv":[12,8,4,16],"texture":"#tendrils"},"south":{"uv":[4,8,12,16],"texture":"#tendrils"}}},{"from":[9,8,13],"to":[17,16,13],"rotation":{"angle":45,"axis":"y","origin":[13,12,13]},"faces":{"north":{"uv":[12,8,4,16],"texture":"#tendrils"},"south":{"uv":[4,8,12,16],"texture":"#tendrils"}}},{"from":[-1,8,13],"to":[7,16,13],"rotation":{"angle":-45,"axis":"y","origin":[3,12,13]},"faces":{"north":{"uv":[4,8,12,16],"texture":"#tendrils"},"south":{"uv":[12,8,4,16],"texture":"#tendrils"}}}]},"block/slab":{"parent":"block/block","textures":{"particle":"#side"},"elements":[{"from":[0,0,0],"to":[16,8,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"down"},"up":{"uv":[0,0,16,16],"texture":"#top"},"north":{"uv":[0,8,16,16],"texture":"#side","cullface":"north"},"south":{"uv":[0,8,16,16],"texture":"#side","cullface":"south"},"west":{"uv":[0,8,16,16],"texture":"#side","cullface":"west"},"east":{"uv":[0,8,16,16],"texture":"#side","cullface":"east"}}}]},"block/slab_top":{"textures":{"particle":"#side"},"elements":[{"from":[0,8,0],"to":[16,16,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#bottom"},"up":{"uv":[0,0,16,16],"texture":"#top","cullface":"up"},"north":{"uv":[0,0,16,8],"texture":"#side","cullface":"north"},"south":{"uv":[0,0,16,8],"texture":"#side","cullface":"south"},"west":{"uv":[0,0,16,8],"texture":"#side","cullface":"west"},"east":{"uv":[0,0,16,8],"texture":"#side","cullface":"east"}}}]},"block/small_dripleaf_top":{"parent":"block/block","textures":{"top":"block/small_dripleaf_top","side":"block/small_dripleaf_side","stem":"block/small_dripleaf_stem_top","particle":"block/small_dripleaf_top"},"elements":[{"from":[8,3,8],"to":[15,3,15],"shade_direction_override":"up","faces":{"down":{"uv":[8,0,0,8],"texture":"#top"},"up":{"uv":[8,8,0,0],"texture":"#top"}}},{"from":[1,8.02,1],"to":[8,8.02,8],"shade_direction_override":"up","faces":{"down":{"uv":[0,8,8,0],"texture":"#top"},"up":{"uv":[0,0,8,8],"texture":"#top"}}},{"from":[1,12.02,8],"to":[8,12.02,15],"shade_direction_override":"up","faces":{"down":{"uv":[8,0,0,8],"texture":"#top","rotation":270},"up":{"uv":[0,0,8,8],"texture":"#top","rotation":270}}},{"from":[8,2,8],"to":[15,3,15],"shade_direction_override":"up","faces":{"east":{"uv":[0,0,8,1],"texture":"#side"},"west":{"uv":[0,0,8,1],"texture":"#side"},"north":{"uv":[0,0,8,1],"texture":"#side"},"south":{"uv":[0,0,8,1],"texture":"#side"}}},{"from":[1,7.02,1],"to":[8,8.02,8],"shade_direction_override":"up","faces":{"east":{"uv":[0,0,8,1],"texture":"#side"},"west":{"uv":[0,0,8,1],"texture":"#side"},"north":{"uv":[0,0,8,1],"texture":"#side"},"south":{"uv":[0,0,8,1],"texture":"#side"}}},{"from":[1,11.02,8],"to":[8,12.02,15],"shade_direction_override":"up","faces":{"east":{"uv":[0,0,8,1],"texture":"#side"},"west":{"uv":[0,0,8,1],"texture":"#side"},"north":{"uv":[0,0,8,1],"texture":"#side"},"south":{"uv":[0,0,8,1],"texture":"#side"}}},{"from":[4.5,0,8],"to":[11.5,14,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":false},"shade_direction_override":"up","faces":{"north":{"uv":[4,0,12,14],"texture":"#stem"},"south":{"uv":[4,0,12,14],"texture":"#stem"}}},{"from":[4.5,0,8],"to":[11.5,14,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":-45,"rescale":false},"shade_direction_override":"up","faces":{"north":{"uv":[4,0,12,14],"texture":"#stem"},"south":{"uv":[4,0,12,14],"texture":"#stem"}}}]},"block/sniffer_egg":{"textures":{"particle":"#north"},"elements":[{"from":[1,0,2],"to":[15,16,14],"faces":{"north":{"uv":[0,0,14,16],"texture":"#north"},"east":{"uv":[0,0,12,16],"texture":"#east"},"south":{"uv":[0,0,14,16],"texture":"#south"},"west":{"uv":[0,0,12,16],"texture":"#west"},"up":{"uv":[0,0,14,12],"texture":"#top","cullface":"up"},"down":{"uv":[0,0,14,12],"texture":"#bottom","cullface":"down"}}}]},"block/stairs":{"parent":"block/block","display":{"gui":{"rotation":[30,135,0],"translation":[0,0,0],"scale":[0.625,0.625,0.625]},"head":{"rotation":[0,-90,0],"translation":[0,0,0],"scale":[1,1,1]},"thirdperson_lefthand":{"rotation":[75,-135,0],"translation":[0,2.5,0],"scale":[0.375,0.375,0.375]}},"textures":{"particle":"#side"},"elements":[{"from":[0,0,0],"to":[16,8,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"down"},"up":{"uv":[0,0,16,16],"texture":"#top"},"north":{"uv":[0,8,16,16],"texture":"#side","cullface":"north"},"south":{"uv":[0,8,16,16],"texture":"#side","cullface":"south"},"west":{"uv":[0,8,16,16],"texture":"#side","cullface":"west"},"east":{"uv":[0,8,16,16],"texture":"#side","cullface":"east"}}},{"from":[8,8,0],"to":[16,16,16],"faces":{"up":{"uv":[8,0,16,16],"texture":"#top","cullface":"up"},"north":{"uv":[0,0,8,8],"texture":"#side","cullface":"north"},"south":{"uv":[8,0,16,8],"texture":"#side","cullface":"south"},"west":{"uv":[0,0,16,8],"texture":"#side"},"east":{"uv":[0,0,16,8],"texture":"#side","cullface":"east"}}}]},"block/stem_fruit":{"ambientocclusion":false,"textures":{"particle":"#stem"},"elements":[{"from":[0,-1,8],"to":[16,7,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"uv":[0,0,16,8],"texture":"#stem","tintindex":0},"south":{"uv":[16,0,0,8],"texture":"#stem","tintindex":0}}},{"from":[8,-1,0],"to":[8,7,16],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"west":{"uv":[0,0,16,8],"texture":"#stem","tintindex":0},"east":{"uv":[16,0,0,8],"texture":"#stem","tintindex":0}}},{"from":[0,0,8],"to":[9,16,8],"faces":{"north":{"uv":[9,0,0,16],"texture":"#upperstem","tintindex":0},"south":{"uv":[0,0,9,16],"texture":"#upperstem","tintindex":0}}}]},"block/stem_growth0":{"ambientocclusion":false,"textures":{"particle":"#stem"},"elements":[{"from":[0,-1,8],"to":[16,1,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"uv":[0,0,16,2],"texture":"#stem","tintindex":0},"south":{"uv":[16,0,0,2],"texture":"#stem","tintindex":0}}},{"from":[8,-1,0],"to":[8,1,16],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"west":{"uv":[0,0,16,2],"texture":"#stem","tintindex":0},"east":{"uv":[16,0,0,2],"texture":"#stem","tintindex":0}}}]},"block/stem_growth1":{"ambientocclusion":false,"textures":{"particle":"#stem"},"elements":[{"from":[0,-1,8],"to":[16,3,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"uv":[0,0,16,4],"texture":"#stem","tintindex":0},"south":{"uv":[16,0,0,4],"texture":"#stem","tintindex":0}}},{"from":[8,-1,0],"to":[8,3,16],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"west":{"uv":[0,0,16,4],"texture":"#stem","tintindex":0},"east":{"uv":[16,0,0,4],"texture":"#stem","tintindex":0}}}]},"block/stem_growth2":{"ambientocclusion":false,"textures":{"particle":"#stem"},"elements":[{"from":[0,-1,8],"to":[16,5,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"uv":[0,0,16,6],"texture":"#stem","tintindex":0},"south":{"uv":[16,0,0,6],"texture":"#stem","tintindex":0}}},{"from":[8,-1,0],"to":[8,5,16],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"west":{"uv":[0,0,16,6],"texture":"#stem","tintindex":0},"east":{"uv":[16,0,0,6],"texture":"#stem","tintindex":0}}}]},"block/stem_growth3":{"ambientocclusion":false,"textures":{"particle":"#stem"},"elements":[{"from":[0,-1,8],"to":[16,7,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"uv":[0,0,16,8],"texture":"#stem","tintindex":0},"south":{"uv":[16,0,0,8],"texture":"#stem","tintindex":0}}},{"from":[8,-1,0],"to":[8,7,16],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"west":{"uv":[0,0,16,8],"texture":"#stem","tintindex":0},"east":{"uv":[16,0,0,8],"texture":"#stem","tintindex":0}}}]},"block/stem_growth4":{"ambientocclusion":false,"textures":{"particle":"#stem"},"elements":[{"from":[0,-1,8],"to":[16,9,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"uv":[0,0,16,10],"texture":"#stem","tintindex":0},"south":{"uv":[16,0,0,10],"texture":"#stem","tintindex":0}}},{"from":[8,-1,0],"to":[8,9,16],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"west":{"uv":[0,0,16,10],"texture":"#stem","tintindex":0},"east":{"uv":[16,0,0,10],"texture":"#stem","tintindex":0}}}]},"block/stem_growth5":{"ambientocclusion":false,"textures":{"particle":"#stem"},"elements":[{"from":[0,-1,8],"to":[16,11,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"uv":[0,0,16,12],"texture":"#stem","tintindex":0},"south":{"uv":[16,0,0,12],"texture":"#stem","tintindex":0}}},{"from":[8,-1,0],"to":[8,11,16],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"west":{"uv":[0,0,16,12],"texture":"#stem","tintindex":0},"east":{"uv":[16,0,0,12],"texture":"#stem","tintindex":0}}}]},"block/stem_growth6":{"ambientocclusion":false,"textures":{"particle":"#stem"},"elements":[{"from":[0,-1,8],"to":[16,13,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"uv":[0,0,16,14],"texture":"#stem","tintindex":0},"south":{"uv":[16,0,0,14],"texture":"#stem","tintindex":0}}},{"from":[8,-1,0],"to":[8,13,16],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"west":{"uv":[0,0,16,14],"texture":"#stem","tintindex":0},"east":{"uv":[16,0,0,14],"texture":"#stem","tintindex":0}}}]},"block/stem_growth7":{"ambientocclusion":false,"textures":{"particle":"#stem"},"elements":[{"from":[0,-1,8],"to":[16,15,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"uv":[0,0,16,16],"texture":"#stem","tintindex":0},"south":{"uv":[16,0,0,16],"texture":"#stem","tintindex":0}}},{"from":[8,-1,0],"to":[8,15,16],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"west":{"uv":[0,0,16,16],"texture":"#stem","tintindex":0},"east":{"uv":[16,0,0,16],"texture":"#stem","tintindex":0}}}]},"block/template_anvil":{"parent":"block/block","textures":{"particle":"block/anvil","body":"block/anvil"},"display":{"fixed":{"rotation":[0,90,0],"translation":[0,0,0],"scale":[0.5,0.5,0.5]},"on_shelf":{"rotation":[0,90,0],"translation":[0,0,0],"scale":[1,1,1]}},"elements":[{"__comment":"Anvil base","from":[2,0,2],"to":[14,4,14],"faces":{"down":{"uv":[2,2,14,14],"texture":"#body","rotation":180,"cullface":"down"},"up":{"uv":[2,2,14,14],"texture":"#body","rotation":180},"north":{"uv":[2,12,14,16],"texture":"#body"},"south":{"uv":[2,12,14,16],"texture":"#body"},"west":{"uv":[0,2,4,14],"texture":"#body","rotation":90},"east":{"uv":[4,2,0,14],"texture":"#body","rotation":270}}},{"__comment":"Lower narrow portion","from":[4,4,3],"to":[12,5,13],"faces":{"up":{"uv":[4,3,12,13],"texture":"#body","rotation":180},"north":{"uv":[4,11,12,12],"texture":"#body"},"south":{"uv":[4,11,12,12],"texture":"#body"},"west":{"uv":[4,3,5,13],"texture":"#body","rotation":90},"east":{"uv":[5,3,4,13],"texture":"#body","rotation":270}}},{"__comment":"Wider section beneath top portion","from":[6,5,4],"to":[10,10,12],"faces":{"north":{"uv":[6,6,10,11],"texture":"#body"},"south":{"uv":[6,6,10,11],"texture":"#body"},"west":{"uv":[5,4,10,12],"texture":"#body","rotation":90},"east":{"uv":[10,4,5,12],"texture":"#body","rotation":270}}},{"__comment":"Anvil top","from":[3,10,0],"to":[13,16,16],"faces":{"down":{"uv":[3,0,13,16],"texture":"#body","rotation":180},"up":{"uv":[3,0,13,16],"texture":"#top","rotation":180},"north":{"uv":[3,0,13,6],"texture":"#body"},"south":{"uv":[3,0,13,6],"texture":"#body"},"west":{"uv":[10,0,16,16],"texture":"#body","rotation":90},"east":{"uv":[16,0,10,16],"texture":"#body","rotation":270}}}]},"block/template_attached_hanging_sign_rot_0":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[1,0,7],"to":[15,10,9],"faces":{"north":{"uv":[9,8,16,13],"texture":"#all"},"east":{"uv":[8,8,9,13],"texture":"#all"},"south":{"uv":[1,8,8,13],"texture":"#all"},"west":{"uv":[0,8,1,13],"texture":"#all"},"up":{"uv":[1,7,8,8],"texture":"#all"},"down":{"uv":[1,13,8,14],"texture":"#all","cullface":"down"}}},{"from":[2,10,8],"to":[14,16,8],"faces":{"north":{"uv":[16,0,10,3],"texture":"#all"},"south":{"uv":[10,0,16,3],"texture":"#all"}}}]},"block/template_attached_hanging_sign_rot_1":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[1,0,7],"to":[15,10,9],"rotation":{"angle":-22.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[9,8,16,13],"texture":"#all"},"east":{"uv":[8,8,9,13],"texture":"#all"},"south":{"uv":[1,8,8,13],"texture":"#all"},"west":{"uv":[0,8,1,13],"texture":"#all"},"up":{"uv":[1,7,8,8],"texture":"#all"},"down":{"uv":[1,13,8,14],"texture":"#all","cullface":"down"}}},{"from":[2,10,8],"to":[14,16,8],"rotation":{"angle":-22.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[16,0,10,3],"texture":"#all"},"south":{"uv":[10,0,16,3],"texture":"#all"}}}]},"block/template_attached_hanging_sign_rot_2":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[1,0,7],"to":[15,10,9],"rotation":{"angle":-45,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[9,8,16,13],"texture":"#all"},"east":{"uv":[8,8,9,13],"texture":"#all"},"south":{"uv":[1,8,8,13],"texture":"#all"},"west":{"uv":[0,8,1,13],"texture":"#all"},"up":{"uv":[1,7,8,8],"texture":"#all"},"down":{"uv":[1,13,8,14],"texture":"#all","cullface":"down"}}},{"from":[2,10,8],"to":[14,16,8],"rotation":{"angle":-45,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[16,0,10,3],"texture":"#all"},"south":{"uv":[10,0,16,3],"texture":"#all"}}}]},"block/template_attached_hanging_sign_rot_3":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[1,0,7],"to":[15,10,9],"rotation":{"angle":-67.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[9,8,16,13],"texture":"#all"},"east":{"uv":[8,8,9,13],"texture":"#all"},"south":{"uv":[1,8,8,13],"texture":"#all"},"west":{"uv":[0,8,1,13],"texture":"#all"},"up":{"uv":[1,7,8,8],"texture":"#all"},"down":{"uv":[1,13,8,14],"texture":"#all","cullface":"down"}}},{"from":[2,10,8],"to":[14,16,8],"rotation":{"angle":-67.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[16,0,10,3],"texture":"#all"},"south":{"uv":[10,0,16,3],"texture":"#all"}}}]},"block/template_azalea":{"parent":"block/block","textures":{"particle":"block/azalea_plant","plant":"block/azalea_plant"},"elements":[{"from":[0,16,0],"to":[16,16,16],"faces":{"down":{"uv":[0,16,16,0],"texture":"#top"},"up":{"uv":[0,0,16,16],"texture":"#top","cullface":"up"}}},{"from":[0,5,0],"to":[16,16,0.01],"faces":{"north":{"uv":[0,0,16,11],"texture":"#side","cullface":"north"},"south":{"uv":[16,0,0,11],"texture":"#side"}}},{"from":[0,5,15.99],"to":[16,16,16],"faces":{"north":{"uv":[16,0,0,11],"texture":"#side"},"south":{"uv":[0,0,16,11],"texture":"#side","cullface":"south"}}},{"from":[0,5,0],"to":[0.01,16,16],"faces":{"west":{"uv":[0,0,16,11],"texture":"#side","cullface":"west"},"east":{"uv":[16,0,0,11],"texture":"#side"}}},{"from":[15.99,5,0],"to":[16,16,16],"faces":{"west":{"uv":[16,0,0,11],"texture":"#side"},"east":{"uv":[0,0,16,11],"texture":"#side","cullface":"east"}}},{"from":[0.1,0,8],"to":[15.9,15.9,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"uv":[0,0,16,16],"texture":"#plant"},"south":{"uv":[0,0,16,16],"texture":"#plant"}}},{"from":[8,0,0.1],"to":[8,15.9,15.9],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"west":{"uv":[0,0,16,16],"texture":"#plant"},"east":{"uv":[0,0,16,16],"texture":"#plant"}}}]},"block/template_bars_cap":{"ambientocclusion":false,"textures":{"particle":"#bars"},"elements":[{"from":[8,0,8],"to":[8,16,9],"faces":{"west":{"uv":[8,0,7,16],"texture":"#bars"},"east":{"uv":[7,0,8,16],"texture":"#bars"}}},{"from":[7,0,9],"to":[9,16,9],"faces":{"north":{"uv":[9,0,7,16],"texture":"#bars"},"south":{"uv":[7,0,9,16],"texture":"#bars"}}}]},"block/template_bars_cap_alt":{"ambientocclusion":false,"textures":{"particle":"#bars"},"elements":[{"from":[8,0,7],"to":[8,16,8],"faces":{"west":{"uv":[8,0,9,16],"texture":"#bars"},"east":{"uv":[9,0,8,16],"texture":"#bars"}}},{"from":[7,0,7],"to":[9,16,7],"faces":{"north":{"uv":[7,0,9,16],"texture":"#bars"},"south":{"uv":[9,0,7,16],"texture":"#bars"}}}]},"block/template_bars_post":{"ambientocclusion":false,"textures":{"particle":"#bars"},"elements":[{"from":[8,0,7],"to":[8,16,9],"faces":{"west":{"uv":[7,0,9,16],"texture":"#bars"},"east":{"uv":[9,0,7,16],"texture":"#bars"}}},{"from":[7,0,8],"to":[9,16,8],"faces":{"north":{"uv":[7,0,9,16],"texture":"#bars"},"south":{"uv":[9,0,7,16],"texture":"#bars"}}}]},"block/template_bars_post_ends":{"ambientocclusion":false,"textures":{"particle":"#bars"},"elements":[{"from":[7,0.001,7],"to":[9,0.001,9],"faces":{"down":{"uv":[7,7,9,9],"texture":"#edge"},"up":{"uv":[7,7,9,9],"texture":"#edge"}}},{"from":[7,15.999,7],"to":[9,15.999,9],"faces":{"down":{"uv":[7,7,9,9],"texture":"#edge"},"up":{"uv":[7,7,9,9],"texture":"#edge"}}}]},"block/template_bars_side":{"ambientocclusion":false,"textures":{"particle":"#bars"},"elements":[{"from":[8,0,0],"to":[8,16,8],"faces":{"west":{"uv":[16,0,8,16],"texture":"#bars"},"east":{"uv":[8,0,16,16],"texture":"#bars"}}},{"from":[7,0,0],"to":[9,16,7],"faces":{"north":{"uv":[7,0,9,16],"texture":"#edge","cullface":"north"}}},{"from":[7,0.001,0],"to":[9,0.001,7],"faces":{"down":{"uv":[9,0,7,7],"texture":"#edge"},"up":{"uv":[7,0,9,7],"texture":"#edge"}}},{"from":[7,15.999,0],"to":[9,15.999,7],"faces":{"down":{"uv":[9,0,7,7],"texture":"#edge"},"up":{"uv":[7,0,9,7],"texture":"#edge"}}}]},"block/template_bars_side_alt":{"ambientocclusion":false,"textures":{"particle":"#bars"},"elements":[{"from":[8,0,8],"to":[8,16,16],"faces":{"west":{"uv":[8,0,0,16],"texture":"#bars"},"east":{"uv":[0,0,8,16],"texture":"#bars"}}},{"from":[7,0,9],"to":[9,16,16],"faces":{"south":{"uv":[7,0,9,16],"texture":"#edge","cullface":"south"},"down":{"uv":[9,9,7,16],"texture":"#edge"},"up":{"uv":[7,9,9,16],"texture":"#edge"}}},{"from":[7,0.001,9],"to":[9,0.001,16],"faces":{"down":{"uv":[9,9,7,16],"texture":"#edge"},"up":{"uv":[7,9,9,16],"texture":"#edge"}}},{"from":[7,15.999,9],"to":[9,15.999,16],"faces":{"down":{"uv":[9,9,7,16],"texture":"#edge"},"up":{"uv":[7,9,9,16],"texture":"#edge"}}}]},"block/template_bed":{"display":{"thirdperson_righthand":{"rotation":[30,340,0],"translation":[0,3,-2],"scale":[0.23,0.23,0.23]},"firstperson_righthand":{"rotation":[30,340,0],"translation":[0,3,0],"scale":[0.375,0.375,0.375]},"gui":{"rotation":[30,340,0],"translation":[2,3,0],"scale":[0.5325,0.5325,0.5325]},"ground":{"rotation":[0,180,0],"translation":[0,1,2],"scale":[0.25,0.25,0.25]},"head":{"rotation":[0,0,0],"translation":[0,10,-8],"scale":[1,1,1]},"fixed":{"rotation":[270,180,0],"translation":[0,4,-2],"scale":[0.5,0.5,0.5]},"on_shelf":{"rotation":[90,0,0],"translation":[0,14.5,2.5],"scale":[0.9375,0.9375,0.9375]}}},"block/template_bed_foot":{"parent":"block/template_bed","textures":{"particle":"minecraft:block/oak_planks","south":"#south","east":"#east","west":"#west","up":"#up","down":"minecraft:block/bed_down"},"elements":[{"from":[0,3,0],"to":[16,9,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#down"},"up":{"uv":[0,0,16,16],"texture":"#up"},"south":{"uv":[0,7,16,13],"texture":"#south","cullface":"south"},"west":{"uv":[0,7,16,13],"texture":"#west","cullface":"west"},"east":{"uv":[0,7,16,13],"texture":"#east","cullface":"east"}}},{"from":[0,0,13],"to":[3,3,16],"faces":{"down":{"uv":[7,13,10,16],"texture":"#west","cullface":"down"},"north":{"uv":[10,13,13,16],"texture":"#west"},"south":{"uv":[0,13,3,16],"texture":"#south","cullface":"south"},"west":{"uv":[13,13,16,16],"texture":"#west","cullface":"west"},"east":{"uv":[3,13,6,16],"texture":"#south"}}},{"from":[13,0,13],"to":[16,3,16],"faces":{"down":{"uv":[6,13,9,16],"texture":"#east","cullface":"down"},"north":{"uv":[3,13,6,16],"texture":"#east"},"south":{"uv":[13,13,16,16],"texture":"#south","cullface":"south"},"west":{"uv":[10,13,13,16],"texture":"#south"},"east":{"uv":[0,13,3,16],"texture":"#east","cullface":"east"}}}]},"block/template_bed_head":{"parent":"block/template_bed","textures":{"particle":"minecraft:block/oak_planks","north":"minecraft:block/bed_head_north","east":"#east","west":"#west","up":"#up","down":"minecraft:block/bed_down"},"elements":[{"from":[0,3,0],"to":[16,9,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#down"},"up":{"uv":[0,0,16,16],"texture":"#up"},"north":{"uv":[0,7,16,13],"texture":"#north","cullface":"north"},"west":{"uv":[0,7,16,13],"texture":"#west","cullface":"west"},"east":{"uv":[0,7,16,13],"texture":"#east","cullface":"east"}}},{"from":[0,0,0],"to":[3,3,3],"faces":{"down":{"uv":[6,13,9,16],"texture":"#west","cullface":"down"},"north":{"uv":[13,13,16,16],"texture":"#north","cullface":"north"},"south":{"uv":[3,13,6,16],"texture":"#west"},"west":{"uv":[0,13,3,16],"texture":"#west","cullface":"west"},"east":{"uv":[10,13,13,16],"texture":"#north"}}},{"from":[13,0,0],"to":[16,3,3],"faces":{"down":{"uv":[7,13,10,16],"texture":"#east","cullface":"down"},"north":{"uv":[0,13,3,16],"texture":"#north","cullface":"north"},"south":{"uv":[10,13,13,16],"texture":"#east"},"west":{"uv":[3,13,6,16],"texture":"#north"},"east":{"uv":[13,13,16,16],"texture":"#east","cullface":"east"}}}]},"block/template_cake_with_candle":{"textures":{"particle":"block/cake_side","bottom":"block/cake_bottom","top":"block/cake_top","side":"block/cake_side"},"elements":[{"from":[1,0,1],"to":[15,8,15],"faces":{"down":{"texture":"#bottom","cullface":"down"},"up":{"texture":"#top"},"north":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side"},"east":{"texture":"#side"}}},{"from":[7,8,7],"to":[9,14,9],"faces":{"north":{"uv":[0,8,2,14],"texture":"#candle"},"east":{"uv":[0,8,2,14],"texture":"#candle"},"south":{"uv":[0,8,2,14],"texture":"#candle"},"west":{"uv":[0,8,2,14],"texture":"#candle"},"up":{"uv":[0,6,2,8],"texture":"#candle"},"down":{"uv":[0,14,2,16],"texture":"#candle","cullface":"down"}}},{"from":[7.5,14,8],"to":[8.5,15,8],"rotation":{"angle":-45,"axis":"y","origin":[8,14,8]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#candle"},"south":{"uv":[0,5,1,6],"texture":"#candle"}}},{"from":[7.5,14,8],"to":[8.5,15,8],"rotation":{"angle":45,"axis":"y","origin":[8,14,8]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#candle"},"south":{"uv":[0,5,1,6],"texture":"#candle"}}}]},"block/template_campfire":{"parent":"block/block","display":{"head":{"translation":[0,10.5,0]}},"textures":{"particle":"block/campfire_log","log":"block/campfire_log"},"elements":[{"from":[1,0,0],"to":[5,4,16],"faces":{"north":{"uv":[0,4,4,8],"texture":"#log","cullface":"north"},"east":{"uv":[0,1,16,5],"texture":"#lit_log"},"south":{"uv":[0,4,4,8],"texture":"#log","cullface":"south"},"west":{"uv":[16,0,0,4],"texture":"#log"},"up":{"uv":[0,0,16,4],"rotation":90,"texture":"#log"},"down":{"uv":[0,0,16,4],"rotation":90,"texture":"#log","cullface":"down"}}},{"from":[0,3,11],"to":[16,7,15],"faces":{"north":{"uv":[16,0,0,4],"texture":"#lit_log"},"east":{"uv":[0,4,4,8],"texture":"#log","cullface":"east"},"south":{"uv":[0,0,16,4],"texture":"#lit_log"},"west":{"uv":[0,4,4,8],"texture":"#log","cullface":"west"},"up":{"uv":[0,0,16,4],"rotation":180,"texture":"#log"},"down":{"uv":[0,4,16,8],"texture":"#lit_log"}}},{"from":[11,0,0],"to":[15,4,16],"faces":{"north":{"uv":[0,4,4,8],"texture":"#log","cullface":"north"},"east":{"uv":[0,0,16,4],"texture":"#log"},"south":{"uv":[0,4,4,8],"texture":"#log","cullface":"south"},"west":{"uv":[16,1,0,5],"texture":"#lit_log"},"up":{"uv":[0,0,16,4],"rotation":90,"texture":"#log"},"down":{"uv":[0,0,16,4],"rotation":90,"texture":"#log","cullface":"down"}}},{"from":[0,3,1],"to":[16,7,5],"faces":{"north":{"uv":[0,0,16,4],"texture":"#lit_log"},"east":{"uv":[0,4,4,8],"texture":"#log","cullface":"east"},"south":{"uv":[16,0,0,4],"texture":"#lit_log"},"west":{"uv":[0,4,4,8],"texture":"#log","cullface":"west"},"up":{"uv":[0,0,16,4],"rotation":180,"texture":"#log"},"down":{"uv":[0,4,16,8],"texture":"#lit_log"}}},{"from":[5,0,0],"to":[11,1,16],"faces":{"north":{"uv":[0,15,6,16],"texture":"#log","cullface":"north"},"south":{"uv":[10,15,16,16],"texture":"#log","cullface":"south"},"up":{"uv":[0,8,16,14],"rotation":90,"texture":"#lit_log"},"down":{"uv":[0,8,16,14],"rotation":90,"texture":"#log","cullface":"down"}}},{"from":[0.8,1,8],"to":[15.2,17,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#fire"},"south":{"uv":[0,0,16,16],"texture":"#fire"}}},{"from":[8,1,0.8],"to":[8,17,15.2],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#fire"},"east":{"uv":[0,0,16,16],"texture":"#fire"}}}]},"block/template_candle":{"parent":"block/block","elements":[{"from":[7,0,7],"to":[9,6,9],"faces":{"north":{"uv":[0,8,2,14],"texture":"#all"},"east":{"uv":[0,8,2,14],"texture":"#all"},"south":{"uv":[0,8,2,14],"texture":"#all"},"west":{"uv":[0,8,2,14],"texture":"#all"},"up":{"uv":[0,6,2,8],"texture":"#all"},"down":{"uv":[0,14,2,16],"texture":"#all","cullface":"down"}}},{"from":[7.5,6,8],"to":[8.5,7,8],"rotation":{"angle":45,"axis":"y","origin":[8,6,8]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[0,5,1,6],"texture":"#all"}}},{"from":[7.5,6,8],"to":[8.5,7,8],"rotation":{"angle":-45,"axis":"y","origin":[8,6,8]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[0,5,1,6],"texture":"#all"}}}]},"block/template_cauldron_full":{"ambientocclusion":false,"textures":{"particle":"block/cauldron_side","top":"block/cauldron_top","bottom":"block/cauldron_bottom","side":"block/cauldron_side","inside":"block/cauldron_inner"},"elements":[{"from":[0,3,0],"to":[2,16,16],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side","cullface":"west"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[2,3,2],"to":[14,4,14],"faces":{"up":{"texture":"#inside"},"down":{"texture":"#inside"}}},{"from":[14,3,0],"to":[16,16,16],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[2,3,0],"to":[14,16,2],"faces":{"north":{"texture":"#side","cullface":"north"},"south":{"texture":"#side"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[2,3,14],"to":[14,16,16],"faces":{"north":{"texture":"#side"},"south":{"texture":"#side","cullface":"south"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[0,0,0],"to":[4,3,2],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[0,0,2],"to":[2,3,4],"faces":{"east":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[12,0,0],"to":[16,3,2],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[14,0,2],"to":[16,3,4],"faces":{"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[0,0,14],"to":[4,3,16],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[0,0,12],"to":[2,3,14],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[12,0,14],"to":[16,3,16],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[14,0,12],"to":[16,3,14],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side","cullface":"east"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[2,4,2],"to":[14,15,14],"faces":{"up":{"texture":"#content","tintindex":0}}}]},"block/template_cauldron_level1":{"ambientocclusion":false,"textures":{"particle":"block/cauldron_side","top":"block/cauldron_top","bottom":"block/cauldron_bottom","side":"block/cauldron_side","inside":"block/cauldron_inner"},"elements":[{"from":[0,3,0],"to":[2,16,16],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side","cullface":"west"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[2,3,2],"to":[14,4,14],"faces":{"up":{"texture":"#inside"},"down":{"texture":"#inside"}}},{"from":[14,3,0],"to":[16,16,16],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[2,3,0],"to":[14,16,2],"faces":{"north":{"texture":"#side","cullface":"north"},"south":{"texture":"#side"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[2,3,14],"to":[14,16,16],"faces":{"north":{"texture":"#side"},"south":{"texture":"#side","cullface":"south"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[0,0,0],"to":[4,3,2],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[0,0,2],"to":[2,3,4],"faces":{"east":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[12,0,0],"to":[16,3,2],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[14,0,2],"to":[16,3,4],"faces":{"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[0,0,14],"to":[4,3,16],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[0,0,12],"to":[2,3,14],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[12,0,14],"to":[16,3,16],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[14,0,12],"to":[16,3,14],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side","cullface":"east"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[2,4,2],"to":[14,9,14],"faces":{"up":{"texture":"#content","tintindex":0}}}]},"block/template_cauldron_level2":{"ambientocclusion":false,"textures":{"particle":"block/cauldron_side","top":"block/cauldron_top","bottom":"block/cauldron_bottom","side":"block/cauldron_side","inside":"block/cauldron_inner"},"elements":[{"from":[0,3,0],"to":[2,16,16],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side","cullface":"west"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[2,3,2],"to":[14,4,14],"faces":{"up":{"texture":"#inside"},"down":{"texture":"#inside"}}},{"from":[14,3,0],"to":[16,16,16],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[2,3,0],"to":[14,16,2],"faces":{"north":{"texture":"#side","cullface":"north"},"south":{"texture":"#side"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[2,3,14],"to":[14,16,16],"faces":{"north":{"texture":"#side"},"south":{"texture":"#side","cullface":"south"},"up":{"texture":"#top","cullface":"up"},"down":{"texture":"#inside"}}},{"from":[0,0,0],"to":[4,3,2],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[0,0,2],"to":[2,3,4],"faces":{"east":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[12,0,0],"to":[16,3,2],"faces":{"north":{"texture":"#side","cullface":"north"},"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[14,0,2],"to":[16,3,4],"faces":{"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[0,0,14],"to":[4,3,16],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[0,0,12],"to":[2,3,14],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side"},"west":{"texture":"#side","cullface":"west"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[12,0,14],"to":[16,3,16],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side","cullface":"east"},"south":{"texture":"#side","cullface":"south"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[14,0,12],"to":[16,3,14],"faces":{"north":{"texture":"#side"},"east":{"texture":"#side","cullface":"east"},"west":{"texture":"#side"},"down":{"texture":"#bottom","cullface":"down"}}},{"from":[2,4,2],"to":[14,12,14],"faces":{"up":{"texture":"#content","tintindex":0}}}]},"block/template_chain":{"parent":"block/block","textures":{"particle":"#texture","all":"#texture"},"elements":[{"from":[6.5,0,8],"to":[9.5,16,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45},"shade_direction_override":"up","faces":{"north":{"uv":[3,0,0,16],"texture":"#all"},"south":{"uv":[0,0,3,16],"texture":"#all"}}},{"from":[8,0,6.5],"to":[8,16,9.5],"rotation":{"origin":[8,8,8],"axis":"y","angle":45},"shade_direction_override":"up","faces":{"west":{"uv":[6,0,3,16],"texture":"#all"},"east":{"uv":[3,0,6,16],"texture":"#all"}}}]},"block/template_chiseled_bookshelf_slot_bottom_left":{"textures":{"particle":"#texture"},"elements":[{"from":[10,0,0],"to":[16,8,0],"faces":{"north":{"uv":[0,8,6,16],"texture":"#texture","cullface":"north"}}}]},"block/template_chiseled_bookshelf_slot_bottom_mid":{"textures":{"particle":"#texture"},"elements":[{"from":[5,0,0],"to":[10,8,0],"faces":{"north":{"uv":[6,8,11,16],"texture":"#texture","cullface":"north"}}}]},"block/template_chiseled_bookshelf_slot_bottom_right":{"textures":{"particle":"#texture"},"elements":[{"from":[0,0,0],"to":[5,8,0],"faces":{"north":{"uv":[11,8,16,16],"texture":"#texture","cullface":"north"}}}]},"block/template_chiseled_bookshelf_slot_top_left":{"textures":{"particle":"#texture"},"elements":[{"from":[10,8,0],"to":[16,16,0],"faces":{"north":{"uv":[0,0,6,8],"texture":"#texture","cullface":"north"}}}]},"block/template_chiseled_bookshelf_slot_top_mid":{"textures":{"particle":"#texture"},"elements":[{"from":[5,8,0],"to":[10,16,0],"faces":{"north":{"uv":[6,0,11,8],"texture":"#texture","cullface":"north"}}}]},"block/template_chiseled_bookshelf_slot_top_right":{"textures":{"particle":"#texture"},"elements":[{"from":[0,8,0],"to":[5,16,0],"faces":{"north":{"uv":[11,0,16,8],"texture":"#texture","cullface":"north"}}}]},"block/template_chorus_flower":{"parent":"block/block","textures":{"bottom":"block/chorus_plant","particle":"#texture"},"elements":[{"from":[2,14,2],"to":[14,16,14],"faces":{"up":{"uv":[2,2,14,14],"texture":"#texture"},"north":{"uv":[2,0,14,2],"texture":"#bottom"},"south":{"uv":[2,0,14,2],"texture":"#bottom"},"west":{"uv":[2,0,14,2],"texture":"#bottom"},"east":{"uv":[2,0,14,2],"texture":"#bottom"}}},{"from":[0,2,2],"to":[2,14,14],"faces":{"down":{"uv":[16,14,14,2],"texture":"#bottom"},"up":{"uv":[0,2,2,14],"texture":"#bottom"},"north":{"uv":[14,2,16,14],"texture":"#bottom"},"south":{"uv":[0,2,2,14],"texture":"#bottom"},"west":{"uv":[2,2,14,14],"texture":"#texture"}}},{"from":[2,2,0],"to":[14,14,2],"faces":{"down":{"uv":[14,2,2,0],"texture":"#bottom"},"up":{"uv":[2,0,14,2],"texture":"#bottom"},"north":{"uv":[2,2,14,14],"texture":"#texture"},"west":{"uv":[0,2,2,14],"texture":"#bottom"},"east":{"uv":[14,2,16,14],"texture":"#bottom"}}},{"from":[2,2,14],"to":[14,14,16],"faces":{"down":{"uv":[14,16,2,14],"texture":"#bottom"},"up":{"uv":[2,14,14,16],"texture":"#bottom"},"south":{"uv":[2,2,14,14],"texture":"#texture"},"west":{"uv":[14,2,16,14],"texture":"#bottom"},"east":{"uv":[0,2,2,14],"texture":"#bottom"}}},{"from":[14,2,2],"to":[16,14,14],"faces":{"down":{"uv":[2,14,0,2],"texture":"#bottom"},"up":{"uv":[14,2,16,14],"texture":"#bottom"},"north":{"uv":[0,2,2,14],"texture":"#bottom"},"south":{"uv":[14,2,16,14],"texture":"#bottom"},"east":{"uv":[2,2,14,14],"texture":"#texture"}}},{"from":[2,0,2],"to":[14,14,14],"faces":{"up":{"uv":[2,2,14,14],"texture":"#bottom"},"down":{"uv":[14,14,2,2],"texture":"#bottom"},"north":{"uv":[2,2,14,16],"texture":"#bottom"},"south":{"uv":[2,2,14,16],"texture":"#bottom"},"west":{"uv":[2,2,14,16],"texture":"#bottom"},"east":{"uv":[2,2,14,16],"texture":"#bottom"}}}]},"block/template_command_block":{"parent":"block/cube_directional","textures":{"particle":"#back","down":"#side","up":"#side","north":"#front","east":"#side","south":"#back","west":"#side"}},"block/template_cube_bottom_top_indented":{"parent":"block/block","textures":{"particle":"#side"},"elements":[{"from":[0,0,0],"to":[16,15,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"down"},"up":{"uv":[0,0,16,16],"texture":"#top"},"north":{"uv":[0,1,16,16],"texture":"#side","cullface":"north"},"south":{"uv":[0,1,16,16],"texture":"#side","cullface":"south"},"west":{"uv":[0,1,16,16],"texture":"#side","cullface":"west"},"east":{"uv":[0,1,16,16],"texture":"#side","cullface":"east"}}}]},"block/template_custom_fence_gate":{"parent":"block/block","textures":{"particle":"#particle"},"elements":[{"name":"Left-hand post","from":[0,5,7],"to":[2,16,9],"faces":{"north":{"uv":[14,2,16,13],"texture":"#texture"},"east":{"uv":[14,2,16,13],"texture":"#texture"},"south":{"uv":[14,2,16,13],"texture":"#texture"},"west":{"uv":[14,2,16,13],"texture":"#texture","cullface":"west"},"up":{"uv":[14,0,16,2],"texture":"#texture"},"down":{"uv":[16,13,14,15],"texture":"#texture"}}},{"name":"Right-hand post","from":[14,5,7],"to":[16,16,9],"faces":{"north":{"uv":[0,2,2,13],"texture":"#texture"},"east":{"uv":[0,2,2,13],"texture":"#texture","cullface":"east"},"south":{"uv":[0,2,2,13],"texture":"#texture"},"west":{"uv":[0,2,2,13],"texture":"#texture"},"up":{"uv":[0,0,2,2],"texture":"#texture"},"down":{"uv":[2,13,0,15],"texture":"#texture"}}},{"name":"Inner vertical post of left-hand gate door","from":[6,6,7],"to":[8,15,9],"faces":{"north":{"uv":[8,3,10,12],"texture":"#texture"},"south":{"uv":[6,3,8,12],"texture":"#texture"},"west":{"uv":[8,3,10,12],"texture":"#texture"},"up":{"uv":[8,1,10,3],"texture":"#texture"},"down":{"uv":[8,14,10,12],"texture":"#texture"}}},{"name":"Inner vertical post of right-hand gate door","from":[8,6,7],"to":[10,15,9],"faces":{"north":{"uv":[6,3,8,12],"texture":"#texture"},"east":{"uv":[6,3,8,12],"texture":"#texture"},"south":{"uv":[8,3,10,12],"texture":"#texture"},"up":{"uv":[6,1,8,3],"texture":"#texture"},"down":{"uv":[6,14,8,12],"texture":"#texture"}}},{"name":"Lower horizontal bar of left-hand gate door","from":[2,6,7],"to":[6,9,9],"faces":{"north":{"uv":[10,3,14,6],"texture":"#texture"},"south":{"uv":[10,9,14,12],"texture":"#texture"},"up":{"uv":[10,1,14,3],"texture":"#texture"},"down":{"uv":[10,14,14,12],"texture":"#texture"}}},{"name":"Upper horizontal bar of left-hand gate door","from":[2,12,7],"to":[6,15,9],"faces":{"north":{"uv":[10,3,14,6],"texture":"#texture"},"south":{"uv":[10,9,14,12],"texture":"#texture"},"up":{"uv":[10,1,14,3],"texture":"#texture"},"down":{"uv":[10,14,14,12],"texture":"#texture"}}},{"name":"Lower horizontal bar of right-hand gate door","from":[10,6,7],"to":[14,9,9],"faces":{"north":{"uv":[2,3,6,6],"texture":"#texture"},"south":{"uv":[2,9,6,12],"texture":"#texture"},"up":{"uv":[2,1,6,3],"texture":"#texture"},"down":{"uv":[2,14,6,12],"texture":"#texture"}}},{"name":"Upper horizontal bar of right-hand gate door","from":[10,12,7],"to":[14,15,9],"faces":{"north":{"uv":[2,3,6,6],"texture":"#texture"},"south":{"uv":[2,9,6,12],"texture":"#texture"},"up":{"uv":[2,1,6,3],"texture":"#texture"},"down":{"uv":[2,14,6,12],"texture":"#texture"}}}],"display":{"gui":{"rotation":[30,45,0],"translation":[0,-1,0],"scale":[0.8,0.8,0.8]},"head":{"translation":[0,-3,-6]}}},"block/template_custom_fence_gate_open":{"textures":{"particle":"#particle"},"elements":[{"name":"Left-hand post","from":[0,5,7],"to":[2,16,9],"faces":{"north":{"uv":[14,2,16,13],"texture":"#texture"},"east":{"uv":[14,2,16,13],"texture":"#texture"},"south":{"uv":[14,2,16,13],"texture":"#texture"},"west":{"uv":[14,2,16,13],"texture":"#texture","cullface":"west"},"up":{"uv":[14,0,16,2],"texture":"#texture"},"down":{"uv":[16,13,14,15],"texture":"#texture"}}},{"name":"Right-hand post","from":[14,5,7],"to":[16,16,9],"faces":{"north":{"uv":[0,2,2,13],"texture":"#texture"},"east":{"uv":[0,2,2,13],"texture":"#texture","cullface":"east"},"south":{"uv":[0,2,2,13],"texture":"#texture"},"west":{"uv":[0,2,2,13],"texture":"#texture"},"up":{"uv":[0,0,2,2],"texture":"#texture"},"down":{"uv":[2,13,0,15],"texture":"#texture"}}},{"name":"Inner vertical post of left-hand gate door","from":[0,6,13],"to":[2,15,15],"faces":{"north":{"uv":[8,3,10,12],"texture":"#texture"},"east":{"uv":[8,3,10,12],"texture":"#texture"},"south":{"uv":[8,3,10,12],"texture":"#texture"},"west":{"uv":[8,3,10,12],"texture":"#texture"},"up":{"uv":[8,1,10,3],"texture":"#texture"},"down":{"uv":[8,14,10,12],"texture":"#texture"}}},{"name":"Inner vertical post of right-hand gate door","from":[14,6,13],"to":[16,15,15],"faces":{"north":{"uv":[6,3,8,12],"texture":"#texture"},"east":{"uv":[6,3,8,12],"texture":"#texture"},"south":{"uv":[6,3,8,12],"texture":"#texture"},"west":{"uv":[6,3,8,12],"texture":"#texture"},"up":{"uv":[6,1,8,3],"texture":"#texture"},"down":{"uv":[6,14,8,12],"texture":"#texture"}}},{"name":"Lower horizontal bar of left-hand gate door","from":[0,6,9],"to":[2,9,13],"faces":{"east":{"uv":[2,9,6,12],"texture":"#texture"},"west":{"uv":[2,3,6,6],"texture":"#texture"},"up":{"uv":[2,1,6,3],"rotation":270,"texture":"#texture"},"down":{"uv":[2,12,6,14],"rotation":270,"texture":"#texture"}}},{"name":"Upper horizontal bar of left-hand gate door","from":[0,12,9],"to":[2,15,13],"faces":{"east":{"uv":[2,9,6,12],"texture":"#texture"},"west":{"uv":[2,3,6,6],"texture":"#texture"},"up":{"uv":[2,1,6,3],"rotation":270,"texture":"#texture"},"down":{"uv":[2,12,6,14],"rotation":270,"texture":"#texture"}}},{"name":"Lower horizontal bar of left-hand gate door","from":[14,6,9],"to":[16,9,13],"faces":{"east":{"uv":[10,9,14,12],"texture":"#texture"},"west":{"uv":[10,3,14,6],"texture":"#texture"},"up":{"uv":[10,1,14,3],"rotation":270,"texture":"#texture"},"down":{"uv":[10,12,14,14],"rotation":270,"texture":"#texture"}}},{"name":"Upper horizontal bar of left-hand gate door","from":[14,12,9],"to":[16,15,13],"faces":{"east":{"uv":[10,9,14,12],"texture":"#texture"},"west":{"uv":[14,3,10,6],"texture":"#texture"},"up":{"uv":[10,1,14,3],"rotation":270,"texture":"#texture"},"down":{"uv":[10,12,14,14],"rotation":270,"texture":"#texture"}}}]},"block/template_custom_fence_gate_wall":{"ambientocclusion":true,"textures":{"particle":"#particle"},"elements":[{"name":"Left-hand post","from":[0,2,7],"to":[2,13,9],"faces":{"north":{"uv":[14,2,16,13],"texture":"#texture"},"east":{"uv":[14,2,16,13],"texture":"#texture"},"south":{"uv":[14,2,16,13],"texture":"#texture"},"west":{"uv":[14,2,16,13],"texture":"#texture","cullface":"west"},"up":{"uv":[14,0,16,2],"texture":"#texture"},"down":{"uv":[16,13,14,15],"texture":"#texture"}}},{"name":"Right-hand post","from":[14,2,7],"to":[16,13,9],"faces":{"north":{"uv":[0,2,2,13],"texture":"#texture"},"east":{"uv":[0,2,2,13],"texture":"#texture","cullface":"east"},"south":{"uv":[0,2,2,13],"texture":"#texture"},"west":{"uv":[0,2,2,13],"texture":"#texture"},"up":{"uv":[0,0,2,2],"texture":"#texture"},"down":{"uv":[2,13,0,15],"texture":"#texture"}}},{"name":"Inner vertical post of left-hand gate door","from":[6,3,7],"to":[8,12,9],"faces":{"north":{"uv":[8,3,10,12],"texture":"#texture"},"south":{"uv":[6,3,8,12],"texture":"#texture"},"west":{"uv":[8,3,10,12],"texture":"#texture"},"up":{"uv":[8,1,10,3],"texture":"#texture"},"down":{"uv":[8,14,10,12],"texture":"#texture"}}},{"name":"Inner vertical post of right-hand gate door","from":[8,3,7],"to":[10,12,9],"faces":{"north":{"uv":[6,3,8,12],"texture":"#texture"},"east":{"uv":[6,3,8,12],"texture":"#texture"},"south":{"uv":[8,3,10,12],"texture":"#texture"},"up":{"uv":[6,1,8,3],"texture":"#texture"},"down":{"uv":[6,14,8,12],"texture":"#texture"}}},{"name":"Lower horizontal bar of left-hand gate door","from":[2,3,7],"to":[6,6,9],"faces":{"north":{"uv":[10,3,14,6],"texture":"#texture"},"south":{"uv":[10,9,14,12],"texture":"#texture"},"up":{"uv":[10,1,14,3],"texture":"#texture"},"down":{"uv":[10,14,14,12],"texture":"#texture"}}},{"name":"Upper horizontal bar of left-hand gate door","from":[2,9,7],"to":[6,12,9],"faces":{"north":{"uv":[10,3,14,6],"texture":"#texture"},"south":{"uv":[10,9,14,12],"texture":"#texture"},"up":{"uv":[10,1,14,3],"texture":"#texture"},"down":{"uv":[10,14,14,12],"texture":"#texture"}}},{"name":"Lower horizontal bar of right-hand gate door","from":[10,3,7],"to":[14,6,9],"faces":{"north":{"uv":[2,3,6,6],"texture":"#texture"},"south":{"uv":[2,9,6,12],"texture":"#texture"},"up":{"uv":[2,1,6,3],"texture":"#texture"},"down":{"uv":[2,14,6,12],"texture":"#texture"}}},{"name":"Upper horizontal bar of right-hand gate door","from":[10,9,7],"to":[14,12,9],"faces":{"north":{"uv":[2,3,6,6],"texture":"#texture"},"south":{"uv":[2,9,6,12],"texture":"#texture"},"up":{"uv":[2,1,6,3],"texture":"#texture"},"down":{"uv":[2,14,6,12],"texture":"#texture"}}}]},"block/template_custom_fence_gate_wall_open":{"ambientocclusion":true,"textures":{"particle":"#particle"},"elements":[{"name":"Left-hand post","from":[0,2,7],"to":[2,13,9],"faces":{"north":{"uv":[14,2,16,13],"texture":"#texture"},"east":{"uv":[14,2,16,13],"texture":"#texture"},"south":{"uv":[14,2,16,13],"texture":"#texture"},"west":{"uv":[14,2,16,13],"texture":"#texture","cullface":"west"},"up":{"uv":[14,0,16,2],"texture":"#texture"},"down":{"uv":[16,13,14,15],"texture":"#texture"}}},{"name":"Right-hand post","from":[14,2,7],"to":[16,13,9],"faces":{"north":{"uv":[0,2,2,13],"texture":"#texture"},"east":{"uv":[0,2,2,13],"texture":"#texture","cullface":"east"},"south":{"uv":[0,2,2,13],"texture":"#texture"},"west":{"uv":[0,2,2,13],"texture":"#texture"},"up":{"uv":[0,0,2,2],"texture":"#texture"},"down":{"uv":[2,13,0,15],"texture":"#texture"}}},{"name":"Inner vertical post of left-hand gate door","from":[0,3,13],"to":[2,12,15],"faces":{"north":{"uv":[8,3,10,12],"texture":"#texture"},"east":{"uv":[8,3,10,12],"texture":"#texture"},"south":{"uv":[8,3,10,12],"texture":"#texture"},"west":{"uv":[8,3,10,12],"texture":"#texture"},"up":{"uv":[8,1,10,3],"texture":"#texture"},"down":{"uv":[8,14,10,12],"texture":"#texture"}}},{"name":"Inner vertical post of right-hand gate door","from":[14,3,13],"to":[16,12,15],"faces":{"north":{"uv":[6,3,8,12],"texture":"#texture"},"east":{"uv":[6,3,8,12],"texture":"#texture"},"south":{"uv":[6,3,8,12],"texture":"#texture"},"west":{"uv":[6,3,8,12],"texture":"#texture"},"up":{"uv":[6,1,8,3],"texture":"#texture"},"down":{"uv":[6,14,8,12],"texture":"#texture"}}},{"name":"Lower horizontal bar of left-hand gate door","from":[0,3,9],"to":[2,6,13],"faces":{"east":{"uv":[2,9,6,12],"texture":"#texture"},"west":{"uv":[2,3,6,6],"texture":"#texture"},"up":{"uv":[2,1,6,3],"rotation":270,"texture":"#texture"},"down":{"uv":[2,12,6,14],"rotation":270,"texture":"#texture"}}},{"name":"Upper horizontal bar of left-hand gate door","from":[0,9,9],"to":[2,12,13],"faces":{"east":{"uv":[2,9,6,12],"texture":"#texture"},"west":{"uv":[2,3,6,6],"texture":"#texture"},"up":{"uv":[2,1,6,3],"rotation":270,"texture":"#texture"},"down":{"uv":[2,12,6,14],"rotation":270,"texture":"#texture"}}},{"name":"Lower horizontal bar of left-hand gate door","from":[14,3,9],"to":[16,6,13],"faces":{"east":{"uv":[10,9,14,12],"texture":"#texture"},"west":{"uv":[10,3,14,6],"texture":"#texture"},"up":{"uv":[10,1,14,3],"rotation":270,"texture":"#texture"},"down":{"uv":[10,12,14,14],"rotation":270,"texture":"#texture"}}},{"name":"Upper horizontal bar of left-hand gate door","from":[14,9,9],"to":[16,12,13],"faces":{"east":{"uv":[10,9,14,12],"texture":"#texture"},"west":{"uv":[14,3,10,6],"texture":"#texture"},"up":{"uv":[10,1,14,3],"rotation":270,"texture":"#texture"},"down":{"uv":[10,12,14,14],"rotation":270,"texture":"#texture"}}}]},"block/template_daylight_detector":{"parent":"block/thin_block","textures":{"particle":"#top"},"elements":[{"from":[0,0,0],"to":[16,6,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#side","cullface":"down"},"up":{"uv":[0,0,16,16],"texture":"#top"},"north":{"uv":[0,10,16,16],"texture":"#side","cullface":"north"},"south":{"uv":[0,10,16,16],"texture":"#side","cullface":"south"},"west":{"uv":[0,10,16,16],"texture":"#side","cullface":"west"},"east":{"uv":[0,10,16,16],"texture":"#side","cullface":"east"}}}]},"block/template_fence_gate":{"parent":"block/block","display":{"gui":{"rotation":[30,45,0],"translation":[0,-1,0],"scale":[0.8,0.8,0.8]},"head":{"rotation":[0,0,0],"translation":[0,-3,-6],"scale":[1,1,1]}},"textures":{"particle":"#texture"},"elements":[{"__comment":"Left-hand post","from":[0,5,7],"to":[2,16,9],"faces":{"down":{"uv":[0,7,2,9],"texture":"#texture"},"up":{"uv":[0,7,2,9],"texture":"#texture"},"north":{"uv":[0,0,2,11],"texture":"#texture"},"south":{"uv":[0,0,2,11],"texture":"#texture"},"west":{"uv":[7,0,9,11],"texture":"#texture","cullface":"west"},"east":{"uv":[7,0,9,11],"texture":"#texture"}}},{"__comment":"Right-hand post","from":[14,5,7],"to":[16,16,9],"faces":{"down":{"uv":[14,7,16,9],"texture":"#texture"},"up":{"uv":[14,7,16,9],"texture":"#texture"},"north":{"uv":[14,0,16,11],"texture":"#texture"},"south":{"uv":[14,0,16,11],"texture":"#texture"},"west":{"uv":[7,0,9,11],"texture":"#texture"},"east":{"uv":[7,0,9,11],"texture":"#texture","cullface":"east"}}},{"__comment":"Inner vertical post of left-hand gate door","from":[6,6,7],"to":[8,15,9],"faces":{"down":{"uv":[6,7,8,9],"texture":"#texture"},"up":{"uv":[6,7,8,9],"texture":"#texture"},"north":{"uv":[6,1,8,10],"texture":"#texture"},"south":{"uv":[6,1,8,10],"texture":"#texture"},"west":{"uv":[7,1,9,10],"texture":"#texture"},"east":{"uv":[7,1,9,10],"texture":"#texture"}}},{"__comment":"Inner vertical post of right-hand gate door","from":[8,6,7],"to":[10,15,9],"faces":{"down":{"uv":[8,7,10,9],"texture":"#texture"},"up":{"uv":[8,7,10,9],"texture":"#texture"},"north":{"uv":[8,1,10,10],"texture":"#texture"},"south":{"uv":[8,1,10,10],"texture":"#texture"},"west":{"uv":[7,1,9,10],"texture":"#texture"},"east":{"uv":[7,1,9,10],"texture":"#texture"}}},{"__comment":"Lower horizontal bar of left-hand gate door","from":[2,6,7],"to":[6,9,9],"faces":{"down":{"uv":[2,7,6,9],"texture":"#texture"},"up":{"uv":[2,7,6,9],"texture":"#texture"},"north":{"uv":[2,7,6,10],"texture":"#texture"},"south":{"uv":[2,7,6,10],"texture":"#texture"}}},{"__comment":"Upper horizontal bar of left-hand gate door","from":[2,12,7],"to":[6,15,9],"faces":{"down":{"uv":[2,7,6,9],"texture":"#texture"},"up":{"uv":[2,7,6,9],"texture":"#texture"},"north":{"uv":[2,1,6,4],"texture":"#texture"},"south":{"uv":[2,1,6,4],"texture":"#texture"}}},{"__comment":"Lower horizontal bar of right-hand gate door","from":[10,6,7],"to":[14,9,9],"faces":{"down":{"uv":[10,7,14,9],"texture":"#texture"},"up":{"uv":[10,7,14,9],"texture":"#texture"},"north":{"uv":[10,7,14,10],"texture":"#texture"},"south":{"uv":[10,7,14,10],"texture":"#texture"}}},{"__comment":"Upper horizontal bar of right-hand gate door","from":[10,12,7],"to":[14,15,9],"faces":{"down":{"uv":[10,7,14,9],"texture":"#texture"},"up":{"uv":[10,7,14,9],"texture":"#texture"},"north":{"uv":[10,1,14,4],"texture":"#texture"},"south":{"uv":[10,1,14,4],"texture":"#texture"}}}]},"block/template_fence_gate_open":{"textures":{"particle":"#texture"},"elements":[{"__comment":"Left-hand post","from":[0,5,7],"to":[2,16,9],"faces":{"down":{"uv":[0,7,2,9],"texture":"#texture"},"up":{"uv":[0,7,2,9],"texture":"#texture"},"north":{"uv":[0,0,2,11],"texture":"#texture"},"south":{"uv":[0,0,2,11],"texture":"#texture"},"west":{"uv":[7,0,9,11],"texture":"#texture","cullface":"west"},"east":{"uv":[7,0,9,11],"texture":"#texture"}}},{"__comment":"Right-hand post","from":[14,5,7],"to":[16,16,9],"faces":{"down":{"uv":[14,7,16,9],"texture":"#texture"},"up":{"uv":[14,7,16,9],"texture":"#texture"},"north":{"uv":[14,0,16,11],"texture":"#texture"},"south":{"uv":[14,0,16,11],"texture":"#texture"},"west":{"uv":[7,0,9,11],"texture":"#texture"},"east":{"uv":[7,0,9,11],"texture":"#texture","cullface":"east"}}},{"__comment":"Inner vertical post of left-hand gate door","from":[0,6,13],"to":[2,15,15],"faces":{"down":{"uv":[0,13,2,15],"texture":"#texture"},"up":{"uv":[0,13,2,15],"texture":"#texture"},"north":{"uv":[0,1,2,10],"texture":"#texture"},"south":{"uv":[0,1,2,10],"texture":"#texture"},"west":{"uv":[13,1,15,10],"texture":"#texture"},"east":{"uv":[13,1,15,10],"texture":"#texture"}}},{"__comment":"Inner vertical post of right-hand gate door","from":[14,6,13],"to":[16,15,15],"faces":{"down":{"uv":[14,13,16,15],"texture":"#texture"},"up":{"uv":[14,13,16,15],"texture":"#texture"},"north":{"uv":[14,1,16,10],"texture":"#texture"},"south":{"uv":[14,1,16,10],"texture":"#texture"},"west":{"uv":[13,1,15,10],"texture":"#texture"},"east":{"uv":[13,1,15,10],"texture":"#texture"}}},{"__comment":"Lower horizontal bar of left-hand gate door","from":[0,6,9],"to":[2,9,13],"faces":{"down":{"uv":[0,9,2,13],"texture":"#texture"},"up":{"uv":[0,9,2,13],"texture":"#texture"},"west":{"uv":[13,7,15,10],"texture":"#texture"},"east":{"uv":[13,7,15,10],"texture":"#texture"}}},{"__comment":"Upper horizontal bar of left-hand gate door","from":[0,12,9],"to":[2,15,13],"faces":{"down":{"uv":[0,9,2,13],"texture":"#texture"},"up":{"uv":[0,9,2,13],"texture":"#texture"},"west":{"uv":[13,1,15,4],"texture":"#texture"},"east":{"uv":[13,1,15,4],"texture":"#texture"}}},{"__comment":"Lower horizontal bar of left-hand gate door","from":[14,6,9],"to":[16,9,13],"faces":{"down":{"uv":[14,9,16,13],"texture":"#texture"},"up":{"uv":[14,9,16,13],"texture":"#texture"},"west":{"uv":[13,7,15,10],"texture":"#texture"},"east":{"uv":[13,7,15,10],"texture":"#texture"}}},{"__comment":"Upper horizontal bar of left-hand gate door","from":[14,12,9],"to":[16,15,13],"faces":{"down":{"uv":[14,9,16,13],"texture":"#texture"},"up":{"uv":[14,9,16,13],"texture":"#texture"},"west":{"uv":[13,1,15,4],"texture":"#texture"},"east":{"uv":[13,1,15,4],"texture":"#texture"}}}]},"block/template_fence_gate_wall":{"ambientocclusion":true,"textures":{"particle":"#texture"},"elements":[{"__comment":"Left-hand post","from":[0,2,7],"to":[2,13,9],"faces":{"down":{"uv":[0,7,2,9],"texture":"#texture"},"up":{"uv":[0,7,2,9],"texture":"#texture"},"north":{"uv":[0,0,2,11],"texture":"#texture"},"south":{"uv":[0,0,2,11],"texture":"#texture"},"west":{"uv":[7,0,9,11],"texture":"#texture","cullface":"west"},"east":{"uv":[7,0,9,11],"texture":"#texture"}}},{"__comment":"Right-hand post","from":[14,2,7],"to":[16,13,9],"faces":{"down":{"uv":[14,7,16,9],"texture":"#texture"},"up":{"uv":[14,7,16,9],"texture":"#texture"},"north":{"uv":[14,0,16,11],"texture":"#texture"},"south":{"uv":[14,0,16,11],"texture":"#texture"},"west":{"uv":[7,0,9,11],"texture":"#texture"},"east":{"uv":[7,0,9,11],"texture":"#texture","cullface":"east"}}},{"__comment":"Inner vertical post of left-hand gate door","from":[6,3,7],"to":[8,12,9],"faces":{"down":{"uv":[6,7,8,9],"texture":"#texture"},"up":{"uv":[6,7,8,9],"texture":"#texture"},"north":{"uv":[6,1,8,10],"texture":"#texture"},"south":{"uv":[6,1,8,10],"texture":"#texture"},"west":{"uv":[7,1,9,10],"texture":"#texture"},"east":{"uv":[7,1,9,10],"texture":"#texture"}}},{"__comment":"Inner vertical post of right-hand gate door","from":[8,3,7],"to":[10,12,9],"faces":{"down":{"uv":[8,7,10,9],"texture":"#texture"},"up":{"uv":[8,7,10,9],"texture":"#texture"},"north":{"uv":[8,1,10,10],"texture":"#texture"},"south":{"uv":[8,1,10,10],"texture":"#texture"},"west":{"uv":[7,1,9,10],"texture":"#texture"},"east":{"uv":[7,1,9,10],"texture":"#texture"}}},{"__comment":"Lower horizontal bar of left-hand gate door","from":[2,3,7],"to":[6,6,9],"faces":{"down":{"uv":[2,7,6,9],"texture":"#texture"},"up":{"uv":[2,7,6,9],"texture":"#texture"},"north":{"uv":[2,7,6,10],"texture":"#texture"},"south":{"uv":[2,7,6,10],"texture":"#texture"}}},{"__comment":"Upper horizontal bar of left-hand gate door","from":[2,9,7],"to":[6,12,9],"faces":{"down":{"uv":[2,7,6,9],"texture":"#texture"},"up":{"uv":[2,7,6,9],"texture":"#texture"},"north":{"uv":[2,1,6,4],"texture":"#texture"},"south":{"uv":[2,1,6,4],"texture":"#texture"}}},{"__comment":"Lower horizontal bar of right-hand gate door","from":[10,3,7],"to":[14,6,9],"faces":{"down":{"uv":[10,7,14,9],"texture":"#texture"},"up":{"uv":[10,7,14,9],"texture":"#texture"},"north":{"uv":[10,7,14,10],"texture":"#texture"},"south":{"uv":[10,7,14,10],"texture":"#texture"}}},{"__comment":"Upper horizontal bar of right-hand gate door","from":[10,9,7],"to":[14,12,9],"faces":{"down":{"uv":[10,7,14,9],"texture":"#texture"},"up":{"uv":[10,7,14,9],"texture":"#texture"},"north":{"uv":[10,1,14,4],"texture":"#texture"},"south":{"uv":[10,1,14,4],"texture":"#texture"}}}]},"block/template_fence_gate_wall_open":{"ambientocclusion":true,"textures":{"particle":"#texture"},"elements":[{"__comment":"Left-hand post","from":[0,2,7],"to":[2,13,9],"faces":{"down":{"uv":[0,7,2,9],"texture":"#texture"},"up":{"uv":[0,7,2,9],"texture":"#texture"},"north":{"uv":[0,0,2,11],"texture":"#texture"},"south":{"uv":[0,0,2,11],"texture":"#texture"},"west":{"uv":[7,0,9,11],"texture":"#texture","cullface":"west"},"east":{"uv":[7,0,9,11],"texture":"#texture"}}},{"__comment":"Right-hand post","from":[14,2,7],"to":[16,13,9],"faces":{"down":{"uv":[14,7,16,9],"texture":"#texture"},"up":{"uv":[14,7,16,9],"texture":"#texture"},"north":{"uv":[14,0,16,11],"texture":"#texture"},"south":{"uv":[14,0,16,11],"texture":"#texture"},"west":{"uv":[7,0,9,11],"texture":"#texture"},"east":{"uv":[7,0,9,11],"texture":"#texture","cullface":"east"}}},{"__comment":"Inner vertical post of left-hand gate door","from":[0,3,13],"to":[2,12,15],"faces":{"down":{"uv":[0,13,2,15],"texture":"#texture"},"up":{"uv":[0,13,2,15],"texture":"#texture"},"north":{"uv":[0,1,2,10],"texture":"#texture"},"south":{"uv":[0,1,2,10],"texture":"#texture"},"west":{"uv":[13,1,15,10],"texture":"#texture"},"east":{"uv":[13,1,15,10],"texture":"#texture"}}},{"__comment":"Inner vertical post of right-hand gate door","from":[14,3,13],"to":[16,12,15],"faces":{"down":{"uv":[14,13,16,15],"texture":"#texture"},"up":{"uv":[14,13,16,15],"texture":"#texture"},"north":{"uv":[14,1,16,10],"texture":"#texture"},"south":{"uv":[14,1,16,10],"texture":"#texture"},"west":{"uv":[13,1,15,10],"texture":"#texture"},"east":{"uv":[13,1,15,10],"texture":"#texture"}}},{"__comment":"Lower horizontal bar of left-hand gate door","from":[0,3,9],"to":[2,6,13],"faces":{"down":{"uv":[0,9,2,13],"texture":"#texture"},"up":{"uv":[0,9,2,13],"texture":"#texture"},"west":{"uv":[13,7,15,10],"texture":"#texture"},"east":{"uv":[13,7,15,10],"texture":"#texture"}}},{"__comment":"Upper horizontal bar of left-hand gate door","from":[0,9,9],"to":[2,12,13],"faces":{"down":{"uv":[0,9,2,13],"texture":"#texture"},"up":{"uv":[0,9,2,13],"texture":"#texture"},"west":{"uv":[13,1,15,4],"texture":"#texture"},"east":{"uv":[13,1,15,4],"texture":"#texture"}}},{"__comment":"Lower horizontal bar of left-hand gate door","from":[14,3,9],"to":[16,6,13],"faces":{"down":{"uv":[14,9,16,13],"texture":"#texture"},"up":{"uv":[14,9,16,13],"texture":"#texture"},"west":{"uv":[13,7,15,10],"texture":"#texture"},"east":{"uv":[13,7,15,10],"texture":"#texture"}}},{"__comment":"Upper horizontal bar of left-hand gate door","from":[14,9,9],"to":[16,12,13],"faces":{"down":{"uv":[14,9,16,13],"texture":"#texture"},"up":{"uv":[14,9,16,13],"texture":"#texture"},"west":{"uv":[13,1,15,4],"texture":"#texture"},"east":{"uv":[13,1,15,4],"texture":"#texture"}}}]},"block/template_fire_floor":{"textures":{"particle":"#fire"},"ambientocclusion":false,"elements":[{"from":[0,0,8.8],"to":[16,22.4,8.8],"rotation":{"origin":[8,8,8],"axis":"x","angle":-22.5,"rescale":true},"shade_direction_override":"up","faces":{"south":{"uv":[0,0,16,16],"texture":"#fire"}}},{"from":[0,0,7.2],"to":[16,22.4,7.2],"rotation":{"origin":[8,8,8],"axis":"x","angle":22.5,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#fire"}}},{"from":[8.8,0,0],"to":[8.8,22.4,16],"rotation":{"origin":[8,8,8],"axis":"z","angle":-22.5,"rescale":true},"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#fire"}}},{"from":[7.2,0,0],"to":[7.2,22.4,16],"rotation":{"origin":[8,8,8],"axis":"z","angle":22.5,"rescale":true},"shade_direction_override":"up","faces":{"east":{"uv":[0,0,16,16],"texture":"#fire"}}}]},"block/template_fire_side":{"textures":{"particle":"#fire"},"ambientocclusion":false,"elements":[{"from":[0,0,0.01],"to":[16,22.4,0.01],"shade_direction_override":"up","faces":{"south":{"uv":[0,0,16,16],"texture":"#fire"},"north":{"uv":[0,0,16,16],"texture":"#fire"}}}]},"block/template_fire_side_alt":{"textures":{"particle":"#fire"},"ambientocclusion":false,"elements":[{"from":[0,0,0.01],"to":[16,22.4,0.01],"shade_direction_override":"up","faces":{"south":{"uv":[16,0,0,16],"texture":"#fire"},"north":{"uv":[16,0,0,16],"texture":"#fire"}}}]},"block/template_fire_up":{"textures":{"particle":"#fire"},"ambientocclusion":false,"elements":[{"from":[0,16,0],"to":[16,16,16],"rotation":{"origin":[16,16,8],"axis":"z","angle":22.5,"rescale":true},"shade_direction_override":"up","faces":{"down":{"uv":[0,0,16,16],"texture":"#fire","rotation":270}}},{"from":[0,16,0],"to":[16,16,16],"rotation":{"origin":[0,16,8],"axis":"z","angle":-22.5,"rescale":true},"shade_direction_override":"up","faces":{"down":{"uv":[0,0,16,16],"texture":"#fire","rotation":90}}}]},"block/template_fire_up_alt":{"textures":{"particle":"#fire"},"ambientocclusion":false,"elements":[{"from":[0,16,0],"to":[16,16,16],"rotation":{"origin":[8,16,16],"axis":"x","angle":-22.5,"rescale":true},"shade_direction_override":"up","faces":{"down":{"uv":[0,0,16,16],"texture":"#fire","rotation":180}}},{"from":[0,16,0],"to":[16,16,16],"rotation":{"origin":[8,16,0],"axis":"x","angle":22.5,"rescale":true},"shade_direction_override":"up","faces":{"down":{"uv":[0,0,16,16],"texture":"#fire"}}}]},"block/template_four_candles":{"parent":"block/block","elements":[{"from":[6,0,8],"to":[8,3,10],"faces":{"north":{"uv":[0,8,2,11],"texture":"#all"},"east":{"uv":[0,8,2,11],"texture":"#all"},"south":{"uv":[0,8,2,11],"texture":"#all"},"west":{"uv":[0,8,2,11],"texture":"#all"},"up":{"uv":[0,6,2,8],"texture":"#all"},"down":{"uv":[0,14,2,16],"texture":"#all","cullface":"down"}}},{"from":[6.5,3,9],"to":[7.5,4,9],"rotation":{"angle":45,"axis":"y","origin":[7,3,9]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[6.5,3,9],"to":[7.5,4,9],"rotation":{"angle":-45,"axis":"y","origin":[7,3,9]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[9,0,8],"to":[11,5,10],"faces":{"north":{"uv":[0,8,2,13],"texture":"#all"},"east":{"uv":[0,8,2,13],"texture":"#all"},"south":{"uv":[0,8,2,13],"texture":"#all"},"west":{"uv":[0,8,2,13],"texture":"#all"},"up":{"uv":[0,6,2,8],"texture":"#all"},"down":{"uv":[0,14,2,16],"texture":"#all","cullface":"down"}}},{"from":[9.5,5,9],"to":[10.5,6,9],"rotation":{"angle":45,"axis":"y","origin":[10,5,9]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[9.5,5,9],"to":[10.5,6,9],"rotation":{"angle":-45,"axis":"y","origin":[10,5,9]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[5,0,5],"to":[7,5,7],"faces":{"north":{"uv":[0,8,2,13],"texture":"#all"},"east":{"uv":[0,8,2,13],"texture":"#all"},"south":{"uv":[0,8,2,13],"texture":"#all"},"west":{"uv":[0,8,2,13],"texture":"#all"},"up":{"uv":[0,6,2,8],"texture":"#all"},"down":{"uv":[0,14,2,16],"texture":"#all","cullface":"down"}}},{"from":[5.5,5,6],"to":[6.5,6,6],"rotation":{"angle":45,"axis":"y","origin":[6,5,6]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[5.5,5,6],"to":[6.5,6,6],"rotation":{"angle":-45,"axis":"y","origin":[6,5,6]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[8,0,5],"to":[10,6,7],"faces":{"north":{"uv":[0,8,2,14],"texture":"#all"},"east":{"uv":[0,8,2,14],"texture":"#all"},"south":{"uv":[0,8,2,14],"texture":"#all"},"west":{"uv":[0,8,2,14],"texture":"#all"},"up":{"uv":[0,6,2,8],"texture":"#all"},"down":{"uv":[0,14,2,16],"texture":"#all","cullface":"down"}}},{"from":[8.5,6,6],"to":[9.5,7,6],"rotation":{"angle":45,"axis":"y","origin":[9,6,6]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[0,5,1,6],"texture":"#all"}}},{"from":[8.5,6,6],"to":[9.5,7,6],"rotation":{"angle":-45,"axis":"y","origin":[9,6,6]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[0,5,1,6],"texture":"#all"}}}]},"block/template_four_turtle_eggs":{"parent":"block/block","textures":{"all":"block/turtle_egg","particle":"#all"},"elements":[{"from":[5,0,4],"to":[9,7,8],"faces":{"down":{"uv":[0,0,4,4],"texture":"#all","cullface":"down"},"up":{"uv":[0,0,4,4],"texture":"#all"},"north":{"uv":[1,4,5,11],"texture":"#all"},"south":{"uv":[1,4,5,11],"texture":"#all"},"west":{"uv":[1,4,5,11],"texture":"#all"},"east":{"uv":[1,4,5,11],"texture":"#all"}}},{"from":[1,0,7],"to":[5,5,11],"faces":{"down":{"uv":[6,7,10,11],"texture":"#all","cullface":"down"},"up":{"uv":[6,7,10,11],"texture":"#all"},"north":{"uv":[10,10,14,15],"texture":"#all"},"south":{"uv":[10,10,14,15],"texture":"#all"},"west":{"uv":[10,10,14,15],"texture":"#all"},"east":{"uv":[10,10,14,15],"texture":"#all"}}},{"from":[11,0,7],"to":[14,4,10],"faces":{"down":{"uv":[5,0,8,3],"texture":"#all","cullface":"down"},"up":{"uv":[5,0,8,3],"texture":"#all"},"north":{"uv":[8,3,11,7],"texture":"#all"},"south":{"uv":[8,3,11,7],"texture":"#all"},"west":{"uv":[8,3,11,7],"texture":"#all"},"east":{"uv":[8,3,11,7],"texture":"#all"}}},{"from":[6,0,9],"to":[10,4,13],"faces":{"down":{"uv":[0,11,4,15],"texture":"#all"},"up":{"uv":[0,11,4,15],"texture":"#all"},"north":{"uv":[4,11,8,15],"texture":"#all"},"south":{"uv":[4,11,8,15],"texture":"#all"},"west":{"uv":[4,11,8,15],"texture":"#all"},"east":{"uv":[4,11,8,15],"texture":"#all"}}}]},"block/template_glass_pane_noside":{"ambientocclusion":false,"textures":{"particle":"#pane"},"elements":[{"from":[7,0,7],"to":[9,16,9],"faces":{"north":{"uv":[9,0,7,16],"texture":"#pane"}}}]},"block/template_glass_pane_noside_alt":{"ambientocclusion":false,"textures":{"particle":"#pane"},"elements":[{"from":[7,0,7],"to":[9,16,9],"faces":{"east":{"uv":[7,0,9,16],"texture":"#pane"}}}]},"block/template_glass_pane_post":{"ambientocclusion":false,"textures":{"particle":"#pane"},"elements":[{"from":[7,0,7],"to":[9,16,9],"faces":{"down":{"uv":[7,7,9,9],"texture":"#edge"},"up":{"uv":[7,7,9,9],"texture":"#edge"}}}]},"block/template_glass_pane_side":{"ambientocclusion":false,"textures":{"particle":"#pane"},"elements":[{"from":[7,0,0],"to":[9,16,7],"faces":{"down":{"uv":[7,0,9,7],"texture":"#edge"},"up":{"uv":[7,0,9,7],"texture":"#edge"},"north":{"uv":[7,0,9,16],"texture":"#edge","cullface":"north"},"west":{"uv":[16,0,9,16],"texture":"#pane"},"east":{"uv":[9,0,16,16],"texture":"#pane"}}}]},"block/template_glass_pane_side_alt":{"ambientocclusion":false,"textures":{"particle":"#pane"},"elements":[{"from":[7,0,9],"to":[9,16,16],"faces":{"down":{"uv":[7,0,9,7],"texture":"#edge"},"up":{"uv":[7,0,9,7],"texture":"#edge"},"south":{"uv":[7,0,9,16],"texture":"#edge","cullface":"south"},"west":{"uv":[7,0,0,16],"texture":"#pane"},"east":{"uv":[0,0,7,16],"texture":"#pane"}}}]},"block/template_glazed_terracotta":{"parent":"block/cube","textures":{"particle":"#pattern"},"display":{"firstperson_righthand":{"rotation":[0,135,0],"translation":[0,0,0],"scale":[0.4,0.4,0.4]}},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#pattern","cullface":"down"},"up":{"uv":[0,0,16,16],"texture":"#pattern","cullface":"up"},"north":{"uv":[0,0,16,16],"texture":"#pattern","cullface":"north","rotation":90},"south":{"uv":[0,0,16,16],"texture":"#pattern","cullface":"south","rotation":270},"west":{"uv":[0,0,16,16],"texture":"#pattern","cullface":"west","rotation":0},"east":{"uv":[0,0,16,16],"texture":"#pattern","cullface":"east","rotation":180}}}]},"block/template_hanging_lantern":{"parent":"block/block","textures":{"particle":"#lantern"},"elements":[{"from":[5,1,5],"to":[11,8,11],"faces":{"down":{"uv":[0,9,6,15],"texture":"#lantern"},"up":{"uv":[0,9,6,15],"texture":"#lantern"},"north":{"uv":[0,2,6,9],"texture":"#lantern"},"south":{"uv":[0,2,6,9],"texture":"#lantern"},"west":{"uv":[0,2,6,9],"texture":"#lantern"},"east":{"uv":[0,2,6,9],"texture":"#lantern"}}},{"from":[6,8,6],"to":[10,10,10],"faces":{"down":{"uv":[1,10,5,14],"texture":"#lantern"},"up":{"uv":[1,10,5,14],"texture":"#lantern"},"north":{"uv":[1,0,5,2],"texture":"#lantern"},"south":{"uv":[1,0,5,2],"texture":"#lantern"},"west":{"uv":[1,0,5,2],"texture":"#lantern"},"east":{"uv":[1,0,5,2],"texture":"#lantern"}}},{"from":[6.5,11,8],"to":[9.5,15,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45},"shade_direction_override":"up","faces":{"north":{"uv":[14,1,11,5],"texture":"#lantern"},"south":{"uv":[11,1,14,5],"texture":"#lantern"}}},{"from":[8,10,6.5],"to":[8,16,9.5],"rotation":{"origin":[8,8,8],"axis":"y","angle":45},"shade_direction_override":"up","faces":{"west":{"uv":[14,6,11,12],"texture":"#lantern"},"east":{"uv":[11,6,14,12],"texture":"#lantern"}}}]},"block/template_hanging_sign_rot_0":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[1,0,7],"to":[15,10,9],"faces":{"north":{"uv":[9,8,16,13],"texture":"#all"},"east":{"uv":[8,8,9,13],"texture":"#all"},"south":{"uv":[1,8,8,13],"texture":"#all"},"west":{"uv":[0,8,1,13],"texture":"#all"},"up":{"uv":[1,7,8,8],"texture":"#all"},"down":{"uv":[1,13,8,14],"texture":"#all","cullface":"down"}}},{"from":[2.96447,10,4.46447],"to":[5.96447,16,4.46447],"rotation":{"angle":45,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[12.5,3.5,11,6.5],"texture":"#all"},"south":{"uv":[11,3.5,12.5,6.5],"texture":"#all"}}},{"from":[2.96447,11,11.53553],"to":[5.96447,15,11.53553],"rotation":{"angle":-45,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[15.5,4,14,6],"texture":"#all"},"south":{"uv":[14,4,15.5,6],"texture":"#all"}}},{"from":[10.03553,10,11.53553],"to":[13.03553,16,11.53553],"rotation":{"angle":45,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[12.5,3.5,11,6.5],"texture":"#all"},"south":{"uv":[11,3.5,12.5,6.5],"texture":"#all"}}},{"from":[10.03553,11,4.46447],"to":[13.03553,15,4.46447],"rotation":{"angle":-45,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[15.5,4,14,6],"texture":"#all"},"south":{"uv":[14,4,15.5,6],"texture":"#all"}}}]},"block/template_hanging_sign_rot_1":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[1,0,7],"to":[15,10,9],"rotation":{"angle":-22.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[9,8,16,13],"texture":"#all"},"east":{"uv":[8,8,9,13],"texture":"#all"},"south":{"uv":[1,8,8,13],"texture":"#all"},"west":{"uv":[0,8,1,13],"texture":"#all"},"up":{"uv":[1,7,8,8],"texture":"#all"},"down":{"uv":[1,13,8,14],"texture":"#all","cullface":"down"}}},{"from":[2.96447,10,4.46447],"to":[5.96447,16,4.46447],"rotation":{"angle":22.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[12.5,3.5,11,6.5],"texture":"#all"},"south":{"uv":[11,3.5,12.5,6.5],"texture":"#all"}}},{"from":[2.96447,11,11.53553],"to":[5.96447,15,11.53553],"rotation":{"angle":-67.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[15.5,4,14,6],"texture":"#all"},"south":{"uv":[14,4,15.5,6],"texture":"#all"}}},{"from":[10.03553,10,11.53553],"to":[13.03553,16,11.53553],"rotation":{"angle":22.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[12.5,3.5,11,6.5],"texture":"#all"},"south":{"uv":[11,3.5,12.5,6.5],"texture":"#all"}}},{"from":[10.03553,11,4.46447],"to":[13.03553,15,4.46447],"rotation":{"angle":-67.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[15.5,4,14,6],"texture":"#all"},"south":{"uv":[14,4,15.5,6],"texture":"#all"}}}]},"block/template_hanging_sign_rot_2":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[1,0,7],"to":[15,10,9],"rotation":{"angle":-45,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[9,8,16,13],"texture":"#all"},"east":{"uv":[8,8,9,13],"texture":"#all"},"south":{"uv":[1,8,8,13],"texture":"#all"},"west":{"uv":[0,8,1,13],"texture":"#all"},"up":{"uv":[1,7,8,8],"texture":"#all"},"down":{"uv":[1,13,8,14],"texture":"#all","cullface":"down"}}},{"from":[2.96447,10,4.46447],"to":[5.96447,16,4.46447],"faces":{"north":{"uv":[12.5,3.5,11,6.5],"texture":"#all"},"south":{"uv":[11,3.5,12.5,6.5],"texture":"#all"}}},{"from":[2.96447,11,11.53553],"to":[5.96447,15,11.53553],"rotation":{"angle":-90,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[15.5,4,14,6],"texture":"#all"},"south":{"uv":[14,4,15.5,6],"texture":"#all"}}},{"from":[10.03553,10,11.53553],"to":[13.03553,16,11.53553],"faces":{"north":{"uv":[12.5,3.5,11,6.5],"texture":"#all"},"south":{"uv":[11,3.5,12.5,6.5],"texture":"#all"}}},{"from":[10.03553,11,4.46447],"to":[13.03553,15,4.46447],"rotation":{"angle":-90,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[15.5,4,14,6],"texture":"#all"},"south":{"uv":[14,4,15.5,6],"texture":"#all"}}}]},"block/template_hanging_sign_rot_3":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[1,0,7],"to":[15,10,9],"rotation":{"angle":-67.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[9,8,16,13],"texture":"#all"},"east":{"uv":[8,8,9,13],"texture":"#all"},"south":{"uv":[1,8,8,13],"texture":"#all"},"west":{"uv":[0,8,1,13],"texture":"#all"},"up":{"uv":[1,7,8,8],"texture":"#all"},"down":{"uv":[1,13,8,14],"texture":"#all","cullface":"down"}}},{"from":[2.96447,10,4.46447],"to":[5.96447,16,4.46447],"rotation":{"angle":-22.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[12.5,3.5,11,6.5],"texture":"#all"},"south":{"uv":[11,3.5,12.5,6.5],"texture":"#all"}}},{"from":[2.96447,11,11.53553],"to":[5.96447,15,11.53553],"rotation":{"x":180,"y":-67.5,"z":-180,"origin":[8,0,8]},"faces":{"north":{"uv":[15.5,4,14,6],"texture":"#all"},"south":{"uv":[14,4,15.5,6],"texture":"#all"}}},{"from":[10.03553,10,11.53553],"to":[13.03553,16,11.53553],"rotation":{"angle":-22.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[12.5,3.5,11,6.5],"texture":"#all"},"south":{"uv":[11,3.5,12.5,6.5],"texture":"#all"}}},{"from":[10.03553,11,4.46447],"to":[13.03553,15,4.46447],"rotation":{"x":180,"y":-67.5,"z":-180,"origin":[8,0,8]},"faces":{"north":{"uv":[15.5,4,14,6],"texture":"#all"},"south":{"uv":[14,4,15.5,6],"texture":"#all"}}}]},"block/template_item_frame":{"elements":[{"from":[3,3,15.5],"to":[13,13,16],"faces":{"north":{"uv":[3,3,13,13],"texture":"#back"},"south":{"uv":[3,3,13,13],"texture":"#back"}}},{"from":[2,2,15],"to":[14,3,16],"faces":{"down":{"uv":[2,0,14,1],"texture":"#wood"},"up":{"uv":[2,15,14,16],"texture":"#wood"},"north":{"uv":[2,13,14,14],"texture":"#wood"},"south":{"uv":[2,13,14,14],"texture":"#wood"},"west":{"uv":[15,13,16,14],"texture":"#wood"},"east":{"uv":[0,13,1,14],"texture":"#wood"}}},{"from":[2,13,15],"to":[14,14,16],"faces":{"down":{"uv":[2,0,14,1],"texture":"#wood"},"up":{"uv":[2,15,14,16],"texture":"#wood"},"north":{"uv":[2,2,14,3],"texture":"#wood"},"south":{"uv":[2,2,14,3],"texture":"#wood"},"west":{"uv":[15,2,16,3],"texture":"#wood"},"east":{"uv":[0,2,1,3],"texture":"#wood"}}},{"from":[2,3,15],"to":[3,13,16],"faces":{"north":{"uv":[13,3,14,13],"texture":"#wood"},"south":{"uv":[2,3,3,13],"texture":"#wood"},"west":{"uv":[15,3,16,13],"texture":"#wood"},"east":{"uv":[0,3,1,13],"texture":"#wood"}}},{"from":[13,3,15],"to":[14,13,16],"faces":{"north":{"uv":[2,3,3,13],"texture":"#wood"},"south":{"uv":[13,3,14,13],"texture":"#wood"},"west":{"uv":[15,3,16,13],"texture":"#wood"},"east":{"uv":[0,3,1,13],"texture":"#wood"}}}]},"block/template_item_frame_map":{"elements":[{"from":[1,1,15.001],"to":[15,15,16],"faces":{"north":{"uv":[1,1,15,15],"texture":"#back"},"south":{"uv":[1,1,15,15],"texture":"#back"}}},{"from":[0,0,15.001],"to":[16,1,16],"faces":{"down":{"uv":[0,0,16,1],"texture":"#wood"},"up":{"uv":[0,15,16,16],"texture":"#wood"},"north":{"uv":[0,15,16,16],"texture":"#wood"},"south":{"uv":[0,15,16,16],"texture":"#wood"},"west":{"uv":[15,15,16,16],"texture":"#wood"},"east":{"uv":[0,15,1,16],"texture":"#wood"}}},{"from":[0,15,15.001],"to":[16,16,16],"faces":{"down":{"uv":[0,0,16,1],"texture":"#wood"},"up":{"uv":[0,15,16,16],"texture":"#wood"},"north":{"uv":[0,0,16,1],"texture":"#wood"},"south":{"uv":[0,0,16,1],"texture":"#wood"},"west":{"uv":[15,0,16,1],"texture":"#wood"},"east":{"uv":[0,0,1,1],"texture":"#wood"}}},{"from":[0,1,15.001],"to":[1,15,16],"faces":{"north":{"uv":[15,1,16,15],"texture":"#wood"},"south":{"uv":[0,1,1,15],"texture":"#wood"},"west":{"uv":[15,1,16,15],"texture":"#wood"},"east":{"uv":[0,1,1,15],"texture":"#wood"}}},{"from":[15,1,15.001],"to":[16,15,16],"faces":{"north":{"uv":[0,1,1,15],"texture":"#wood"},"south":{"uv":[15,1,16,15],"texture":"#wood"},"west":{"uv":[15,1,16,15],"texture":"#wood"},"east":{"uv":[0,1,1,15],"texture":"#wood"}}}]},"block/template_lantern":{"parent":"block/block","textures":{"particle":"#lantern"},"elements":[{"from":[5,0,5],"to":[11,7,11],"faces":{"down":{"uv":[0,9,6,15],"texture":"#lantern","cullface":"down"},"up":{"uv":[0,9,6,15],"texture":"#lantern"},"north":{"uv":[0,2,6,9],"texture":"#lantern"},"south":{"uv":[0,2,6,9],"texture":"#lantern"},"west":{"uv":[0,2,6,9],"texture":"#lantern"},"east":{"uv":[0,2,6,9],"texture":"#lantern"}}},{"from":[6,7,6],"to":[10,9,10],"faces":{"up":{"uv":[1,10,5,14],"texture":"#lantern"},"north":{"uv":[1,0,5,2],"texture":"#lantern"},"south":{"uv":[1,0,5,2],"texture":"#lantern"},"west":{"uv":[1,0,5,2],"texture":"#lantern"},"east":{"uv":[1,0,5,2],"texture":"#lantern"}}},{"from":[6.5,9,8],"to":[9.5,11,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45},"shade_direction_override":"up","faces":{"north":{"uv":[14,1,11,3],"texture":"#lantern"},"south":{"uv":[11,1,14,3],"texture":"#lantern"}}},{"from":[8,9,6.5],"to":[8,11,9.5],"rotation":{"origin":[8,8,8],"axis":"y","angle":45},"shade_direction_override":"up","faces":{"west":{"uv":[14,10,11,12],"texture":"#lantern"},"east":{"uv":[11,10,14,12],"texture":"#lantern"}}}]},"block/template_leaf_litter_1":{"ambientocclusion":false,"textures":{"particle":"#texture"},"elements":[{"from":[0,0.25,0],"to":[8,0.25,8],"faces":{"up":{"uv":[0,0,8,8],"texture":"#texture","tintindex":0},"down":{"uv":[0,8,8,0],"texture":"#texture","tintindex":0}}}]},"block/template_leaf_litter_2":{"ambientocclusion":false,"textures":{"particle":"#texture"},"elements":[{"from":[0,0.25,0],"to":[8,0.25,16],"faces":{"up":{"uv":[0,0,8,16],"texture":"#texture","tintindex":0},"down":{"uv":[0,16,8,0],"texture":"#texture","tintindex":0}}}]},"block/template_leaf_litter_3":{"ambientocclusion":false,"textures":{"particle":"#texture"},"elements":[{"from":[8,0.25,8],"to":[16,0.25,16],"faces":{"up":{"uv":[8,8,16,16],"texture":"#texture","tintindex":0},"down":{"uv":[8,16,16,8],"texture":"#texture","tintindex":0}}}]},"block/template_leaf_litter_4":{"ambientocclusion":false,"textures":{"particle":"#texture"},"elements":[{"from":[0,0.25,0],"to":[16,0.25,16],"faces":{"up":{"uv":[0,0,16,16],"texture":"#texture","tintindex":0},"down":{"uv":[0,16,16,0],"texture":"#texture","tintindex":0}}}]},"block/template_lightning_rod":{"parent":"block/block","display":{"head":{"rotation":[-180,0,0],"translation":[8.5,4,0]},"thirdperson_righthand":{"translation":[0,2,0.5],"scale":[0.4,0.4,0.4]}},"textures":{"particle":"#texture"},"elements":[{"from":[6,12,6],"to":[10,16,10],"faces":{"north":{"uv":[0,0,4,4],"texture":"#texture"},"south":{"uv":[0,0,4,4],"texture":"#texture"},"west":{"uv":[0,0,4,4],"texture":"#texture"},"east":{"uv":[0,0,4,4],"texture":"#texture"},"down":{"uv":[0,0,4,4],"texture":"#texture"},"up":{"uv":[4,4,0,0],"texture":"#texture"}}},{"from":[7,0,7],"to":[9,12,9],"faces":{"north":{"uv":[0,4,2,16],"texture":"#texture"},"south":{"uv":[0,4,2,16],"texture":"#texture"},"west":{"uv":[0,4,2,16],"texture":"#texture"},"east":{"uv":[0,4,2,16],"texture":"#texture"},"down":{"uv":[0,4,2,6],"texture":"#texture"}}}]},"block/template_orientable_trapdoor_bottom":{"parent":"block/thin_block","textures":{"particle":"#texture"},"elements":[{"from":[0,0,0],"to":[16,3,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#texture","cullface":"down"},"up":{"uv":[0,16,16,0],"texture":"#texture"},"north":{"uv":[0,0,16,3],"texture":"#texture","cullface":"north"},"south":{"uv":[0,0,16,3],"texture":"#texture","cullface":"south"},"west":{"uv":[0,0,16,3],"texture":"#texture","cullface":"west"},"east":{"uv":[0,0,16,3],"texture":"#texture","cullface":"east"}}}]},"block/template_orientable_trapdoor_open":{"textures":{"particle":"#texture"},"elements":[{"from":[0,0,13],"to":[16,16,16],"faces":{"down":{"uv":[0,0,16,3],"texture":"#texture","cullface":"down"},"up":{"uv":[0,3,16,0],"texture":"#texture","cullface":"up"},"north":{"uv":[0,16,16,0],"texture":"#texture"},"south":{"uv":[0,16,16,0],"texture":"#texture","cullface":"south"},"west":{"uv":[0,0,16,3],"rotation":90,"texture":"#texture","cullface":"west"},"east":{"uv":[0,3,16,0],"rotation":90,"texture":"#texture","cullface":"east"}}}]},"block/template_orientable_trapdoor_top":{"textures":{"particle":"#texture"},"elements":[{"from":[0,13,0],"to":[16,16,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#texture"},"up":{"uv":[0,16,16,0],"texture":"#texture","cullface":"up"},"north":{"uv":[0,0,16,3],"texture":"#texture","cullface":"north"},"south":{"uv":[0,0,16,3],"texture":"#texture","cullface":"south"},"west":{"uv":[0,0,16,3],"texture":"#texture","cullface":"west"},"east":{"uv":[0,0,16,3],"texture":"#texture","cullface":"east"}}}]},"block/template_piston":{"textures":{"particle":"#side"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#side","rotation":180,"cullface":"down"},"up":{"uv":[0,0,16,16],"texture":"#side","cullface":"up"},"north":{"uv":[0,0,16,16],"texture":"#platform","cullface":"north"},"south":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#side","rotation":270,"cullface":"west"},"east":{"uv":[0,0,16,16],"texture":"#side","rotation":90,"cullface":"east"}}}]},"block/template_piston_head":{"textures":{"particle":"#platform"},"elements":[{"from":[0,0,0],"to":[16,16,4],"faces":{"down":{"uv":[0,0,16,4],"texture":"#side","cullface":"down","rotation":180},"up":{"uv":[0,0,16,4],"texture":"#side","cullface":"up"},"north":{"uv":[0,0,16,16],"texture":"#platform","cullface":"north"},"south":{"uv":[0,0,16,16],"texture":"#unsticky"},"west":{"uv":[0,0,16,4],"texture":"#side","rotation":270,"cullface":"west"},"east":{"uv":[0,0,16,4],"texture":"#side","rotation":90,"cullface":"east"}}},{"from":[6,6,4],"to":[10,10,20],"faces":{"down":{"uv":[0,0,16,4],"texture":"#side","rotation":90},"up":{"uv":[0,0,16,4],"texture":"#side","rotation":270},"west":{"uv":[16,4,0,0],"texture":"#side"},"east":{"uv":[0,0,16,4],"texture":"#side"}}}]},"block/template_piston_head_short":{"textures":{"particle":"#platform"},"elements":[{"from":[0,0,0],"to":[16,16,4],"faces":{"down":{"uv":[0,0,16,4],"texture":"#side","cullface":"down","rotation":180},"up":{"uv":[0,0,16,4],"texture":"#side","cullface":"up"},"north":{"uv":[0,0,16,16],"texture":"#platform","cullface":"north"},"south":{"uv":[0,0,16,16],"texture":"#unsticky"},"west":{"uv":[0,0,16,4],"texture":"#side","rotation":270,"cullface":"west"},"east":{"uv":[0,0,16,4],"texture":"#side","rotation":90,"cullface":"east"}}},{"from":[6,6,4],"to":[10,10,16],"faces":{"down":{"uv":[4,0,16,4],"texture":"#side","rotation":90},"up":{"uv":[4,0,16,4],"texture":"#side","rotation":270},"west":{"uv":[16,4,4,0],"texture":"#side"},"east":{"uv":[4,0,16,4],"texture":"#side"}}}]},"block/template_potted_azalea_bush":{"parent":"block/block","textures":{"particle":"block/flower_pot","flowerpot":"block/flower_pot","dirt":"block/dirt"},"elements":[{"from":[5,0,5],"to":[6,6,11],"faces":{"down":{"uv":[5,5,6,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[5,5,6,11],"texture":"#flowerpot"},"north":{"uv":[10,10,11,16],"texture":"#flowerpot"},"south":{"uv":[5,10,6,16],"texture":"#flowerpot"},"west":{"uv":[5,10,11,16],"texture":"#flowerpot"},"east":{"uv":[5,10,11,16],"texture":"#flowerpot"}}},{"from":[10,0,5],"to":[11,6,11],"faces":{"down":{"uv":[10,5,11,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[10,5,11,11],"texture":"#flowerpot"},"north":{"uv":[5,10,6,16],"texture":"#flowerpot"},"south":{"uv":[10,10,11,16],"texture":"#flowerpot"},"west":{"uv":[5,10,11,16],"texture":"#flowerpot"},"east":{"uv":[5,10,11,16],"texture":"#flowerpot"}}},{"from":[6,0,5],"to":[10,6,6],"faces":{"down":{"uv":[6,10,10,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,5,10,6],"texture":"#flowerpot"},"north":{"uv":[6,10,10,16],"texture":"#flowerpot"},"south":{"uv":[6,10,10,16],"texture":"#flowerpot"}}},{"from":[6,0,10],"to":[10,6,11],"faces":{"down":{"uv":[6,5,10,6],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,10,10,11],"texture":"#flowerpot"},"north":{"uv":[6,10,10,16],"texture":"#flowerpot"},"south":{"uv":[6,10,10,16],"texture":"#flowerpot"}}},{"from":[6,0,6],"to":[10,4,10],"faces":{"down":{"uv":[6,12,10,16],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,6,10,10],"texture":"#dirt"}}},{"from":[4,15.9,4],"to":[12,16,12],"faces":{"down":{"uv":[4,12,12,4],"texture":"#top"},"up":{"uv":[4,4,12,12],"texture":"#top","cullface":"up"}}},{"from":[4,8,4],"to":[12,16,4],"faces":{"north":{"uv":[4,5,12,13],"texture":"#side"},"south":{"uv":[12,5,4,13],"texture":"#side"}}},{"from":[4,8,12],"to":[12,16,12],"faces":{"north":{"uv":[12,5,4,13],"texture":"#side"},"south":{"uv":[4,5,12,13],"texture":"#side"}}},{"from":[4,8,4],"to":[4,16,12],"faces":{"west":{"uv":[4,5,12,13],"texture":"#side"},"east":{"uv":[12,5,4,13],"texture":"#side"}}},{"from":[12,8,4],"to":[12,16,12],"faces":{"west":{"uv":[12,5,4,13],"texture":"#side"},"east":{"uv":[4,5,12,13],"texture":"#side"}}},{"from":[2.6,4,8],"to":[13.4,16,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"uv":[0,4,16,16],"texture":"#plant"},"south":{"uv":[0,4,16,16],"texture":"#plant"}}},{"from":[8,4,2.6],"to":[8,16,13.4],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"west":{"uv":[0,4,16,16],"texture":"#plant"},"east":{"uv":[0,4,16,16],"texture":"#plant"}}}]},"block/template_rail_raised_ne":{"ambientocclusion":false,"textures":{"particle":"#rail"},"elements":[{"from":[0,9,0],"to":[16,9,16],"rotation":{"origin":[8,9,8],"axis":"x","angle":45,"rescale":true},"faces":{"down":{"uv":[0,16,16,0],"texture":"#rail"},"up":{"uv":[0,0,16,16],"texture":"#rail"}}}]},"block/template_rail_raised_sw":{"ambientocclusion":false,"textures":{"particle":"#rail"},"elements":[{"from":[0,9,0],"to":[16,9,16],"rotation":{"origin":[8,9,8],"axis":"x","angle":-45,"rescale":true},"faces":{"down":{"uv":[0,16,16,0],"texture":"#rail"},"up":{"uv":[0,0,16,16],"texture":"#rail"}}}]},"block/template_redstone_torch":{"ambientocclusion":false,"textures":{"particle":"#torch"},"elements":[{"from":[7,0,7],"to":[9,10,9],"shade_direction_override":"up","faces":{"down":{"uv":[7,13,9,15],"texture":"#torch","cullface":"down"},"up":{"uv":[7,6,9,8],"texture":"#torch"},"north":{"uv":[7,6,9,16],"texture":"#torch"},"east":{"uv":[7,6,9,16],"texture":"#torch"},"south":{"uv":[7,6,9,16],"texture":"#torch"},"west":{"uv":[7,6,9,16],"texture":"#torch"}}},{"from":[6.5,7.5,6.5],"to":[9.5,7.5,9.5],"shade_direction_override":"up","faces":{"up":{"uv":[8,5,9,6],"texture":"#torch"}}},{"from":[6.5,10.5,6.5],"to":[9.5,10.5,9.5],"shade_direction_override":"up","faces":{"down":{"uv":[7,5,8,6],"texture":"#torch"}}},{"from":[6.5,7.5,6.5],"to":[9.5,10.5,6.5],"shade_direction_override":"up","faces":{"south":{"uv":[9,6,10,7],"texture":"#torch"}}},{"from":[9.5,7.5,6.5],"to":[9.5,10.5,9.5],"shade_direction_override":"up","faces":{"west":{"uv":[6,7,7,8],"texture":"#torch"}}},{"from":[6.5,7.5,9.5],"to":[9.5,10.5,9.5],"shade_direction_override":"up","faces":{"north":{"uv":[6,6,7,7],"texture":"#torch"}}},{"from":[6.5,7.5,6.5],"to":[6.5,10.5,9.5],"shade_direction_override":"up","faces":{"east":{"uv":[9,7,10,8],"texture":"#torch"}}}]},"block/template_redstone_torch_wall":{"ambientocclusion":false,"textures":{"particle":"#torch"},"elements":[{"from":[-1,3.5,7],"to":[1,13.5,9],"rotation":{"origin":[0,3.5,8],"axis":"z","angle":-22.5},"shade_direction_override":"up","faces":{"down":{"uv":[7,13,9,15],"texture":"#torch"},"up":{"uv":[7,6,9,8],"texture":"#torch"},"north":{"uv":[7,6,9,16],"texture":"#torch"},"east":{"uv":[7,6,9,16],"texture":"#torch"},"south":{"uv":[7,6,9,16],"texture":"#torch"},"west":{"uv":[7,6,9,16],"texture":"#torch"}}},{"from":[-1.5,8,6.5],"to":[1.5,11,9.5],"shade_direction_override":"up","rotation":{"origin":[0,3.5,8],"axis":"z","angle":-22.5},"faces":{"up":{"uv":[6,5,7,6],"texture":"#torch"}}},{"from":[-1.5,14,6.5],"to":[1.5,17,9.5],"shade_direction_override":"up","rotation":{"origin":[0,3.5,8],"axis":"z","angle":-22.5},"faces":{"down":{"uv":[6,5,7,6],"texture":"#torch"}}},{"from":[-1.5,11,3.5],"to":[1.5,14,6.5],"shade_direction_override":"up","rotation":{"origin":[0,3.5,8],"axis":"z","angle":-22.5},"faces":{"south":{"uv":[6,5,7,6],"texture":"#torch"}}},{"from":[1.5,11,6.5],"to":[4.5,14,9.5],"shade_direction_override":"up","rotation":{"origin":[0,3.5,8],"axis":"z","angle":-22.5},"faces":{"west":{"uv":[6,5,7,6],"texture":"#torch"}}},{"from":[-1.5,11,9.5],"to":[1.5,14,12.5],"shade_direction_override":"up","rotation":{"origin":[0,3.5,8],"axis":"z","angle":-22.5},"faces":{"north":{"uv":[6,5,7,6],"texture":"#torch"}}},{"from":[-4.5,11,6.5],"to":[-1.5,14,9.5],"shade_direction_override":"up","rotation":{"origin":[0,3.5,8],"axis":"z","angle":-22.5},"faces":{"east":{"uv":[6,5,7,6],"texture":"#torch"}}}]},"block/template_sculk_shrieker":{"parent":"block/block","textures":{"bottom":"block/sculk_shrieker_bottom","side":"block/sculk_shrieker_side","top":"block/sculk_shrieker_top","inner_top":"block/sculk_shrieker_inner_top","particle":"block/sculk_shrieker_bottom"},"elements":[{"name":"bottom_slab","from":[0,0,0],"to":[16,8,16],"faces":{"north":{"uv":[0,8,16,16],"texture":"#side","cullface":"north"},"east":{"uv":[0,8,16,16],"texture":"#side","cullface":"east"},"south":{"uv":[0,8,16,16],"texture":"#side","cullface":"south"},"west":{"uv":[0,8,16,16],"texture":"#side","cullface":"west"},"up":{"uv":[0,0,16,16],"texture":"#inner_top"},"down":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"down"}}},{"name":"top_slab","from":[1,8,1],"to":[15,15,15],"faces":{"north":{"uv":[1,1,15,8],"texture":"#side"},"east":{"uv":[1,1,15,8],"texture":"#side"},"south":{"uv":[1,1,15,8],"texture":"#side"},"west":{"uv":[1,1,15,8],"texture":"#side"},"up":{"uv":[1,1,15,15],"texture":"#top"}}},{"name":"up","from":[1,14.98,1],"to":[15,14.98,15],"faces":{"down":{"uv":[1,1,15,15],"texture":"#top"}}},{"name":"south","from":[1,8,14.98],"to":[15,15,14.98],"faces":{"north":{"uv":[1,1,15,8],"texture":"#side"}}},{"name":"north","from":[1,8,1.02],"to":[15,15,1.02],"faces":{"south":{"uv":[1,1,15,8],"texture":"#side"}}},{"name":"east","from":[14.98,8,1],"to":[14.98,15,15],"faces":{"west":{"uv":[1,1,15,8],"texture":"#side"}}},{"name":"west","from":[1.02,8,1],"to":[1.02,15,15],"faces":{"east":{"uv":[1,1,15,8],"texture":"#side"}}}]},"block/template_seagrass":{"parent":"block/block","textures":{"particle":"#texture"},"elements":[{"from":[0,0,4],"to":[16,16,4],"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#texture"},"south":{"uv":[0,0,16,16],"texture":"#texture"}}},{"from":[12,0,0],"to":[12,16,16],"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#texture"},"east":{"uv":[0,0,16,16],"texture":"#texture"}}},{"from":[4,0,0],"to":[4,16,16],"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#texture"},"east":{"uv":[0,0,16,16],"texture":"#texture"}}},{"from":[0,0,12],"to":[16,16,12],"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#texture"},"south":{"uv":[0,0,16,16],"texture":"#texture"}}}]},"block/template_shelf_body":{"parent":"block/block","display":{"gui":{"rotation":[30,225,0],"translation":[2.5,-1.5,0],"scale":[0.625,0.625,0.625]},"fixed":{"rotation":[0,0,0],"translation":[0,0,-4],"scale":[0.5,0.5,0.5]}},"textures":{"particle":"#particle"},"elements":[{"name":"shelf_body","from":[0,0,13],"to":[16,16,16],"faces":{"east":{"uv":[8,0,9.5,8],"texture":"#all","cullface":"east"},"south":{"uv":[8,0,16,8],"texture":"#all","cullface":"south"},"west":{"uv":[14.5,0,16,8],"texture":"#all","cullface":"west"},"up":{"uv":[16,5,8,3.5],"texture":"#all","cullface":"up"},"down":{"uv":[16,6,8,4.5],"texture":"#all","cullface":"down"}}},{"name":"shelf_bottom","from":[0,0,11],"to":[16,4,13],"faces":{"north":{"uv":[0,6,8,8],"texture":"#all"},"east":{"uv":[1.5,6,2.5,8],"texture":"#all","cullface":"east"},"west":{"uv":[5.5,6,6.5,8],"texture":"#all","cullface":"west"},"up":{"uv":[8,3.5,16,4.5],"texture":"#all"},"down":{"uv":[16,4.5,8,3.5],"texture":"#all","cullface":"down"}}},{"name":"shelf_top","from":[0,12,11],"to":[16,16,13],"faces":{"north":{"uv":[0,0,8,2],"texture":"#all"},"east":{"uv":[1.5,0,2.5,2],"texture":"#all","cullface":"east"},"west":{"uv":[5.5,0,6.5,2],"texture":"#all","cullface":"west"},"up":{"uv":[16,6,8,5],"texture":"#all","cullface":"up"},"down":{"uv":[8,5,16,6],"texture":"#all"}}}]},"block/template_shelf_center":{"parent":"block/block","textures":{"particle":"#particle"},"elements":[{"from":[0,4,13],"to":[16,12,13],"faces":{"north":{"uv":[0,12,8,16],"texture":"#all"}}}]},"block/template_shelf_inventory":{"parent":"block/block","display":{"gui":{"rotation":[30,225,0],"translation":[2.5,-1.5,0],"scale":[0.625,0.625,0.625]},"ground":{"rotation":[0,0,0],"translation":[0,3,-1.375],"scale":[0.25,0.25,0.25]},"fixed":{"rotation":[0,0,0],"translation":[0,0,-4],"scale":[0.5,0.5,0.5]},"on_shelf":{"rotation":[0,180,0],"translation":[0,0,4],"scale":[1,1,1]},"firstperson_righthand":{"rotation":[0,135,0],"translation":[0,-2,0],"scale":[0.5,0.5,0.5]},"thirdperson_righthand":{"rotation":[75,135,0],"translation":[-3,1,0],"scale":[0.4,0.4,0.4]}},"textures":{"particle":"#particle"},"elements":[{"name":"shelf_body","from":[0,0,13],"to":[16,16,16],"faces":{"north":{"uv":[0,2,8,6],"texture":"#all"},"east":{"uv":[8,0,9.5,8],"texture":"#all","cullface":"east"},"south":{"uv":[8,0,16,8],"texture":"#all","cullface":"south"},"west":{"uv":[14.5,0,16,8],"texture":"#all","cullface":"west"},"up":{"uv":[16,5,8,3.5],"texture":"#all"},"down":{"uv":[16,6,8,4.5],"texture":"#all","cullface":"down"}}},{"name":"shelf_bottom","from":[0,0,11],"to":[16,4,13],"faces":{"north":{"uv":[0,6,8,8],"texture":"#all"},"east":{"uv":[1.5,6,2.5,8],"texture":"#all","cullface":"east"},"south":{"uv":[0,0,8,1],"texture":"#all","cullface":"south"},"west":{"uv":[5.5,6,6.5,8],"texture":"#all","cullface":"west"},"up":{"uv":[8,3.5,16,4.5],"texture":"#all"},"down":{"uv":[16,4.5,8,3.5],"texture":"#all","cullface":"down"}}},{"name":"shelf_top","from":[0,12,11],"to":[16,16,13],"faces":{"north":{"uv":[0,0,8,2],"texture":"#all"},"east":{"uv":[1.5,0,2.5,2],"texture":"#all","cullface":"east"},"south":{"uv":[0,0,8,1],"texture":"#all","cullface":"south"},"west":{"uv":[5.5,0,6.5,2],"texture":"#all","cullface":"west"},"up":{"uv":[16,6,8,5],"texture":"#all","cullface":"up"},"down":{"uv":[8,5,16,6],"texture":"#all"}}}]},"block/template_shelf_left":{"parent":"block/block","textures":{"particle":"#particle"},"elements":[{"from":[0,4,13],"to":[16,12,13],"faces":{"north":{"uv":[0,8,8,12],"texture":"#all"}}}]},"block/template_shelf_right":{"parent":"block/block","textures":{"particle":"#particle"},"elements":[{"from":[0,4,13],"to":[16,12,13],"faces":{"north":{"uv":[8,8,16,12],"texture":"#all"}}}]},"block/template_shelf_unconnected":{"parent":"block/block","textures":{"particle":"#particle"},"elements":[{"from":[0,4,13],"to":[16,12,13],"faces":{"north":{"uv":[8,12,16,16],"texture":"#all"}}}]},"block/template_shelf_unpowered":{"parent":"block/block","textures":{"particle":"#particle"},"elements":[{"from":[0,4,13],"to":[16,12,13],"faces":{"north":{"uv":[0,2,8,6],"texture":"#all"}}}]},"block/template_sign_rot_0":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[7.33333,0,7.33333],"to":[8.66667,9.33333,8.66667],"faces":{"north":{"uv":[14,8,15,15],"texture":"#all"},"east":{"uv":[15,0,16,7],"texture":"#all"},"south":{"uv":[14,0,15,7],"texture":"#all"},"west":{"uv":[15,8,16,15],"texture":"#all"},"down":{"uv":[14,15,15,16],"texture":"#all","cullface":"down"}}},{"from":[0,9.33333,7.33333],"to":[16,17.33333,8.66667],"rotation":{"angle":0.0001,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[0,8,12,14],"texture":"#all"},"east":{"uv":[12,1,13,7],"texture":"#all"},"south":{"uv":[0,1,12,7],"texture":"#all"},"west":{"uv":[12,8,13,14],"texture":"#all"},"up":{"uv":[0,0,12,1],"texture":"#all"},"down":{"uv":[0,14,12,15],"texture":"#all"}}}]},"block/template_sign_rot_1":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[7.33333,0,7.33333],"to":[8.66667,9.33333,8.66667],"rotation":{"angle":-22.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[14,8,15,15],"texture":"#all"},"east":{"uv":[15,0,16,7],"texture":"#all"},"south":{"uv":[14,0,15,7],"texture":"#all"},"west":{"uv":[15,8,16,15],"texture":"#all"},"down":{"uv":[14,15,15,16],"texture":"#all","cullface":"down"}}},{"from":[0,9.33333,7.33333],"to":[16,17.33333,8.66667],"rotation":{"angle":-22.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[0,8,12,14],"texture":"#all"},"east":{"uv":[12,1,13,7],"texture":"#all"},"south":{"uv":[0,1,12,7],"texture":"#all"},"west":{"uv":[12,8,13,14],"texture":"#all"},"up":{"uv":[0,0,12,1],"texture":"#all"},"down":{"uv":[0,14,12,15],"texture":"#all"}}}]},"block/template_sign_rot_2":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[7.33333,0,7.33333],"to":[8.66667,9.33333,8.66667],"rotation":{"angle":-45,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[14,8,15,15],"texture":"#all"},"east":{"uv":[15,0,16,7],"texture":"#all"},"south":{"uv":[14,0,15,7],"texture":"#all"},"west":{"uv":[15,8,16,15],"texture":"#all"},"down":{"uv":[14,15,15,16],"texture":"#all","cullface":"down"}}},{"from":[0,9.33333,7.33333],"to":[16,17.33333,8.66667],"rotation":{"angle":-45,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[0,8,12,14],"texture":"#all"},"east":{"uv":[12,1,13,7],"texture":"#all"},"south":{"uv":[0,1,12,7],"texture":"#all"},"west":{"uv":[12,8,13,14],"texture":"#all"},"up":{"uv":[0,0,12,1],"texture":"#all"},"down":{"uv":[0,14,12,15],"texture":"#all"}}}]},"block/template_sign_rot_3":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[7.33333,0,7.33333],"to":[8.66667,9.33333,8.66667],"rotation":{"angle":-67.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[14,8,15,15],"texture":"#all"},"east":{"uv":[15,0,16,7],"texture":"#all"},"south":{"uv":[14,0,15,7],"texture":"#all"},"west":{"uv":[15,8,16,15],"texture":"#all"},"down":{"uv":[14,15,15,16],"texture":"#all","cullface":"down"}}},{"from":[0,9.33333,7.33333],"to":[16,17.33333,8.66667],"rotation":{"angle":-67.5,"axis":"y","origin":[8,0,8]},"faces":{"north":{"uv":[0,8,12,14],"texture":"#all"},"east":{"uv":[12,1,13,7],"texture":"#all"},"south":{"uv":[0,1,12,7],"texture":"#all"},"west":{"uv":[12,8,13,14],"texture":"#all"},"up":{"uv":[0,0,12,1],"texture":"#all"},"down":{"uv":[0,14,12,15],"texture":"#all"}}}]},"block/template_single_face":{"textures":{"particle":"#texture"},"elements":[{"from":[0,0,0],"to":[16,16,0],"faces":{"north":{"texture":"#texture","cullface":"north"}}}]},"block/template_three_candles":{"parent":"block/block","elements":[{"from":[7,0,9],"to":[9,3,11],"faces":{"north":{"uv":[0,8,2,11],"texture":"#all"},"east":{"uv":[0,8,2,11],"texture":"#all"},"south":{"uv":[0,8,2,11],"texture":"#all"},"west":{"uv":[0,8,2,11],"texture":"#all"},"up":{"uv":[0,6,2,8],"texture":"#all"},"down":{"uv":[0,14,2,16],"texture":"#all","cullface":"down"}}},{"from":[7.5,3,10],"to":[8.5,4,10],"rotation":{"angle":45,"axis":"y","origin":[8,3,10]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[7.5,3,10],"to":[8.5,4,10],"rotation":{"angle":-45,"axis":"y","origin":[8,3,10]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[5,0,7],"to":[7,5,9],"faces":{"north":{"uv":[0,8,2,13],"texture":"#all"},"east":{"uv":[0,8,2,13],"texture":"#all"},"south":{"uv":[0,8,2,13],"texture":"#all"},"west":{"uv":[0,8,2,13],"texture":"#all"},"up":{"uv":[0,6,2,8],"texture":"#all"},"down":{"uv":[0,14,2,16],"texture":"#all","cullface":"down"}}},{"from":[5.5,5,8],"to":[6.5,6,8],"rotation":{"angle":45,"axis":"y","origin":[6,5,8]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[5.5,5,8],"to":[6.5,6,8],"rotation":{"angle":-45,"axis":"y","origin":[6,5,8]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[8,0,6],"to":[10,6,8],"faces":{"north":{"uv":[0,8,2,14],"texture":"#all"},"east":{"uv":[0,8,2,14],"texture":"#all"},"south":{"uv":[0,8,2,14],"texture":"#all"},"west":{"uv":[0,8,2,14],"texture":"#all"},"up":{"uv":[0,6,2,8],"texture":"#all"},"down":{"uv":[0,14,2,16],"texture":"#all","cullface":"down"}}},{"from":[8.5,6,7],"to":[9.5,7,7],"rotation":{"angle":45,"axis":"y","origin":[9,6,7]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[0,5,1,6],"texture":"#all"}}},{"from":[8.5,6,7],"to":[9.5,7,7],"rotation":{"angle":-45,"axis":"y","origin":[9,6,7]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[0,5,1,6],"texture":"#all"}}}]},"block/template_three_turtle_eggs":{"parent":"block/block","textures":{"particle":"#all"},"elements":[{"from":[5,0,4],"to":[9,7,8],"faces":{"down":{"uv":[0,0,4,4],"texture":"#all","cullface":"down"},"up":{"uv":[0,0,4,4],"texture":"#all"},"north":{"uv":[1,4,5,11],"texture":"#all"},"south":{"uv":[1,4,5,11],"texture":"#all"},"west":{"uv":[1,4,5,11],"texture":"#all"},"east":{"uv":[1,4,5,11],"texture":"#all"}}},{"from":[1,0,7],"to":[5,5,11],"faces":{"down":{"uv":[6,7,10,11],"texture":"#all","cullface":"down"},"up":{"uv":[6,7,10,11],"texture":"#all"},"north":{"uv":[10,10,14,15],"texture":"#all"},"south":{"uv":[10,10,14,15],"texture":"#all"},"west":{"uv":[10,10,14,15],"texture":"#all"},"east":{"uv":[10,10,14,15],"texture":"#all"}}},{"from":[11,0,7],"to":[14,4,10],"faces":{"down":{"uv":[5,0,8,3],"texture":"#all","cullface":"down"},"up":{"uv":[5,0,8,3],"texture":"#all"},"north":{"uv":[8,3,11,7],"texture":"#all"},"south":{"uv":[8,3,11,7],"texture":"#all"},"west":{"uv":[8,3,11,7],"texture":"#all"},"east":{"uv":[8,3,11,7],"texture":"#all"}}}]},"block/template_torch":{"ambientocclusion":false,"textures":{"particle":"#torch"},"elements":[{"from":[7,0,7],"to":[9,10,9],"shade_direction_override":"up","faces":{"down":{"uv":[7,13,9,15],"texture":"#torch","cullface":"down"},"up":{"uv":[7,6,9,8],"texture":"#torch"},"north":{"uv":[7,6,9,16],"texture":"#torch"},"east":{"uv":[7,6,9,16],"texture":"#torch"},"south":{"uv":[7,6,9,16],"texture":"#torch"},"west":{"uv":[7,6,9,16],"texture":"#torch"}}}]},"block/template_torch_unlit":{"ambientocclusion":false,"textures":{"particle":"#torch"},"elements":[{"from":[7,0,7],"to":[9,10,9],"faces":{"down":{"uv":[7,13,9,15],"texture":"#torch","cullface":"down"},"up":{"uv":[7,6,9,8],"texture":"#torch"},"north":{"uv":[7,6,9,16],"texture":"#torch"},"east":{"uv":[7,6,9,16],"texture":"#torch"},"south":{"uv":[7,6,9,16],"texture":"#torch"},"west":{"uv":[7,6,9,16],"texture":"#torch"}}}]},"block/template_torch_wall":{"ambientocclusion":false,"textures":{"particle":"#torch"},"elements":[{"from":[-1,3.5,7],"to":[1,13.5,9],"rotation":{"origin":[0,3.5,8],"axis":"z","angle":-22.5},"shade_direction_override":"up","faces":{"down":{"uv":[7,13,9,15],"texture":"#torch"},"up":{"uv":[7,6,9,8],"texture":"#torch"},"north":{"uv":[7,6,9,16],"texture":"#torch"},"east":{"uv":[7,6,9,16],"texture":"#torch"},"south":{"uv":[7,6,9,16],"texture":"#torch"},"west":{"uv":[7,6,9,16],"texture":"#torch"}}}]},"block/template_torch_wall_unlit":{"ambientocclusion":false,"textures":{"particle":"#torch"},"elements":[{"from":[-1,3.5,7],"to":[1,13.5,9],"rotation":{"origin":[0,3.5,8],"axis":"z","angle":-22.5},"faces":{"down":{"uv":[7,13,9,15],"texture":"#torch"},"up":{"uv":[7,6,9,8],"texture":"#torch"},"north":{"uv":[7,6,9,16],"texture":"#torch"},"east":{"uv":[7,6,9,16],"texture":"#torch"},"south":{"uv":[7,6,9,16],"texture":"#torch"},"west":{"uv":[7,6,9,16],"texture":"#torch"}}}]},"block/template_trapdoor_bottom":{"parent":"block/thin_block","textures":{"particle":"#texture"},"elements":[{"from":[0,0,0],"to":[16,3,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#texture","cullface":"down"},"up":{"uv":[0,0,16,16],"texture":"#texture"},"north":{"uv":[0,16,16,13],"texture":"#texture","cullface":"north"},"south":{"uv":[0,16,16,13],"texture":"#texture","cullface":"south"},"west":{"uv":[0,16,16,13],"texture":"#texture","cullface":"west"},"east":{"uv":[0,16,16,13],"texture":"#texture","cullface":"east"}}}]},"block/template_trapdoor_open":{"textures":{"particle":"#texture"},"elements":[{"from":[0,0,13],"to":[16,16,16],"faces":{"down":{"uv":[0,13,16,16],"texture":"#texture","cullface":"down"},"up":{"uv":[0,16,16,13],"texture":"#texture","cullface":"up"},"north":{"uv":[0,0,16,16],"texture":"#texture"},"south":{"uv":[0,0,16,16],"texture":"#texture","cullface":"south"},"west":{"uv":[16,0,13,16],"texture":"#texture","cullface":"west"},"east":{"uv":[13,0,16,16],"texture":"#texture","cullface":"east"}}}]},"block/template_trapdoor_top":{"textures":{"particle":"#texture"},"elements":[{"from":[0,13,0],"to":[16,16,16],"faces":{"down":{"uv":[0,0,16,16],"texture":"#texture"},"up":{"uv":[0,0,16,16],"texture":"#texture","cullface":"up"},"north":{"uv":[0,16,16,13],"texture":"#texture","cullface":"north"},"south":{"uv":[0,16,16,13],"texture":"#texture","cullface":"south"},"west":{"uv":[0,16,16,13],"texture":"#texture","cullface":"west"},"east":{"uv":[0,16,16,13],"texture":"#texture","cullface":"east"}}}]},"block/template_turtle_egg":{"parent":"block/block","textures":{"particle":"#all"},"elements":[{"from":[5,0,4],"to":[9,7,8],"faces":{"down":{"uv":[0,0,4,4],"texture":"#all","cullface":"down"},"up":{"uv":[0,0,4,4],"texture":"#all"},"north":{"uv":[1,4,5,11],"texture":"#all"},"south":{"uv":[1,4,5,11],"texture":"#all"},"west":{"uv":[1,4,5,11],"texture":"#all"},"east":{"uv":[1,4,5,11],"texture":"#all"}}}]},"block/template_two_candles":{"parent":"block/block","elements":[{"from":[5,0,7],"to":[7,5,9],"faces":{"north":{"uv":[0,8,2,13],"texture":"#all"},"east":{"uv":[0,8,2,13],"texture":"#all"},"south":{"uv":[0,8,2,13],"texture":"#all"},"west":{"uv":[0,8,2,13],"texture":"#all"},"up":{"uv":[0,6,2,8],"texture":"#all"},"down":{"uv":[0,14,2,16],"texture":"#all","cullface":"down"}}},{"from":[5.5,5,8],"to":[6.5,6,8],"rotation":{"angle":45,"axis":"y","origin":[6,5,8]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[5.5,5,8],"to":[6.5,6,8],"rotation":{"angle":-45,"axis":"y","origin":[6,5,8]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[1,5,0,6],"texture":"#all"}}},{"from":[9,0,6],"to":[11,6,8],"faces":{"north":{"uv":[0,8,2,14],"texture":"#all"},"east":{"uv":[0,8,2,14],"texture":"#all"},"south":{"uv":[0,8,2,14],"texture":"#all"},"west":{"uv":[0,8,2,14],"texture":"#all"},"up":{"uv":[0,6,2,8],"texture":"#all"},"down":{"uv":[0,14,2,16],"texture":"#all","cullface":"down"}}},{"from":[9.5,6,7],"to":[10.5,7,7],"rotation":{"angle":45,"axis":"y","origin":[10,6,7]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[0,5,1,6],"texture":"#all"}}},{"from":[9.5,6,7],"to":[10.5,7,7],"rotation":{"angle":-45,"axis":"y","origin":[10,6,7]},"faces":{"north":{"uv":[0,5,1,6],"texture":"#all"},"south":{"uv":[0,5,1,6],"texture":"#all"}}}]},"block/template_two_turtle_eggs":{"parent":"block/block","textures":{"particle":"#all"},"elements":[{"from":[5,0,4],"to":[9,7,8],"faces":{"down":{"uv":[0,0,4,4],"texture":"#all","cullface":"down"},"up":{"uv":[0,0,4,4],"texture":"#all"},"north":{"uv":[1,4,5,11],"texture":"#all"},"south":{"uv":[1,4,5,11],"texture":"#all"},"west":{"uv":[1,4,5,11],"texture":"#all"},"east":{"uv":[1,4,5,11],"texture":"#all"}}},{"from":[1,0,7],"to":[5,5,11],"faces":{"down":{"uv":[6,7,10,11],"texture":"#all","cullface":"down"},"up":{"uv":[6,7,10,11],"texture":"#all"},"north":{"uv":[10,10,14,15],"texture":"#all"},"south":{"uv":[10,10,14,15],"texture":"#all"},"west":{"uv":[10,10,14,15],"texture":"#all"},"east":{"uv":[10,10,14,15],"texture":"#all"}}}]},"block/template_vault":{"parent":"block/block","textures":{"particle":"#side"},"elements":[{"name":"cage","from":[0,0,0],"to":[16,16,16],"faces":{"north":{"uv":[0,0,16,16],"texture":"#front","cullface":"north"},"east":{"uv":[0,0,16,16],"texture":"#side","cullface":"east"},"south":{"uv":[0,0,16,16],"texture":"#side","cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#side","cullface":"west"},"up":{"uv":[0,0,16,16],"texture":"#top","cullface":"up"},"down":{"uv":[0,0,16,16],"texture":"#bottom","cullface":"down"}}},{"name":"cage_inverted_faces","from":[15.998,3.002,0.002],"to":[0.002,15.998,15.998],"faces":{"north":{"uv":[16,0,0,13],"texture":"#front"},"east":{"uv":[16,0,0,13],"texture":"#side"},"south":{"uv":[16,0,0,13],"texture":"#side"},"west":{"uv":[16,0,0,13],"texture":"#side"},"up":{"uv":[16,0,0,16],"texture":"#top"},"down":{"uv":[0,0,16,16],"texture":"#bottom"}}}]},"block/template_wall_hanging_sign":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[1,0,7],"to":[15,10,9],"rotation":{"angle":0,"axis":"y","origin":[1,0,7]},"faces":{"north":{"uv":[9,8,16,13],"texture":"#all"},"east":{"uv":[8,8,9,13],"texture":"#all"},"south":{"uv":[1,8,8,13],"texture":"#all"},"west":{"uv":[0,8,1,13],"texture":"#all"},"up":{"uv":[1,7,8,8],"texture":"#all"},"down":{"uv":[1,13,8,14],"texture":"#all","cullface":"down"}}},{"from":[0,14,6],"to":[16,16,10],"rotation":{"angle":0,"axis":"y","origin":[0,14,7]},"faces":{"north":{"uv":[0,3.5,8,4.5],"texture":"#all"},"east":{"uv":[8,2,10,3],"texture":"#all","cullface":"east"},"south":{"uv":[0,2,8,3],"texture":"#all"},"west":{"uv":[8,3.5,10,4.5],"texture":"#all","cullface":"west"},"up":{"uv":[0,0,8,2],"texture":"#all","cullface":"up"},"down":{"uv":[8,4.5,0,6.5],"texture":"#all"}}},{"from":[1.5,10,8],"to":[4.5,12,8],"rotation":{"angle":45,"axis":"y","origin":[3,11,8]},"faces":{"north":{"uv":[12.5,5.5,11,6.5],"texture":"#all"},"south":{"uv":[11,5.5,12.5,6.5],"texture":"#all"}}},{"from":[1.5,11,8],"to":[4.5,14,8],"rotation":{"angle":-45,"axis":"y","origin":[3,12,8]},"faces":{"north":{"uv":[15.5,4.5,14,6],"texture":"#all"},"south":{"uv":[14,4.5,15.5,6],"texture":"#all"}}},{"from":[11.5,10,8],"to":[14.5,12,8],"rotation":{"angle":45,"axis":"y","origin":[13,11,8]},"faces":{"north":{"uv":[12.5,5.5,11,6.5],"texture":"#all"},"south":{"uv":[11,5.5,12.5,6.5],"texture":"#all"}}},{"from":[11.5,11,8],"to":[14.5,14,8],"rotation":{"angle":-45,"axis":"y","origin":[13,12,8]},"faces":{"north":{"uv":[15.5,4.5,14,6],"texture":"#all"},"south":{"uv":[14,4.5,15.5,6],"texture":"#all"}}}]},"block/template_wall_post":{"textures":{"particle":"#wall"},"elements":[{"from":[4,0,4],"to":[12,16,12],"faces":{"down":{"texture":"#wall","cullface":"down"},"up":{"texture":"#wall","cullface":"up"},"north":{"texture":"#wall"},"south":{"texture":"#wall"},"west":{"texture":"#wall"},"east":{"texture":"#wall"}},"__comment":"Center post"}]},"block/template_wall_side":{"textures":{"particle":"#wall"},"elements":[{"from":[5,0,0],"to":[11,14,8],"faces":{"down":{"texture":"#wall","cullface":"down"},"up":{"texture":"#wall"},"north":{"texture":"#wall","cullface":"north"},"west":{"texture":"#wall"},"east":{"texture":"#wall"}},"__comment":"wall"}]},"block/template_wall_side_tall":{"textures":{"particle":"#wall"},"elements":[{"from":[5,0,0],"to":[11,16,8],"faces":{"down":{"texture":"#wall","cullface":"down"},"up":{"texture":"#wall","cullface":"up"},"north":{"texture":"#wall","cullface":"north"},"west":{"texture":"#wall"},"east":{"texture":"#wall"}}}]},"block/template_wall_sign":{"parent":"block/block","ambientocclusion":false,"elements":[{"from":[0,4.33333,0.33333],"to":[16,12.33333,1.66667],"faces":{"north":{"uv":[0,8,12,14],"texture":"#all"},"east":{"uv":[12,1,13,7],"texture":"#all","cullface":"east"},"south":{"uv":[0,1,12,7],"texture":"#all"},"west":{"uv":[12,8,13,14],"texture":"#all","cullface":"west"},"up":{"uv":[0,0,12,1],"texture":"#all"},"down":{"uv":[0,14,12,15],"texture":"#all"}}}]},"block/thin_block":{"parent":"block/block","display":{"thirdperson_righthand":{"rotation":[75,45,0],"translation":[0,2.5,2],"scale":[0.375,0.375,0.375]},"firstperson_righthand":{"rotation":[0,45,0],"translation":[0,4.2,0],"scale":[0.4,0.4,0.4]},"firstperson_lefthand":{"rotation":[0,225,0],"translation":[0,4.2,0],"scale":[0.4,0.4,0.4]}}},"block/tinted_cross":{"ambientocclusion":false,"textures":{"particle":"#cross"},"elements":[{"from":[0.8,0,8],"to":[15.2,16,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#cross","tintindex":0},"south":{"uv":[0,0,16,16],"texture":"#cross","tintindex":0}}},{"from":[8,0,0.8],"to":[8,16,15.2],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#cross","tintindex":0},"east":{"uv":[0,0,16,16],"texture":"#cross","tintindex":0}}}]},"block/tinted_flower_pot_cross":{"ambientocclusion":false,"textures":{"particle":"block/flower_pot","flowerpot":"block/flower_pot","dirt":"block/dirt"},"elements":[{"from":[5,0,5],"to":[6,6,11],"faces":{"down":{"uv":[5,5,6,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[5,5,6,11],"texture":"#flowerpot"},"north":{"uv":[10,10,11,16],"texture":"#flowerpot"},"south":{"uv":[5,10,6,16],"texture":"#flowerpot"},"west":{"uv":[5,10,11,16],"texture":"#flowerpot"},"east":{"uv":[5,10,11,16],"texture":"#flowerpot"}}},{"from":[10,0,5],"to":[11,6,11],"faces":{"down":{"uv":[10,5,11,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[10,5,11,11],"texture":"#flowerpot"},"north":{"uv":[5,10,6,16],"texture":"#flowerpot"},"south":{"uv":[10,10,11,16],"texture":"#flowerpot"},"west":{"uv":[5,10,11,16],"texture":"#flowerpot"},"east":{"uv":[5,10,11,16],"texture":"#flowerpot"}}},{"from":[6,0,5],"to":[10,6,6],"faces":{"down":{"uv":[6,10,10,11],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,5,10,6],"texture":"#flowerpot"},"north":{"uv":[6,10,10,16],"texture":"#flowerpot"},"south":{"uv":[6,10,10,16],"texture":"#flowerpot"}}},{"from":[6,0,10],"to":[10,6,11],"faces":{"down":{"uv":[6,5,10,6],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,10,10,11],"texture":"#flowerpot"},"north":{"uv":[6,10,10,16],"texture":"#flowerpot"},"south":{"uv":[6,10,10,16],"texture":"#flowerpot"}}},{"from":[6,0,6],"to":[10,4,10],"faces":{"down":{"uv":[6,12,10,16],"texture":"#flowerpot","cullface":"down"},"up":{"uv":[6,6,10,10],"texture":"#dirt"}}},{"from":[2.6,4,8],"to":[13.4,16,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"north":{"uv":[0,0,16,16],"texture":"#plant","tintindex":0},"south":{"uv":[0,0,16,16],"texture":"#plant","tintindex":0}}},{"from":[8,4,2.6],"to":[8,16,13.4],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"shade_direction_override":"up","faces":{"west":{"uv":[0,0,16,16],"texture":"#plant","tintindex":0},"east":{"uv":[0,0,16,16],"texture":"#plant","tintindex":0}}}]},"block/wall_inventory":{"parent":"block/block","display":{"gui":{"rotation":[30,135,0],"translation":[0,0,0],"scale":[0.625,0.625,0.625]},"fixed":{"rotation":[0,90,0],"translation":[0,0,0],"scale":[0.5,0.5,0.5]},"on_shelf":{"rotation":[0,90,0],"translation":[0,0,0],"scale":[1,1,1]}},"textures":{"particle":"#wall"},"elements":[{"from":[4,0,4],"to":[12,16,12],"faces":{"down":{"uv":[4,4,12,12],"texture":"#wall","cullface":"down"},"up":{"uv":[4,4,12,12],"texture":"#wall"},"north":{"uv":[4,0,12,16],"texture":"#wall"},"south":{"uv":[4,0,12,16],"texture":"#wall"},"west":{"uv":[4,0,12,16],"texture":"#wall"},"east":{"uv":[4,0,12,16],"texture":"#wall"}},"__comment":"Center post"},{"from":[5,0,0],"to":[11,13,16],"faces":{"down":{"uv":[5,0,11,16],"texture":"#wall","cullface":"down"},"up":{"uv":[5,0,11,16],"texture":"#wall"},"north":{"uv":[5,3,11,16],"texture":"#wall","cullface":"north"},"south":{"uv":[5,3,11,16],"texture":"#wall","cullface":"south"},"west":{"uv":[0,3,16,16],"texture":"#wall"},"east":{"uv":[0,3,16,16],"texture":"#wall"}},"__comment":"Full wall"}]},"item/amethyst_bud":{"parent":"minecraft:item/generated","display":{"firstperson_righthand":{"rotation":[0,-90,25],"translation":[0,5,0],"scale":[0.68,0.68,0.68]},"thirdperson_righthand":{"translation":[0,4,1],"scale":[0.55,0.55,0.55]},"head":{"translation":[0,14,-5]},"gui":{"translation":[0,2,0]}}},"item/bow":{"parent":"item/generated","textures":{"layer0":"item/bow"},"display":{"thirdperson_righthand":{"rotation":[-80,260,-40],"translation":[-1,-2,2.5],"scale":[0.9,0.9,0.9]},"thirdperson_lefthand":{"rotation":[-80,-280,40],"translation":[-1,-2,2.5],"scale":[0.9,0.9,0.9]},"firstperson_righthand":{"rotation":[0,-90,25],"translation":[1.13,3.2,1.13],"scale":[0.68,0.68,0.68]},"firstperson_lefthand":{"rotation":[0,90,-25],"translation":[1.13,3.2,1.13],"scale":[0.68,0.68,0.68]}}},"item/crossbow":{"parent":"item/generated","textures":{"layer0":"item/crossbow_standby"},"display":{"thirdperson_righthand":{"rotation":[-90,0,-60],"translation":[2,0.1,-3],"scale":[0.9,0.9,0.9]},"thirdperson_lefthand":{"rotation":[-90,0,30],"translation":[2,0.1,-3],"scale":[0.9,0.9,0.9]},"firstperson_righthand":{"rotation":[-90,0,-55],"translation":[1.13,3.2,1.13],"scale":[0.68,0.68,0.68]},"firstperson_lefthand":{"rotation":[-90,0,35],"translation":[1.13,3.2,1.13],"scale":[0.68,0.68,0.68]}}},"item/generated":{"parent":"builtin/generated","gui_light":"front","display":{"ground":{"rotation":[0,0,0],"translation":[0,2,0],"scale":[0.5,0.5,0.5]},"head":{"rotation":[0,180,0],"translation":[0,13,7],"scale":[1,1,1]},"thirdperson_righthand":{"rotation":[0,0,0],"translation":[0,3,1],"scale":[0.55,0.55,0.55]},"firstperson_righthand":{"rotation":[0,-90,25],"translation":[1.13,3.2,1.13],"scale":[0.68,0.68,0.68]},"fixed":{"rotation":[0,180,0],"scale":[1,1,1]}}},"item/handheld":{"parent":"item/generated","display":{"thirdperson_righthand":{"rotation":[0,-90,55],"translation":[0,4.0,0.5],"scale":[0.85,0.85,0.85]},"thirdperson_lefthand":{"rotation":[0,90,-55],"translation":[0,4.0,0.5],"scale":[0.85,0.85,0.85]},"firstperson_righthand":{"rotation":[0,-90,25],"translation":[1.13,3.2,1.13],"scale":[0.68,0.68,0.68]},"firstperson_lefthand":{"rotation":[0,90,-25],"translation":[1.13,3.2,1.13],"scale":[0.68,0.68,0.68]}}},"item/handheld_mace":{"parent":"item/handheld","display":{"thirdperson_righthand":{"rotation":[0,-90,55],"translation":[0,4.0,1],"scale":[1,1,1]},"thirdperson_lefthand":{"rotation":[0,90,-55],"translation":[0,4.0,1],"scale":[1,1,1]},"firstperson_righthand":{"rotation":[0,-90,25],"translation":[0,3,0.8],"scale":[0.9,0.9,0.9]},"firstperson_lefthand":{"rotation":[0,90,-25],"translation":[0,3,0.8],"scale":[0.9,0.9,0.9]}}},"item/handheld_rod":{"parent":"item/handheld","display":{"thirdperson_righthand":{"rotation":[0,90,55],"translation":[0,4.0,2.5],"scale":[0.85,0.85,0.85]},"thirdperson_lefthand":{"rotation":[0,-90,-55],"translation":[0,4.0,2.5],"scale":[0.85,0.85,0.85]},"firstperson_righthand":{"rotation":[0,90,25],"translation":[0,1.6,0.8],"scale":[0.68,0.68,0.68]},"firstperson_lefthand":{"rotation":[0,-90,-25],"translation":[0,1.6,0.8],"scale":[0.68,0.68,0.68]}}},"item/spear_in_hand":{"gui_light":"front","parent":"item/generated","display":{"firstperson_righthand":{"rotation":[-20,90,-35],"translation":[3.13,2.0,0.13],"scale":[1.36,1.36,0.68]},"firstperson_lefthand":{"rotation":[-20,-90,35],"translation":[3.13,2.0,0.13],"scale":[1.36,1.36,0.68]},"thirdperson_righthand":{"rotation":[5,270,-40],"translation":[0,2,2],"scale":[1.7,1.7,0.85]},"thirdperson_lefthand":{"rotation":[5,-270,40],"translation":[0,2,2],"scale":[1.7,1.7,0.85]}}},"item/template_bundle_open_back":{"parent":"minecraft:item/generated","display":{"gui":{"translation":[0,0,-16]}}},"item/template_bundle_open_front":{"parent":"minecraft:item/generated","display":{"gui":{"translation":[0,0,16]}}},"item/template_chest":{"display":{"gui":{"rotation":[30,45,0],"translation":[0,0,0],"scale":[0.625,0.625,0.625]},"ground":{"rotation":[0,0,0],"translation":[0,3,0],"scale":[0.25,0.25,0.25]},"head":{"rotation":[0,180,0],"translation":[0,0,0],"scale":[1,1,1]},"fixed":{"rotation":[0,180,0],"translation":[0,0,0],"scale":[0.5,0.5,0.5]},"thirdperson_righthand":{"rotation":[75,315,0],"translation":[0,2.5,0],"scale":[0.375,0.375,0.375]},"firstperson_righthand":{"rotation":[0,315,0],"translation":[0,0,0],"scale":[0.4,0.4,0.4]}}},"item/template_music_disc":{"parent":"item/generated","gui_light":"front","display":{"fixed":{"rotation":[0,180,0],"translation":[-0.5,0,0]}}},"item/template_shulker_box":{"display":{"gui":{"rotation":[30,45,0],"translation":[0,0,0],"scale":[0.625,0.625,0.625]},"ground":{"rotation":[0,0,0],"translation":[0,3,0],"scale":[0.25,0.25,0.25]},"head":{"rotation":[0,180,0],"translation":[0,0,0],"scale":[1,1,1]},"fixed":{"rotation":[0,180,0],"translation":[0,0,0],"scale":[0.5,0.5,0.5]},"thirdperson_righthand":{"rotation":[75,315,0],"translation":[0,2.5,0],"scale":[0.375,0.375,0.375]},"firstperson_righthand":{"rotation":[0,315,0],"translation":[0,0,0],"scale":[0.4,0.4,0.4]}}},"item/template_skull":{"textures":{"particle":"block/soul_sand"},"display":{"gui":{"rotation":[30,45,0],"translation":[0,3,0],"scale":[1,1,1]},"fixed":{"rotation":[0,180,0],"translation":[0,4,0],"scale":[1,1,1]},"on_shelf":{"rotation":[0,0,0],"translation":[0,8,0],"scale":[2,2,2]},"ground":{"rotation":[0,0,0],"translation":[0,3,0],"scale":[0.5,0.5,0.5]},"thirdperson_righthand":{"rotation":[45,45,0],"translation":[0,3,0],"scale":[0.5,0.5,0.5]}}}};
+
+
+;
+
 /* ===== js/respack.js ===== */
 'use strict';
 // ---------------------------------------------------------------------------
@@ -26317,60 +26526,118 @@ const RPack = {
     }
     return k === undefined ? -1 : k;
   },
-  async unzipTextures(buf, onProgress) {
-    this._iconBlob = null;
-    const dv = new DataView(buf), u8 = new Uint8Array(buf);
+  // ============ 统一 zip 读取与资源包解析 ============
+  zipOpen(buf) {
+    const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     let eocd = -1;
     for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
     if (eocd < 0) throw new Error('不是有效的 zip');
-    let n = dv.getUint16(eocd + 10, true), off = dv.getUint32(eocd + 16, true);
-    const files = [];
-    const dec = new TextDecoder();
-    let seen = 0, iconInfo = null, texEntries = 0, modelEntries = 0;
+    const n = dv.getUint16(eocd + 10, true); let off = dv.getUint32(eocd + 16, true);
+    const dec = new TextDecoder(), entries = [], byName = {};
     for (let i = 0; i < n && off + 46 <= u8.length; i++) {
       if (dv.getUint32(off, true) !== 0x02014b50) break;
       const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), usize = dv.getUint32(off + 24, true);
       const nlen = dv.getUint16(off + 28, true), elen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true);
-      const lho = dv.getUint32(off + 42, true), name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
+      const lho = dv.getUint32(off + 42, true);
+      const name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
       off += 46 + nlen + elen + clen;
-      if (/\/models\/block\//.test(name) || /^assets\/minecraft\/blockstates\//.test(name)) { modelEntries++; continue; }
-      if (!/\.png$/i.test(name)) continue;
-      if (/(^|\/)pack\.png$/i.test(name) && !iconInfo) { iconInfo = { method, csize, lho, usize }; continue; }
-      if (!/assets\/minecraft\/textures\/(blocks?|items?)\//.test(name)) continue;
-      const k = this.tileOf(name);
-      if (k < 0) continue;
-      if (usize > 8 * 1024 * 1024) continue;
-      texEntries++;
-      const lnlen = dv.getUint16(lho + 26, true), lelen = dv.getUint16(lho + 28, true), start = lho + 30 + lnlen + lelen;
-      const raw = u8.subarray(start, start + csize);
-      let data = raw;
-      if (method === 8) {
-        data = null;
-        if (typeof DecompressionStream !== 'undefined') {
-          try {
-            data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
-          } catch (e) { data = null; }
-        }
-        if (!data) {
-          try { data = rpInflateRaw(raw); } catch (e) { data = null; }
-        }
-        if (!data) continue;
-      } else if (method !== 0) continue;
-      files.push({ path: name, tile: k, blob: new Blob([data], { type: 'image/png' }) });
-      if (onProgress && (++seen % 100 === 0)) onProgress(files.length, seen);
-      if (seen % 40 === 0) await new Promise((r) => setTimeout(r, 0));
+      if (!name || name.endsWith('/')) continue;
+      const en = { name, method, csize, usize, lho };
+      entries.push(en); byName[name] = en;
     }
-    if (!files.length && texEntries > 0) throw new Error('有 ' + texEntries + ' 张贴图解不开：手机浏览器不支持解压，换个浏览器（Chrome/Edge 最新版）再试');
-    this._modelEntries = modelEntries;
-    if (iconInfo && iconInfo.usize <= 512 * 1024) {
-      try {
-        const lnlen = dv.getUint16(iconInfo.lho + 26, true), lelen = dv.getUint16(iconInfo.lho + 28, true);
-        const start = iconInfo.lho + 30 + lnlen + lelen, raw = u8.subarray(start, start + iconInfo.csize);
-        let data = raw;
-        if (iconInfo.method === 8) data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
-        else if (iconInfo.method !== 0) data = null;
-        if (data) this._iconBlob = new Blob([data], { type: 'image/png' });
-      } catch (e) { }
+    return { u8, dv, entries, byName };
+  },
+  zipRaw(z, en) {
+    if (!en || en.lho === undefined || en.lho + 30 > z.u8.length) return null;
+    const dv = z.dv;
+    if (dv.getUint32(en.lho, true) !== 0x04034b50) return null;
+    const lnlen = dv.getUint16(en.lho + 26, true), lelen = dv.getUint16(en.lho + 28, true);
+    const start = en.lho + 30 + lnlen + lelen;
+    if (start + en.csize > z.u8.length) return null;
+    return z.u8.subarray(start, start + en.csize);
+  },
+  async zipBytes(z, en) {
+    if (!en) return null;
+    const raw = this.zipRaw(z, en); if (!raw) return null;
+    if (en.method === 0) return raw.slice();
+    if (en.method !== 8) return null;
+    let data = null;
+    if (typeof DecompressionStream !== 'undefined') {
+      try { data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); } catch (e) { data = null; }
+    }
+    if (!data) { try { data = rpInflateRaw(raw); } catch (e) { data = null; } }
+    return data ? data.slice() : null;
+  },
+  async zipJson(z, en) {
+    const b = await this.zipBytes(z, en); if (!b) return null;
+    try { return JSON.parse(new TextDecoder().decode(b)); } catch (e) { return null; }
+  },
+  pngSize(u8) {
+    if (!u8 || u8.length < 24 || u8[0] !== 0x89 || u8[1] !== 0x50) return null;
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    return [dv.getUint32(16), dv.getUint32(20)];
+  },
+  // 只扫描 zip 目录，把所有原版能识别的文件分类；真正的 JSON/PNG 在 buildPackData 里按需解压
+  async parsePackZip(buf, onProgress) {
+    const z = this.zipOpen(buf);
+    const P = { z, entries: z.entries, metaEn: null, iconEn: null, soundsJsonEn: null, texMap: {}, texLookup: {}, mcmeta: {}, bs: {}, models: {}, sndFiles: {}, langFiles: {},
+      counts: { png: 0, models: 0, bs: 0, sound: 0, lang: 0, font: 0, particle: 0, shader: 0, other: 0 } };
+    for (const en of z.entries) {
+      const n = en.name;
+      if (n === 'pack.mcmeta') { P.metaEn = en; continue; }
+      if (n === 'pack.png') { P.iconEn = en; continue; }
+      if (n === 'assets/minecraft/sounds.json') { P.soundsJsonEn = en; continue; }
+      let m = n.match(/^assets\/[^/]+\/textures\/.+\.png$/i);
+      if (m) {
+        P.texMap[n] = en; P.counts.png++;
+        const t = n.match(/^assets\/([^/]+)\/textures\/(.+)\.png$/i);
+        if (t) {
+          const ns = t[1].toLowerCase(), rel = t[2].replace(/^blocks\//, 'block/').replace(/^items\//, 'item/');
+          P.texLookup[ns + ':' + rel.toLowerCase()] = en;
+        }
+        continue;
+      }
+      if (/^assets\/minecraft\/textures\/.+\.png\.mcmeta$/i.test(n)) { P.mcmeta[n.slice(0, -7)] = en; continue; }
+      m = n.match(/^assets\/minecraft\/blockstates\/([^/]+)\.json$/);
+      if (m) { P.bs[m[1]] = en; P.counts.bs++; continue; }
+      m = n.match(/^assets\/minecraft\/models\/(block|item)\/(.+)\.json$/);
+      if (m) { P.models[m[1] + '/' + m[2]] = en; P.counts.models++; continue; }
+      m = n.match(/^assets\/minecraft\/sounds\/(.+)\.(ogg|oga|wav)$/i);
+      if (m) { P.sndFiles[m[1]] = en; P.counts.sound++; continue; }
+      m = n.match(/^assets\/minecraft\/lang\/([a-z]{2,3}_[a-z]{2,4})\.json$/i);
+      if (m) { P.langFiles[m[1].toLowerCase()] = en; P.counts.lang++; continue; }
+      if (/^assets\/minecraft\/font\//.test(n) || /(^|\/)textures\/font\//.test(n)) { P.counts.font++; continue; }
+      if (/^assets\/minecraft\/particles\//.test(n)) { P.counts.particle++; continue; }
+      if (/^assets\/minecraft\/shaders\//.test(n)) { P.counts.shader++; continue; }
+    }
+    if (onProgress) onProgress('scan', z.entries.length, z.entries.length);
+    return P;
+  },
+  texEntry(P, ns, path) {
+    const key = ns + ':' + String(path || '').toLowerCase();
+    return P.texLookup[key] || null;
+  },
+  pkModelKey(r) {
+    let n = String(r || '').replace(/^minecraft:/, '').replace(/^models\//, '');
+    if (n.indexOf('block/') !== 0 && n.indexOf('item/') !== 0) n = 'block/' + n;
+    return n;
+  },
+  async unzipTextures(buf, onProgress) {
+    // 兼容旧记录/旧调用：只抽方块物品贴图，新导入统一走 parsePackZip + buildPackData
+    this._iconBlob = null;
+    const P = await this.parsePackZip(buf), z = P.z;
+    let icon = null;
+    if (P.iconEn && P.iconEn.usize <= 512 * 1024) { const b = await this.zipBytes(z, P.iconEn); if (b) icon = new Blob([b], { type: 'image/png' }); }
+    this._iconBlob = icon;
+    this._modelEntries = P.counts.models + P.counts.bs;
+    const files = [];
+    for (const en of z.entries) {
+      if (!/assets\/minecraft\/textures\/(blocks?|items?)\/.*\.png$/i.test(en.name)) continue;
+      const k = this.tileOf(en.name); if (k < 0 || en.usize > 8 * 1024 * 1024) continue;
+      const data = await this.zipBytes(z, en); if (!data) continue;
+      files.push({ path: en.name, tile: k, blob: new Blob([data], { type: 'image/png' }) });
+      if (onProgress && files.length % 40 === 0) onProgress(files.length, P.counts.png);
     }
     return files;
   },
@@ -26385,7 +26652,7 @@ const RPack = {
     }
     return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('贴图解码失败')); i.src = URL.createObjectURL(blob); });
   },
-  // 界面贴图覆盖：先恢复原版图，再按已启用材质包叠加（Programmer Art 旧界面 / High Contrast 高对比度）
+  // 界面贴图覆盖：先恢复原版图，再按已启用材质包叠加（Programmer Art 旧界面 / High Contrast 高对比度 / 本地包）
   async applyUiImages(images, base) {
     if (!images) return 0;
     if (base) this._uiBase = Object.assign({}, base);
@@ -26400,11 +26667,10 @@ const RPack = {
     }
     return n;
   },
-  // 把材质包贴图压进图集（按 16x16 图块对齐，动画贴图只取第一帧）
   loadImg(url) {
     return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('图集读取失败')); i.src = url; });
   },
-  // 把一批贴图画成“透明底覆盖图”，存这一张就够，不用每次重解压 zip
+  // 把一批贴图画成“透明底覆盖图”，支持纵向动画帧
   async buildOverlay(files, baseURL, onProgress) {
     const base = await this.loadImg(baseURL);
     const cv = document.createElement('canvas'); cv.width = base.width; cv.height = base.height;
@@ -26415,12 +26681,20 @@ const RPack = {
       const f = files[i];
       let im;
       try { im = await this.decode(f.blob); } catch (e) { continue; }
-      const sw = im.width, sh = im.height > im.width ? im.width : im.height; // 动画贴图只取第一帧
-      cx.drawImage(im, 0, 0, sw, sh, (f.tile % cols) * 16, Math.floor(f.tile / cols) * 16, 16, 16);
+      const sw = 16, frames = Math.max(1, f.frames || 1);
+      const srcFrames = f.srcFrames && f.srcFrames.length ? f.srcFrames : null;
+      for (let k = 0; k < frames; k++) {
+        const fidx = srcFrames ? (srcFrames[k] >>> 0) : k;
+        const sy = fidx * sw;
+        if (sy + sw > im.height) break;
+        const slot = f.tile + k;
+        if (slot < 0 || slot >= ASSETS.count) break;
+        cx.drawImage(im, 0, sy, sw, sw, (slot % cols) * 16, Math.floor(slot / cols) * 16, 16, 16);
+      }
       if (im.close) im.close(); else URL.revokeObjectURL(im.src);
       n++;
-      if (onProgress && n % 100 === 0) onProgress(n, files.length);
-      if (n % 60 === 0) await new Promise((r) => setTimeout(r, 0));
+      if (onProgress && n % 60 === 0) onProgress(n, files.length);
+      if (n % 50 === 0) await new Promise((r) => setTimeout(r, 0));
     }
     return await new Promise((res) => cv.toBlob((b) => res(b), 'image/png'));
   },
@@ -26434,23 +26708,24 @@ const RPack = {
   },
   async makeOverlayFor(p) {
     if (p.overlay) return p.overlay;
+    if (p.overlay === null) return null;
     if (!p.zip) return null;
     const files = await this.unzipTextures(await p.zip.arrayBuffer());
-    if (!files.length) return null;
+    if (!files.length) { p.overlay = null; await this.put(p); return null; }
     const ov = await this.buildOverlay(files, this.base());
     if (!ov) return null;
     p.overlay = ov; p.count = files.length;
     await this.put(p);
     return ov;
   },
-  // 空间不足时：把原 zip 丢掉，只留覆盖图（材质包照常生效）
   async slim() {
     let freed = 0;
     for (const p of await this.all()) {
       if (!p.zip) continue;
       try {
-        if (!p.overlay) await this.makeOverlayFor(p);
-        if (!p.overlay) continue;
+        if (!p.overlay && p.overlay !== null) await this.makeOverlayFor(p);
+        // 新管线：模型/界面/音效/贴图/动画信息已经从 zip 解出来单独存了，原 zip 不是必需
+        if (!p.overlay && !p.stats && !p.vm && !p.images && !p.ctiles && !p.anims && !p.snd && !p.lang) continue;
         freed += p.zip.size || 0;
         p.zip = null; p.slim = true; p.changed = Date.now();
         await this.put(p);
@@ -26458,50 +26733,155 @@ const RPack = {
     }
     return freed;
   },
+  countLabel(p) {
+    const s = p && p.stats;
+    if (s) {
+      const parts = [];
+      const tex = (s.tex || 0) + (s.custom || 0);
+      if (tex) parts.push(tex + '贴图');
+      if (s.models) parts.push(s.models + '模型');
+      if (s.ui) parts.push(s.ui + '界面');
+      if (s.sounds) parts.push(s.sounds + '音效');
+      if (parts.length) return parts.join(' ');
+      return (p.count || 0) + ' 项';
+    }
+    return p.model ? (p.count || 0) + ' 个模型' : (p.count || 0) + ' 张';
+  },
+  statsText(p) {
+    const s = p && p.stats; if (!s) return p.desc || '';
+    const a = [];
+    const tex = (s.tex || 0) + (s.custom || 0);
+    if (tex) a.push('贴图 ' + tex + (s.anim ? '（动画 ' + s.anim + '）' : ''));
+    if (s.models) a.push('模型 ' + s.models + '（方块 ' + (s.blocks || 0) + ' / 物品 ' + (s.items || 0) + '）');
+    if (s.ui) a.push('界面/实体图 ' + s.ui);
+    if (s.sounds) a.push('音效 ' + s.sounds);
+    if (s.lang) a.push('语言 ' + s.lang);
+    if (s.format) a.push('原版格式 ' + s.format);
+    return a.join('，') || '未识别到可渲染内容';
+  },
   async applyLive(live, onProgress) {
     const packs = (await this.all()).filter((p) => p.enabled);
     const base = this.base();
-    let url = base, replaced = 0, skipped = 0;
+    if (window.ASSETS) {
+      if (!this._tilesBase) { this._tilesBase = Object.assign({}, ASSETS.tiles); this._animsBase = Object.assign({}, ASSETS.anims || {}); }
+      for (const k in ASSETS.tiles) if (!(k in this._tilesBase)) delete ASSETS.tiles[k];
+      Object.assign(ASSETS.tiles, this._tilesBase);
+      for (const k in ASSETS.anims) if (!(k in this._animsBase)) delete ASSETS.anims[k];
+      Object.assign(ASSETS.anims, this._animsBase);
+    }
     const uiImages = {};
-    for (const p of packs) if (p.images) Object.assign(uiImages, p.images);
+    const allLang = {}, sndFiles = {}, sndEvents = {};
+    for (const p of packs) {
+      if (p.images) Object.assign(uiImages, p.images);
+      if (p.lang && p.lang.zh_cn) Object.assign(allLang, p.lang.zh_cn);
+      if (p.snd && p.snd.length) for (const r of p.snd) if (r && r.name && r.blob) sndFiles[r.name] = r.blob;
+      if (p.sndEvents) for (const ev in p.sndEvents) sndEvents[ev] = p.sndEvents[ev];
+    }
     const prevUiKeys = this._lastUiKeys || [];
     this._uiImages = uiImages; this._lastUiKeys = Object.keys(uiImages);
     const changedUiKeys = Array.from(new Set(prevUiKeys.concat(this._lastUiKeys)));
-    if (packs.length) {
-      const img = await this.loadImg(base);
-      const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
-      const cx = cv.getContext('2d'); cx.imageSmoothingEnabled = false; cx.drawImage(img, 0, 0);
-      const cols = (window.ASSETS && ASSETS.cols) || 1;
-      for (const p of packs) {
-        if (p.overlay) {
-          try {
-            const o = await this.decode(p.overlay);
-            cx.drawImage(o, 0, 0);
-            replaced += p.count || 0;
-          } catch (e) { skipped++; }
-          continue;
+    // 图块：按启用顺序叠加覆盖图 + 把新贴图/动画分配到空闲的图集槽位
+    let url = base, replaced = 0, skipped = 0, drawn = false, cv = null, cx = null;
+    const ensureCv = async () => {
+      if (cv) return true;
+      try {
+        const img = await this.loadImg(base);
+        cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
+        cx = cv.getContext('2d'); cx.imageSmoothingEnabled = false; cx.drawImage(img, 0, 0);
+        return true;
+      } catch (e) { skipped++; return false; }
+    };
+    const cols = (window.ASSETS && ASSETS.cols) || 1, count = (window.ASSETS && ASSETS.count) || 0;
+    const usedSlots = new Set();
+    if (window.ASSETS) {
+      for (const k in ASSETS.tiles) usedSlots.add(ASSETS.tiles[k]);
+      // 原版动画占用的后续帧层没有单独的 tiles 键，也必须保留，否则会把水/火/岩浆动画的帧层覆盖掉
+      for (const k in ASSETS.anims) {
+        const c = ASSETS.anims[k] || 0, s0 = ASSETS.tiles[k];
+        if (s0 !== undefined && c > 1) for (let j = 0; j < c; j++) usedSlots.add(s0 + j);
+      }
+    }
+    const freeSlots = [];
+    for (let i = 0; i < count; i++) if (!usedSlots.has(i)) freeSlots.push(i);
+    const takeRun = (n) => {
+      for (let i = 0; i + n <= freeSlots.length; i++) {
+        let ok = true;
+        for (let j = 1; j < n; j++) if (freeSlots[i + j] !== freeSlots[i] + j) { ok = false; break; }
+        if (ok) { const s = freeSlots[i]; freeSlots.splice(i, n); return s; }
+      }
+      return -1;
+    };
+    for (const p of packs) {
+      if (p.ctiles && p.ctiles.length && window.ASSETS) {
+        for (const ct of p.ctiles) {
+          if (!ct || !ct.key || !ct.blob) continue;
+          const frames = Math.max(1, ct.frames || 1);
+          let slot, cap = frames;
+          if (ct.key.indexOf('rp:') === 0) {
+            if (ASSETS.tiles[ct.key] === undefined) {
+              slot = takeRun(frames);
+              if (slot < 0) { skipped++; continue; }
+              ASSETS.tiles[ct.key] = slot;
+            } else slot = ASSETS.tiles[ct.key];
+          } else {
+            if (ASSETS.tiles[ct.key] === undefined) { skipped++; continue; }
+            slot = ASSETS.tiles[ct.key];
+            const maxF = (this._animsBase && this._animsBase[ct.key]) || 1;
+            cap = Math.min(frames, maxF);
+          }
+          ASSETS.anims[ct.key] = cap > 1 ? cap : 0;
+          if (!(await ensureCv())) continue;
+          let im; try { im = await this.decode(ct.blob); } catch (e) { skipped++; continue; }
+          const srcFrames = ct.srcFrames || null;
+          for (let k = 0; k < cap; k++) {
+            const fidx = srcFrames ? (srcFrames[k] >>> 0) : k, sy = fidx * 16;
+            if (sy + 16 > im.height) break;
+            const s2 = slot + k; if (s2 < 0 || s2 >= count) break;
+            cx.drawImage(im, 0, sy, 16, 16, (s2 % cols) * 16, Math.floor(s2 / cols) * 16, 16, 16);
+          }
+          if (im.close) im.close(); else if (im.src) URL.revokeObjectURL(im.src);
+          drawn = true; replaced++;
         }
-        if (!p.zip) { skipped++; continue; }
+      }
+      if (p.anims && window.ASSETS) for (const k in p.anims) if (ASSETS.tiles[k] !== undefined && !(p.ctiles && p.ctiles.some((c) => c.key === k))) ASSETS.anims[k] = p.anims[k] || 0;
+      if (p.overlay && p.overlay !== null) {
+        if (!(await ensureCv())) continue;
+        try { const o = await this.decode(p.overlay); cx.drawImage(o, 0, 0); drawn = true; replaced += (p.stats ? (p.stats.tex || 0) : (p.count || 0)); } catch (e) { skipped++; }
+        continue;
+      }
+      if (p.overlay === undefined && p.zip) {
+        // 旧记录兼容：现场解 zip 贴图
         try {
           const files = await this.unzipTextures(await p.zip.arrayBuffer());
+          if (!files.length) continue;
+          if (!(await ensureCv())) continue;
           for (let i = 0; i < files.length; i++) {
-            const f = files[i];
-            let im;
+            const f = files[i]; let im;
             try { im = await this.decode(f.blob); } catch (e) { skipped++; continue; }
-            const sw = im.width, sh = im.height > im.width ? im.width : im.height;
-            cx.drawImage(im, 0, 0, sw, sh, (f.tile % cols) * 16, Math.floor(f.tile / cols) * 16, 16, 16);
+            const sw = 16, sy = 0;
+            cx.drawImage(im, 0, sy, sw, sw, (f.tile % cols) * 16, Math.floor(f.tile / cols) * 16, 16, 16);
             if (im.close) im.close(); else URL.revokeObjectURL(im.src);
-            replaced++;
-            if (onProgress && replaced % 40 === 0) onProgress(replaced, files.length);
+            replaced++; drawn = true;
             if (replaced % 40 === 0) await new Promise((r) => setTimeout(r, 0));
           }
-        } catch (e) { console.warn('材质包读取失败', p.title, e); }
+        } catch (e) { console.warn('材质包读取失败', p.title, e); skipped++; }
       }
-      if (replaced) url = cv.toDataURL('image/png');
     }
-    window.ASSETS.strip = url;
+    if (cv && drawn) url = cv.toDataURL('image/png');
+    if (window.ASSETS) ASSETS.strip = url;
     window.__RPACK_N = replaced;
+    if (typeof initAnimTable === 'function') { try { initAnimTable(); } catch (e) { } }
     const modelCount = await this.applyModels(packs);
+    // 语言包键（给 zhT / 动态文本用）
+    if (typeof EXTRA !== 'undefined') {
+      if (!this._langBase) this._langBase = Object.assign({}, EXTRA.lang || {});
+      EXTRA.lang = Object.assign({}, this._langBase, allLang);
+      if (typeof window.__opusLangLoadedHook === 'function') { try { window.__opusLangLoadedHook(); } catch (e) { } }
+    }
+    // 音效事件与音频文件索引
+    this.soundEvents = sndEvents;
+    this.soundBlobs = sndFiles;
+    if (window.Sound) { try { if (Sound.buffers && Sound.buffers.clear) { Sound.buffers.clear(); Sound.cacheBytes = 0; } if (Sound.pending && Sound.pending.clear) Sound.pending.clear(); } catch (e) { } }
     if (window.game && window.game.renderer && window.game.renderer.images && this._uiBase) {
       try {
         await this.applyUiImages(window.game.renderer.images, this._uiBase);
@@ -26516,7 +26896,8 @@ const RPack = {
       await window.game.renderer.reloadTiles(url);
       await this.rebuildForModels();
     }
-    return { packs: packs.length, replaced, skipped, models: modelCount };
+    return { packs: packs.length, replaced, skipped, models: modelCount, images: this._lastUiKeys.length, sounds: Object.keys(sndFiles).length,
+      events: Object.keys(sndEvents).length, lang: Object.keys(allLang).length };
   },
   async boot() {
     try {
@@ -26530,112 +26911,182 @@ const RPack = {
       if (r.packs) console.log('[材质包] ' + r.packs + ' 个已启用，替换 ' + r.replaced + ' 张贴图');
     } catch (e) { console.warn('[材质包] 启动应用失败', e); }
   },
-  // ============ 模型类材质包（Xray 这类靠改方块模型生效的包）============
-  // 解析 zip 里的 blockstates/*.json 与 models/block/*.json，转成引擎的 VMODELS 格式：
-  // 模型按 parent 链合并 elements/textures，方块状态按 variants / multipart 转成引擎的选择表。
+  // 兼容旧调用：读取 zip 里的 blockstates 与所有模型 JSON
   async scanModelZip(buf, onProgress) {
-    const dv = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder();
-    let eocd = -1;
-    for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-    if (eocd < 0) throw new Error('不是有效的 zip');
-    const n = dv.getUint16(eocd + 10, true); let off = dv.getUint32(eocd + 16, true);
-    const entries = [];
-    for (let i = 0; i < n && off + 46 <= u8.length; i++) {
-      if (dv.getUint32(off, true) !== 0x02014b50) break;
-      const method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), usize = dv.getUint32(off + 24, true);
-      const nlen = dv.getUint16(off + 28, true), elen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true);
-      const lho = dv.getUint32(off + 42, true);
-      const name = dec.decode(u8.subarray(off + 46, off + 46 + nlen)).replace(/\\/g, '/');
-      off += 46 + nlen + elen + clen;
-      if ((/^assets\/minecraft\/blockstates\/.+\.json$/).test(name) || (/^assets\/minecraft\/models\/block\/.+\.json$/).test(name)) {
-        entries.push({ name, method, csize, usize, lho });
-      }
-    }
-    const bs = {}, models = {};
+    const P = await this.parsePackZip(buf), bs = {}, models = {};
     let done = 0;
-    for (const en of entries) {
-      if (en.usize > 2 * 1024 * 1024) continue;
-      const lnlen = dv.getUint16(en.lho + 26, true), lelen = dv.getUint16(en.lho + 28, true);
-      const start = en.lho + 30 + lnlen + lelen;
-      const raw = u8.subarray(start, start + en.csize);
-      let data = raw;
-      if (en.method === 8) {
-        data = null;
-        if (typeof DecompressionStream !== 'undefined') {
-          try { data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); } catch (e) { data = null; }
-        }
-        if (!data) { try { data = rpInflateRaw(raw); } catch (e) { data = null; } }
-        if (!data) continue;
-      } else if (en.method !== 0) continue;
-      let obj;
-      try { obj = JSON.parse(new TextDecoder().decode(data)); } catch (e) { continue; }
-      if (en.name.indexOf('/blockstates/') >= 0) bs[en.name] = obj; else models[en.name.replace(/^assets\/minecraft\//, '').replace(/\.json$/, '')] = obj;
-      if (onProgress && (++done % 40 === 0)) onProgress(done, entries.length);
-      if (done % 40 === 0) await new Promise((r) => setTimeout(r, 0));
+    for (const path in P.bs) {
+      if (P.bs[path].usize > 2 * 1024 * 1024) continue;
+      const obj = await this.zipJson(P.z, P.bs[path]); if (obj) bs[path] = obj;
+      if (onProgress && (++done % 30 === 0)) onProgress(done, P.counts.models + P.counts.bs);
+    }
+    for (const key in P.models) {
+      if (P.models[key].usize > 2 * 1024 * 1024) continue;
+      const obj = await this.zipJson(P.z, P.models[key]); if (obj) models[key] = obj;
+      if (onProgress && (++done % 30 === 0)) onProgress(done, P.counts.models + P.counts.bs);
+      if (done % 30 === 0) await new Promise((r) => setTimeout(r, 0));
     }
     return { bs, models };
   },
-  buildVMData(raw) {
+  buildVMData(raw, P) {
     if (!raw || !raw.bs || !raw.models) return null;
-    const models = raw.models;
+    const models = raw.models, TPL = window.RPACK_MODELS || {};
+    const baseModels = (typeof VM !== 'undefined' && VM.data && VM.data.models) || [];
+    const baseIn = {}; for (const m of baseModels) baseIn[m.name] = m;
+    const baseItems = (typeof VM !== 'undefined' && VM.data && VM.data.items) || {};
     const norm = (r) => String(r || '').replace(/^minecraft:/, '');
-    const mkey = (r) => { const n = norm(r); return n.indexOf('models/') === 0 ? n : 'models/' + n; };
+    const mkey = (r) => this.pkModelKey(r);
+    const lookup = (ns, path) => {
+      if (!P || !P.texLookup) return null;
+      let n = String(path || '').toLowerCase();
+      const tries = [n];
+      if (n.indexOf('block/') === 0) tries.push('blocks/' + n.slice(6)); else if (n.indexOf('blocks/') === 0) tries.push('block/' + n.slice(7));
+      if (n.indexOf('item/') === 0) tries.push('items/' + n.slice(5)); else if (n.indexOf('items/') === 0) tries.push('item/' + n.slice(6));
+      if (n.indexOf('/') < 0) tries.push('block/' + n, 'item/' + n);
+      for (const t of tries) { const e = P.texLookup[ns + ':' + t]; if (e) return e; }
+      return null;
+    };
+    const ctx = { refs: {}, texLookup: P && P.texLookup };
+    const tileFor = (fullRef, texs) => {
+      let t = fullRef, d = 0;
+      if (typeof t !== 'string') return null;
+      while (t && t[0] === '#' && d < 10) {
+        const nxt = texs && texs[t.slice(1)];
+        if (!nxt || nxt === t) return null;
+        t = nxt; d++;
+      }
+      if (!t || typeof t !== 'string' || t[0] === '#') return null;
+      let ns = 'minecraft', path = norm(t).replace(/^textures\//, '');
+      if (/^[a-z0-9_.-]+:/.test(path)) { const q = path.split(':'); ns = q[0].toLowerCase(); path = q[1]; }
+      path = path.replace(/^blocks\//, 'block/').replace(/^items\//, 'item/');
+      const parts = path.split('/'), base = parts[parts.length - 1], tiles = (window.ASSETS && ASSETS.tiles) || {};
+      let key = null;
+      if (ns === 'minecraft') {
+        const dir = parts.length === 2 ? parts[0] : null;
+        if (dir === 'block' || !dir) {
+          const cands = [base, this.alias(base)];
+          if (parts.length > 2) { const pre = base.replace(/_(top|side|bottom|front|end|inner|outer|overlay)$/i, ''); cands.push(pre); }
+          for (const c of cands) if (tiles[c] !== undefined) { key = c; break; }
+        } else if (dir === 'item') {
+          if (tiles['i_' + base] !== undefined) key = 'i_' + base;
+          else if (tiles[base] !== undefined) key = base;
+        }
+      }
+      if (key) { ctx.refs[key] = { ns, path }; return key; }
+      // 没有现成图块：只有 zip 里真的有这张贴图才建自定义图块
+      if (lookup(ns, path)) { const k = 'rp:' + ns + ':' + path; ctx.refs[k] = { ns, path }; return k; }
+      // 非方块/物品贴图但名字正好命中已有图块（少数旧包）
+      if (ns === 'minecraft' && tiles[base] !== undefined) return base;
+      return null;
+    };
     const memo = new Map();
     const resolve = (key, stack) => {
+      key = mkey(key);
       if (memo.has(key)) return memo.get(key);
-      const m = models[key];
-      if (!m) return { elements: [], textures: {}, ao: true };
-      const chain = (stack || []).concat(key);
-      let base = { elements: [], textures: {}, ao: true };
-      if (m.parent && chain.length < 10) {
-        const p = resolve(mkey(m.parent), chain);
-        base = { elements: p.elements, textures: Object.assign({}, p.textures), ao: p.ao };
+      const chain = stack || [];
+      if (chain.indexOf(key) >= 0 || chain.length > 12) return { elements: [], textures: {}, display: {}, ao: true };
+      const m = models[key] || TPL[key];
+      if (!m) {
+        const bm = baseIn[key];
+        if (bm) {
+          const o = { elements: bm.elements || [], textures: {}, display: bm.display || {}, ao: bm.ao !== false, compiledElements: true, gen: !!bm.gen, layers: bm.layers || null, name: key };
+          memo.set(key, o); return o;
+        }
+        return { elements: [], textures: {}, display: {}, ao: true };
       }
-      if (Array.isArray(m.elements)) base.elements = m.elements;
+      let base = { elements: [], textures: {}, display: {}, ao: true, gen: false, entity: false, compiledElements: false, tints: null, light: 'side' };
+      const par = m.parent ? norm(m.parent) : null;
+      if (par) {
+        if (par === 'builtin/generated') base.gen = true;
+        else if (par === 'builtin/entity') base.entity = true;
+        else {
+          const p = resolve(par, chain.concat(key));
+          if (p) {
+            base = Object.assign({}, p, { textures: Object.assign({}, p.textures), display: Object.assign({}, p.display), tints: p.tints || null });
+          }
+        }
+      }
+      if (Array.isArray(m.elements)) { base.elements = m.elements; base.compiledElements = false; }
       if (m.ambientocclusion !== undefined) base.ao = !!m.ambientocclusion;
       if (m.textures) for (const k in m.textures) base.textures[k] = m.textures[k];
+      if (m.display) for (const k in m.display) base.display[k] = m.display[k];
+      if (m.tints) base.tints = m.tints;
+      if (m.gui_light === 'front') base.light = 'front';
+      if (!m.elements && base.compiledElements) { /* 父级是原版烘焙模型：图形保留，只继承显示变换与子贴图覆盖 */ }
       memo.set(key, base); return base;
     };
-    const texName = (t, texs) => {
-      let d = 0;
-      while (t && t[0] === '#' && d < 8) { t = texs[t.slice(1)]; d++; }
-      if (!t) return null;
-      return norm(t).split('/').pop();
+    const convDisplay = (disp, fallback) => {
+      if (!disp || !Object.keys(disp).length) disp = (TPL[fallback] && TPL[fallback].display) || {};
+      const out = {};
+      for (const k in disp) {
+        const d = disp[k] || {};
+        out[k] = { r: d.rotation || d.r || [0, 0, 0], t: d.translation || d.t || [0, 0, 0], s: d.scale || d.s || [1, 1, 1] };
+      }
+      return out;
+    };
+    const normTints = (tints) => {
+      if (!Array.isArray(tints)) return null;
+      return tints.map((t) => {
+        if (typeof t === 'number') return { type: 'minecraft:constant', value: t };
+        if (t && typeof t === 'object') { const o = Object.assign({}, t); if (!o.type && o.value !== undefined) o.type = 'minecraft:constant'; return o; }
+        return null;
+      });
     };
     const conv = (key) => {
-      const r = resolve(key), els = [];
-      for (const el of (r.elements || [])) {
-        const e = { from: el.from, to: el.to };
-        if (el.rotation) e.rot = el.rotation;
-        if (el.shade === false) e.shade = false;
-        const fs = {};
-        for (const dn in (el.faces || {})) {
-          const f = el.faces[dn]; if (!f) continue;
-          const tex = texName(f.texture, r.textures); if (!tex) continue;
-          fs[dn] = { uv: f.uv || [0, 0, 16, 16], tex, cull: f.cullface || null, tint: -1, rot: f.rotation || 0 };
+      const r = resolve(key);
+      if (r.entity) return null;
+      const isGen = !!(r.gen && r.layers !== null) || !!r.gen;
+      if (isGen) {
+        const rawLayers = [], rawTints = [];
+        for (let i = 0; i < 5; i++) {
+          const v = r.textures['layer' + i]; if (!v) continue;
+          const tk = tileFor(v, r.textures); if (!tk) continue;
+          rawLayers.push(tk); rawTints.push(r.tints && r.tints[i] ? r.tints[i] : null);
         }
-        e.faces = fs;
-        if (Object.keys(fs).length) els.push(e);
+        if (!rawLayers.length) return null;
+        const tints = rawTints.some((x) => x) ? normTints(rawTints.map((x) => x || { type: 'minecraft:constant', value: 0xFFFFFF })) : (r.tints ? normTints(r.tints) : null);
+        return { name: key, ao: false, gen: true, light: 'front', layers: rawLayers, tints, display: convDisplay(r.display, 'item/generated') };
       }
-      // Xray 的方块模型是一层贴着方块边界的 0.5 像素薄壳：画出来只是线框，透视没有意义。
-      // 这里把“所有面都是薄片”的模型直接清空 —— 方块完全不可见，矿石/实体保持原样，才是真正的 X 光。
-      const thin = els.length > 0 && els.every((e) => {
-        const d = [e.to[0] - e.from[0], e.to[1] - e.from[1], e.to[2] - e.from[2]];
-        return Math.min(d[0], d[1], d[2]) <= 1.01 && Math.max(d[0], d[1], d[2]) >= 15;
-      });
-      return { name: key, ao: r.ao !== false, elements: thin ? [] : els };
+      let els = [];
+      if (r.compiledElements) {
+        els = (r.elements || []).map((e) => JSON.parse(JSON.stringify(e)));
+      } else {
+        for (const el of (r.elements || [])) {
+          const e = { from: el.from, to: el.to };
+          if (el.rotation) e.rot = el.rotation;
+          if (el.shade === false) e.shade = false;
+          const fs = {};
+          for (const dn in (el.faces || {})) {
+            const f = el.faces[dn]; if (!f) continue;
+            const tex = tileFor(f.texture, r.textures); if (!tex) continue;
+            fs[dn] = { uv: f.uv || [0, 0, 16, 16], tex, cull: f.cullface || null, tint: f.tintindex !== undefined ? f.tintindex : -1, rot: f.rotation || 0 };
+          }
+          e.faces = fs;
+          if (Object.keys(fs).length) els.push(e);
+        }
+        // Xray 的方块模型是一层贴着方块边界的 0.5 像素薄壳：清空后地块完全不可见，矿石/实体保持原样
+        const thin = els.length > 0 && els.every((e) => {
+          const d = [e.to[0] - e.from[0], e.to[1] - e.from[1], e.to[2] - e.from[2]];
+          return Math.min(d[0], d[1], d[2]) <= 1.01 && Math.max(d[0], d[1], d[2]) >= 15;
+        });
+        if (thin) { els = []; r.thin = true; }
+      }
+      return { name: key, ao: r.ao !== false, gen: false, light: r.light || 'side', elements: els, display: convDisplay(r.display, 'block/block'), tints: r.tints ? normTints(r.tints) : null };
     };
     const idx = new Map(), list = [];
     const get = (name) => {
+      name = mkey(name);
       if (idx.has(name)) return idx.get(name);
-      const i = list.length; idx.set(name, i); list.push(conv(name)); return i;
+      const c = conv(name);
+      if (!c) return -1;
+      const i = list.length; idx.set(name, i); list.push(c); return i;
     };
     const blocks = {};
     let matched = 0;
-    for (const path in raw.bs) {
-      const key = path.split('/').pop().replace(/\.json$/, '');
-      if (typeof BID !== 'undefined' && BID[key] === undefined) continue;
-      const item = raw.bs[path], out = {};
+    for (const id in raw.bs) {
+      if (typeof BID !== 'undefined' && BID[id] === undefined) continue;
+      const item = raw.bs[id], out = {};
+      if (!item) continue;
       if (item.variants) {
         const vars = [];
         for (const cond in item.variants) {
@@ -26645,8 +27096,8 @@ const RPack = {
           const arr = [];
           for (const v of arr0) {
             if (!v || !v.model) continue;
-            const name = mkey(v.model); if (!models[name]) continue;
-            arr.push({ m: get(name), x: v.x || 0, y: v.y || 0, uvlock: !!v.uvlock, w: v.weight || 1 });
+            const mi = get(v.model); if (mi < 0) continue;
+            arr.push({ m: mi, x: v.x || 0, y: v.y || 0, uvlock: !!v.uvlock, w: v.weight || 1 });
           }
           if (arr.length) vars.push([props, arr]);
         }
@@ -26658,17 +27109,254 @@ const RPack = {
           const arr = [];
           for (const v of arr0) {
             if (!v || !v.model) continue;
-            const name = mkey(v.model); if (!models[name]) continue;
-            arr.push({ m: get(name), x: v.x || 0, y: v.y || 0, uvlock: !!v.uvlock, w: v.weight || 1 });
+            const mi = get(v.model); if (mi < 0) continue;
+            arr.push({ m: mi, x: v.x || 0, y: v.y || 0, uvlock: !!v.uvlock, w: v.weight || 1 });
           }
           if (arr.length) mp.push([part.when || {}, arr]);
         }
         if (mp.length) out.multipart = mp;
       }
-      if (out.variants || out.multipart) { blocks[key] = out; matched++; }
+      if (out.variants || out.multipart) { blocks[id] = out; matched++; }
     }
-    if (!matched) return null;
-    return { models: list, blocks, count: matched };
+    // 物品模型：models/item/*.json；方块物品（内置 item.m 指向 block/xxx）也跟随包内 block 模型更新
+    const items = {}; let itemCount = 0;
+    const overrideItem = (ik, baseEnt, modelName) => {
+      const mi = get(modelName); if (mi < 0) return false;
+      const m = list[mi];
+      if (!(m && (m.gen ? (m.layers && m.layers.length) : (m.elements && m.elements.length)))) return false;
+      const ent = { m: mi };
+      const tints = m.tints || (baseEnt && baseEnt.tints) || null;
+      if (tints) ent.tints = tints;
+      if (baseEnt && baseEnt.special) ent.special = baseEnt.special;
+      items[ik] = ent; itemCount++;
+      return true;
+    };
+    for (const key in models) {
+      if (key.indexOf('item/') !== 0) continue;
+      const ik = key.slice(5);
+      if (!(ik in baseItems)) continue;
+      overrideItem(ik, baseItems[ik], key);
+    }
+    for (const ik in baseItems) {
+      if (items[ik]) continue;
+      const bm = baseModels[baseItems[ik].m];
+      if (!bm || !bm.name || bm.name.indexOf('block/') !== 0) continue;
+      if (models[bm.name]) overrideItem(ik, baseItems[ik], bm.name);
+    }
+    if (!matched && !itemCount) return null;
+    const vm = { models: list, blocks, items, count: matched + itemCount, blockCount: matched, itemCount, refs: ctx.refs, baseN: baseModels.length };
+    vm._refs = ctx.refs;
+    return vm;
+  },
+  // 把 parsePackZip 扫到的目录真正解成可存档、可渲染的数据（贴图覆盖图、模型、自定义图块、动画、界面、音效、语言）
+  async buildPackData(P, baseURL, onProgress) {
+    const z = P.z, prog = (phase, a, b) => { if (onProgress) try { onProgress(phase, a, b); } catch (e) { } };
+    let meta = null;
+    if (P.metaEn) meta = await this.zipJson(z, P.metaEn);
+    // 1) 模型 JSON
+    const raw = { bs: {}, models: {} };
+    let done = 0, tot = P.counts.models + P.counts.bs;
+    for (const key in P.models) {
+      const en = P.models[key]; if (en.usize > 2 * 1024 * 1024) continue;
+      const o = await this.zipJson(z, en); if (o) raw.models[key] = o;
+      if (++done % 20 === 0) { prog('models', done, tot); await new Promise((r) => setTimeout(r, 0)); }
+    }
+    for (const id in P.bs) {
+      const en = P.bs[id]; if (en.usize > 2 * 1024 * 1024) continue;
+      const o = await this.zipJson(z, en); if (o && (o.variants || o.multipart)) raw.bs[id] = o;
+      if (++done % 20 === 0) { prog('models', done, tot); await new Promise((r) => setTimeout(r, 0)); }
+    }
+    let vm = null, modelErr = null;
+    try { vm = (typeof VM !== 'undefined' && VM.ready) ? this.buildVMData(raw, P) : null; } catch (e) { modelErr = e; console.warn('模型解析失败', e); }
+    if (vm) { delete vm._refs; }
+    const refs = vm && vm.refs ? vm.refs : {};
+    // 2) 把模型引用到的贴图路径变成实际 zip 条目
+    const refByPath = {};
+    for (const key in refs) { const r = refs[key]; if (r) refByPath[r.ns + ':' + r.path.toLowerCase()] = key; }
+    const findRefKey = (ns, path) => {
+      if (refByPath[ns + ':' + path.toLowerCase()] !== undefined) return refByPath[ns + ':' + path.toLowerCase()];
+      const parts = path.split('/');
+      if (parts.length === 2) {
+        const alt = parts[0] === 'block' ? ['block', 'blocks'] : parts[0] === 'item' ? ['item', 'items'] : null;
+        if (alt) for (const d of alt) { const k = refByPath[ns + ':' + (d + '/' + parts[1]).toLowerCase()]; if (k !== undefined) return k; }
+      }
+      return undefined;
+    };
+    const IMG = window.RPACK_IMG_MAP || {};
+    const tileFiles = [], ctilesMeta = [], uiFiles = {};
+    const seenTile = {};
+    const parseMeta = async (pngPath) => {
+      const en = P.mcmeta[pngPath]; if (!en) return null;
+      const m = await this.zipJson(z, en); if (!m || !m.animation) return null;
+      const a = m.animation;
+      return { frametime: a.frametime || 1, interpolate: !!a.interpolate, frames: Array.isArray(a.frames) ? a.frames : null };
+    };
+    const pngInfo = async (en) => {
+      const b = await this.zipBytes(z, en); if (!b) return null;
+      const dim = this.pngSize(b);
+      return { bytes: b, w: dim ? dim[0] : 0, h: dim ? dim[1] : 0 };
+    };
+    const texFiles = Object.keys(P.texMap);
+    let ti = 0;
+    for (const full of texFiles) {
+      const en = P.texMap[full], m = full.match(/^assets\/([^/]+)\/textures\/(.+)\.png$/i); if (!m) continue;
+      const ns = m[1].toLowerCase(), relNo = m[2], rel = relNo + '.png', relNoKey = relNo.replace(/^blocks\//, 'block/').replace(/^items\//, 'item/'), relKey = relNoKey + '.png';
+      if (++ti % 50 === 0) { prog('textures', ti, texFiles.length); await new Promise((r) => setTimeout(r, 0)); }
+      // 2a) 模型引用的图块（含自定义新贴图）
+      const refKey0 = findRefKey(ns, relNo); const refKey = refKey0 !== undefined ? refKey0 : findRefKey(ns, relNoKey);
+      if (refKey !== undefined) {
+        const info = await pngInfo(en); if (!info) continue;
+        if (refKey.indexOf('rp:') === 0) {
+          const am = await parseMeta(full);
+          const srcFrames = am && am.frames ? am.frames.map((x) => (typeof x === 'object' && x) ? (x.index >>> 0) : (x >>> 0)) : null;
+          const w = info.w || 16, h = info.h || 16;
+          let frames = w > 0 ? Math.max(1, Math.floor(h / w)) : 1;
+          if (srcFrames && srcFrames.length) frames = srcFrames.length;
+          ctilesMeta.push({ key: refKey, path: full, blob: new Blob([info.bytes], { type: 'image/png' }), frames, srcFrames: frames > 1 ? srcFrames : null });
+        } else {
+          const tiles = window.ASSETS.tiles;
+          if (tiles[refKey] === undefined || seenTile[refKey]) continue;
+          seenTile[refKey] = true;
+          const am = await parseMeta(full);
+          const w = info.w || 16, h = info.h || 16;
+          let total = w > 0 ? Math.max(1, Math.floor(h / w)) : 1;
+          let srcFrames = null, frames = total;
+          if (am && am.frames && am.frames.length) {
+            srcFrames = am.frames.map((x) => (typeof x === 'object' && x) ? (x.index >>> 0) : (x >>> 0));
+            frames = srcFrames.length;
+          }
+          const maxF = (this._animsBase && this._animsBase[refKey]) || (((window.ASSETS.anims || {})[refKey]) || 1);
+          const framesCap = Math.min(frames, Math.max(1, maxF));
+          tileFiles.push({ path: full, tile: tiles[refKey], tileKey: refKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null });
+        }
+      }
+      // 2b) 没被模型显式引用、但路径恰好撞上已有方块/物品图块名的贴图（普通材质包）
+      if (ns === 'minecraft' && !refKey) {
+        const k = this.tileOf(full);
+        if (k >= 0) {
+          const dir = relNo.split('/')[0], parts = relNo.split('/');
+          const tileKey = Object.keys(window.ASSETS.tiles).find((x) => window.ASSETS.tiles[x] === k) || null;
+          if (tileKey && seenTile[tileKey]) { /* 已被模型引用过 */ }
+          else if (parts.length === 2 && (dir === 'block' || dir === 'blocks' || dir === 'item' || dir === 'items')) {
+            const info = await pngInfo(en);
+            if (info) {
+              const am = await parseMeta(full);
+              const w = info.w || 16, h = info.h || 16;
+              let total = w > 0 ? Math.max(1, Math.floor(h / w)) : 1;
+              let srcFrames = null, frames = total;
+              if (am && am.frames && am.frames.length) { srcFrames = am.frames.map((x) => (typeof x === 'object' && x) ? (x.index >>> 0) : (x >>> 0)); frames = srcFrames.length; }
+              const maxF = (this._animsBase && this._animsBase[tileKey]) || (((window.ASSETS.anims || {})[tileKey]) || 1);
+              const framesCap = Math.min(frames, Math.max(1, maxF));
+              // 避免同一图块被多张路径重复覆盖：保持 zip 中靠前/靠后一致，这里按出现顺序后到的忽略
+              if (!seenTile[tileKey]) { seenTile[tileKey] = true; tileFiles.push({ path: full, tile: k, tileKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null }); }
+            }
+          }
+        }
+      }
+      // 2c) 界面/实体/环境/字体外贴图（通过 RPACK_IMG_MAP 映射）
+      if (ns === 'minecraft') {
+        const keys = IMG[rel] || IMG[relKey] || (rel.indexOf('block/') === 0 ? IMG['blocks/' + rel.slice(6)] : rel.indexOf('blocks/') === 0 ? IMG['block/' + rel.slice(7)] : null) || IMG[relNo] || IMG[relNo.replace(/^blocks\//, 'block/').replace(/^items\//, 'item/')];
+        if (keys && keys.length) uiFiles[full] = { keys, en };
+      }
+    }
+    if (tileFiles.length || ctilesMeta.length) prog('textures', texFiles.length, texFiles.length);
+    // 3) 动画表（已有图块）
+    const anims = {}; let animCount = 0;
+    for (const f of tileFiles) {
+      const baseAnim = this._animsBase && this._animsBase[f.tileKey] ? this._animsBase[f.tileKey] : 0;
+      if (f.frames > 1) { anims[f.tileKey] = f.frames; animCount++; }
+      else if (baseAnim) { anims[f.tileKey] = 0; }
+    }
+    // 4) 覆盖图
+    let overlay = null;
+    if (tileFiles.length) {
+      prog('overlay', 0, tileFiles.length);
+      const base = this.base();
+      if (base) {
+        try { overlay = await this.buildOverlay(tileFiles.map((f) => ({ tile: f.tile, blob: f.blob, frames: f.frames, srcFrames: f.srcFrames })), base, (n, t) => prog('overlay', n, t)); } catch (e) { console.warn('覆盖图生成失败', e); }
+      }
+    }
+    // 5) 界面/实体/环境贴图 → data URL
+    const images = {}; let uiCount = 0;
+    let uiDone = 0; const uiTot = Object.keys(uiFiles).length;
+    for (const full in uiFiles) {
+      const u = uiFiles[full];
+      if (++uiDone % 20 === 0) { prog('ui', uiDone, uiTot); await new Promise((r) => setTimeout(r, 0)); }
+      const b = await this.zipBytes(z, u.en); if (!b) continue;
+      let im; try { im = await this.decode(new Blob([b], { type: 'image/png' })); } catch (e) { continue; }
+      const cw = Math.min(im.width || 16, 256), ch = Math.min(im.height || 16, 256);
+      let dataUrl = null;
+      try {
+        const c = document.createElement('canvas'); c.width = 16; c.height = 16;
+        const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
+        // 动画/多帧图只取第一帧（第一帧通常按原尺寸，动态界面这里不做逐帧动画）
+        x.drawImage(im, 0, 0, Math.min(16, im.width), Math.min(16, im.height), 0, 0, 16, 16);
+        dataUrl = c.toDataURL('image/png');
+      } catch (e) { dataUrl = null; }
+      if (im.close) im.close(); else if (im.src) URL.revokeObjectURL(im.src);
+      if (!dataUrl) continue;
+      for (const key of u.keys) { if (key in (window.ASSETS.images || {})) { images[key] = dataUrl; uiCount++; } }
+    }
+    // 6) 音效
+    const snd = [], sndEvents = {};
+    if (P.sndFiles && (P.counts.sound || P.soundsJsonEn)) {
+      let sj = null;
+      if (P.soundsJsonEn) sj = await this.zipJson(z, P.soundsJsonEn);
+      const fileIndex = {};
+      for (const nm in P.sndFiles) {
+        const en = P.sndFiles[nm]; if (en.usize > 6 * 1024 * 1024) continue;
+        if (onProgress) prog('sounds', snd.length, Object.keys(P.sndFiles).length);
+        const b = await this.zipBytes(z, en); if (!b) continue;
+        const low = nm.toLowerCase();
+        snd.push({ name: low, blob: new Blob([b], { type: 'audio/ogg' }) });
+        fileIndex[low] = low;
+      }
+      const eventNames = sj && typeof sj === 'object' ? Object.keys(sj) : [];
+      for (const ev of eventNames) {
+        const def = sj[ev]; if (!def || !Array.isArray(def.sounds)) continue;
+        const arr = [];
+        for (const s of def.sounds) {
+          const nm = typeof s === 'string' ? s : (s && s.name); if (!nm) continue;
+          const low = nm.toLowerCase(); if (!fileIndex[low]) continue;
+          arr.push({ name: low, volume: (s && s.volume !== undefined) ? s.volume : 1, pitch: (s && typeof s.pitch === 'number') ? s.pitch : 1, weight: (s && s.weight) || 1, type: s && s.type || null });
+        }
+        if (arr.length) sndEvents[ev] = arr;
+      }
+      // 没写 sounds.json 的资源包：给 event=文件名 兜底，方便 /playsound 或按路径播
+      if (!eventNames.length) for (const r of snd) sndEvents[r.name] = [{ name: r.name, volume: 1, pitch: 1, weight: 1 }];
+    }
+    // 7) 语言
+    let langs = null;
+    if (P.counts.lang) {
+      for (const code in P.langFiles) {
+        if (code !== 'zh_cn' && code !== 'en_us') continue;
+        const obj = await this.zipJson(z, P.langFiles[code]); if (!obj || typeof obj !== 'object') continue;
+        langs = langs || {}; langs[code] = obj;
+      }
+    }
+    // 8) pack.mcmeta / pack.png
+    let iconData = null;
+    if (P.iconEn && P.iconEn.usize <= 512 * 1024) {
+      const b = await this.zipBytes(z, P.iconEn);
+      if (b) { try { const im = await this.decode(new Blob([b], { type: 'image/png' })); const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d').drawImage(im, 0, 0, 64, 64); iconData = c.toDataURL('image/png'); if (im.close) im.close(); } catch (e) { } }
+    }
+    let packDesc = '', packFormat = 0;
+    if (meta && meta.pack) {
+      packFormat = typeof meta.pack.pack_format === 'number' ? meta.pack.pack_format : (Array.isArray(meta.pack.supported_formats) ? (meta.pack.supported_formats[0] | 0) : (typeof meta.pack.min_format === 'number' ? meta.pack.min_format : 0));
+      const d = meta.pack.description;
+      if (typeof d === 'string') packDesc = d;
+      else if (d && typeof d.text === 'string') packDesc = d.text;
+      else if (d) packDesc = JSON.stringify(d).replace(/[{}"]/g, '').slice(0, 80);
+    }
+    const stats = { tex: tileFiles.length, custom: ctilesMeta.length, anim: animCount + ctilesMeta.filter((c) => c.frames > 1).length,
+      models: vm ? (vm.count || 0) : 0, blocks: vm ? (vm.blockCount || 0) : 0, items: vm ? (vm.itemCount || 0) : 0,
+      ui: uiCount, sounds: snd.length, events: Object.keys(sndEvents).length, lang: langs ? Object.keys(langs.zh_cn || {}).length : 0,
+      format: packFormat, unsupported: { font: P.counts.font, particle: P.counts.particle, shader: P.counts.shader } };
+    const langKeys = langs && langs.zh_cn ? Object.keys(langs.zh_cn).length : 0;
+    const total = tileFiles.length + ctilesMeta.length + uiCount + snd.length + (vm ? (vm.count || 0) : 0) + langKeys;
+    return { vm, overlay, tileFiles, ctiles: ctilesMeta, anims: Object.keys(anims).length ? anims : null, images: uiCount ? images : null,
+      snd: snd.length ? snd : null, sndEvents: Object.keys(sndEvents).length ? sndEvents : null, langs, iconData, packDesc, packFormat,
+      meta, stats, total, modelErr, hadContent: !!(P.counts.png || P.counts.models || P.counts.bs || P.counts.sound || P.counts.lang) };
   },
   async makeVMBlob(vm) {
     const json = JSON.stringify(vm);
@@ -26697,40 +27385,52 @@ const RPack = {
   },
   async applyModels(packs) {
     if (typeof VM === 'undefined' || !VM.ready) return 0;
-    let models = [], blocks = null;
+    if (!VM._rpBase) VM._rpBase = { n: VM.data.models.length, blocks: VM.data.blocks, items: Object.assign({}, VM.data.items || {}) };
+    const baseItems = VM._rpBase.items || {};
+    const baseN = VM._rpBase.n;
+    let list = [], outBlocks = null, outItems = null, total = 0;
     for (const p of (packs || [])) {
       if (!p.vm) continue;
       const d = await this.readVM(p);
-      if (d && d.blocks && Object.keys(d.blocks).length) { models = d.models || []; blocks = d.blocks; break; }
-    }
-    if (!VM._rpBase) VM._rpBase = { n: VM.data.models.length, blocks: VM.data.blocks };
-    VM.data.models.length = VM._rpBase.n;
-    for (const m of models) VM.data.models.push(m);
-    if (blocks) {
-      const base = VM._rpBase.n, out = {};
-      for (const k in blocks) {
-        const src = blocks[k], o = {};
-        if (src.variants) o.variants = src.variants.map(([c, arr]) => [c, arr.map((v) => Object.assign({}, v, { m: v.m + base }))]);
-        if (src.multipart) o.multipart = src.multipart.map(([w, arr]) => [w, arr.map((v) => Object.assign({}, v, { m: v.m + base }))]);
-        out[k] = o;
+      if (!d || (!d.blocks && !d.items)) continue;
+      const ms = d.models || [];
+      const off = baseN + list.length;
+      for (const m of ms) list.push(m);
+      if (d.blocks && Object.keys(d.blocks).length) {
+        if (!outBlocks) outBlocks = Object.assign({}, VM._rpBase.blocks || {});
+        for (const k in d.blocks) {
+          const src = d.blocks[k], o = {};
+          if (src.variants) o.variants = src.variants.map(([c, arr]) => [c, arr.map((v) => Object.assign({}, v, { m: v.m + off }))]);
+          if (src.multipart) o.multipart = src.multipart.map(([w, arr]) => [w, arr.map((v) => Object.assign({}, v, { m: v.m + off }))]);
+          outBlocks[k] = o;
+        }
+        total += Object.keys(d.blocks).length;
       }
-      VM.data.blocks = Object.assign({}, VM._rpBase.blocks, out);
-      this._vmOn = true;
-    } else {
-      VM.data.blocks = VM._rpBase.blocks;
-      this._vmOn = false;
+      if (d.items && Object.keys(d.items).length) {
+        if (!outItems) outItems = Object.assign({}, baseItems);
+        for (const ik in d.items) {
+          const src = d.items[ik]; if (!src || typeof src.m !== 'number') continue;
+          if (!(ik in baseItems)) continue;
+          const ent = Object.assign({}, src, { m: src.m + off });
+          outItems[ik] = ent;
+        }
+        total += Object.keys(d.items).length;
+      }
     }
+    VM.data.models.length = baseN;
+    for (const m of list) VM.data.models.push(m);
+    VM.data.blocks = outBlocks || VM._rpBase.blocks;
+    VM.data.items = outItems || baseItems;
+    this._vmOn = !!(outBlocks && Object.keys(outBlocks).length);
     VM.baked.clear();
     if (window.vmResetCache) window.vmResetCache();
-    // 模型透视包开启时自动打开内置「矿透视」轮廓：地形已隐藏，矿石会隔墙描边，
-    // 手机上也一眼能看到矿。关掉材质包时恢复玩家原来的开关。
     const g = window.game;
     if (g && typeof g.modSet === 'function') {
       if (this._vmOn && !this._oreSaved) { this._oreSaved = { on: g.modUse('ore') }; }
       if (this._vmOn) g.modSet('ore', true);
       else if (this._oreSaved) { g.modSet('ore', !!this._oreSaved.on); this._oreSaved = null; }
     }
-    return this._vmOn ? Object.keys(blocks).length : 0;
+    return total;
   },
   // 下载：带进度、超时、失败重试
   async download(v, onProgress) {
@@ -26788,53 +27488,67 @@ const RPack = {
       return await this.blobDataUrl(await r.blob());
     } catch (e) { return ''; }
   },
+  async preparePack(buf, onProgress) {
+    const P = await this.parsePackZip(buf, (phase, a, b) => onProgress && onProgress(phase, a, b));
+    const c = P.counts;
+    if (!c.png && !c.models && !c.bs && !c.sound && !c.lang) {
+      if (c.font || c.particle || c.shader) throw new Error('这个包只含字体/粒子/着色器，当前引擎不能直接渲染');
+      throw new Error('里面没有能识别的原版材质（贴图、模型、界面、音效），确认是 Java 版资源包');
+    }
+    const data = await this.buildPackData(P, this.base(), onProgress);
+    const s = data.stats;
+    if (!data.total) {
+      if (data.modelErr) throw new Error('模型解析失败：' + (data.modelErr.message || data.modelErr));
+      if (c.models || c.bs) throw new Error('这是模型类材质包，但里面的方块名和游戏对不上，暂时不能转换');
+      if (c.font || c.particle || c.shader) throw new Error('这个包只含字体/粒子/着色器，当前引擎不能直接渲染');
+      throw new Error('里面没有能识别的原版材质（贴图、模型、界面、音效），确认是 Java 版资源包');
+    }
+    return data;
+  },
+  async makeLocalRec(baseRec, buf, size, data) {
+    const packed = data.vm ? await this.makeVMBlob(data.vm) : null;
+    const keepZip = await this.haveRoom(size);
+    const stats = data.stats || {};
+    const pureModel = !!(stats.models && !stats.tex && !stats.custom && !stats.ui && !stats.sounds);
+    const desc = this.statsText({ stats }) + (data.packDesc ? ' · ' + data.packDesc.slice(0, 48) : '');
+    const rec = Object.assign({}, baseRec, {
+      size, zip: keepZip ? buf : null,
+      overlay: data.overlay || null,
+      vm: packed ? packed.blob : null, vmGz: packed ? packed.gz : false,
+      model: pureModel, enabled: true, changed: Date.now(), count: data.total, stats,
+      ord: Date.now(),
+      ctiles: data.ctiles && data.ctiles.length ? data.ctiles : null,
+      anims: data.anims || null, images: data.images || null,
+      snd: data.snd || null, sndEvents: data.sndEvents || null, lang: data.langs || null,
+      packDesc: data.packDesc || '', packFormat: data.packFormat || 0, desc,
+      iconData: data.iconData || baseRec.iconData || '',
+    });
+    if (data.iconData) rec.icon = '';
+    await this.put(rec);
+    return rec;
+  },
   async installVersion(hit, v, onProgress) {
     const blob = await this.download(v, onProgress);
     if (blob.size > this.MAX) throw new Error('包太大（' + (blob.size / 1048576).toFixed(1) + 'MB，上限 60MB）');
     const buf = await blob.arrayBuffer();
-    const files = await this.unzipTextures(buf, (n2, seen) => onProgress && onProgress('zip', n2, seen));
-    let vm = null;
-    if (!files.length && this._modelEntries) {
-      const raw = await this.scanModelZip(buf, (n2, seen) => onProgress && onProgress('ov', n2, seen));
-      vm = this.buildVMData(raw);
-      if (!vm) throw new Error('这是模型类材质包，但里面的方块名和游戏对不上，暂时不能转换');
-    }
-    if (!files.length && !vm) throw new Error('这个版本里没有能识别的方块/物品贴图（可能是光影包或纯音效包）');
-    let iconData = await this.iconData(hit.icon);
-    if (!iconData && this._iconBlob) iconData = await this.blobDataUrl(this._iconBlob);
-    const overlay = vm ? null : await this.buildOverlay(files, this.base(), (n2, tt) => onProgress && onProgress('ov', n2, tt));
-    const packed = vm ? await this.makeVMBlob(vm) : null;
-    const keepZip = overlay ? await this.haveRoom(blob.size) : true;
-    const rec = {
-      id: hit.id, title: hit.title, slug: hit.slug, desc: hit.desc, icon: hit.icon || '', iconData,
-      author: hit.author, version: v.name, game: v.game, size: blob.size, zip: keepZip ? blob : null,
-      overlay: overlay || null, vm: packed ? packed.blob : null, vmGz: packed ? packed.gz : false, model: !!vm,
-      enabled: true, changed: Date.now(), count: vm ? vm.count : files.length, ord: Date.now(),
-    };
-    await this.put(rec);
+    const data = await this.preparePack(buf, onProgress);
+    let iconData = data.iconData || await this.iconData(hit.icon);
+    const rec = await this.makeLocalRec({
+      id: hit.id, title: hit.title, slug: hit.slug, desc: hit.desc, icon: hit.icon || '', iconData: iconData || '',
+      author: hit.author, version: v.name, game: v.game,
+    }, blob, blob.size, data);
     return rec;
   },
   async importFile(file, onProgress) {
     if (file.size > this.MAX) throw new Error('文件太大（上限 60MB）');
     const buf = await file.arrayBuffer();
-    const files = await this.unzipTextures(buf, (n2, seen) => onProgress && onProgress('zip', n2, seen));
-    let vm = null;
-    if (!files.length && this._modelEntries) {
-      const raw = await this.scanModelZip(buf, (n2, seen) => onProgress && onProgress('ov', n2, seen));
-      vm = this.buildVMData(raw);
-      if (!vm) throw new Error('这是模型类材质包，但里面的方块名和游戏对不上，暂时不能转换');
-    }
-    if (!files.length && !vm) throw new Error('里面没有能识别的方块/物品贴图（确认是 Java 版材质包）');
-    const overlay = vm ? null : await this.buildOverlay(files, this.base(), (n2, tt) => onProgress && onProgress('ov', n2, tt));
-    const packed = vm ? await this.makeVMBlob(vm) : null;
-    const keepZip = overlay ? await this.haveRoom(file.size) : true;
-    const rec = {
+    const data = await this.preparePack(buf, onProgress);
+    let iconData = data.iconData || '';
+    if (!iconData) { try { const raw = await this.zipBytes(this.zipOpen(buf), this.zipOpen(buf).byName['pack.png']); if (raw) iconData = await this.blobDataUrl(new Blob([raw], { type: 'image/png' })); } catch (e) { } }
+    const rec = await this.makeLocalRec({
       id: 'local_' + Date.now(), title: file.name.replace(/\.zip$/i, ''), slug: '',
-      desc: vm ? '模型包（已转换）' : '本地导入', icon: '', iconData: (await this.blobDataUrl(this._iconBlob)) || '', author: '', size: file.size,
-      zip: keepZip ? file : null, overlay: overlay || null, vm: packed ? packed.blob : null, vmGz: packed ? packed.gz : false, model: !!vm,
-      enabled: true, changed: Date.now(), count: vm ? vm.count : files.length, game: [], ord: Date.now(),
-    };
-    await this.put(rec);
+      desc: '', icon: '', iconData: iconData || '', author: '', game: [],
+    }, file, file.size, data);
     return rec;
   },
   // 导出：把原 zip 存到本机（换设备/换浏览器时转移用）
@@ -27121,7 +27835,7 @@ class PacksScreen extends MenuScreen {
         this.iconBox(c, p, r.x + 3, y + 1, 16);
         const sz = p.size ? (p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(p.size / 1024)) + 'KB') : '';
         const vv = p.version ? String(p.version).replace(p.title, '').trim() : '';
-        const cnt = p.model ? (p.count || 0) + ' 个模型' : (p.count || 0) + ' 张';
+        const cnt = RPack.countLabel(p);
         const right = [cnt, sz, vv].filter(Boolean).join('  ');
         const rw = Font.width(right);
         Font.draw(c, fitText(p.title, Math.max(30, r.w - 30 - rw - 48 - 6)), r.x + 23, y + 2, on ? '#FFFFA0' : '#FFFFFF');
@@ -27176,7 +27890,7 @@ class PacksScreen extends MenuScreen {
         this.iconBox(c, p, r.x + 3, y + 1, 16);
         Font.draw(c, fitText(p.title, 92), r.x + 23, y + 3, on ? '#FFFFA0' : '#FFFFFF');
         Font.draw(c, p.enabled ? '启用' : '停用', 122, y + 3, p.enabled ? '#7CFF7C' : '#9A9A9A');
-        const cnt = (p.count || 0) + (p.model ? '模' : '张');
+        const cnt = RPack.countLabel(p);
         Font.draw(c, cnt, r.x + r.w - 4 - Font.width(cnt), y + 3, '#8A8A8A');
         const sz = p.size ? (p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(p.size / 1024)) + 'KB') : '';
         if (sz) Font.draw(c, sz, r.x + r.w - 4 - Font.width(sz), y + 14, '#7FB7FF');
@@ -27198,7 +27912,7 @@ class PacksScreen extends MenuScreen {
     this.busy = p.enabled ? '正在应用…' : '正在恢复…'; this.layout();
     try {
       const r = await RPack.applyLive(true);
-      this.note = r.packs ? '已应用 ' + r.packs + ' 个（' + r.replaced + ' 张贴图）' : '已停用全部，恢复原版贴图';
+      this.note = r.packs ? ('已应用 ' + r.packs + ' 个（贴图 ' + r.replaced + '，模型 ' + (r.models || 0) + '，界面 ' + (r.images || 0) + '，音效 ' + (r.sounds || 0) + '）') : '已停用全部，恢复原版贴图';
     } catch (e) { this.note = '应用失败：' + (e.message || e) + '，重启后生效'; }
     this.busy = ''; this.layout();
     this.game.ui.message(this.note, '#55FF55');
@@ -27238,10 +27952,16 @@ class PacksScreen extends MenuScreen {
   async importOne(file) {
     this.busy = '正在读取…'; this.note = ''; this.layout();
     try {
-      const rec = await RPack.importFile(file, () => { this.busy = '正在识别贴图…'; this.layout(); });
+      const PH = { scan: '扫描压缩包…', models: '解析模型…', textures: '识别贴图…', overlay: '生成贴图覆盖图…', ui: '识别界面/实体贴图…', sounds: '解析音效…' };
+      let lastPh = '';
+      const onProg = (phase, a, b) => {
+        const txt = PH[phase] || '正在识别…';
+        if (txt !== lastPh) { lastPh = txt; this.busy = txt; this.layout(); }
+      };
+      const rec = await RPack.importFile(file, onProg);
       this.busy = '正在应用…'; this.layout();
       const r = await RPack.applyLive(true);
-      this.note = '已导入「' + rec.title + '」：识别 ' + rec.count + ' 张，应用 ' + r.replaced + ' 张';
+      this.note = '已导入「' + rec.title + '」：' + RPack.countLabel(rec) + '，已应用 ' + r.replaced + ' 张贴图/' + (r.models || 0) + ' 个模型';
       this.busy = ''; await this.refreshInstalled(); this.tab = 'installed'; this.isel = 0; this.layout();
       this.game.ui.message(this.note, '#55FF55');
     } catch (e) {
@@ -27355,7 +28075,7 @@ class PacksScreen extends MenuScreen {
         Font.draw(c, p.enabled ? '启用' : '停用', 146, y + 2, p.enabled ? '#7CFF7C' : '#9A9A9A');
         const vv = p.version ? String(p.version).replace(p.title, '').trim() : '';
         if (vv) Font.draw(c, fitText(vv, 62), 170, y + 2, '#9A9A9A');
-        Font.draw(c, p.model ? (p.count || 0) + ' 个模型' : (p.count || 0) + ' 张', 234, y + 2, '#8A8A8A');
+        Font.draw(c, fitText(RPack.countLabel(p), Math.max(20, w - 236)), 234, y + 2, '#8A8A8A');
         const sz = p.size ? (p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(p.size / 1024)) + 'KB') : '';
         Font.draw(c, sz, w - 10 - Font.width(sz), y + 11, '#7FB7FF');
         const dt = new Date(p.changed || Date.now());
@@ -32303,7 +33023,11 @@ class NetClient {
       }
       case 'biomes': this.biomes = m.list.map((n) => Math.max(VB_BASE, vbiomeIndex(n))); break;
       // (the render distance again once in the game: the room service passes on a hello of its own, without it)
-      case 'login': this.eid = m.eid; this.enterWorld(m, true); this.sentRd = null; this.sendSettings(); break;
+      case 'login':
+        this.eid = m.eid; this.bridge = m.bridge === true; this.bridgeVersion = m.bridgeVersion || '';
+        this.enterWorld(m, true); this.sentRd = null; this.sendSettings();
+        if (this.bridge) { this._skinKey = null; this._stateSig = null; this.sendBridgeSkin(); this.sendBridgeState(true); }
+        break;
       case 'respawn': this.enterWorld(m, false); break;
       case 'pos': {
         const r = m.rel || {};
@@ -32936,6 +33660,30 @@ class NetClient {
   }
 }
 
+// ---- OpusBridge（Java 服）：把当前皮肤、血量、饥饿、模式同步给服务器 ----
+NetClient.prototype.sendBridgeSkin = function () {
+  if (!this.bridge || this._skinBusy) return;
+  const g = this.g;
+  if (typeof Skins === 'undefined' || !Skins.netSkin || !g || !g.player) return;
+  this._skinBusy = true;
+  try { this._skinKey = Skins.key(g); } catch (e) { }
+  Promise.resolve().then(() => Skins.netSkin(g)).then((sk) => {
+    this._skinBusy = false;
+    if (sk && sk.png && this.ws && this.ws.readyState === 1 && !this.closed) this.send({ t: 'skin', png: sk.png, slim: !!sk.slim });
+  }).catch(() => { this._skinBusy = false; });
+};
+NetClient.prototype.sendBridgeState = function (force) {
+  if (!this.bridge) return;
+  const g = this.g, p = g && g.player; if (!p || g.state !== 'play') return;
+  const mode = g.mode === 'adventure' ? 'adventure' : g.mode;
+  const hp = Math.max(0, Math.min(20, Math.round((+p.health || 0) * 100) / 100));
+  const food = Math.max(0, Math.min(20, Math.round(+p.food || 0)));
+  const sat = Math.max(0, Math.min(20, Math.round((+p.saturation || 0) * 100) / 100));
+  const sig = [mode, hp, food, sat].join('|');
+  if (!force && sig === this._stateSig) return;
+  this._stateSig = sig;
+  this.send({ t: 'state', mode, hp, food, sat });
+};
 // ---- windows: slot rules and the screen methods that send clicks ----
 // the result slot of the kinds shown as plain rows
 const NET_OUTPUT = { anvil: 2, grindstone: 2, smithing: 3, cartography_table: 2, stonecutter: 1, loom: 3 };
@@ -33890,18 +34638,18 @@ class DirectConnectScreen extends MenuScreen {
 }
 
 // 服务器开发指南：写在游戏里的开服步骤（Paper + OpusBridge），手机横屏、竖屏、桌面都分页显示
-const OPUSBRIDGE_JAR_NAME = 'OpusBridge-1.5.0.jar';
+const OPUSBRIDGE_JAR_NAME = 'OpusBridge-1.6.0.jar';
 const SERVER_GUIDE_ITEMS = [
   { k: 'p', t: '网页版 OpusMC 的玩家想进你自己的服务器，只要在 Paper 服务器上装一个 OpusBridge 插件，不用多开端口。' },
   { k: 'h', t: '一、准备什么' },
   { k: 'b', t: '服务端：Paper 26.2 或 26.3（Java 21 / 25 都能运行）' },
-  { k: 'b', t: '插件：OpusBridge-1.5.0.jar，点下面的「下载插件」保存' },
+  { k: 'b', t: '插件：OpusBridge-1.6.0.jar，点下面的「下载插件」保存' },
   { k: 'b', t: '端口：Java 玩家和网页玩家共用服务器原来那一个端口，server.properties 不用改' },
   { k: 'b', t: '网页端：20261227j 及以上（多人游戏 → Java 服务器）' },
   { k: 'h', t: '二、安装插件' },
   { k: 'n', t: '1. 打开服务器根目录里的 plugins 文件夹' },
   { k: 'n', t: '2. 有旧版 OpusBridge-*.jar 的话先删掉' },
-  { k: 'n', t: '3. 把 OpusBridge-1.5.0.jar 放进去' },
+  { k: 'n', t: '3. 把 OpusBridge-1.6.0.jar 放进去' },
   { k: 'n', t: '4. 重启整个服务器（面板服点「重启」）' },
   { k: 'n', t: '5. 控制台出现「共享端口模式已启动：对外仍然只有 xxx 这一个端口」就是成功了' },
   { k: 'n', t: '6. 游戏里输入 /opusbridge 或 /ob 可以查看网页桥状态' },
@@ -33925,7 +34673,7 @@ const SERVER_GUIDE_ITEMS = [
   { k: 'h', t: '五、常见问题' },
   { k: 'b', t: '连不上：先看控制台有没有 OpusBridge 启动提示、/ob 看状态；再确认地址没多空格，网页能访问服务器端口。' },
   { k: 'b', t: '插件没生效或自动停用：服务端必须是 Paper 26.2 / 26.3，1.12.2 等老版本用不了。' },
-  { k: 'b', t: '能进服但看不到生物、方块不同步：插件要用 1.5.0，网页端用最新版。' },
+  { k: 'b', t: '能进服但看不到生物、方块不同步：插件要用 1.6.0，网页端用最新版。' },
   { k: 'b', t: '提示服务器需要密码进不去：config.yml 的 password 必须留空。' },
   { k: 'b', t: '插件在哪下载：点本页的「下载插件」；想发给朋友可以点「复制下载地址」。' },
 ];
@@ -34969,6 +35717,7 @@ function netRecipe(o) {
 // the game mode on a server: an operator's switch (F3 + F4 / F3 + N, the pause menu) asks the server (/gamemode)
 Game.prototype.requestMode = function (m) {
   if (!this.net) { this.setMode(m); return; }
+  if (this.net.bridge) { this.net.chat('/gamemode ' + m); return; } // 自己的 OpusBridge 服务器：网页玩家可以切自己的模式
   if ((this.net.opLevel | 0) < 2) { this.ui.message('[调试]：无法切换游戏模式；没有权限', '#FF5555'); return; }
   this.net.chat('/gamemode ' + m);
 };
@@ -39865,6 +40614,27 @@ const Skins = (() => {
     armOf(g, left) { const l = lookOf(g, g.player), m = modelInfo(l); if (m.hd || m.slim) initModels(g.renderer); return 'arm' + (left ? '_left' : '') + (m.hd ? '_' + m.hd : '') + (m.slim ? '_slim' : ''); },
     setPreview(l) { preview = l; },
     preview() { return preview; },
+    // Java 服务器（OpusBridge）用的真实皮肤：当前选择的皮肤画成 64×64 PNG，附带纤细手臂标记
+    async netSkin(g) {
+      const l = lookOf(g, g.player) || {};
+      let cv = null;
+      if (l.skin) {
+        try { await load(l.skin); cv = canv.get(l.skin) || null; } catch (e) { }
+      }
+      if (!cv && g.renderer && g.renderer.images && g.renderer.images.steve && g.renderer.images.steve.width) {
+        try {
+          const img = g.renderer.images.steve;
+          cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
+          cv.getContext('2d').drawImage(img, 0, 0, 64, 64);
+        } catch (e) { cv = null; }
+      }
+      if (!cv) return null;
+      try {
+        const out = document.createElement('canvas'); out.width = 64; out.height = 64;
+        const c = out.getContext('2d'); c.imageSmoothingEnabled = false; c.drawImage(cv, 0, 0, 64, 64);
+        return { png: out.toDataURL('image/png'), slim: !!(l.slim || cv.slim) };
+      } catch (e) { return null; }
+    },
     // what this player wears, for the others in a room (and the decorations it owns: cosmetics.js)
     mine(g) {
       const l = lookOf(g, g.player) || {}, cp0 = Capes.of(g, g.player);
@@ -40020,6 +40790,16 @@ const Skins = (() => {
   NetClient.prototype.tick = function () {
     const r = nt.call(this);
     try {
+      // Java 服（OpusBridge）：换了皮肤后同步给服务器，Java 端的 Mannequin 也会换
+      if (this.bridge && this.ws && this.ws.readyState === 1 && this.g && this.g.player) {
+        const tc = this.g.tickCount | 0;
+        if (tc % 20 === 0) {
+          const k = Skins.key(this.g);
+          if (this._skinKey === undefined) this._skinKey = k;
+          else if (k !== this._skinKey) { this._skinKey = k; this.sendBridgeSkin(); }
+        }
+        this.sendBridgeState(false);
+      }
       if (this.room && this.ws && this.ws.readyState === 1 && this.g && this.g.player) {
         const tc = this.g.tickCount | 0;
         if (tc % 10 === 0) {
@@ -55988,7 +56768,7 @@ function devClearHostile(g, radius) {
           ['连 Java 服：地址填服务器 IP，端口留空；面板服先填一次 IP:端口。'],
           ['Java 版（原版 / Fabric / Forge）', '#55FF55'],
           ['Paper 26.2 / 26.3 可直接进；老客户端要服主装 ViaVersion。'],
-          ['OpusBridge 1.5.0 负责网页端进 Java 服，Java 客户端本身不用装。'],
+          ['OpusBridge 1.6.0 负责网页端进 Java 服，Java 客户端本身不用装。'],
           ['基岩版', '#55FF55'],
           ['需要服务端 Geyser + Floodgate；网页端不直接转基岩协议。'],
         ],
@@ -56125,7 +56905,7 @@ function devClearHostile(g, radius) {
         ['渲染器：' + gl.renderer],
         ['网络：' + net + ' · WebSocket：' + (typeof WebSocket !== 'undefined' ? '可用' : '不可用')],
         ['页面：' + location.protocol.replace(':', '') + ' · 数据包：' + packs.length + ' 个，启用 ' + on + ' 个'],
-        ['Java 服：服务端装 OpusBridge 1.5.0 后网页端可直接进；Java 客户端本身不用装。'],
+        ['Java 服：服务端装 OpusBridge 1.6.0 后网页端可直接进；Java 客户端本身不用装。'],
         ['当前档案：' + profile + ' · 网页端功能完整；外部客户端按其类型使用。', '#55FF55'],
       ];
     }
