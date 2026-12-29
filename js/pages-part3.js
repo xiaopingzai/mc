@@ -10526,6 +10526,24 @@ const OFF = 40;
 const keyOfStack = (s) => s && ITEMS[s.id] ? ITEMS[s.id].key : null;
 const isSpear = (k) => !!k && /_spear$/.test(k);
 const AMMO = new Set(['arrow', 'tipped_arrow', 'spectral_arrow']);
+// Wind Burst (风爆): vanilla launches the attacker up with a mace smash; creative can put it on any item, so a spear
+// jab/couched hit and any other melee hit use the same launch too (level 1..3: 0.7 / 1.05 / 1.4 y-velocity).
+function windBurstLaunch(p, lvl, at) {
+  if (!(lvl > 0) || !p) return false;
+  p.vel[1] = 0.7 + 0.35 * (lvl - 1);
+  p.fallDist = 0; p.onGround = false; p.flying = false;
+  const g = p.game;
+  if (g && g.particles) {
+    const x = at ? at[0] : p.pos[0], y = at ? at[1] + 0.6 : p.pos[1] + 1, z = at ? at[2] : p.pos[2];
+    for (let i = 0; i < 16; i++) {
+      const a = i / 16 * Math.PI * 2, r = 0.35 + Math.random() * 0.75;
+      g.particles.spawn('poof', x + Math.cos(a) * r, y + (Math.random() - 0.5) * 0.7, z + Math.sin(a) * r, Math.cos(a) * 0.08, 0.04 + Math.random() * 0.04, Math.sin(a) * 0.08);
+    }
+    g.particles.spawn('sweep', x, y, z, 0, 0, 0);
+  }
+  if (typeof Sound !== 'undefined') Sound.ev('entity.wind_charge.wind_burst', p.pos, 1, 1);
+  return true;
+}
 
 // ---- models: the shield and trident (vanilla ShieldModel / TridentModel, turned y-up) ----
 Renderer.prototype.initEquipModels = function () {
@@ -10830,17 +10848,21 @@ Game.prototype.spearJab = function () {
   const s = Math.min(1, this.attackStrength()), scale = 0.2 + s * s * 0.8;
   const list = this.spearTargets();
   Sound.ev('item.spear.attack', p.pos, 1, 1);
-  let hit = 0;
+  let hit = 0, hitPos = null;
   for (const { e } of list) {
     const dmg = (Math.max(0, (def.attack || 1) + effectAttackBonus(p)) + enchantAttackBonus(held, e)) * scale;
     const src = { type: 'player', attacker: p, knockFrom: p.pos, knock: 0.4 + heldEnch(p, 'knockback') * 0.5 + customEnchantValue(held, 'kb'), player: true, looting: heldEnch(p, 'looting') };
-    if (e.hurt(dmg, src)) { hit++; Sound.ev('item.spear.hit', e.pos, 1, 1); const fa = heldEnch(p, 'fire_aspect'); if (fa && !e.fireproof && e instanceof Living) e.fire = Math.max(e.fire || 0, 80 * fa); }
+    if (e.hurt(dmg, src)) { hit++; if (!hitPos) hitPos = e.pos; Sound.ev('item.spear.hit', e.pos, 1, 1); const fa = heldEnch(p, 'fire_aspect'); if (fa && !e.fireproof && e instanceof Living) e.fire = Math.max(e.fire || 0, 80 * fa); }
   }
   if (hit >= 5) advFlag(this, 'spearMany');
   // lunge: the jab carries the player forward (at a cost in food)
   const lu = heldEnch(p, 'lunge');
   if (lu && s >= 0.9) { const d = this.lookDir(); p.vel[0] += d[0] * 0.458 * lu; p.vel[2] += d[2] * 0.458 * lu; p.exhaust(lu * 1.5); }
-  if (hit) { this.damageHeld(1); p.exhaust(0.1); }
+  if (hit) {
+    const wb = heldEnch(p, 'wind_burst');
+    if (wb) windBurstLaunch(p, wb, hitPos);
+    this.damageHeld(1); p.exhaust(0.1);
+  }
   p.attackT = 0;
 };
 // held up: what the point runs into
@@ -10858,7 +10880,11 @@ Game.prototype.spearTick = function (st) {
     const knock = held <= kw.knock && rel >= SPEAR.knockSpeed;
     e.spearHitT = this.tickCount + 10;
     p.spearKickT = this.tickCount;
-    if (e.hurt(kw.mult * rel + enchantAttackBonus(st, e), { type: 'player', attacker: p, player: true, knockFrom: p.pos, knock: knock ? 0.9 : 0 })) { Sound.ev('item.spear.hit', e.pos, 1, 1); this.damageHeld(1); }
+    if (e.hurt(kw.mult * rel + enchantAttackBonus(st, e), { type: 'player', attacker: p, player: true, knockFrom: p.pos, knock: knock ? 0.9 : 0 })) {
+      Sound.ev('item.spear.hit', e.pos, 1, 1); this.damageHeld(1);
+      const wb = enchLevel(st, 'wind_burst');
+      if (wb && (p.windBurstT || 0) <= this.tickCount) { windBurstLaunch(p, wb, e.pos); p.windBurstT = this.tickCount + 10; }
+    }
   }
 };
 
@@ -10874,7 +10900,7 @@ Game.prototype.attack = function (e) {
     p.maceBonus = bonus;
     p.fallDist = 0; p.vel[1] = Math.max(p.vel[1], 0.01);
     const wb = enchLevel(held, 'wind_burst');
-    if (wb) p.vel[1] = 0.7 + 0.35 * (wb - 1);
+    if (wb) windBurstLaunch(p, wb, e.pos);
     // the shockwave: mobs around get knocked away
     for (const o of this.entities) if (o !== e && o instanceof Living && !o.dead && o.distTo(e) < 3.5) {
       const dx = o.pos[0] - e.pos[0], dz = o.pos[2] - e.pos[2], l = Math.hypot(dx, dz) || 1, f = (3.5 - o.distTo(e)) * 0.7;
@@ -23481,11 +23507,11 @@ const CMD_RUN = {
     if (!E) cmdFail('未知的魔咒：' + k);
     const lvl = a[2] !== undefined ? cmdInt(a[2], '等级', 1) : 1;
     if (lvl > E.max) cmdFail(`${lvl} 级超过了该魔咒支持的最高等级 ${E.max}`);
-    const p = this.player, st = p.inv.held;
+    const p = this.player, st = p.inv.held, creative = !!p.creative;
     if (!st) cmdFail(`${cmdName(this, p)} 手上没有物品`);
-    if (!E.sup.has(st.id) && ITEMS[st.id].key !== 'book') cmdFail(`${ITEMS[st.id].cn} 不支持该魔咒`);
+    if (!creative && !E.sup.has(st.id) && ITEMS[st.id].key !== 'book') cmdFail(`${ITEMS[st.id].cn} 不支持该魔咒`);
     const cn = (q) => (typeof NET_ENCH_CN !== 'undefined' && NET_ENCH_CN[q]) || q;
-    for (const [ek] of st.e || []) if (ek !== k && !enchCompatible(ek, k)) cmdFail(`${cn(k)} 与物品上已有的 ${cn(ek)} 冲突`);
+    if (!creative) for (const [ek] of st.e || []) if (ek !== k && !enchCompatible(ek, k)) cmdFail(`${cn(k)} 与物品上已有的 ${cn(ek)} 冲突`);
     st.e = [...(st.e || []).filter(([ek]) => ek !== k), [k, lvl]];
     ctx.say(`已将魔咒 ${cn(k)}${E.max === 1 ? '' : ' ' + romanNum(lvl)} 施加于 ${cmdName(this, p)} 的物品上`);
   },

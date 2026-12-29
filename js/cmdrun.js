@@ -532,11 +532,11 @@ const CMD_RUN = {
     if (!E) cmdFail('未知的魔咒：' + k);
     const lvl = a[2] !== undefined ? cmdInt(a[2], '等级', 1) : 1;
     if (lvl > E.max) cmdFail(`${lvl} 级超过了该魔咒支持的最高等级 ${E.max}`);
-    const p = this.player, st = p.inv.held;
+    const p = this.player, st = p.inv.held, creative = !!p.creative;
     if (!st) cmdFail(`${cmdName(this, p)} 手上没有物品`);
-    if (!E.sup.has(st.id) && ITEMS[st.id].key !== 'book') cmdFail(`${ITEMS[st.id].cn} 不支持该魔咒`);
+    if (!creative && !E.sup.has(st.id) && ITEMS[st.id].key !== 'book') cmdFail(`${ITEMS[st.id].cn} 不支持该魔咒`);
     const cn = (q) => (typeof NET_ENCH_CN !== 'undefined' && NET_ENCH_CN[q]) || q;
-    for (const [ek] of st.e || []) if (ek !== k && !enchCompatible(ek, k)) cmdFail(`${cn(k)} 与物品上已有的 ${cn(ek)} 冲突`);
+    if (!creative) for (const [ek] of st.e || []) if (ek !== k && !enchCompatible(ek, k)) cmdFail(`${cn(k)} 与物品上已有的 ${cn(ek)} 冲突`);
     st.e = [...(st.e || []).filter(([ek]) => ek !== k), [k, lvl]];
     ctx.say(`已将魔咒 ${cn(k)}${E.max === 1 ? '' : ' ' + romanNum(lvl)} 施加于 ${cmdName(this, p)} 的物品上`);
   },

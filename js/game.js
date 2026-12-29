@@ -2364,10 +2364,17 @@ class Game {
     p.attackT = 0;
     const fa = heldEnch(p, 'fire_aspect');
     if (fa && !e.fireproof && e instanceof Living) e.fire = Math.max(e.fire || 0, 80 * fa);
+    let hit = false;
     if (e.parts && this.targetPart ? e.hurtPart(this.targetPart, dmg, src) : e.hurt(dmg, src)) {
+      hit = true;
       if (def && def.durability) this.damageHeld(def.tool && def.tool.type === 'sword' ? 1 : 2);
       p.exhaust(0.1);
       if (p.sprinting) p.sprinting = false;
+    }
+    // 风爆：重锤砸击在 equip.js 里处理；创造铁砧把它附到矛之外的近战武器上时，命中同样上抛
+    if (hit && (!def || def.key !== 'mace')) {
+      const wb = heldEnch(p, 'wind_burst');
+      if (wb) windBurstLaunch(p, wb, e.pos);
     }
     p.swing();
     this.attackCd = 2; // 1.9 combat: no hard limit, the cool-down only scales damage
