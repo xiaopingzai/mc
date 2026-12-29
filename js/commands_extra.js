@@ -39,28 +39,106 @@ const pathParts = (path) => {
 const getPath = (root, path) => { let v = root; for (const k of pathParts(path)) { if (v == null) return null; v = v[k]; } return v; };
 
 // ---- 实体/NBT 视图 ----
+const _wrldY = (g) => (g.world && g.world.minY) || 0;
 const entityData = (g, e) => {
+  const oy = _wrldY(g);
   if (e === g.player) {
     const p = g.player;
     return {
       Health: p.health, foodLevel: p.food || 20, XpLevel: p.xpLevel || 0, XpProgress: p.xp || 0,
-      Pos: p.pos.map((v, i) => i === 1 ? v + ((g.world && g.world.minY) || 0) : v), Rotation: [p.yaw * 180 / Math.PI, -p.pitch * 180 / Math.PI],
+      Pos: p.pos.map((v, i) => i === 1 ? v + oy : v), Rotation: [p.yaw * 180 / Math.PI, -p.pitch * 180 / Math.PI],
+      Motion: [...(p.vel || [0, 0, 0])], Air: p.air ?? 300, Fire: p.fire || 0, OnGround: !!p.onGround,
       SelectedItemSlot: p.inv.sel, CustomName: p.customName || g.playerName || '玩家',
       Inventory: p.inv.slots.map((st, i) => st ? { Slot: i, id: 'minecraft:' + ITEMS[st.id].key, Count: st.count } : null).filter(Boolean),
     };
   }
-  return { CustomName: e.customName || e.type || 'entity', Health: e.health, Pos: [...e.pos], Rotation: [e.yaw * 180 / Math.PI, -e.pitch * 180 / Math.PI], UUID: e.uuid };
+  return {
+    CustomName: e.customName || e.type || 'entity', Health: e.health,
+    Pos: e.pos.map((v, i) => i === 1 ? v + oy : v), Rotation: [(e.yaw || 0) * 180 / Math.PI, -(e.pitch || 0) * 180 / Math.PI],
+    Motion: [...(e.vel || [0, 0, 0])], Air: e.air, Fire: e.fire || 0, OnGround: !!e.onGround, UUID: e.uuid,
+  };
+};
+const toNum = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+const dataEntityTop = (e, g, k) => {
+  if (['Health', 'CustomName', 'Pos', 'Rotation', 'Motion', 'Air', 'Fire', 'OnGround'].includes(k)) return true;
+  return e === g.player && ['foodLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot'].includes(k);
 };
 const applyEntity = (g, e, d) => {
-  if (!d || typeof d !== 'object') return;
+  if (!d || typeof d !== 'object') return false;
+  const oy = _wrldY(g);
+  if (d.Health !== undefined && e.health !== undefined) e.health = Math.max(0, Math.min(e.maxHealth || 20, toNum(d.Health, e.health)));
+  if (d.CustomName !== undefined) e.customName = String(d.CustomName);
+  if (Array.isArray(d.Pos)) {
+    for (let i = 0; i < 3; i++) if (d.Pos[i] !== undefined) e.pos[i] = i === 1 ? toNum(d.Pos[i], e.pos[i] + oy) - oy : toNum(d.Pos[i], e.pos[i]);
+    if (e.prev) for (let i = 0; i < 3; i++) e.prev[i] = e.pos[i];
+  }
+  if (Array.isArray(d.Rotation)) {
+    if (d.Rotation[0] !== undefined) e.yaw = toNum(d.Rotation[0], 0) * Math.PI / 180;
+    if (d.Rotation[1] !== undefined) e.pitch = -toNum(d.Rotation[1], 0) * Math.PI / 180;
+    if (e.prevYaw !== undefined) e.prevYaw = e.yaw;
+    if (e.bodyYaw !== undefined) e.bodyYaw = e.yaw;
+    if (e.headYaw !== undefined) e.headYaw = e.yaw;
+  }
+  if (Array.isArray(d.Motion) && e.vel) for (let i = 0; i < 3; i++) if (d.Motion[i] !== undefined) e.vel[i] = toNum(d.Motion[i], e.vel[i] || 0);
+  if (d.Air !== undefined && 'air' in e) e.air = Math.max(0, Math.trunc(toNum(d.Air, e.air || 0)));
+  if (d.Fire !== undefined) e.fire = Math.max(0, Math.trunc(toNum(d.Fire, e.fire || 0)));
+  if (d.OnGround !== undefined) e.onGround = !!d.OnGround;
   if (e === g.player) {
-    if (d.Health !== undefined) e.health = Math.max(0, Math.min(e.maxHealth || 20, d.Health));
-    if (d.foodLevel !== undefined) e.food = Math.max(0, Math.min(20, d.foodLevel));
-    if (d.XpLevel !== undefined) e.xpLevel = Math.max(0, d.XpLevel);
-    if (d.SelectedItemSlot !== undefined) e.inv.sel = Math.max(0, Math.min(8, d.SelectedItemSlot));
-    if (d.CustomName !== undefined) e.customName = d.CustomName;
-  } else Object.assign(e, d);
+    if (d.foodLevel !== undefined) e.food = Math.max(0, Math.min(20, Math.trunc(toNum(d.foodLevel, e.food))));
+    if (d.XpLevel !== undefined) e.xpLevel = Math.max(0, Math.trunc(toNum(d.XpLevel, e.xpLevel || 0)));
+    if (d.XpProgress !== undefined) e.xp = Math.max(0, Math.min(1, toNum(d.XpProgress, e.xp || 0)));
+    if (d.SelectedItemSlot !== undefined) e.inv.sel = Math.max(0, Math.min(8, Math.trunc(toNum(d.SelectedItemSlot, e.inv.sel))));
+  }
+  return true;
 };
+// 数据路径通用读取/修改：实体、方块实体、storage 共用；op = set / merge / append / prepend / insert / remove
+const dataClone = (v) => { if (v === null || typeof v !== 'object') return v; if (Array.isArray(v)) return v.map(dataClone); const o = {}; for (const k in v) o[k] = dataClone(v[k]); return o; };
+const dataMutate = (root, parts, op, val, insIdx) => {
+  if (!parts.length) return false;
+  if (op !== 'remove') val = dataClone(val);
+  let o = root;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const k = parts[i];
+    if (o == null || typeof o !== 'object') return false;
+    if (o[k] == null) o[k] = typeof parts[i + 1] === 'number' ? [] : {};
+    o = o[k];
+  }
+  if (o == null || typeof o !== 'object') return false;
+  const k = parts[parts.length - 1];
+  if (op === 'remove') {
+    if (Array.isArray(o) && typeof k === 'number') { if (k < 0 || k >= o.length) return false; o.splice(k, 1); return true; }
+    if (!(k in o)) return false; delete o[k]; return true;
+  }
+  if (op === 'set') { o[k] = val; return true; }
+  if (op === 'merge') {
+    if (o[k] && typeof o[k] === 'object' && val && typeof val === 'object') {
+      if (Array.isArray(o[k]) && Array.isArray(val)) { o[k].push(...val); return true; }
+      if (!Array.isArray(o[k]) && !Array.isArray(val)) { Object.assign(o[k], val); return true; }
+    }
+    o[k] = val; return true;
+  }
+  if (op === 'append' || op === 'prepend' || op === 'insert') {
+    if (o[k] === undefined) o[k] = [];
+    if (!Array.isArray(o[k])) return false;
+    if (op === 'append') o[k].push(val);
+    else if (op === 'prepend') o[k].unshift(val);
+    else { let idx = Math.trunc(Number(insIdx)); if (!Number.isFinite(idx)) return false; idx = Math.max(0, Math.min(o[k].length, idx)); o[k].splice(idx, 0, val); }
+    return true;
+  }
+  return false;
+};
+// 给 /execute store entity 和 /data 写实体数据用
+const dataEntitySetPath = (g, e, path, val) => {
+  const parts = pathParts(path);
+  if (!parts.length || !dataEntityTop(e, g, parts[0])) return false;
+  if (['Pos', 'Rotation', 'Motion'].includes(parts[0]) && parts.length === 2 && (typeof parts[1] !== 'number' || parts[1] < 0 || parts[1] > 2)) return false;
+  const root = entityData(g, e);
+  if (!dataMutate(root, parts, 'set', val)) return false;
+  return applyEntity(g, e, root);
+};
+globalThis.dataEntityView = entityData;
+globalThis.dataEntityApply = applyEntity;
+globalThis.dataEntitySetPath = dataEntitySetPath;
 const slotIndex = (p, name) => {
   const n = String(name || '').toLowerCase();
   if (n.startsWith('hotbar.')) return +n.slice(7);
@@ -107,7 +185,7 @@ CMD_RUN.scoreboard = function (ctx, a) {
       for (const n of ts) { const old = scoreOf(g, n, o); setScore(g, n, o, act === 'set' ? v : act === 'add' ? old + v : old - v); }
       ctx.say(`已将 ${ts.length} 个目标的 ${o} 设为 ${v}`); return;
     }
-    if (act === 'get') { const o = a[3]; obj(g, o); ctx.say(`${ts[0] || ''} 的 ${o}：${scoreOf(g, ts[0], o)}`, '#FFFFFF', true); return; }
+    if (act === 'get') { const o = a[3]; obj(g, o); const sv = scoreOf(g, ts[0], o); g._cmdResult = sv; ctx.say(`${ts[0] || ''} 的 ${o}：${sv}`, '#FFFFFF', true); return; }
     if (act === 'reset') { const o = a[3]; for (const n of ts) if (o) { obj(g, o); delete S.players[n][objName(o)]; } else delete S.players[n]; ctx.say('已重置'); return; }
     if (act === 'enable') {
       const o = a[3]; if (!S.objectives[objName(o)]) cmdFail('未知计分项');
@@ -153,36 +231,87 @@ CMD_RUN.team = function (ctx, a) {
 CMD_RUN.data = function (ctx, a) {
   const g = this, act = a[0];
   if (!act) cmdFail('用法：/data get|merge|modify …');
-  const get = (kind, rest) => {
-    if (kind === 'entity') { const e = cmdTargets(ctx, rest.shift())[0]; if (!e) cmdFail('未找到实体'); return entityData(g, e); }
-    if (kind === 'block') { const x = Math.floor(cmdPos(ctx, rest.shift(), rest.shift(), rest.shift())[0]), y = Math.floor(cmdPos(ctx, rest.shift(), rest.shift(), rest.shift())[1]); const be = g.blockEntities.get([x, y, rest[0]].join(',')); return be || {}; }
-    if (kind === 'storage') return g.dataStorage && g.dataStorage[objName(rest[0])] || {};
-    cmdFail('未知数据来源');
+  const blockAt = (x, y, z) => {
+    const k = x + ',' + y + ',' + z, be = g.blockEntities && g.blockEntities.get(k);
+    if (be) return be;
+    const bid = g.world ? g.world.getBlock(x, y, z) : 0;
+    return { id: BLOCKS[bid] ? BLOCKS[bid].key : 'air', meta: g.world ? g.world.getMeta(x, y, z) : 0 };
   };
-  // simple, reliable path for entity/block/storage; vanilla's argument order is source then path
+  const blockEntityAt = (x, y, z) => {
+    const k = x + ',' + y + ',' + z;
+    if (g.blockEntities && g.blockEntities.get(k)) return g.blockEntities.get(k);
+    const bid = g.world ? g.world.getBlock(x, y, z) : 0, b = BLOCKS[bid], key = b && b.key || '';
+    if (key === 'chest' || key === 'barrel' || /shulker/.test(key) || (b && b.chestLike)) return g.getBlockEntity(x, y, z, 'chest');
+    if (/furnace|smoker|campfire/.test(key)) return g.getBlockEntity(x, y, z, 'furnace');
+    return g.getBlockEntity(x, y, z, 'data');
+  };
+  const readSource = (words) => {
+    const kind = words[0];
+    if (kind === 'entity') {
+      if (!words[1]) cmdFail('/data modify … from entity 需要目标');
+      const e = cmdTargets(ctx, words[1])[0]; if (!e) cmdFail('未找到实体');
+      return getPath(entityData(g, e), words.slice(2).join(' '));
+    }
+    if (kind === 'block') {
+      if (words.length < 4) cmdFail('/data modify … from block 需要坐标');
+      const [x, y, z] = cmdBlockPos(ctx, words[1], words[2], words[3]);
+      return getPath(blockAt(x, y, z), words.slice(4).join(' '));
+    }
+    if (kind === 'storage') {
+      const id = objName(words[1]);
+      return getPath((g.dataStorage && g.dataStorage[id]) || {}, words.slice(2).join(' '));
+    }
+    cmdFail('未知数据来源：' + (kind || '（空）'));
+  };
   if (act === 'get') {
     const kind = a[1], src = a[2], path = a.slice(3).join(' ');
     if (kind === 'entity') { const e = cmdTargets(ctx, src)[0]; if (!e) cmdFail('未找到实体'); const d = entityData(g, e), v = path ? getPath(d, path) : d; ctx.say(fmtData(v), '#FFFFFF', true); return; }
-    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); let be = g.blockEntities.get(x + ',' + y + ',' + z); if (!be) { const bid = g.world ? g.world.getBlock(x, y, z) : 0; be = { id: BLOCKS[bid] ? BLOCKS[bid].key : 'air', meta: g.world ? g.world.getMeta(x, y, z) : 0 }; } const v = a[5] ? getPath(be, a.slice(5).join(' ')) : be; ctx.say(fmtData(v), '#FFFFFF', true); return; }
+    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); let be = g.blockEntities && g.blockEntities.get(x + ',' + y + ',' + z); if (!be) { const bid = g.world ? g.world.getBlock(x, y, z) : 0; be = { id: BLOCKS[bid] ? BLOCKS[bid].key : 'air', meta: g.world ? g.world.getMeta(x, y, z) : 0 }; } const v = a[5] ? getPath(be, a.slice(5).join(' ')) : be; ctx.say(fmtData(v), '#FFFFFF', true); return; }
     if (kind === 'storage') { const v = a[3] ? getPath(g.dataStorage && g.dataStorage[objName(a[2])] || {}, a.slice(3).join(' ')) : (g.dataStorage && g.dataStorage[objName(a[2])] || {}); ctx.say(fmtData(v), '#FFFFFF', true); return; }
     cmdFail('用法：/data get entity|block|storage …');
   }
   if (act === 'merge') {
     const kind = a[1], src = a[2], val = snbt(a.slice(kind === 'block' ? 5 : 3).join(' '));
     if (kind === 'entity') { const e = cmdTargets(ctx, src)[0]; if (!e) cmdFail('未找到实体'); applyEntity(g, e, val); ctx.say('已合并实体数据'); return; }
-    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); const be = g.getBlockEntity(x, y, z, 'data'); Object.assign(be, val); ctx.say('已合并方块数据'); return; }
+    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); const be = blockEntityAt(x, y, z); Object.assign(be, val); ctx.say('已合并方块数据'); return; }
     if (kind === 'storage') { const id = objName(a[2]); (g.dataStorage = g.dataStorage || {})[id] = Object.assign(g.dataStorage[id] || {}, val); ctx.say('已合并存储数据'); return; }
+    cmdFail('用法：/data merge entity|block|storage …');
   }
   if (act === 'modify') {
-    const kind = a[1], src = a[2], path = a[3], op = a[4];
-    const skip = op === 'set' && a[5] === 'value' ? 6 : 5, val = snbt(a.slice(skip).join(' '));
-    if (kind === 'storage') {
-      const id = objName(src); const store = (g.dataStorage = g.dataStorage || {})[id] || (g.dataStorage[id] = {});
-      let root = store, parts = pathParts(path); for (let i = 0; i < parts.length - 1; i++) { if (root[parts[i]] == null) root[parts[i]] = {}; root = root[parts[i]]; }
-      if (op === 'set') root[parts[parts.length - 1]] = val; else if (op === 'merge') Object.assign(root[parts[parts.length - 1]] || {}, val);
-      ctx.say('数据已修改'); return;
+    const kind = a[1];
+    let src, path, op, tail;
+    if (kind === 'entity') { src = a[2]; path = a[3]; op = a[4]; tail = 5; }
+    else if (kind === 'block') { if (a.length < 7) cmdFail('用法：/data modify block <x> <y> <z> <路径> <操作> …'); src = [a[2], a[3], a[4]]; path = a[5]; op = a[6]; tail = 7; }
+    else if (kind === 'storage') { src = a[2]; path = a[3]; op = a[4]; tail = 5; }
+    else cmdFail('/data modify 支持 entity / block / storage');
+    if (!['set', 'merge', 'append', 'prepend', 'insert', 'remove'].includes(op)) cmdFail('未知的修改操作：' + (op || '（空）'));
+    const parts = pathParts(path);
+    if (!parts.length) cmdFail('/data modify 需要数据路径');
+    let val, mode = '', insIdx;
+    if (op === 'insert') { insIdx = a[tail]; mode = a[tail + 1]; tail += 2; if (mode !== 'value' && mode !== 'from') cmdFail('用法：/data modify … insert <序号> value|from …'); }
+    else if (op !== 'remove') { mode = a[tail]; tail += 1; if (mode !== 'value' && mode !== 'from') cmdFail('用法：/data modify … ' + op + ' value|from …'); }
+    if (mode === 'from') val = readSource(a.slice(tail));
+    else if (mode === 'value') { try { val = snbt(a.slice(tail).join(' ')); } catch (e) { cmdFail('NBT 格式有误：' + (e.message || e)); } }
+    if (kind === 'entity') {
+      const e = cmdTargets(ctx, src)[0]; if (!e) cmdFail('未找到实体');
+      if (!dataEntityTop(e, g, parts[0])) cmdFail('暂不支持修改实体数据路径「' + path + '」');
+      if (['Pos', 'Rotation', 'Motion'].includes(parts[0]) && parts.length === 2 && (typeof parts[1] !== 'number' || parts[1] < 0 || parts[1] > 2)) cmdFail('实体数据路径下标超出范围：' + path);
+      const root = entityData(g, e);
+      if (!dataMutate(root, parts, op, val, insIdx)) cmdFail('无法修改实体数据路径「' + path + '」');
+      applyEntity(g, e, root);
+      ctx.say('已修改实体数据'); return;
     }
-    cmdFail('/data modify 目前支持 storage');
+    if (kind === 'block') {
+      const [x, y, z] = cmdBlockPos(ctx, src[0], src[1], src[2]);
+      const be = blockEntityAt(x, y, z);
+      if (!dataMutate(be, parts, op, val, insIdx)) cmdFail('无法修改方块数据路径「' + path + '」');
+      ctx.say('已修改方块数据'); return;
+    }
+    if (kind === 'storage') {
+      const id = objName(src), store = (g.dataStorage = g.dataStorage || {})[id] || (g.dataStorage[id] = {});
+      if (!dataMutate(store, parts, op, val, insIdx)) cmdFail('无法修改存储数据路径「' + path + '」');
+      ctx.say('已修改存储数据'); return;
+    }
   }
   cmdFail('用法：/data get|merge|modify …');
 };

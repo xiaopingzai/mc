@@ -477,6 +477,7 @@ const Skins = (() => {
   // ---- 基岩版皮肤包导入（.mcpack / .mcaddon / .zip：skins.json + *.png + 可选 cape 与 .lang 名称）----
   const u16 = (d, o) => d[o] | (d[o + 1] << 8);
   const u32 = (d, o) => (d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (d[o + 3] << 24)) >>> 0;
+  const u64 = (d, o) => { const hi = u32(d, o + 4), lo = u32(d, o); if (hi > 0x1fffff) throw new Error('ZIP64 皮肤包过大'); return hi * 4294967296 + lo; };
   // pure-JS inflate fallback for browsers without DecompressionStream('deflate-raw')
   function inflateRawJS(data) {
     let pos = 0, bitbuf = 0, bitcnt = 0, outBuf = new Uint8Array(65536), outLen = 0;
@@ -583,19 +584,42 @@ const Skins = (() => {
       if (d[i] === 0x50 && d[i + 1] === 0x4b && d[i + 2] === 0x05 && d[i + 3] === 0x06) { e = i; break; }
     }
     if (e < 0) throw new Error('不是有效的 ZIP / 基岩版皮肤包（需要 .mcpack、.mcaddon 或 .zip）');
-    const count = u16(d, e + 10), cdOff = u32(d, e + 16);
+    let count = u16(d, e + 10), cdOff = u32(d, e + 16);
+    // ZIP64：EOCD 前 20 字节是 ZIP64 locator，指向 ZIP64 EOCD 记录
+    if (e >= 20 && u32(d, e - 20) === 0x07064b50) {
+      const e64 = u64(d, e - 12);
+      if (e64 + 56 <= d.length && u32(d, e64) === 0x06064b50) { count = u64(d, e64 + 32); cdOff = u64(d, e64 + 48); }
+    }
     const td = new TextDecoder('utf-8');
     const files = new Map(); let p = cdOff;
     for (let n = 0; n < count; n++) {
       if (p + 46 > d.length || u32(d, p) !== 0x02014b50) throw new Error('ZIP 目录损坏');
-      const method = u16(d, p + 10), csize = u32(d, p + 20), usize = u32(d, p + 24);
-      const nl = u16(d, p + 28), el = u16(d, p + 30), cl = u16(d, p + 32), lho = u32(d, p + 42);
+      const method = u16(d, p + 10);
+      let csize = u32(d, p + 20), usize = u32(d, p + 24);
+      const nl = u16(d, p + 28), el = u16(d, p + 30), cl = u16(d, p + 32);
+      let lho = u32(d, p + 42);
       let name = td.decode(d.subarray(p + 46, p + 46 + nl)).replace(/\\/g, '/').replace(/^\/+/, '');
+      // ZIP64 扩展字段：0xffffffff 的真实大小/偏移按顺序存放在 0x0001 扩展块里
+      if (csize === 0xffffffff || usize === 0xffffffff || lho === 0xffffffff) {
+        let ep = p + 46 + nl; const ee = ep + el;
+        while (ep + 4 <= ee) {
+          const id = u16(d, ep), sz = u16(d, ep + 2); ep += 4;
+          if (id === 0x0001) {
+            let q = ep;
+            if (usize === 0xffffffff && q + 8 <= ep + sz) { usize = u64(d, q); q += 8; }
+            if (csize === 0xffffffff && q + 8 <= ep + sz) { csize = u64(d, q); q += 8; }
+            if (lho === 0xffffffff && q + 8 <= ep + sz) { lho = u64(d, q); q += 8; }
+            break;
+          }
+          ep += sz;
+        }
+      }
       p += 46 + nl + el + cl;
       if (!name || name.endsWith('/')) continue;
-      if (csize === 0xffffffff || usize === 0xffffffff || lho === 0xffffffff) throw new Error('暂不支持 ZIP64 格式的皮肤包');
+      if (csize === 0xffffffff || usize === 0xffffffff || lho === 0xffffffff) throw new Error('ZIP64 皮肤包的文件大小信息损坏');
       if (lho + 30 > d.length || u32(d, lho) !== 0x04034b50) throw new Error('ZIP 文件头损坏');
       const lnl = u16(d, lho + 26), lel = u16(d, lho + 28), start = lho + 30 + lnl + lel;
+      if (start + csize > d.length) throw new Error('ZIP 文件数据截断');
       const raw = d.subarray(start, start + csize);
       if (method === 0) files.set(name, raw.slice());
       else if (method === 8) files.set(name, await inflateRaw(raw));

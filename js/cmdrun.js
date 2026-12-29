@@ -828,6 +828,7 @@ function exeSetPath(root, path, val) {
 }
 // 实体数据视图（和 /data get entity 保持一致，/execute if data entity … 也按这个路径判断）
 function exeEntityData(g, e) {
+  if (typeof globalThis.dataEntityView === 'function') return globalThis.dataEntityView(g, e);
   if (e === g.player) {
     const p = g.player;
     return {
@@ -1195,6 +1196,7 @@ function exeCastNum(v, t) {
   return n;
 }
 function exeSetEntity(g, e, path, v) {
+  if (typeof globalThis.dataEntitySetPath === 'function' && globalThis.dataEntitySetPath(g, e, path, v)) return;
   const isP = e === g.player || e.type === 'player';
   if (path === 'Health') { if ('health' in e) { e.health = Math.max(0, Math.min(e.maxHealth || 20, v)); return; } }
   if (path === 'CustomName') { e.customName = String(v); return; }
