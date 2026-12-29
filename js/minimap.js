@@ -1796,11 +1796,14 @@ class Seed3DStream {
     if (typeof VBIOME !== 'undefined' && (!VBIOME.length) && typeof initVanillaBiomes === 'function' && this.game.renderer) {
       try { initVanillaBiomes(this.game.renderer.grassMap, this.game.renderer.foliageMap); } catch (e) { }
     }
+    const gw0 = this.game.world;
+    this.legacyGen = !!(this.game.state === 'play' && gw0 && !gw0.gen2 && !gw0.flat && !gw0.voidWorld && !gw0.flatAll);
     const w = new World(seed32(this.seedStr), this.dim);
     w.seedStr = this.seedStr;
-    w.gen2 = this.dim !== 'end'; // 末地不走原版噪声生成器（与游戏本体一致，用 World.generateEnd）
+    // 旧版 256 高度世界走本地旧生成器（World.generate，每维高度 0..255/127）；1.18+ 仍走 worker 生成器
+    w.gen2 = !this.legacyGen && this.dim !== 'end'; // 末地不走原版噪声生成器（与游戏本体一致，用 World.generateEnd）
     w.dim = this.dim; w.hasSky = this.dim === 'overworld';
-    w.minY = this.dim === 'overworld' ? -64 : 0;
+    w.minY = (!this.legacyGen && this.dim === 'overworld') ? -64 : 0;
     w.structures = true; w.flat = false; w.voidWorld = false;
     w.proto = new Map(); w.chunks = new Map();
     w.grassMap = this.game.renderer && this.game.renderer.grassMap;
@@ -1952,7 +1955,7 @@ class Seed3DStream {
     }
   }
   update(ui) {
-    if (this.dim === 'end') { this.updateEnd(); return; }
+    if (this.legacyGen || this.dim === 'end') { this.updateEnd(); return; }
     const scr = this.screen, R = scr.R, pool = this.pool();
     if (!pool || !this.world) return;
     const ppb = scr.ppb, lod = l3LodForPpb(ppb), touch = scr.touchUI();
@@ -2106,13 +2109,25 @@ class SeedMapScreen extends MenuScreen {
     if (g.state === 'play' && g.world && g.world.fixedBiome) return String(g.world.fixedBiome);
     return '';
   }
-  seed3DAllowed() { return HEIGHT >= 384; }
-  // 游玩中当前世界若不是 gen2 噪声世界（超平坦 / 虚空 / 全维度超平坦 / 旧版 / 末地），3D 直接展示当前世界真实区块
+  // 旧版 gen1（256 高度）普通世界也允许按种子 3D：用本地旧生成器（每维 0..255/127），不再只支持 1.18+ 的 384 高度
+  legacyWorldMode() {
+    const g = this.game, gw = g && g.world;
+    return !!(g && g.state === 'play' && gw && !gw.gen2 && !gw.flat && !gw.voidWorld && !gw.flatAll);
+  }
+  seed3DAllowed() {
+    if (this.legacyWorldMode()) return true;
+    const g = this.game, gw = g && g.world;
+    if (g && g.state === 'play' && gw && !gw.gen2) return false; // 超平坦 / 虚空 / 全维度超平坦旧格式仍只展示当前世界
+    return HEIGHT >= 384;
+  }
+  // 游玩中当前世界是超平坦 / 虚空 / 全维度超平坦，或旧版同种子同维度时，3D 直接展示当前世界真实区块
   directGame3D() {
     const g = this.game;
     if (!(g && g.state === 'play' && g.world && (g.dim || 'overworld') === this.dim)) return false;
     const gw = g.world;
-    return !!(gw.flat || gw.voidWorld || gw.flatAll || !gw.gen2 || !this.seed3DAllowed());
+    if (gw.flat || gw.voidWorld || gw.flatAll) return true;
+    if (!gw.gen2) return !!gw.seedStr && String(gw.seedStr) === String(this.seedNum);
+    return !this.seed3DAllowed();
   }
   panPadRects() {
     const R = this.R, bs = Math.round(Math.max(18, Math.min(28, Math.min(R.w, R.h) * 0.09))), gp = 2;
@@ -2229,7 +2244,7 @@ class SeedMapScreen extends MenuScreen {
   }
   // 3D 缩放范围：主世界/末地可缩到约 1600 格宽（远景用原版贴图粗粒度 LOD 补全）；下界 / 超平坦等仍由真实区块直接铺，缩到底回 2D
   min3dPpb() {
-    if (this.dim === 'nether' || this.directGame3D() || !this.seed3DAllowed()) return Math.max(0.6, this.R.w / 320);
+    if (this.dim === 'nether' || this.directGame3D() || !this.seed3DAllowed() || this.legacyWorldMode() || (this.seedStream && this.seedStream.legacyGen)) return Math.max(0.6, this.R.w / 320);
     return Math.max(0.06, this.R.w / 1600);
   }
   enter3DFrom2D(auto) {
@@ -2765,7 +2780,7 @@ class SeedMapScreen extends MenuScreen {
   }
   tickFar3D(ui, stream) {
     const live = this.live3d; if (!live) return;
-    if (this.directGame3D() || !this.seed3DAllowed() || (this.dim !== 'overworld' && this.dim !== 'end')) { live.farOn = false; return; }
+    if (this.directGame3D() || !this.seed3DAllowed() || this.legacyWorldMode() || (stream && stream.legacyGen) || (this.dim !== 'overworld' && this.dim !== 'end')) { live.farOn = false; return; }
     const d = this.farDesired(this.R, stream);
     this.farWantedKey = d ? d.key : '';
     if (!d) { if (live.far) live.farOn = false; return; }

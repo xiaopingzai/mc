@@ -5162,8 +5162,6 @@ class World {
     if (get(wx, wy, wz) !== 0) return;
     putPlant(wx, wy, wz); grow([wx, wy, wz], 0);
   }
-  // 外岛简化末地城：岛心一座 3×3 紫珀小塔（紫珀块墙 + 四角紫珀柱 + 顶板末地烛）。
-  // 单区块内生成，越界自动跳过；不含战利品箱与潜影贝实体（后续再接方块实体战利品与刷怪）。
   // 末地城：直接使用 26.3 jar 里的原版 end_city 结构模板（js/endcity_data.js），
   // 按 EndCityPieces 的拼装顺序摆放：base_floor → (base_roof | second_floor_2 [+ second_roof]
   // | second_floor_2 + third_floor_2 + third_roof) → tower_base → tower_piece × N → tower_top。
@@ -7183,10 +7181,22 @@ for (let i = 0; i < MAX_BLOCKS; i++) {
 // fluid faces sit this far inside their cell (vanilla 0.001; 1/256 lands on the 1/2048 position grid and keeps clear of a
 // glass or leaf face in the same plane out to about 50 blocks with a 24-bit depth buffer)
 const FLUID_INSET = 1 / 256;
-const ANIM_FRAMES = new Uint8Array(4096);
+// packed per-layer animation info: bits 0-7 frame count, bits 8-14 frametime (ticks, 0 = legacy 2),
+// bit 15 = interpolate between frames (resource pack .png.mcmeta)
+const ANIM_FRAMES = new Uint16Array(4096);
+function animPacked(frames, ft, interp) {
+  return (Math.max(0, Math.min(255, frames | 0))) | ((Math.max(1, Math.min(127, ft == null ? 2 : ft | 0)) & 127) << 8) | (interp ? 0x8000 : 0);
+}
+function animFramesOf(packed) { return packed & 255; }
 function initAnimTable() {
   ANIM_FRAMES.fill(0);
-  for (const k in ASSETS.anims) if (ASSETS.tiles[k] !== undefined) ANIM_FRAMES[ASSETS.tiles[k]] = ASSETS.anims[k] || 0;
+  const meta = (window.ASSETS && ASSETS.animMeta) || {};
+  for (const k in ASSETS.anims) {
+    const layer = ASSETS.tiles[k]; if (layer === undefined || layer < 0 || layer >= 4096) continue;
+    const frames = ASSETS.anims[k] || 0; if (frames <= 0) continue;
+    const m = meta[k];
+    ANIM_FRAMES[layer] = animPacked(frames, m ? m.ft : 2, !!(m && m.interp));
+  }
 }
 
 class MeshBuffer {
@@ -7218,7 +7228,8 @@ class MeshBuffer {
     this.u16[o16 + 10] = layer; this.u16[o16 + 11] = overlay;
     const u8 = this.u8;
     u8[o8 + 24] = r; u8[o8 + 25] = g; u8[o8 + 26] = b; u8[o8 + 27] = shade;
-    u8[o8 + 28] = sky; u8[o8 + 29] = blk; u8[o8 + 30] = anim; u8[o8 + 31] = 0;
+    u8[o8 + 30] = anim & 255; u8[o8 + 31] = (anim >> 8) & 255; // 16-bit packed anim info (2 bytes, see animPacked)
+    u8[o8 + 28] = sky; u8[o8 + 29] = blk;
     this.n++;
   }
   slice() { return new Uint8Array(this.buf.slice(0, this.n * VSTRIDE)); }
@@ -7249,7 +7260,7 @@ function compactVerts(mb, ox, oy, oz) {
     let a = Math.round((f[fi] - ox + 8) * SV_SCALE); o16[d16] = a < 0 ? 0 : a > 65535 ? 65535 : a;
     a = Math.round((f[fi + 1] - oy + 8) * SV_SCALE); o16[d16 + 1] = a < 0 ? 0 : a > 65535 ? 65535 : a;
     a = Math.round((f[fi + 2] - oz + 8) * SV_SCALE); o16[d16 + 2] = a < 0 ? 0 : a > 65535 ? 65535 : a;
-    o16[d16 + 3] = s8[i * 32 + 30];
+    o16[d16 + 3] = s8[i * 32 + 30] | (s8[i * 32 + 31] << 8);
     const u = f[fi + 3], v = f[fi + 4];
     o16[d16 + 4] = u === 1 ? 0x3c00 : toHalf(u); o16[d16 + 5] = v === 1 ? 0x3c00 : toHalf(v);
     // layer + overlay (bytes 20-23), colour + shade and the two light bytes (24-29): copied a word at a time

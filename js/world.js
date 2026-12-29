@@ -1792,8 +1792,6 @@ class World {
     if (get(wx, wy, wz) !== 0) return;
     putPlant(wx, wy, wz); grow([wx, wy, wz], 0);
   }
-  // 外岛简化末地城：岛心一座 3×3 紫珀小塔（紫珀块墙 + 四角紫珀柱 + 顶板末地烛）。
-  // 单区块内生成，越界自动跳过；不含战利品箱与潜影贝实体（后续再接方块实体战利品与刷怪）。
   // 末地城：直接使用 26.3 jar 里的原版 end_city 结构模板（js/endcity_data.js），
   // 按 EndCityPieces 的拼装顺序摆放：base_floor → (base_roof | second_floor_2 [+ second_roof]
   // | second_floor_2 + third_floor_2 + third_roof) → tower_base → tower_piece × N → tower_top。

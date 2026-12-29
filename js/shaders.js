@@ -891,7 +891,7 @@ class ShaderPack {
   // g = the surface class (by texture name)
   buildMaterials() {
     const gl = this.r.gl, m = new Uint8Array(4096 * 4);
-    const frames = (layer) => Math.max(1, ANIM_FRAMES[layer] || 1);
+    const frames = (layer) => Math.max(1, (ANIM_FRAMES[layer] || 0) & 255);
     const mark = (layer, v) => { if (layer == null || layer < 0) return; for (let i = 0, k = frames(layer); i < k; i++) m[(layer + i) * 4] = v; };
     const TILE_NAMES = [];
     for (const name in ASSETS.tiles) TILE_NAMES[ASSETS.tiles[name]] = name;

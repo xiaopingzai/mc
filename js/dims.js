@@ -8,8 +8,10 @@ const DIM_CN = { overworld: '主世界', nether: '下界', end: '末地' };
 
 Game.prototype.makeWorld = function (dim) {
   const w = new World(seed32(this.worldMeta ? this.worldMeta.seed : this.world.seed), dim);
+  // 当前世界的数字种子：旧版 256 世界也要记下来，种子地图 3D 才能判断“同种子显示真实存档 / 换种子走种子生成”
+  w.seedStr = String(this.worldMeta && this.worldMeta.seed != null ? this.worldMeta.seed : (this.world ? this.world.seed : 0));
   // gen-2 worlds: overworld and Nether come from the vanilla generator (the End keeps its own)
-  if ((dim === 'overworld' || dim === 'nether') && this.worldMeta && this.worldMeta.gen === 2) { w.gen2 = true; w.minY = dim === 'overworld' ? MIN_Y : 0; w.seedStr = String(this.worldMeta.seed); }
+  if ((dim === 'overworld' || dim === 'nether') && this.worldMeta && this.worldMeta.gen === 2) { w.gen2 = true; w.minY = dim === 'overworld' ? MIN_Y : 0; }
   w.grassMap = this.renderer.grassMap; w.foliageMap = this.renderer.foliageMap;
   w.listener = this;
   // 世界预设（原版 WorldPresets）：normal / flat / flat_all_dimensions / large_biomes / amplified /

@@ -184,7 +184,8 @@ class Game {
     this.genEpoch = (this.genEpoch || 0) + 1;
     setWorldFormat(gen2 ? 2 : 1);
     this.world = new World(seed32(seed));
-    if (gen2) { this.world.gen2 = true; this.world.minY = MIN_Y; this.world.seedStr = String(seed); this.genSetup(seed); }
+    this.world.seedStr = String(seed);
+    if (gen2) { this.world.gen2 = true; this.world.minY = MIN_Y; this.genSetup(seed); }
     this.world.grassMap = this.renderer.grassMap; this.world.foliageMap = this.renderer.foliageMap;
     this.world.listener = this;
     this.entities = []; this.blockEntities = new Map(); this.particles.list = [];

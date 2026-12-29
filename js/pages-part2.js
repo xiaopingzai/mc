@@ -324,17 +324,29 @@ layout(location=1) in vec2 a_uv;
 layout(location=2) in uvec2 a_tex;
 layout(location=3) in vec4 a_col;
 layout(location=4) in vec2 a_light;
-layout(location=5) in uint a_anim;
+layout(location=5) in uvec2 a_anim; // lo: frame count, hi: frametime ticks | 0x80 interpolate
 uniform mat4 u_vp; uniform mat4 u_model; uniform int u_sec; // u_sec: compact terrain section (anim in a_pos.w)
 uniform vec3 u_cam; uniform float u_tick; uniform vec3 u_lightOv; // x>=0: override sky/block
-out vec2 v_uv; flat out uint v_layer; flat out uint v_overlay; out vec4 v_col; out vec2 v_light; out float v_dist;
+out vec2 v_uv; flat out uint v_layer; flat out uint v_layer2; flat out float v_mix; flat out uint v_overlay; out vec4 v_col; out vec2 v_light; out float v_dist;
 void main(){
   vec4 wp = u_model * vec4(a_pos.xyz,1.0);
   gl_Position = u_vp * wp;
   v_uv = a_uv;
-  uint layer = a_tex.x;
-  uint anim = u_sec == 1 ? uint(a_pos.w * 65535.0 + 0.5) : a_anim;
-  if (anim > 0u) layer += uint(floor(u_tick / 2.0)) % anim;
+  uint baseLayer = a_tex.x;
+  uint packedAnim = u_sec == 1 ? uint(a_pos.w * 65535.0 + 0.5) : (a_anim.x | (a_anim.y << 8));
+  uint anim = packedAnim & 255u;
+  uint layer = baseLayer;
+  v_layer2 = baseLayer; v_mix = 0.0;
+  if (anim > 0u) {
+    uint ft = (packedAnim >> 8u) & 127u; if (ft == 0u) ft = 2u;
+    float pos = u_tick / float(ft);
+    uint idx = uint(floor(pos)) % anim;
+    layer = baseLayer + idx;
+    if ((packedAnim & 32768u) != 0u) {
+      v_layer2 = baseLayer + ((idx + 1u) % anim);
+      v_mix = fract(pos);
+    }
+  }
   v_layer = layer; v_overlay = a_tex.y;
   v_col = a_col;
   v_light = u_lightOv.z > 0.5 ? u_lightOv.xy : a_light;
@@ -348,7 +360,7 @@ uniform float u_day; uniform vec3 u_fogColor; uniform vec2 u_fog; uniform float 
 uniform float u_gamma; uniform vec3 u_nightTint; uniform vec3 u_ambient;
 uniform uint u_portalLayer; uniform sampler2D u_portalTex; uniform float u_time; uniform vec2 u_res;
 uniform sampler2D u_lightmap;
-in vec2 v_uv; flat in uint v_layer; flat in uint v_overlay; in vec4 v_col; in vec2 v_light; in float v_dist;
+in vec2 v_uv; flat in uint v_layer; flat in uint v_layer2; flat in float v_mix; flat in uint v_overlay; in vec4 v_col; in vec2 v_light; in float v_dist;
 out vec4 o;
 float bright(float x){ float a = x / (4.0 - 3.0 * x); float b = 1.0 - pow(1.0 - x, 3.0); return mix(a, b, u_gamma); }
 void main(){
@@ -367,6 +379,10 @@ void main(){
     return;
   }
   vec4 t = texture(u_tex, vec3(v_uv, float(v_layer)));
+  if (v_mix > 0.0 && v_layer2 != v_layer) {
+    vec4 t2 = texture(u_tex, vec3(v_uv, float(v_layer2)));
+    t = mix(t, t2, v_mix);
+  }
   vec3 c;
   uint ovl = v_overlay & 0x7fffu;
   if (v_overlay >= 0x8000u) t.a = 1.0; // 图形品质 流畅: leaves drawn solid
@@ -873,7 +889,7 @@ class Renderer {
     gl.enableVertexAttribArray(2); gl.vertexAttribIPointer(2, 2, gl.UNSIGNED_SHORT, VSTRIDE, 20);
     gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, VSTRIDE, 24);
     gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 2, gl.UNSIGNED_BYTE, true, VSTRIDE, 28);
-    gl.enableVertexAttribArray(5); gl.vertexAttribIPointer(5, 1, gl.UNSIGNED_BYTE, VSTRIDE, 30);
+    gl.enableVertexAttribArray(5); gl.vertexAttribIPointer(5, 2, gl.UNSIGNED_BYTE, VSTRIDE, 30);
   }
   // compact terrain sections (mesher.js compactVerts), starting at byte `base` of the bound buffer
   setupSectionAttribs(base = 0) {
@@ -3314,7 +3330,7 @@ class ShaderPack {
   // g = the surface class (by texture name)
   buildMaterials() {
     const gl = this.r.gl, m = new Uint8Array(4096 * 4);
-    const frames = (layer) => Math.max(1, ANIM_FRAMES[layer] || 1);
+    const frames = (layer) => Math.max(1, (ANIM_FRAMES[layer] || 0) & 255);
     const mark = (layer, v) => { if (layer == null || layer < 0) return; for (let i = 0, k = frames(layer); i < k; i++) m[(layer + i) * 4] = v; };
     const TILE_NAMES = [];
     for (const name in ASSETS.tiles) TILE_NAMES[ASSETS.tiles[name]] = name;
@@ -8546,7 +8562,7 @@ class UI {
     }
     // burning: two animated flames at the bottom corners of the view (vanilla screen fire)
     if (p.fire > 0 && !p.creative && !p.fireproof && g.perspective === 0 && !g.headInLava) {
-      const r = g.renderer, base = T('fire_1'), frames = ANIM_FRAMES[base] || 1, layer = base + (Math.floor(g.worldTime / 2) % frames);
+      const r = g.renderer, base = T('fire_1'), packedAnim = ANIM_FRAMES[base] || 0, frames = Math.max(1, packedAnim & 255), ft = ((packedAnim >> 8) & 127) || 2, layer = base + (Math.floor(g.worldTime / ft) % frames);
       const sz = Math.round(H * 0.62);
       c.globalAlpha = 0.9; c.imageSmoothingEnabled = false;
       for (const side of [-1, 1]) {
@@ -10232,7 +10248,8 @@ class Game {
     this.genEpoch = (this.genEpoch || 0) + 1;
     setWorldFormat(gen2 ? 2 : 1);
     this.world = new World(seed32(seed));
-    if (gen2) { this.world.gen2 = true; this.world.minY = MIN_Y; this.world.seedStr = String(seed); this.genSetup(seed); }
+    this.world.seedStr = String(seed);
+    if (gen2) { this.world.gen2 = true; this.world.minY = MIN_Y; this.genSetup(seed); }
     this.world.grassMap = this.renderer.grassMap; this.world.foliageMap = this.renderer.foliageMap;
     this.world.listener = this;
     this.entities = []; this.blockEntities = new Map(); this.particles.list = [];

@@ -7460,8 +7460,10 @@ const DIM_CN = { overworld: '主世界', nether: '下界', end: '末地' };
 
 Game.prototype.makeWorld = function (dim) {
   const w = new World(seed32(this.worldMeta ? this.worldMeta.seed : this.world.seed), dim);
+  // 当前世界的数字种子：旧版 256 世界也要记下来，种子地图 3D 才能判断“同种子显示真实存档 / 换种子走种子生成”
+  w.seedStr = String(this.worldMeta && this.worldMeta.seed != null ? this.worldMeta.seed : (this.world ? this.world.seed : 0));
   // gen-2 worlds: overworld and Nether come from the vanilla generator (the End keeps its own)
-  if ((dim === 'overworld' || dim === 'nether') && this.worldMeta && this.worldMeta.gen === 2) { w.gen2 = true; w.minY = dim === 'overworld' ? MIN_Y : 0; w.seedStr = String(this.worldMeta.seed); }
+  if ((dim === 'overworld' || dim === 'nether') && this.worldMeta && this.worldMeta.gen === 2) { w.gen2 = true; w.minY = dim === 'overworld' ? MIN_Y : 0; }
   w.grassMap = this.renderer.grassMap; w.foliageMap = this.renderer.foliageMap;
   w.listener = this;
   // 世界预设（原版 WorldPresets）：normal / flat / flat_all_dimensions / large_biomes / amplified /
@@ -26937,11 +26939,14 @@ const RPack = {
     const packs = (await this.all()).filter((p) => p.enabled);
     const base = this.base();
     if (window.ASSETS) {
-      if (!this._tilesBase) { this._tilesBase = Object.assign({}, ASSETS.tiles); this._animsBase = Object.assign({}, ASSETS.anims || {}); }
+      if (!window.ASSETS.animMeta) window.ASSETS.animMeta = {};
+      if (!this._tilesBase) { this._tilesBase = Object.assign({}, ASSETS.tiles); this._animsBase = Object.assign({}, ASSETS.anims || {}); this._animMetaBase = Object.assign({}, ASSETS.animMeta); }
       for (const k in ASSETS.tiles) if (!(k in this._tilesBase)) delete ASSETS.tiles[k];
       Object.assign(ASSETS.tiles, this._tilesBase);
       for (const k in ASSETS.anims) if (!(k in this._animsBase)) delete ASSETS.anims[k];
       Object.assign(ASSETS.anims, this._animsBase);
+      for (const k in ASSETS.animMeta) if (!(k in this._animMetaBase)) delete ASSETS.animMeta[k];
+      Object.assign(ASSETS.animMeta, this._animMetaBase);
     }
     const uiImages = {};
     const allLang = {}, sndFiles = {}, sndEvents = {}, fontGlyphs = {}, fontImages = {};
@@ -27026,6 +27031,8 @@ const RPack = {
             cap = Math.min(frames, maxF);
           }
           ASSETS.anims[ct.key] = cap > 1 ? cap : 0;
+          if (cap > 1) ASSETS.animMeta[ct.key] = { ft: ct.frametime == null ? (ct.key.indexOf('rp:') === 0 ? 1 : 2) : ct.frametime, interp: !!ct.interpolate };
+          else delete ASSETS.animMeta[ct.key];
           if (!(await ensureCv())) continue;
           let im; try { im = await this.decode(ct.blob); } catch (e) { skipped++; continue; }
           const srcFrames = ct.srcFrames || null;
@@ -27039,7 +27046,13 @@ const RPack = {
           drawn = true; replaced++;
         }
       }
-      if (p.anims && window.ASSETS) for (const k in p.anims) if (ASSETS.tiles[k] !== undefined && !(p.ctiles && p.ctiles.some((c) => c.key === k))) ASSETS.anims[k] = p.anims[k] || 0;
+      if (p.anims && window.ASSETS) for (const k in p.anims) if (ASSETS.tiles[k] !== undefined && !(p.ctiles && p.ctiles.some((c) => c.key === k))) {
+        const v = p.anims[k] || 0; ASSETS.anims[k] = v; if (!v) delete ASSETS.animMeta[k];
+      }
+      if (p.animMeta && window.ASSETS) for (const k in p.animMeta) if (ASSETS.tiles[k] !== undefined && ASSETS.anims[k]) {
+        const m = p.animMeta[k];
+        ASSETS.animMeta[k] = { ft: Math.max(1, Math.min(127, (m && m.ft) || 2)), interp: !!(m && m.interp) };
+      }
       if (p.overlay && p.overlay !== null) {
         if (!(await ensureCv())) continue;
         try { const o = await this.decode(p.overlay); cx.drawImage(o, 0, 0); drawn = true; replaced += (p.stats ? (p.stats.tex || 0) : (p.count || 0)); } catch (e) { skipped++; }
@@ -27467,7 +27480,8 @@ const RPack = {
       const en = P.mcmeta[pngPath]; if (!en) return null;
       const m = await this.zipJson(z, en); if (!m || !m.animation) return null;
       const a = m.animation;
-      return { frametime: a.frametime || 1, interpolate: !!a.interpolate, frames: Array.isArray(a.frames) ? a.frames : null };
+      const ft = Number(a.frametime);
+      return { frametime: Number.isFinite(ft) && ft >= 1 ? Math.min(127, Math.round(ft)) : 1, interpolate: !!a.interpolate, frames: Array.isArray(a.frames) ? a.frames : null };
     };
     const pngInfo = async (en) => {
       const b = await this.zipBytes(z, en); if (!b) return null;
@@ -27490,7 +27504,7 @@ const RPack = {
           const w = info.w || 16, h = info.h || 16;
           let frames = w > 0 ? Math.max(1, Math.floor(h / w)) : 1;
           if (srcFrames && srcFrames.length) frames = srcFrames.length;
-          ctilesMeta.push({ key: refKey, path: full, blob: new Blob([info.bytes], { type: 'image/png' }), frames, srcFrames: frames > 1 ? srcFrames : null });
+          ctilesMeta.push({ key: refKey, path: full, blob: new Blob([info.bytes], { type: 'image/png' }), frames, srcFrames: frames > 1 ? srcFrames : null, frametime: am ? am.frametime : 1, interpolate: !!(am && am.interpolate) });
         } else {
           const tiles = window.ASSETS.tiles;
           if (tiles[refKey] === undefined || seenTile[refKey]) continue;
@@ -27505,7 +27519,7 @@ const RPack = {
           }
           const maxF = (this._animsBase && this._animsBase[refKey]) || (((window.ASSETS.anims || {})[refKey]) || 1);
           const framesCap = Math.min(frames, Math.max(1, maxF));
-          tileFiles.push({ path: full, tile: tiles[refKey], tileKey: refKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null });
+          tileFiles.push({ path: full, tile: tiles[refKey], tileKey: refKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null, frametime: am ? am.frametime : null, interpolate: !!(am && am.interpolate) });
         }
       }
       // 2a-p) 粒子贴图：textures/particle/<名>.png（旧版 particles/）→ 图集里的 p_<名> 图块
@@ -27522,7 +27536,7 @@ const RPack = {
             const maxF = (this._animsBase && this._animsBase[pkey]) || (((window.ASSETS.anims || {})[pkey]) || 1);
             const framesCap = Math.min(frames, Math.max(1, maxF));
             seenTile[pkey] = true; particleTiles++;
-            tileFiles.push({ path: full, tile: ptiles[pkey], tileKey: pkey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null });
+            tileFiles.push({ path: full, tile: ptiles[pkey], tileKey: pkey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null, frametime: am ? am.frametime : null, interpolate: !!(am && am.interpolate) });
           }
         }
       }
@@ -27544,7 +27558,7 @@ const RPack = {
               const maxF = (this._animsBase && this._animsBase[tileKey]) || (((window.ASSETS.anims || {})[tileKey]) || 1);
               const framesCap = Math.min(frames, Math.max(1, maxF));
               // 避免同一图块被多张路径重复覆盖：保持 zip 中靠前/靠后一致，这里按出现顺序后到的忽略
-              if (!seenTile[tileKey]) { seenTile[tileKey] = true; tileFiles.push({ path: full, tile: k, tileKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null }); }
+              if (!seenTile[tileKey]) { seenTile[tileKey] = true; tileFiles.push({ path: full, tile: k, tileKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null, frametime: am ? am.frametime : null, interpolate: !!(am && am.interpolate) }); }
             }
           }
         }
@@ -27557,11 +27571,17 @@ const RPack = {
     }
     if (tileFiles.length || ctilesMeta.length) prog('textures', texFiles.length, texFiles.length);
     // 3) 动画表（已有图块）
-    const anims = {}; let animCount = 0;
+    const anims = {}, animMeta = {}; let animCount = 0;
     for (const f of tileFiles) {
       const baseAnim = this._animsBase && this._animsBase[f.tileKey] ? this._animsBase[f.tileKey] : 0;
-      if (f.frames > 1) { anims[f.tileKey] = f.frames; animCount++; }
-      else if (baseAnim) { anims[f.tileKey] = 0; }
+      if (f.frames > 1) {
+        anims[f.tileKey] = f.frames; animCount++;
+        animMeta[f.tileKey] = { ft: f.frametime == null ? 2 : f.frametime, interp: !!f.interpolate };
+      } else if (baseAnim) { anims[f.tileKey] = 0; }
+    }
+    for (const ct of ctilesMeta) {
+      if (!ct || !ct.key || !(ct.frames > 1)) continue;
+      animMeta[ct.key] = { ft: ct.frametime == null ? (ct.key.indexOf('rp:') === 0 ? 1 : 2) : ct.frametime, interp: !!ct.interpolate };
     }
     // 4) 覆盖图
     let overlay = null;
@@ -27657,7 +27677,7 @@ const RPack = {
       font: fontGlyphs, particle: particleTiles, format: packFormat, unsupported };
     const langKeys = langs && langs.zh_cn ? Object.keys(langs.zh_cn).length : 0;
     const total = tileFiles.length + ctilesMeta.length + uiCount + snd.length + (vm ? (vm.count || 0) : 0) + langKeys + (fontGlyphs ? 1 : 0);
-    return { vm, overlay, tileFiles, ctiles: ctilesMeta, anims: Object.keys(anims).length ? anims : null, images: uiCount ? images : null,
+    return { vm, overlay, tileFiles, ctiles: ctilesMeta, anims: Object.keys(anims).length ? anims : null, animMeta: Object.keys(animMeta).length ? animMeta : null, images: uiCount ? images : null,
       snd: snd.length ? snd : null, sndEvents: Object.keys(sndEvents).length ? sndEvents : null, langs, fonts: fontData, iconData, packDesc, packFormat,
       meta, stats, total, modelErr, hadContent: !!(P.counts.png || P.counts.models || P.counts.bs || P.counts.sound || P.counts.lang || fontData || particleTiles) };
   },
@@ -27822,7 +27842,7 @@ const RPack = {
       model: pureModel, enabled: true, changed: Date.now(), count: data.total, stats,
       ord: Date.now(),
       ctiles: data.ctiles && data.ctiles.length ? data.ctiles : null,
-      anims: data.anims || null, images: data.images || null,
+      anims: data.anims || null, animMeta: data.animMeta || null, images: data.images || null,
       snd: data.snd || null, sndEvents: data.sndEvents || null, lang: data.langs || null, font: data.fonts || null,
       packDesc: data.packDesc || '', packFormat: data.packFormat || 0, desc,
       iconData: data.iconData || baseRec.iconData || '',
@@ -52595,11 +52615,14 @@ class Seed3DStream {
     if (typeof VBIOME !== 'undefined' && (!VBIOME.length) && typeof initVanillaBiomes === 'function' && this.game.renderer) {
       try { initVanillaBiomes(this.game.renderer.grassMap, this.game.renderer.foliageMap); } catch (e) { }
     }
+    const gw0 = this.game.world;
+    this.legacyGen = !!(this.game.state === 'play' && gw0 && !gw0.gen2 && !gw0.flat && !gw0.voidWorld && !gw0.flatAll);
     const w = new World(seed32(this.seedStr), this.dim);
     w.seedStr = this.seedStr;
-    w.gen2 = this.dim !== 'end'; // 末地不走原版噪声生成器（与游戏本体一致，用 World.generateEnd）
+    // 旧版 256 高度世界走本地旧生成器（World.generate，每维高度 0..255/127）；1.18+ 仍走 worker 生成器
+    w.gen2 = !this.legacyGen && this.dim !== 'end'; // 末地不走原版噪声生成器（与游戏本体一致，用 World.generateEnd）
     w.dim = this.dim; w.hasSky = this.dim === 'overworld';
-    w.minY = this.dim === 'overworld' ? -64 : 0;
+    w.minY = (!this.legacyGen && this.dim === 'overworld') ? -64 : 0;
     w.structures = true; w.flat = false; w.voidWorld = false;
     w.proto = new Map(); w.chunks = new Map();
     w.grassMap = this.game.renderer && this.game.renderer.grassMap;
@@ -52751,7 +52774,7 @@ class Seed3DStream {
     }
   }
   update(ui) {
-    if (this.dim === 'end') { this.updateEnd(); return; }
+    if (this.legacyGen || this.dim === 'end') { this.updateEnd(); return; }
     const scr = this.screen, R = scr.R, pool = this.pool();
     if (!pool || !this.world) return;
     const ppb = scr.ppb, lod = l3LodForPpb(ppb), touch = scr.touchUI();
@@ -52905,13 +52928,25 @@ class SeedMapScreen extends MenuScreen {
     if (g.state === 'play' && g.world && g.world.fixedBiome) return String(g.world.fixedBiome);
     return '';
   }
-  seed3DAllowed() { return HEIGHT >= 384; }
-  // 游玩中当前世界若不是 gen2 噪声世界（超平坦 / 虚空 / 全维度超平坦 / 旧版 / 末地），3D 直接展示当前世界真实区块
+  // 旧版 gen1（256 高度）普通世界也允许按种子 3D：用本地旧生成器（每维 0..255/127），不再只支持 1.18+ 的 384 高度
+  legacyWorldMode() {
+    const g = this.game, gw = g && g.world;
+    return !!(g && g.state === 'play' && gw && !gw.gen2 && !gw.flat && !gw.voidWorld && !gw.flatAll);
+  }
+  seed3DAllowed() {
+    if (this.legacyWorldMode()) return true;
+    const g = this.game, gw = g && g.world;
+    if (g && g.state === 'play' && gw && !gw.gen2) return false; // 超平坦 / 虚空 / 全维度超平坦旧格式仍只展示当前世界
+    return HEIGHT >= 384;
+  }
+  // 游玩中当前世界是超平坦 / 虚空 / 全维度超平坦，或旧版同种子同维度时，3D 直接展示当前世界真实区块
   directGame3D() {
     const g = this.game;
     if (!(g && g.state === 'play' && g.world && (g.dim || 'overworld') === this.dim)) return false;
     const gw = g.world;
-    return !!(gw.flat || gw.voidWorld || gw.flatAll || !gw.gen2 || !this.seed3DAllowed());
+    if (gw.flat || gw.voidWorld || gw.flatAll) return true;
+    if (!gw.gen2) return !!gw.seedStr && String(gw.seedStr) === String(this.seedNum);
+    return !this.seed3DAllowed();
   }
   panPadRects() {
     const R = this.R, bs = Math.round(Math.max(18, Math.min(28, Math.min(R.w, R.h) * 0.09))), gp = 2;
@@ -53028,7 +53063,7 @@ class SeedMapScreen extends MenuScreen {
   }
   // 3D 缩放范围：主世界/末地可缩到约 1600 格宽（远景用原版贴图粗粒度 LOD 补全）；下界 / 超平坦等仍由真实区块直接铺，缩到底回 2D
   min3dPpb() {
-    if (this.dim === 'nether' || this.directGame3D() || !this.seed3DAllowed()) return Math.max(0.6, this.R.w / 320);
+    if (this.dim === 'nether' || this.directGame3D() || !this.seed3DAllowed() || this.legacyWorldMode() || (this.seedStream && this.seedStream.legacyGen)) return Math.max(0.6, this.R.w / 320);
     return Math.max(0.06, this.R.w / 1600);
   }
   enter3DFrom2D(auto) {
@@ -53564,7 +53599,7 @@ class SeedMapScreen extends MenuScreen {
   }
   tickFar3D(ui, stream) {
     const live = this.live3d; if (!live) return;
-    if (this.directGame3D() || !this.seed3DAllowed() || (this.dim !== 'overworld' && this.dim !== 'end')) { live.farOn = false; return; }
+    if (this.directGame3D() || !this.seed3DAllowed() || this.legacyWorldMode() || (stream && stream.legacyGen) || (this.dim !== 'overworld' && this.dim !== 'end')) { live.farOn = false; return; }
     const d = this.farDesired(this.R, stream);
     this.farWantedKey = d ? d.key : '';
     if (!d) { if (live.far) live.farOn = false; return; }

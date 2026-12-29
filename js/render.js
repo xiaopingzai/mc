@@ -8,17 +8,29 @@ layout(location=1) in vec2 a_uv;
 layout(location=2) in uvec2 a_tex;
 layout(location=3) in vec4 a_col;
 layout(location=4) in vec2 a_light;
-layout(location=5) in uint a_anim;
+layout(location=5) in uvec2 a_anim; // lo: frame count, hi: frametime ticks | 0x80 interpolate
 uniform mat4 u_vp; uniform mat4 u_model; uniform int u_sec; // u_sec: compact terrain section (anim in a_pos.w)
 uniform vec3 u_cam; uniform float u_tick; uniform vec3 u_lightOv; // x>=0: override sky/block
-out vec2 v_uv; flat out uint v_layer; flat out uint v_overlay; out vec4 v_col; out vec2 v_light; out float v_dist;
+out vec2 v_uv; flat out uint v_layer; flat out uint v_layer2; flat out float v_mix; flat out uint v_overlay; out vec4 v_col; out vec2 v_light; out float v_dist;
 void main(){
   vec4 wp = u_model * vec4(a_pos.xyz,1.0);
   gl_Position = u_vp * wp;
   v_uv = a_uv;
-  uint layer = a_tex.x;
-  uint anim = u_sec == 1 ? uint(a_pos.w * 65535.0 + 0.5) : a_anim;
-  if (anim > 0u) layer += uint(floor(u_tick / 2.0)) % anim;
+  uint baseLayer = a_tex.x;
+  uint packedAnim = u_sec == 1 ? uint(a_pos.w * 65535.0 + 0.5) : (a_anim.x | (a_anim.y << 8));
+  uint anim = packedAnim & 255u;
+  uint layer = baseLayer;
+  v_layer2 = baseLayer; v_mix = 0.0;
+  if (anim > 0u) {
+    uint ft = (packedAnim >> 8u) & 127u; if (ft == 0u) ft = 2u;
+    float pos = u_tick / float(ft);
+    uint idx = uint(floor(pos)) % anim;
+    layer = baseLayer + idx;
+    if ((packedAnim & 32768u) != 0u) {
+      v_layer2 = baseLayer + ((idx + 1u) % anim);
+      v_mix = fract(pos);
+    }
+  }
   v_layer = layer; v_overlay = a_tex.y;
   v_col = a_col;
   v_light = u_lightOv.z > 0.5 ? u_lightOv.xy : a_light;
@@ -32,7 +44,7 @@ uniform float u_day; uniform vec3 u_fogColor; uniform vec2 u_fog; uniform float 
 uniform float u_gamma; uniform vec3 u_nightTint; uniform vec3 u_ambient;
 uniform uint u_portalLayer; uniform sampler2D u_portalTex; uniform float u_time; uniform vec2 u_res;
 uniform sampler2D u_lightmap;
-in vec2 v_uv; flat in uint v_layer; flat in uint v_overlay; in vec4 v_col; in vec2 v_light; in float v_dist;
+in vec2 v_uv; flat in uint v_layer; flat in uint v_layer2; flat in float v_mix; flat in uint v_overlay; in vec4 v_col; in vec2 v_light; in float v_dist;
 out vec4 o;
 float bright(float x){ float a = x / (4.0 - 3.0 * x); float b = 1.0 - pow(1.0 - x, 3.0); return mix(a, b, u_gamma); }
 void main(){
@@ -51,6 +63,10 @@ void main(){
     return;
   }
   vec4 t = texture(u_tex, vec3(v_uv, float(v_layer)));
+  if (v_mix > 0.0 && v_layer2 != v_layer) {
+    vec4 t2 = texture(u_tex, vec3(v_uv, float(v_layer2)));
+    t = mix(t, t2, v_mix);
+  }
   vec3 c;
   uint ovl = v_overlay & 0x7fffu;
   if (v_overlay >= 0x8000u) t.a = 1.0; // 图形品质 流畅: leaves drawn solid
@@ -557,7 +573,7 @@ class Renderer {
     gl.enableVertexAttribArray(2); gl.vertexAttribIPointer(2, 2, gl.UNSIGNED_SHORT, VSTRIDE, 20);
     gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, VSTRIDE, 24);
     gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 2, gl.UNSIGNED_BYTE, true, VSTRIDE, 28);
-    gl.enableVertexAttribArray(5); gl.vertexAttribIPointer(5, 1, gl.UNSIGNED_BYTE, VSTRIDE, 30);
+    gl.enableVertexAttribArray(5); gl.vertexAttribIPointer(5, 2, gl.UNSIGNED_BYTE, VSTRIDE, 30);
   }
   // compact terrain sections (mesher.js compactVerts), starting at byte `base` of the bound buffer
   setupSectionAttribs(base = 0) {

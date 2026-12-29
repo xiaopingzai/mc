@@ -609,11 +609,14 @@ const RPack = {
     const packs = (await this.all()).filter((p) => p.enabled);
     const base = this.base();
     if (window.ASSETS) {
-      if (!this._tilesBase) { this._tilesBase = Object.assign({}, ASSETS.tiles); this._animsBase = Object.assign({}, ASSETS.anims || {}); }
+      if (!window.ASSETS.animMeta) window.ASSETS.animMeta = {};
+      if (!this._tilesBase) { this._tilesBase = Object.assign({}, ASSETS.tiles); this._animsBase = Object.assign({}, ASSETS.anims || {}); this._animMetaBase = Object.assign({}, ASSETS.animMeta); }
       for (const k in ASSETS.tiles) if (!(k in this._tilesBase)) delete ASSETS.tiles[k];
       Object.assign(ASSETS.tiles, this._tilesBase);
       for (const k in ASSETS.anims) if (!(k in this._animsBase)) delete ASSETS.anims[k];
       Object.assign(ASSETS.anims, this._animsBase);
+      for (const k in ASSETS.animMeta) if (!(k in this._animMetaBase)) delete ASSETS.animMeta[k];
+      Object.assign(ASSETS.animMeta, this._animMetaBase);
     }
     const uiImages = {};
     const allLang = {}, sndFiles = {}, sndEvents = {}, fontGlyphs = {}, fontImages = {};
@@ -698,6 +701,8 @@ const RPack = {
             cap = Math.min(frames, maxF);
           }
           ASSETS.anims[ct.key] = cap > 1 ? cap : 0;
+          if (cap > 1) ASSETS.animMeta[ct.key] = { ft: ct.frametime == null ? (ct.key.indexOf('rp:') === 0 ? 1 : 2) : ct.frametime, interp: !!ct.interpolate };
+          else delete ASSETS.animMeta[ct.key];
           if (!(await ensureCv())) continue;
           let im; try { im = await this.decode(ct.blob); } catch (e) { skipped++; continue; }
           const srcFrames = ct.srcFrames || null;
@@ -711,7 +716,13 @@ const RPack = {
           drawn = true; replaced++;
         }
       }
-      if (p.anims && window.ASSETS) for (const k in p.anims) if (ASSETS.tiles[k] !== undefined && !(p.ctiles && p.ctiles.some((c) => c.key === k))) ASSETS.anims[k] = p.anims[k] || 0;
+      if (p.anims && window.ASSETS) for (const k in p.anims) if (ASSETS.tiles[k] !== undefined && !(p.ctiles && p.ctiles.some((c) => c.key === k))) {
+        const v = p.anims[k] || 0; ASSETS.anims[k] = v; if (!v) delete ASSETS.animMeta[k];
+      }
+      if (p.animMeta && window.ASSETS) for (const k in p.animMeta) if (ASSETS.tiles[k] !== undefined && ASSETS.anims[k]) {
+        const m = p.animMeta[k];
+        ASSETS.animMeta[k] = { ft: Math.max(1, Math.min(127, (m && m.ft) || 2)), interp: !!(m && m.interp) };
+      }
       if (p.overlay && p.overlay !== null) {
         if (!(await ensureCv())) continue;
         try { const o = await this.decode(p.overlay); cx.drawImage(o, 0, 0); drawn = true; replaced += (p.stats ? (p.stats.tex || 0) : (p.count || 0)); } catch (e) { skipped++; }
@@ -1139,7 +1150,8 @@ const RPack = {
       const en = P.mcmeta[pngPath]; if (!en) return null;
       const m = await this.zipJson(z, en); if (!m || !m.animation) return null;
       const a = m.animation;
-      return { frametime: a.frametime || 1, interpolate: !!a.interpolate, frames: Array.isArray(a.frames) ? a.frames : null };
+      const ft = Number(a.frametime);
+      return { frametime: Number.isFinite(ft) && ft >= 1 ? Math.min(127, Math.round(ft)) : 1, interpolate: !!a.interpolate, frames: Array.isArray(a.frames) ? a.frames : null };
     };
     const pngInfo = async (en) => {
       const b = await this.zipBytes(z, en); if (!b) return null;
@@ -1162,7 +1174,7 @@ const RPack = {
           const w = info.w || 16, h = info.h || 16;
           let frames = w > 0 ? Math.max(1, Math.floor(h / w)) : 1;
           if (srcFrames && srcFrames.length) frames = srcFrames.length;
-          ctilesMeta.push({ key: refKey, path: full, blob: new Blob([info.bytes], { type: 'image/png' }), frames, srcFrames: frames > 1 ? srcFrames : null });
+          ctilesMeta.push({ key: refKey, path: full, blob: new Blob([info.bytes], { type: 'image/png' }), frames, srcFrames: frames > 1 ? srcFrames : null, frametime: am ? am.frametime : 1, interpolate: !!(am && am.interpolate) });
         } else {
           const tiles = window.ASSETS.tiles;
           if (tiles[refKey] === undefined || seenTile[refKey]) continue;
@@ -1177,7 +1189,7 @@ const RPack = {
           }
           const maxF = (this._animsBase && this._animsBase[refKey]) || (((window.ASSETS.anims || {})[refKey]) || 1);
           const framesCap = Math.min(frames, Math.max(1, maxF));
-          tileFiles.push({ path: full, tile: tiles[refKey], tileKey: refKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null });
+          tileFiles.push({ path: full, tile: tiles[refKey], tileKey: refKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null, frametime: am ? am.frametime : null, interpolate: !!(am && am.interpolate) });
         }
       }
       // 2a-p) 粒子贴图：textures/particle/<名>.png（旧版 particles/）→ 图集里的 p_<名> 图块
@@ -1194,7 +1206,7 @@ const RPack = {
             const maxF = (this._animsBase && this._animsBase[pkey]) || (((window.ASSETS.anims || {})[pkey]) || 1);
             const framesCap = Math.min(frames, Math.max(1, maxF));
             seenTile[pkey] = true; particleTiles++;
-            tileFiles.push({ path: full, tile: ptiles[pkey], tileKey: pkey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null });
+            tileFiles.push({ path: full, tile: ptiles[pkey], tileKey: pkey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null, frametime: am ? am.frametime : null, interpolate: !!(am && am.interpolate) });
           }
         }
       }
@@ -1216,7 +1228,7 @@ const RPack = {
               const maxF = (this._animsBase && this._animsBase[tileKey]) || (((window.ASSETS.anims || {})[tileKey]) || 1);
               const framesCap = Math.min(frames, Math.max(1, maxF));
               // 避免同一图块被多张路径重复覆盖：保持 zip 中靠前/靠后一致，这里按出现顺序后到的忽略
-              if (!seenTile[tileKey]) { seenTile[tileKey] = true; tileFiles.push({ path: full, tile: k, tileKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null }); }
+              if (!seenTile[tileKey]) { seenTile[tileKey] = true; tileFiles.push({ path: full, tile: k, tileKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null, frametime: am ? am.frametime : null, interpolate: !!(am && am.interpolate) }); }
             }
           }
         }
@@ -1229,11 +1241,17 @@ const RPack = {
     }
     if (tileFiles.length || ctilesMeta.length) prog('textures', texFiles.length, texFiles.length);
     // 3) 动画表（已有图块）
-    const anims = {}; let animCount = 0;
+    const anims = {}, animMeta = {}; let animCount = 0;
     for (const f of tileFiles) {
       const baseAnim = this._animsBase && this._animsBase[f.tileKey] ? this._animsBase[f.tileKey] : 0;
-      if (f.frames > 1) { anims[f.tileKey] = f.frames; animCount++; }
-      else if (baseAnim) { anims[f.tileKey] = 0; }
+      if (f.frames > 1) {
+        anims[f.tileKey] = f.frames; animCount++;
+        animMeta[f.tileKey] = { ft: f.frametime == null ? 2 : f.frametime, interp: !!f.interpolate };
+      } else if (baseAnim) { anims[f.tileKey] = 0; }
+    }
+    for (const ct of ctilesMeta) {
+      if (!ct || !ct.key || !(ct.frames > 1)) continue;
+      animMeta[ct.key] = { ft: ct.frametime == null ? (ct.key.indexOf('rp:') === 0 ? 1 : 2) : ct.frametime, interp: !!ct.interpolate };
     }
     // 4) 覆盖图
     let overlay = null;
@@ -1329,7 +1347,7 @@ const RPack = {
       font: fontGlyphs, particle: particleTiles, format: packFormat, unsupported };
     const langKeys = langs && langs.zh_cn ? Object.keys(langs.zh_cn).length : 0;
     const total = tileFiles.length + ctilesMeta.length + uiCount + snd.length + (vm ? (vm.count || 0) : 0) + langKeys + (fontGlyphs ? 1 : 0);
-    return { vm, overlay, tileFiles, ctiles: ctilesMeta, anims: Object.keys(anims).length ? anims : null, images: uiCount ? images : null,
+    return { vm, overlay, tileFiles, ctiles: ctilesMeta, anims: Object.keys(anims).length ? anims : null, animMeta: Object.keys(animMeta).length ? animMeta : null, images: uiCount ? images : null,
       snd: snd.length ? snd : null, sndEvents: Object.keys(sndEvents).length ? sndEvents : null, langs, fonts: fontData, iconData, packDesc, packFormat,
       meta, stats, total, modelErr, hadContent: !!(P.counts.png || P.counts.models || P.counts.bs || P.counts.sound || P.counts.lang || fontData || particleTiles) };
   },
@@ -1494,7 +1512,7 @@ const RPack = {
       model: pureModel, enabled: true, changed: Date.now(), count: data.total, stats,
       ord: Date.now(),
       ctiles: data.ctiles && data.ctiles.length ? data.ctiles : null,
-      anims: data.anims || null, images: data.images || null,
+      anims: data.anims || null, animMeta: data.animMeta || null, images: data.images || null,
       snd: data.snd || null, sndEvents: data.sndEvents || null, lang: data.langs || null, font: data.fonts || null,
       packDesc: data.packDesc || '', packFormat: data.packFormat || 0, desc,
       iconData: data.iconData || baseRec.iconData || '',

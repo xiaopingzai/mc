@@ -1623,7 +1623,7 @@ class UI {
     }
     // burning: two animated flames at the bottom corners of the view (vanilla screen fire)
     if (p.fire > 0 && !p.creative && !p.fireproof && g.perspective === 0 && !g.headInLava) {
-      const r = g.renderer, base = T('fire_1'), frames = ANIM_FRAMES[base] || 1, layer = base + (Math.floor(g.worldTime / 2) % frames);
+      const r = g.renderer, base = T('fire_1'), packedAnim = ANIM_FRAMES[base] || 0, frames = Math.max(1, packedAnim & 255), ft = ((packedAnim >> 8) & 127) || 2, layer = base + (Math.floor(g.worldTime / ft) % frames);
       const sz = Math.round(H * 0.62);
       c.globalAlpha = 0.9; c.imageSmoothingEnabled = false;
       for (const side of [-1, 1]) {
