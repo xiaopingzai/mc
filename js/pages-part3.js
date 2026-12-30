@@ -24229,7 +24229,10 @@ CMD_RUN.execute = function (ctx, a) {
       const p = cmdBlockPos(bctx(c), st.pos[0], st.pos[1], st.pos[2]);
       const be = exeBlockEntity(g, p[0], p[1], p[2]);
       if (!be) cmdFail('这个位置没有方块实体数据（不是箱子、命令方块之类）');
-      exeSetPath(be, st.path, v);
+      const sp = String(st.path || '').trim();
+      if (/^Items(?=$|[.\[])/.test(sp) && typeof globalThis.blockDataView === 'function') {
+        const view = globalThis.blockDataView(be); exeSetPath(view, sp, v); globalThis.blockDataApply(be, view, 'Items');
+      } else exeSetPath(be, sp, v);
       return;
     }
     if (st.type === 'entity') {
@@ -24487,7 +24490,7 @@ CMD_RUN.execute = function (ctx, a) {
         if (src === 'block') {
           if (a[i + 4] === undefined) cmdFail('/execute ' + w + ' data block <x> <y> <z> <路径>');
           const xs = [a[i + 1], a[i + 2], a[i + 3]], path = a[i + 4]; i += 5;
-          list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); const root = exeBlockEntity(g, p[0], p[1], p[2]); const ok = !!root && exeGetPath(root, path).found; return neg ? !ok : ok; });
+          list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); let root = exeBlockEntity(g, p[0], p[1], p[2]); if (root && typeof globalThis.blockDataView === 'function') root = globalThis.blockDataView(root); const ok = !!root && exeGetPath(root, path).found; return neg ? !ok : ok; });
         } else if (src === 'entity') {
           const sel = a[i + 1], path = a[i + 2]; if (!sel || !path) cmdFail('/execute ' + w + ' data entity <目标> <路径>'); i += 3;
           list = list.filter((c) => { const e = targetsOf(c, sel)[0]; if (!e) return false; const ok = exeGetPath(exeEntityData(g, e), path).found; return neg ? !ok : ok; });
@@ -25116,6 +25119,59 @@ CMD_RUN.team = function (ctx, a) {
   cmdFail('用法：/team add|remove|empty|join|leave|list|modify …');
 };
 
+// ---- 方块容器数据视图：内部 slots → 原版 Items [{Slot,id,count}]（兼容旧 slots 路径） ----
+const blockSlotsOf = (be) => {
+  if (!be || typeof be !== 'object') return null;
+  if (Array.isArray(be.slots)) return be.slots;
+  if (be.type === 'furnace') return [be.input || null, be.fuel || null, be.output || null];
+  return null;
+};
+const blockSlotsApply = (be, arr) => {
+  if (Array.isArray(be.slots)) { be.slots = arr; return; }
+  if (be.type === 'furnace') { be.input = arr[0] || null; be.fuel = arr[1] || null; be.output = arr[2] || null; }
+};
+const blockDataView = (be) => {
+  const arr = blockSlotsOf(be); if (!arr) return be;
+  const v = {};
+  for (const k in be) { if (k === 'slots' || k === 'Items' || k === 'input' || k === 'fuel' || k === 'output') continue; v[k] = be[k]; }
+  Object.defineProperty(v, 'slots', { value: Array.isArray(be.slots) ? be.slots : arr.slice(), enumerable: false, writable: true, configurable: true });
+  v.Items = [];
+  for (let i = 0; i < arr.length; i++) {
+    const st = arr[i]; if (!st || ITEMS[st.id] === undefined) continue;
+    v.Items.push({ Slot: i, id: 'minecraft:' + ITEMS[st.id].key, count: st.count });
+  }
+  return v;
+};
+const blockDataApply = (be, view, changedRoot) => {
+  if (!be || !view || typeof view !== 'object') return;
+  for (const k in view) { if (k === 'slots' || k === 'Items') continue; be[k] = view[k]; }
+  if (changedRoot === 'slots') { if (Array.isArray(view.slots)) blockSlotsApply(be, view.slots); return; }
+  if (changedRoot === 'Items' || (changedRoot == null && Array.isArray(view.Items))) {
+    const oldSlots = blockSlotsOf(be) || [], items = Array.isArray(view.Items) ? view.Items : [];
+    let maxSlot = -1;
+    for (const it of items) { if (it && Number.isFinite(+it.Slot)) maxSlot = Math.max(maxSlot, Math.floor(+it.Slot)); }
+    let n = Math.min(256, Math.max(oldSlots.length || 27, maxSlot + 1));
+    if (be.type === 'furnace') n = 3;
+    const slots = new Array(n).fill(null);
+    for (const it of items) {
+      if (!it || typeof it !== 'object') continue;
+      const slot = Math.floor(+it.Slot); if (!(slot >= 0 && slot < n)) continue;
+      const idRaw = String(it.id != null ? it.id : (it.Id != null ? it.Id : '')).replace(/^minecraft:/i, '').toLowerCase();
+      const id = ITEM_KEY[idRaw]; if (id === undefined) continue;
+      const cntRaw = it.count != null ? it.count : (it.Count != null ? it.Count : 1);
+      const count = Math.max(1, Math.min(6400, Math.floor(Number(cntRaw) || 1)));
+      const old = oldSlots[slot];
+      let st;
+      if (old && ITEMS[old.id] && ITEMS[old.id].key === idRaw) st = Object.assign({}, old, { count });
+      else st = { id, count, dmg: 0 };
+      slots[slot] = st;
+    }
+    blockSlotsApply(be, slots);
+  }
+};
+globalThis.blockDataView = blockDataView;
+globalThis.blockDataApply = blockDataApply;
+
 // ---- /data ----
 CMD_RUN.data = function (ctx, a) {
   const g = this, act = a[0];
@@ -25144,7 +25200,7 @@ CMD_RUN.data = function (ctx, a) {
     if (kind === 'block') {
       if (words.length < 4) cmdFail('/data modify … from block 需要坐标');
       const [x, y, z] = cmdBlockPos(ctx, words[1], words[2], words[3]);
-      return getPath(blockAt(x, y, z), words.slice(4).join(' '));
+      return getPath(blockDataView(blockAt(x, y, z)), words.slice(4).join(' '));
     }
     if (kind === 'storage') {
       const id = objName(words[1]);
@@ -25155,14 +25211,14 @@ CMD_RUN.data = function (ctx, a) {
   if (act === 'get') {
     const kind = a[1], src = a[2], path = a.slice(3).join(' ');
     if (kind === 'entity') { const e = cmdTargets(ctx, src)[0]; if (!e) cmdFail('未找到实体'); const d = entityData(g, e), v = path ? getPath(d, path) : d; ctx.say(fmtData(v), '#FFFFFF', true); return; }
-    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); let be = g.blockEntities && g.blockEntities.get(x + ',' + y + ',' + z); if (!be) { const bid = g.world ? g.world.getBlock(x, y, z) : 0; be = { id: BLOCKS[bid] ? BLOCKS[bid].key : 'air', meta: g.world ? g.world.getMeta(x, y, z) : 0 }; } const v = a[5] ? getPath(be, a.slice(5).join(' ')) : be; ctx.say(fmtData(v), '#FFFFFF', true); return; }
+    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); let be = g.blockEntities && g.blockEntities.get(x + ',' + y + ',' + z); if (!be) { const bid = g.world ? g.world.getBlock(x, y, z) : 0; be = { id: BLOCKS[bid] ? BLOCKS[bid].key : 'air', meta: g.world ? g.world.getMeta(x, y, z) : 0 }; } const view = blockDataView(be); const v = a[5] ? getPath(view, a.slice(5).join(' ')) : view; ctx.say(fmtData(v), '#FFFFFF', true); return; }
     if (kind === 'storage') { const v = a[3] ? getPath(g.dataStorage && g.dataStorage[objName(a[2])] || {}, a.slice(3).join(' ')) : (g.dataStorage && g.dataStorage[objName(a[2])] || {}); ctx.say(fmtData(v), '#FFFFFF', true); return; }
     cmdFail('用法：/data get entity|block|storage …');
   }
   if (act === 'merge') {
     const kind = a[1], src = a[2], val = snbt(a.slice(kind === 'block' ? 5 : 3).join(' '));
     if (kind === 'entity') { const e = cmdTargets(ctx, src)[0]; if (!e) cmdFail('未找到实体'); applyEntity(g, e, val); ctx.say('已合并实体数据'); return; }
-    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); const be = blockEntityAt(x, y, z); Object.assign(be, val); ctx.say('已合并方块数据'); return; }
+    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); const be = blockEntityAt(x, y, z); const view = blockDataView(be); Object.assign(view, val); const ch = val && Array.isArray(val.Items) ? 'Items' : (val && Array.isArray(val.slots) ? 'slots' : null); blockDataApply(be, view, ch); ctx.say('已合并方块数据'); return; }
     if (kind === 'storage') { const id = objName(a[2]); (g.dataStorage = g.dataStorage || {})[id] = Object.assign(g.dataStorage[id] || {}, val); ctx.say('已合并存储数据'); return; }
     cmdFail('用法：/data merge entity|block|storage …');
   }
@@ -25193,7 +25249,9 @@ CMD_RUN.data = function (ctx, a) {
     if (kind === 'block') {
       const [x, y, z] = cmdBlockPos(ctx, src[0], src[1], src[2]);
       const be = blockEntityAt(x, y, z);
-      if (!dataMutate(be, parts, op, val, insIdx)) cmdFail('无法修改方块数据路径「' + path + '」');
+      const view = blockDataView(be);
+      if (!dataMutate(view, parts, op, val, insIdx)) cmdFail('无法修改方块数据路径「' + path + '」');
+      blockDataApply(be, view, parts[0]);
       ctx.say('已修改方块数据'); return;
     }
     if (kind === 'storage') {
@@ -26749,7 +26807,7 @@ const RPack = {
   // 只扫描 zip 目录，把所有原版能识别的文件分类；真正的 JSON/PNG 在 buildPackData 里按需解压
   async parsePackZip(buf, onProgress) {
     const z = this.zipOpen(buf);
-    const P = { z, entries: z.entries, metaEn: null, iconEn: null, soundsJsonEn: null, texMap: {}, texLookup: {}, mcmeta: {}, bs: {}, models: {}, sndFiles: {}, langFiles: {}, fontFiles: {}, particleFiles: {},
+    const P = { z, entries: z.entries, metaEn: null, iconEn: null, soundsJsonEn: null, texMap: {}, texLookup: {}, mcmeta: {}, bs: {}, models: {}, sndFiles: {}, langFiles: {}, fontFiles: {}, fontBins: {}, particleFiles: {},
       counts: { png: 0, models: 0, bs: 0, sound: 0, lang: 0, font: 0, particle: 0, shader: 0, other: 0 } };
     for (const en of z.entries) {
       const n = en.name;
@@ -26777,6 +26835,8 @@ const RPack = {
       if (m) { P.langFiles[m[1].toLowerCase()] = en; P.counts.lang++; continue; }
       m = n.match(/^assets\/minecraft\/font\/(.+)\.json$/i);
       if (m) { P.fontFiles[m[1]] = en; P.counts.font++; continue; }
+      m = n.match(/^assets\/minecraft\/font\/(.+)\.(ttf|otf)$/i);
+      if (m) { P.fontBins[m[1] + '.' + m[2].toLowerCase()] = en; P.counts.font++; continue; }
       m = n.match(/^assets\/minecraft\/particles\/(.+)\.json$/i);
       if (m) { P.particleFiles[m[1]] = en; P.counts.particle++; continue; }
       if (/^assets\/minecraft\/font\//.test(n) || /(^|\/)textures\/font\//.test(n)) { P.counts.font++; continue; }
@@ -26927,8 +26987,8 @@ const RPack = {
     const tex = (s.tex || 0) + (s.custom || 0);
     if (tex) a.push('贴图 ' + tex + (s.anim ? '（动画 ' + s.anim + '）' : ''));
     if (s.models) a.push('模型 ' + s.models + '（方块 ' + (s.blocks || 0) + ' / 物品 ' + (s.items || 0) + '）');
-    if (s.font) a.push('字体 ' + s.font + ' 字');
-    if (s.particle) a.push('粒子贴图 ' + s.particle);
+    if (s.font || s.fontTtf) { const fb = []; if (s.font) fb.push(s.font + ' 字'); if (s.fontTtf) fb.push(s.fontTtf + ' 个 TTF'); a.push('字体 ' + fb.join(' + ')); }
+    if (s.particle || s.particleDefs) { const pb = []; if (s.particle) pb.push(s.particle + ' 张贴图'); if (s.particleDefs) pb.push(s.particleDefs + ' 个定义'); a.push('粒子 ' + pb.join(' / ')); }
     if (s.ui) a.push('界面/实体图 ' + s.ui);
     if (s.sounds) a.push('音效 ' + s.sounds);
     if (s.lang) a.push('语言 ' + s.lang);
@@ -26949,7 +27009,7 @@ const RPack = {
       Object.assign(ASSETS.animMeta, this._animMetaBase);
     }
     const uiImages = {};
-    const allLang = {}, sndFiles = {}, sndEvents = {}, fontGlyphs = {}, fontImages = {};
+    const allLang = {}, sndFiles = {}, sndEvents = {}, fontGlyphs = {}, fontImages = {}, fontTtfs = [];
     const atlasCols = (window.ASSETS && ASSETS.cols) || 1;
     if (window.ASSETS) {
       if (!this._atlasBaseCount) this._atlasBaseCount = ASSETS.count || 0;
@@ -26961,20 +27021,27 @@ const RPack = {
       if (p.lang && p.lang.zh_cn) Object.assign(allLang, p.lang.zh_cn);
       if (p.snd && p.snd.length) for (const r of p.snd) if (r && r.name && r.blob) sndFiles[r.name] = r.blob;
       if (p.sndEvents) for (const ev in p.sndEvents) sndEvents[ev] = p.sndEvents[ev];
-      if (p.font && p.font.glyphs) {
+      if (p.font) {
         const pre = String(p.id || p.title || 'pack') + '#';
-        for (const ch in p.font.glyphs) { const g = Object.assign({}, p.font.glyphs[ch]); g.i = pre + g.i; fontGlyphs[ch] = g; }
-        if (p.font.images) for (let i = 0; i < p.font.images.length; i++) fontImages[pre + i] = p.font.images[i];
+        if (p.font.glyphs) {
+          for (const ch in p.font.glyphs) { const g = Object.assign({}, p.font.glyphs[ch]); g.i = pre + g.i; fontGlyphs[ch] = g; }
+          if (p.font.images) for (let i = 0; i < p.font.images.length; i++) fontImages[pre + i] = p.font.images[i];
+        }
+        if (p.font.ttfs && p.font.ttfs.length) {
+          for (const t of p.font.ttfs) if (t && t.data) fontTtfs.push(Object.assign({}, t, { family: 'opus_rp_ttf_' + (pre + fontTtfs.length).replace(/[^a-zA-Z0-9_]/g, '_') }));
+        }
       }
     }
     let fontApplied = 0;
     if (typeof Font !== 'undefined' && Font.setCustom) {
       const fk = Object.keys(fontGlyphs);
-      if (fk.length) {
+      if (fk.length || fontTtfs.length) {
         const imgs = {};
         await Promise.all(Object.keys(fontImages).map(async (k) => { try { imgs[k] = await this.loadImg(fontImages[k]); } catch (e) { } }));
-        Font.setCustom({ glyphs: fontGlyphs, imgs }); fontApplied = fk.length;
-      } else Font.setCustom(null);
+        Font.setCustom({ glyphs: fontGlyphs, imgs, ttfs: fontTtfs });
+        if (Font.loadTtfs) await Font.loadTtfs(fontTtfs); else if (typeof Font.loadTtfs !== 'function') { }
+        fontApplied = fk.length + fontTtfs.length;
+      } else { Font.setCustom(null); if (Font.loadTtfs) await Font.loadTtfs([]); }
     }
     const prevUiKeys = this._lastUiKeys || [];
     this._uiImages = uiImages; this._lastUiKeys = Object.keys(uiImages);
@@ -27075,6 +27142,23 @@ const RPack = {
           }
         } catch (e) { console.warn('材质包读取失败', p.title, e); skipped++; }
       }
+    }
+    // 粒子定义：解析 textures → 图集槽位层（已有 p_<名> 或新开的 rp:p_<名>）
+    if (window.ASSETS) {
+      const pdefs = {};
+      for (const p of packs) {
+        if (!p.particleDefs) continue;
+        for (const pname in p.particleDefs) {
+          const list = [];
+          for (const tn of p.particleDefs[pname]) {
+            const key = 'p_' + String(tn).replace(/^minecraft:/i, '').replace(/^\/+/, '').toLowerCase().split('/').pop();
+            const slot = ASSETS.tiles[key] !== undefined ? ASSETS.tiles[key] : ASSETS.tiles['rp:' + key];
+            if (slot !== undefined) list.push(slot);
+          }
+          if (list.length) pdefs[pname] = list;
+        }
+      }
+      ASSETS.particleDefs = pdefs;
     }
     if (cv && drawn) url = cv.toDataURL('image/png');
     if (window.ASSETS) ASSETS.strip = url;
@@ -27360,9 +27444,26 @@ const RPack = {
   // 把 parsePackZip 扫到的目录真正解成可存档、可渲染的数据（贴图覆盖图、模型、自定义图块、动画、界面、音效、语言）
   // 自定义字体：解析 assets/minecraft/font/default.json 里的 bitmap / space / reference 提供器
   async buildFontData(P) {
-    const files = P.fontFiles || {}; if (!Object.keys(files).length) return null;
-    const z = P.z, glyphs = {}, images = [], imgIndex = {}, seen = {};
+    const files = P.fontFiles || {}, bins = P.fontBins || {};
+    if (!Object.keys(files).length && !Object.keys(bins).length) return null;
+    const z = P.z, glyphs = {}, images = [], imgIndex = {}, seen = {}, ttfs = [], seenTtf = new Set();
     const normId = (id) => String(id || '').replace(/^minecraft:/, '').replace(/^fonts?\//, '');
+    const normTtf = (f) => String(f || '').replace(/^minecraft:/, '').replace(/^\/+/, '').replace(/^fonts?\//, '');
+    const findTtf = (file) => {
+      const raw = normTtf(file); if (!raw) return null;
+      const cands = [raw];
+      if (raw.indexOf('font/') === 0) cands.push(raw.slice(5));
+      cands.push(raw.split('/').pop());
+      for (const c of cands) { if (bins[c] !== undefined) return { en: bins[c], name: c }; }
+      const low = raw.toLowerCase();
+      for (const k in bins) { const kl = k.toLowerCase(); if (kl === low || kl.split('/').pop() === low.split('/').pop()) return { en: bins[k], name: k }; }
+      return null;
+    };
+    const bytesToDataUrl = (b, mime) => {
+      const u8 = b instanceof Uint8Array ? b : new Uint8Array(b); let s = '';
+      for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      return 'data:' + mime + ';base64,' + btoa(s);
+    };
     const loadJson = async (id) => {
       id = normId(id); const en = files[id]; if (!en) return null;
       if (!(id in seen)) seen[id] = await this.zipJson(z, en);
@@ -27424,6 +27525,21 @@ const RPack = {
         const ty = String(pr.type || '').replace(/^minecraft:/, '');
         if (ty === 'reference' && pr.id) n += await visit(pr.id, depth + 1, active);
         else if (ty === 'bitmap') { try { n += await addBitmap(pr); } catch (e) { } }
+        else if (ty === 'ttf' || ty === 'otf') {
+          const hit = findTtf(pr.file);
+          if (hit && !seenTtf.has(hit.name)) {
+            seenTtf.add(hit.name);
+            try {
+              const b = await this.zipBytes(z, hit.en);
+              if (b && b.length && b.length <= 24 * 1024 * 1024) {
+                ttfs.push({ name: hit.name, data: bytesToDataUrl(b, ty === 'otf' ? 'font/otf' : 'font/ttf'),
+                  size: +pr.size || 11, oversample: +pr.oversample || 2,
+                  shift: Array.isArray(pr.shift) ? pr.shift.map(Number) : [0, 0.5], skip: typeof pr.skip === 'string' ? pr.skip : '' });
+                n++;
+              }
+            } catch (e) { }
+          }
+        }
         else if (ty === 'space' && pr.advances) {
           for (const k in pr.advances) {
             if (glyphs[k]) continue;
@@ -27437,12 +27553,26 @@ const RPack = {
     let ng = 0;
     if (files['default']) ng += await visit('default', 0, new Set());
     if (!ng) for (const id in files) { if (id.indexOf('include/') === 0) continue; ng += await visit(id, 0, new Set()); }
-    if (!ng) return null;
-    return { glyphs, images };
+    if (!ng && !ttfs.length) return null;
+    return ttfs.length ? { glyphs, images, ttfs } : { glyphs, images };
   },
   async buildPackData(P, baseURL, onProgress) {
     const z = P.z, prog = (phase, a, b) => { if (onProgress) try { onProgress(phase, a, b); } catch (e) { } };
     let meta = null;
+    // 粒子定义 JSON（assets/minecraft/particles/<名>.json）：textures → 图块名/纹理名列表
+    let particleDefs = null;
+    if (P.particleFiles && Object.keys(P.particleFiles).length) {
+      const pd = {};
+      for (const pname in P.particleFiles) {
+        try {
+          const obj = await this.zipJson(z, P.particleFiles[pname]);
+          if (!obj || !Array.isArray(obj.textures) || !obj.textures.length) continue;
+          const list = obj.textures.map((x) => String(x == null ? '' : x).replace(/^minecraft:/i, '').replace(/^\/+/, '').toLowerCase()).filter(Boolean);
+          if (list.length) pd[pname.toLowerCase()] = list;
+        } catch (e) { }
+      }
+      if (Object.keys(pd).length) particleDefs = pd;
+    }
     if (P.metaEn) meta = await this.zipJson(z, P.metaEn);
     // 1) 模型 JSON
     const raw = { bs: {}, models: {} };
@@ -27522,10 +27652,10 @@ const RPack = {
           tileFiles.push({ path: full, tile: tiles[refKey], tileKey: refKey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null, frametime: am ? am.frametime : null, interpolate: !!(am && am.interpolate) });
         }
       }
-      // 2a-p) 粒子贴图：textures/particle/<名>.png（旧版 particles/）→ 图集里的 p_<名> 图块
+      // 2a-p) 粒子贴图：textures/particle/<名>.png（旧版 particles/）→ 已有 p_<名> 图块覆盖；原版没有的新贴图用 rp:p_<名> 新开图集槽位
       if (ns === 'minecraft' && !refKey && /^particles?\//.test(relNo)) {
         const pbase = relNo.split('/').pop(), pkey = 'p_' + pbase, ptiles = window.ASSETS.tiles;
-        if (ptiles[pkey] !== undefined && !seenTile[pkey]) {
+        if (!seenTile[pkey]) {
           const info = await pngInfo(en);
           if (info) {
             const am = await parseMeta(full);
@@ -27533,10 +27663,14 @@ const RPack = {
             let total = w > 0 ? Math.max(1, Math.floor(h / w)) : 1;
             let srcFrames = null, frames = total;
             if (am && am.frames && am.frames.length) { srcFrames = am.frames.map((x) => (typeof x === 'object' && x) ? (x.index >>> 0) : (x >>> 0)); frames = srcFrames.length; }
-            const maxF = (this._animsBase && this._animsBase[pkey]) || (((window.ASSETS.anims || {})[pkey]) || 1);
-            const framesCap = Math.min(frames, Math.max(1, maxF));
             seenTile[pkey] = true; particleTiles++;
-            tileFiles.push({ path: full, tile: ptiles[pkey], tileKey: pkey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null, frametime: am ? am.frametime : null, interpolate: !!(am && am.interpolate) });
+            if (ptiles[pkey] !== undefined) {
+              const maxF = (this._animsBase && this._animsBase[pkey]) || (((window.ASSETS.anims || {})[pkey]) || 1);
+              const framesCap = Math.min(frames, Math.max(1, maxF));
+              tileFiles.push({ path: full, tile: ptiles[pkey], tileKey: pkey, blob: new Blob([info.bytes], { type: 'image/png' }), frames: framesCap, srcFrames: framesCap > 1 && srcFrames ? srcFrames.slice(0, framesCap) : null, frametime: am ? am.frametime : null, interpolate: !!(am && am.interpolate) });
+            } else {
+              ctilesMeta.push({ key: 'rp:' + pkey, path: full, blob: new Blob([info.bytes], { type: 'image/png' }), frames, srcFrames: frames > 1 ? srcFrames : null, frametime: am ? am.frametime : 1, interpolate: !!(am && am.interpolate) });
+            }
           }
         }
       }
@@ -27651,8 +27785,8 @@ const RPack = {
       }
     }
     // 7b) 自定义字体（bitmap / space 提供器）
-    let fontData = null, fontGlyphs = 0;
-    try { fontData = await this.buildFontData(P); if (fontData) fontGlyphs = Object.keys(fontData.glyphs).length; } catch (e) { console.warn('字体解析失败', e); }
+    let fontData = null, fontGlyphs = 0, fontTtf = 0;
+    try { fontData = await this.buildFontData(P); if (fontData) { fontGlyphs = Object.keys(fontData.glyphs).length; fontTtf = (fontData.ttfs || []).length; } } catch (e) { console.warn('字体解析失败', e); }
     // 8) pack.mcmeta / pack.png
     let iconData = null;
     if (P.iconEn && P.iconEn.usize <= 512 * 1024) {
@@ -27669,17 +27803,17 @@ const RPack = {
     }
     const unsupported = {};
     if (P.counts.font && !fontData) unsupported.font = P.counts.font;
-    if (P.counts.particle) unsupported.particle = P.counts.particle;
+    if (P.counts.particle && !particleTiles && !particleDefs) unsupported.particle = P.counts.particle;
     if (P.counts.shader) unsupported.shader = P.counts.shader;
     const stats = { tex: tileFiles.length, custom: ctilesMeta.length, anim: animCount + ctilesMeta.filter((c) => c.frames > 1).length,
       models: vm ? (vm.count || 0) : 0, blocks: vm ? (vm.blockCount || 0) : 0, items: vm ? (vm.itemCount || 0) : 0,
       ui: uiCount, sounds: snd.length, events: Object.keys(sndEvents).length, lang: langs ? Object.keys(langs.zh_cn || {}).length : 0,
-      font: fontGlyphs, particle: particleTiles, format: packFormat, unsupported };
+      font: fontGlyphs, fontTtf, particle: particleTiles, particleDefs: particleDefs ? Object.keys(particleDefs).length : 0, format: packFormat, unsupported };
     const langKeys = langs && langs.zh_cn ? Object.keys(langs.zh_cn).length : 0;
-    const total = tileFiles.length + ctilesMeta.length + uiCount + snd.length + (vm ? (vm.count || 0) : 0) + langKeys + (fontGlyphs ? 1 : 0);
-    return { vm, overlay, tileFiles, ctiles: ctilesMeta, anims: Object.keys(anims).length ? anims : null, animMeta: Object.keys(animMeta).length ? animMeta : null, images: uiCount ? images : null,
+    const total = tileFiles.length + ctilesMeta.length + uiCount + snd.length + (vm ? (vm.count || 0) : 0) + langKeys + ((fontGlyphs || fontTtf) ? 1 : 0) + (particleDefs ? 1 : 0);
+    return { vm, overlay, tileFiles, ctiles: ctilesMeta, particleDefs, anims: Object.keys(anims).length ? anims : null, animMeta: Object.keys(animMeta).length ? animMeta : null, images: uiCount ? images : null,
       snd: snd.length ? snd : null, sndEvents: Object.keys(sndEvents).length ? sndEvents : null, langs, fonts: fontData, iconData, packDesc, packFormat,
-      meta, stats, total, modelErr, hadContent: !!(P.counts.png || P.counts.models || P.counts.bs || P.counts.sound || P.counts.lang || fontData || particleTiles) };
+      meta, stats, total, modelErr, hadContent: !!(P.counts.png || P.counts.models || P.counts.bs || P.counts.sound || P.counts.lang || fontData || particleTiles || particleDefs) };
   },
   async makeVMBlob(vm) {
     const json = JSON.stringify(vm);
@@ -27842,6 +27976,7 @@ const RPack = {
       model: pureModel, enabled: true, changed: Date.now(), count: data.total, stats,
       ord: Date.now(),
       ctiles: data.ctiles && data.ctiles.length ? data.ctiles : null,
+      particleDefs: data.particleDefs || null,
       anims: data.anims || null, animMeta: data.animMeta || null, images: data.images || null,
       snd: data.snd || null, sndEvents: data.sndEvents || null, lang: data.langs || null, font: data.fonts || null,
       packDesc: data.packDesc || '', packFormat: data.packFormat || 0, desc,

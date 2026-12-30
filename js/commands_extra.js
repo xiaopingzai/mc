@@ -227,6 +227,59 @@ CMD_RUN.team = function (ctx, a) {
   cmdFail('用法：/team add|remove|empty|join|leave|list|modify …');
 };
 
+// ---- 方块容器数据视图：内部 slots → 原版 Items [{Slot,id,count}]（兼容旧 slots 路径） ----
+const blockSlotsOf = (be) => {
+  if (!be || typeof be !== 'object') return null;
+  if (Array.isArray(be.slots)) return be.slots;
+  if (be.type === 'furnace') return [be.input || null, be.fuel || null, be.output || null];
+  return null;
+};
+const blockSlotsApply = (be, arr) => {
+  if (Array.isArray(be.slots)) { be.slots = arr; return; }
+  if (be.type === 'furnace') { be.input = arr[0] || null; be.fuel = arr[1] || null; be.output = arr[2] || null; }
+};
+const blockDataView = (be) => {
+  const arr = blockSlotsOf(be); if (!arr) return be;
+  const v = {};
+  for (const k in be) { if (k === 'slots' || k === 'Items' || k === 'input' || k === 'fuel' || k === 'output') continue; v[k] = be[k]; }
+  Object.defineProperty(v, 'slots', { value: Array.isArray(be.slots) ? be.slots : arr.slice(), enumerable: false, writable: true, configurable: true });
+  v.Items = [];
+  for (let i = 0; i < arr.length; i++) {
+    const st = arr[i]; if (!st || ITEMS[st.id] === undefined) continue;
+    v.Items.push({ Slot: i, id: 'minecraft:' + ITEMS[st.id].key, count: st.count });
+  }
+  return v;
+};
+const blockDataApply = (be, view, changedRoot) => {
+  if (!be || !view || typeof view !== 'object') return;
+  for (const k in view) { if (k === 'slots' || k === 'Items') continue; be[k] = view[k]; }
+  if (changedRoot === 'slots') { if (Array.isArray(view.slots)) blockSlotsApply(be, view.slots); return; }
+  if (changedRoot === 'Items' || (changedRoot == null && Array.isArray(view.Items))) {
+    const oldSlots = blockSlotsOf(be) || [], items = Array.isArray(view.Items) ? view.Items : [];
+    let maxSlot = -1;
+    for (const it of items) { if (it && Number.isFinite(+it.Slot)) maxSlot = Math.max(maxSlot, Math.floor(+it.Slot)); }
+    let n = Math.min(256, Math.max(oldSlots.length || 27, maxSlot + 1));
+    if (be.type === 'furnace') n = 3;
+    const slots = new Array(n).fill(null);
+    for (const it of items) {
+      if (!it || typeof it !== 'object') continue;
+      const slot = Math.floor(+it.Slot); if (!(slot >= 0 && slot < n)) continue;
+      const idRaw = String(it.id != null ? it.id : (it.Id != null ? it.Id : '')).replace(/^minecraft:/i, '').toLowerCase();
+      const id = ITEM_KEY[idRaw]; if (id === undefined) continue;
+      const cntRaw = it.count != null ? it.count : (it.Count != null ? it.Count : 1);
+      const count = Math.max(1, Math.min(6400, Math.floor(Number(cntRaw) || 1)));
+      const old = oldSlots[slot];
+      let st;
+      if (old && ITEMS[old.id] && ITEMS[old.id].key === idRaw) st = Object.assign({}, old, { count });
+      else st = { id, count, dmg: 0 };
+      slots[slot] = st;
+    }
+    blockSlotsApply(be, slots);
+  }
+};
+globalThis.blockDataView = blockDataView;
+globalThis.blockDataApply = blockDataApply;
+
 // ---- /data ----
 CMD_RUN.data = function (ctx, a) {
   const g = this, act = a[0];
@@ -255,7 +308,7 @@ CMD_RUN.data = function (ctx, a) {
     if (kind === 'block') {
       if (words.length < 4) cmdFail('/data modify … from block 需要坐标');
       const [x, y, z] = cmdBlockPos(ctx, words[1], words[2], words[3]);
-      return getPath(blockAt(x, y, z), words.slice(4).join(' '));
+      return getPath(blockDataView(blockAt(x, y, z)), words.slice(4).join(' '));
     }
     if (kind === 'storage') {
       const id = objName(words[1]);
@@ -266,14 +319,14 @@ CMD_RUN.data = function (ctx, a) {
   if (act === 'get') {
     const kind = a[1], src = a[2], path = a.slice(3).join(' ');
     if (kind === 'entity') { const e = cmdTargets(ctx, src)[0]; if (!e) cmdFail('未找到实体'); const d = entityData(g, e), v = path ? getPath(d, path) : d; ctx.say(fmtData(v), '#FFFFFF', true); return; }
-    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); let be = g.blockEntities && g.blockEntities.get(x + ',' + y + ',' + z); if (!be) { const bid = g.world ? g.world.getBlock(x, y, z) : 0; be = { id: BLOCKS[bid] ? BLOCKS[bid].key : 'air', meta: g.world ? g.world.getMeta(x, y, z) : 0 }; } const v = a[5] ? getPath(be, a.slice(5).join(' ')) : be; ctx.say(fmtData(v), '#FFFFFF', true); return; }
+    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); let be = g.blockEntities && g.blockEntities.get(x + ',' + y + ',' + z); if (!be) { const bid = g.world ? g.world.getBlock(x, y, z) : 0; be = { id: BLOCKS[bid] ? BLOCKS[bid].key : 'air', meta: g.world ? g.world.getMeta(x, y, z) : 0 }; } const view = blockDataView(be); const v = a[5] ? getPath(view, a.slice(5).join(' ')) : view; ctx.say(fmtData(v), '#FFFFFF', true); return; }
     if (kind === 'storage') { const v = a[3] ? getPath(g.dataStorage && g.dataStorage[objName(a[2])] || {}, a.slice(3).join(' ')) : (g.dataStorage && g.dataStorage[objName(a[2])] || {}); ctx.say(fmtData(v), '#FFFFFF', true); return; }
     cmdFail('用法：/data get entity|block|storage …');
   }
   if (act === 'merge') {
     const kind = a[1], src = a[2], val = snbt(a.slice(kind === 'block' ? 5 : 3).join(' '));
     if (kind === 'entity') { const e = cmdTargets(ctx, src)[0]; if (!e) cmdFail('未找到实体'); applyEntity(g, e, val); ctx.say('已合并实体数据'); return; }
-    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); const be = blockEntityAt(x, y, z); Object.assign(be, val); ctx.say('已合并方块数据'); return; }
+    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); const be = blockEntityAt(x, y, z); const view = blockDataView(be); Object.assign(view, val); const ch = val && Array.isArray(val.Items) ? 'Items' : (val && Array.isArray(val.slots) ? 'slots' : null); blockDataApply(be, view, ch); ctx.say('已合并方块数据'); return; }
     if (kind === 'storage') { const id = objName(a[2]); (g.dataStorage = g.dataStorage || {})[id] = Object.assign(g.dataStorage[id] || {}, val); ctx.say('已合并存储数据'); return; }
     cmdFail('用法：/data merge entity|block|storage …');
   }
@@ -304,7 +357,9 @@ CMD_RUN.data = function (ctx, a) {
     if (kind === 'block') {
       const [x, y, z] = cmdBlockPos(ctx, src[0], src[1], src[2]);
       const be = blockEntityAt(x, y, z);
-      if (!dataMutate(be, parts, op, val, insIdx)) cmdFail('无法修改方块数据路径「' + path + '」');
+      const view = blockDataView(be);
+      if (!dataMutate(view, parts, op, val, insIdx)) cmdFail('无法修改方块数据路径「' + path + '」');
+      blockDataApply(be, view, parts[0]);
       ctx.say('已修改方块数据'); return;
     }
     if (kind === 'storage') {

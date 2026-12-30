@@ -118,12 +118,69 @@ window.__opusLangLoadedHook = function () {
 // Unifont. Each (string, colour) pair is rendered once into a small cached canvas.
 const Font = {
   img: null, atlas: null, index: new Map(), adv: null, cache: new Map(),
-  // 资源包自定义字体（assets/minecraft/font/*.json 的 bitmap / space 提供器）：字符 → 字形图块
-  custom: null, customImgs: null,
+  // 资源包自定义字体（assets/minecraft/font/*.json 的 bitmap / space / ttf 提供器）：字符 → 字形图块
+  custom: null, customImgs: null, ttfs: null, _ttfMiss: null,
   setCustom(data) {
-    if (!data || !data.glyphs || !Object.keys(data.glyphs).length) { this.custom = null; this.customImgs = null; }
-    else { this.custom = data.glyphs; this.customImgs = data.imgs || null; }
+    const hasGlyphs = !!(data && data.glyphs && Object.keys(data.glyphs).length);
+    const hasTtfs = !!(data && data.ttfs && data.ttfs.length);
+    if (!hasGlyphs && !hasTtfs) { this.custom = null; this.customImgs = null; this.ttfs = null; this._ttfMiss = null; }
+    else {
+      this.custom = hasGlyphs ? data.glyphs : {};
+      this.customImgs = hasGlyphs ? (data.imgs || {}) : {};
+      this.ttfs = null; this._ttfMiss = new Set();
+    }
     this.cache.clear();
+  },
+  // TTF/OTF 需要先由 FontFace 加载（异步），加载后按字符懒栅格化成 2x 画布塞进 customImgs，复用现有绘制路径
+  async loadTtfs(ttfs) {
+    this.ttfs = null; this._ttfMiss = new Set();
+    const loaded = [];
+    for (const t of (ttfs || [])) {
+      if (!t || !t.data || !t.family || typeof FontFace === 'undefined') continue;
+      try {
+        const face = new FontFace(t.family, 'url(' + t.data + ')');
+        await face.load();
+        document.fonts.add(face);
+        loaded.push(t);
+      } catch (e) { console.warn('TTF 字体加载失败', t.name || t.family, e); }
+    }
+    this.ttfs = loaded.length ? loaded : null;
+    this.cache.clear();
+    return loaded.length;
+  },
+  _ttfGlyph(c) {
+    if (!this.ttfs || !this.ttfs.length) return null;
+    if (this.custom && this.custom[c]) return this.custom[c];
+    const cp = c.codePointAt(0);
+    if (cp > 0x2FFF) return null;              // 拉丁/符号/标点走 TTF，中日韩文字继续用内置 Unifont
+    if (this._ttfMiss && this._ttfMiss.has(c)) return null;
+    for (let ti = 0; ti < this.ttfs.length; ti++) {
+      const t = this.ttfs[ti];
+      const em = Math.max(8, Math.round((+t.size || 11) * 1.65));
+      const cv = document.createElement('canvas'), cx = cv.getContext('2d');
+      cx.font = em + 'px "' + t.family + '"';
+      const m = cx.measureText(c);
+      const adv = Math.max(0, m.width || 0);
+      if (c === ' ' || c === '\u00a0' || adv <= 0) {
+        const g = { i: '', x: 0, y: 0, w: 0, h: 0, dw: 0, dh: 0, t: 0, a: c === ' ' ? 4 : (adv / 2), ttf: 1 };
+        if (this.custom) this.custom[c] = g;
+        return g;
+      }
+      const left = m.actualBoundingBoxLeft || 0, right = m.actualBoundingBoxRight || adv;
+      const asc = m.actualBoundingBoxAscent || em * 0.8, desc = m.actualBoundingBoxDescent || 0;
+      const w = Math.max(1, Math.ceil(left + right) + 1), h = Math.max(1, Math.ceil(asc + desc) + 2);
+      cv.width = w; cv.height = h;
+      cx.font = em + 'px "' + t.family + '"'; cx.textBaseline = 'alphabetic'; cx.fillStyle = '#fff';
+      const by = Math.ceil(asc) + 1;
+      cx.fillText(c, left + 0.5, by);
+      const key = 'ttf:' + ti + ':' + cp;
+      if (this.customImgs) this.customImgs[key] = cv;
+      const g = { i: key, x: 0, y: 0, w, h, dw: w, dh: h, t: 14 - by, ox: -Math.round(left), a: Math.round(adv * 50) / 100, ttf: 1 };
+      if (this.custom) this.custom[c] = g;
+      return g;
+    }
+    if (this._ttfMiss) this._ttfMiss.add(c);
+    return null;
   },
   // colour emoji (emoji.js: the AI companion's set, 2026-11-01): drawn as pictures over the tinted text; ZWJ and
   // variation selectors take no room
@@ -150,6 +207,7 @@ const Font = {
   charW(c) {
     if (c === '\uFE0F' || c === '\u200D' || c === '\uFE0E') return 0;
     if (this.custom) { const g = this.custom[c]; if (g) return g.a; }
+    if (this.ttfs && this.ttfs.length) { const tg = this._ttfGlyph(c); if (tg) return tg.a; }
     if (this.emo && this.emo.has(c)) return 9;
     const i = this.index.get(c);
     if (i !== undefined) return this.adv[i] / 2;
@@ -178,8 +236,16 @@ const Font = {
       if (this.charW(c) === 0) continue;
       if (this.custom && this.custom[c]) {
         const g = this.custom[c], im = this.customImgs && this.customImgs[g.i];
-        if (g.w > 0 && im) x.drawImage(im, g.x, g.y, g.w, g.h, px, g.t || 0, g.dw, g.dh);
+        if (g.w > 0 && im) x.drawImage(im, g.x, g.y, g.w, g.h, px + (g.ox || 0), g.t || 0, g.dw, g.dh);
         px += g.a * 2; continue;
+      }
+      if (this.ttfs && this.ttfs.length) {
+        const tg = this._ttfGlyph(c);
+        if (tg) {
+          const tim = tg.w > 0 && this.customImgs && this.customImgs[tg.i];
+          if (tim) x.drawImage(tim, 0, 0, tg.w, tg.h, px + (tg.ox || 0), tg.t || 0, tg.dw, tg.dh);
+          px += tg.a * 2; continue;
+        }
       }
       if (this.emo && this.emo.has(c)) { emo.push([this.emo.get(c), px]); px += this.charW(c) * 2; continue; }
       const i = this.index.get(c), j = i === undefined && this.index2 ? this.index2.get(c) : undefined;

@@ -1392,8 +1392,8 @@ class Particles {
     // set properties of undefined (setting 'life')", telemetry 11-03: 99 devices)
     // 触屏设备（手机/平板）把同屏粒子上限从 3000 收到 1200，避免爆炸/下雨时 CPU 和内存峰值拖慢手机
     const cap = (typeof touchOn === 'function' && this.game && touchOn(this.game)) ? 1200 : 3000;
-    if (this.list.length > cap) return this.spare || (this.spare = { type, x, y, z, px: x, py: y, pz: z, vx: 0, vy: 0, vz: 0, age: 0, life: 0, size: 0, grav: 0, layer: 0, u0: 0, v0: 0, us: 1, col: [255, 255, 255], bright: false, frames: 0, base: 0 });
-    const p = { type, x, y, z, px: x, py: y, pz: z, vx, vy, vz, age: 0, life: 20, size: 0.1, grav: 0, layer: 0, u0: 0, v0: 0, us: 1, col: [255, 255, 255], bright: false, frames: 0, base: 0 };
+    if (this.list.length > cap) return this.spare || (this.spare = { type, x, y, z, px: x, py: y, pz: z, vx: 0, vy: 0, vz: 0, age: 0, life: 0, size: 0, grav: 0, layer: 0, u0: 0, v0: 0, us: 1, col: [255, 255, 255], bright: false, frames: 0, base: 0, frameLayers: null });
+    const p = { type, x, y, z, px: x, py: y, pz: z, vx, vy, vz, age: 0, life: 20, size: 0.1, grav: 0, layer: 0, u0: 0, v0: 0, us: 1, col: [255, 255, 255], bright: false, frames: 0, base: 0, frameLayers: null };
     const r = Math.random;
     switch (type) {
       case 'block': {
@@ -1446,6 +1446,15 @@ class Particles {
       case 'rain': p.layer = T('p_splash_' + (r() * 4 | 0)); p.life = 6; p.size = 0.06; p.grav = 0.04; p.col = [100, 140, 230]; break;
       case 'portal': p.frames = 8; p.base = T('p_generic_0'); p.life = 30 + r() * 20; p.size = 0.06 + r() * 0.05; p.reverse = true; p.bright = true; { const k = r() * 0.6 + 0.4; p.col = [Math.round(230 * k), Math.round(80 * k), 255]; } p.vx *= 0.5; p.vy = p.vy * 0.5 - 0.01; p.vz *= 0.5; break;
       case 'breath': p.frames = 8; p.base = T('p_generic_0'); p.life = 20 + r() * 20; p.size = 0.12 + r() * 0.08; p.reverse = true; p.bright = true; p.col = [200, 60 + r() * 60 | 0, 255]; break;
+    }
+    // 资源包粒子定义（assets/minecraft/particles/<名>.json）：textures 按顺序覆盖该粒子的单贴图/逐帧贴图
+    const pdefs = (typeof ASSETS !== 'undefined' && ASSETS.particleDefs) || null;
+    if (pdefs) {
+      const def = pdefs[type] || (type === 'smoke' ? pdefs.big_smoke : null);
+      if (def && def.length) {
+        if (def.length > 1) { p.frameLayers = def.slice(); p.base = def[0]; p.frames = def.length; p.reverse = false; p.layer = def[0]; }
+        else { p.frameLayers = null; p.frames = 0; p.base = 0; p.layer = def[0]; }
+      }
     }
     this.list.push(p);
     return p;
@@ -1515,7 +1524,10 @@ class Particles {
       const cdx = x - cam[0], cdy = y - cam[1], cdz = z - cam[2];
       if (cdx * cdx + cdy * cdy + cdz * cdz > maxD2) continue;
       let layer = p.layer;
-      if (p.frames) {
+      if (p.frameLayers && p.frameLayers.length) {
+        const fl = p.frameLayers.length, f = Math.min(fl - 1, Math.floor((p.age + a) / p.life * fl));
+        layer = p.frameLayers[f];
+      } else if (p.frames) {
         const f = Math.min(p.frames - 1, Math.floor((p.age + a) / p.life * p.frames));
         layer = p.base + (p.reverse ? p.frames - 1 - f : f);
       }

@@ -1252,7 +1252,10 @@ CMD_RUN.execute = function (ctx, a) {
       const p = cmdBlockPos(bctx(c), st.pos[0], st.pos[1], st.pos[2]);
       const be = exeBlockEntity(g, p[0], p[1], p[2]);
       if (!be) cmdFail('这个位置没有方块实体数据（不是箱子、命令方块之类）');
-      exeSetPath(be, st.path, v);
+      const sp = String(st.path || '').trim();
+      if (/^Items(?=$|[.\[])/.test(sp) && typeof globalThis.blockDataView === 'function') {
+        const view = globalThis.blockDataView(be); exeSetPath(view, sp, v); globalThis.blockDataApply(be, view, 'Items');
+      } else exeSetPath(be, sp, v);
       return;
     }
     if (st.type === 'entity') {
@@ -1510,7 +1513,7 @@ CMD_RUN.execute = function (ctx, a) {
         if (src === 'block') {
           if (a[i + 4] === undefined) cmdFail('/execute ' + w + ' data block <x> <y> <z> <路径>');
           const xs = [a[i + 1], a[i + 2], a[i + 3]], path = a[i + 4]; i += 5;
-          list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); const root = exeBlockEntity(g, p[0], p[1], p[2]); const ok = !!root && exeGetPath(root, path).found; return neg ? !ok : ok; });
+          list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); let root = exeBlockEntity(g, p[0], p[1], p[2]); if (root && typeof globalThis.blockDataView === 'function') root = globalThis.blockDataView(root); const ok = !!root && exeGetPath(root, path).found; return neg ? !ok : ok; });
         } else if (src === 'entity') {
           const sel = a[i + 1], path = a[i + 2]; if (!sel || !path) cmdFail('/execute ' + w + ' data entity <目标> <路径>'); i += 3;
           list = list.filter((c) => { const e = targetsOf(c, sel)[0]; if (!e) return false; const ok = exeGetPath(exeEntityData(g, e), path).found; return neg ? !ok : ok; });
