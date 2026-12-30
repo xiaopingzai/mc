@@ -566,10 +566,11 @@
     r.largeFeatureSeed(gen.rs.seed, cx, cz);
     return jigsaw(gen, strip(name), def, cx, cz, r);
   };
-  SG.place = function (gen, cx, cz, blocks, meta, hm, starts) {
-    const out = { loot: [], ent: [], feat: [], refs: [], wl: new Set() };
+  SG.place = function (gen, cx, cz, blocks, meta, hm, starts, opts) {
+    const out = { loot: [], ent: [], feat: [], refs: [], wl: new Set(), noWater: !!(opts && opts.noWater) };
     if (!starts.length) { out.wl = []; return out; }
     const x0 = cx * 16, z0 = cz * 16, minY = gen.minY, H = gen.height;
+    out.touch = new Uint8Array(H << 8);
     const chunkBox = [x0, minY, z0, x0 + 15, minY + H - 1, z0 + 15];
     const idx = (x, y, z) => ((y - minY) << 8) | ((z - z0) << 4) | (x - x0);
     const getId = (x, y, z) => (y < minY || y >= minY + H ? 0 : blocks[idx(x, y, z)]);
@@ -629,6 +630,7 @@
       const k = idx(x, y, z);
       putWl(out, k, g, blocks[k], meta[k]);
       blocks[k] = id; meta[k] = SMAP[g * 2 + 1];
+      if (out.touch) out.touch[k] = 1;
     }
     if (tpl.be) for (const b of tpl.be) {
       const rp = rotPos(b[0], b[1], b[2], rot), x = rp[0] + p.pos[0], z = rp[2] + p.pos[2];
@@ -650,7 +652,7 @@
     const tpl = p.tpl, rot = p.rot, mir = p.mirror || 0, px = p.pivot ? p.pivot[0] : 0, pz = p.pivot ? p.pivot[1] : 0;
     const pal = tpl.pal.length > 1 ? tpl.pal[JR(posSeed(p.pos[0], p.pos[1], p.pos[2])).nextInt(tpl.pal.length)] : tpl.pal[0];
     const base = tpl.off * 5;
-    const set = (x, y, z, g) => { if (x < x0 || x >= x0 + 16 || z < z0 || z >= z0 + 16 || y < minY || y >= minY + H) return; const id = SMAP[g * 2]; if (id < 0) return; const k = idx(x, y, z); putWl(out, k, g, blocks[k], meta[k]); blocks[k] = id; meta[k] = SMAP[g * 2 + 1]; };
+    const set = (x, y, z, g) => { if (x < x0 || x >= x0 + 16 || z < z0 || z >= z0 + 16 || y < minY || y >= minY + H) return; const id = SMAP[g * 2]; if (id < 0) return; const k = idx(x, y, z); putWl(out, k, g, blocks[k], meta[k]); blocks[k] = id; meta[k] = SMAP[g * 2 + 1]; if (out.touch) out.touch[k] = 1; };
     for (let i = 0; i < tpl.n; i++) {
       const o = base + i * 5;
       const lx = BLOB[o], ly = BLOB[o + 1], lz = BLOB[o + 2], pi = BLOB[o + 3] | (BLOB[o + 4] << 8);

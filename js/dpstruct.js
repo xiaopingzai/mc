@@ -180,6 +180,231 @@ function dpLiveRegion(g, world) {
   return R;
 }
 
+
+// ---- 内置原版结构（/place structure village_plains 等，不需要数据包） ------------------------------
+// 结构定义和拼图/模板引擎都在前端（structures_data.js / structgen.js / structtypes.js / stronghold.js /
+// nether_fortress.js），以前 /place structure 只查 IndexedDB 里的数据包结构，输入原版 ID 会直接报
+// “没有结构”。这里把内置引擎接进命令：优先使用已导入的数据包结构，找不到时按原版结构生成并叠加到当前世界。
+function dpBuiltinBiome(def) {
+  try {
+    const arr = SG.helpers && SG.helpers.biomeSet ? SG.helpers.biomeSet(def.biomes) : null;
+    if (arr && arr.length) return arr[0];
+  } catch (e) { }
+  return 'plains';
+}
+async function dpPrepareSGStruct() {
+  if (typeof SG === 'undefined' || typeof STRUCT_BLOB === 'undefined' || typeof structStateMap !== 'function') return false;
+  await SG.ready;
+  if (!SG.smap) {
+    const sm = structStateMap();
+    if (!sm) return false;
+    SG.setStateMap(sm, sm.wl);
+  }
+  if (!SG.PAL || !SG.PAL.grass_block) {
+    const pal = { air: 0 };
+    for (const k in BID) pal[k] = BID[k];
+    SG.setPalette(pal);
+  }
+  return true;
+}
+async function dpApplyStructBuilder(g, S) {
+  const w = g.world, minY = w.minY || 0;
+  let placed = 0, skipped = 0, touchedChunks = 0;
+  const hm = new Int16Array(256);
+  for (const [ck, arr] of S.buckets) {
+    const cx = Math.floor(ck / 65536) - 32768, cz = (ck % 65536) - 32768;
+    if (!cmdEnsureChunk(g, cx * 16 + 8, cz * 16 + 8)) { skipped++; continue; }
+    const ch = w.getChunk(cx, cz);
+    if (!ch) { skipped++; continue; }
+    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+      const wx = cx * 16 + x, wz = cz * 16 + z;
+      hm[(z << 4) | x] = w.isLoaded(wx, wz) ? (w.surfaceY(wx, wz) + minY) : (minY + 64);
+    }
+    let touched = false;
+    for (let i = 0; i < arr.length; i += 3) {
+      const idx = arr[i], id = arr[i + 1], m = arr[i + 2] | 0;
+      const lx = idx & 15, lz = (idx >> 4) & 15, ly = idx >> 8;
+      if (id === 0 && (ly + minY) <= hm[(lz << 4) | lx]) continue;
+      if (w.setBlock(cx * 16 + lx, ly, cz * 16 + lz, id, m, 2)) { placed++; touched = true; }
+    }
+    if (touched) {
+      ch.modified = true; ch.lit = false; w.initLight(ch); ch.dirty = ALL_SECTIONS; touchedChunks++;
+    }
+  }
+  if (g.flushMesh) g.flushMesh();
+  return { builtin: true, name: '', pieces: 0, placed, cleared: 0, skipped, looted: 0, w: 0, h: 0, d: 0, touchedChunks };
+}
+async function dpPlaceBuiltin(g, name, def, pos, rot) {
+  const w = g.world, dim = w.dim || g.dim || 'overworld';
+  const minY = w.minY || 0;
+  const px = Math.floor(pos[0]), py = Math.floor(pos[1]), pz = Math.floor(pos[2]);
+  const targetWorldY = py + minY;
+  const cx = Math.floor(px / 16), cz = Math.floor(pz / 16);
+  try { cmdEnsureChunk(g, px, pz); } catch (e) { }
+  const type = String(def.type || '').replace(/^minecraft:/, '');
+  if (type === 'stronghold') {
+    const S = w.buildStronghold ? w.buildStronghold({ x: px, y: targetWorldY - 1, z: pz, key: 'cmd-sh:' + px + ',' + pz }) : null;
+    if (!S) throw new Error('原版要塞生成失败');
+    const r = await dpApplyStructBuilder(g, S);
+    r.name = name;
+    return r;
+  }
+  if (type === 'fortress') {
+    // StructBuilder 的桶层号就是内部 y：主世界 minY=-64，要把世界 y 换成内部层号再交给生成器
+    const S = w.buildFortress ? w.buildFortress({ x: px, y: targetWorldY - minY, z: pz, key: 'cmd-f:' + px + ',' + pz }) : null;
+    if (!S) throw new Error('原版下界要塞生成失败');
+    const r = await dpApplyStructBuilder(g, S);
+    r.name = name;
+    return r;
+  }
+  if (type === 'end_city') throw new Error('网页版暂不支持用命令放置末地城（end_city），请在末地自然生成');
+  if (!(await dpPrepareSGStruct())) throw new Error('结构生成引擎尚未加载，无法放置原版结构');
+  const seedStr = String(w.seedStr !== undefined ? w.seedStr : (w.seed !== undefined ? w.seed : '0'));
+  let seed = 0n;
+  try { seed = BigInt(seedStr); } catch (e) { seed = BigInt(w.seed || 0); }
+  const forcedBiome = dpBuiltinBiome(def);
+  const anchorSurf = w.isLoaded(px, pz) ? (w.surfaceY(px, pz) + minY) : (minY + 64);
+  const anchorBase = anchorSurf + 1;
+  const SYNTH_BASE = 96;
+  const makeGen = (baseFn, synth) => ({
+    seed, minY, height: HEIGHT, dim, rs: { seed },
+    sea: dim === 'nether' ? 32 : 63,
+    biomeAtQuart: () => forcedBiome,
+    biomeAt: () => forcedBiome,
+    baseHeight: baseFn,
+    densityAt: (x, y, z) => (y <= (synth ? SYNTH_BASE - 1 : anchorSurf) ? 1 : -1),
+  });
+  const build = (gen) => {
+    if (type === 'jigsaw') return SG.makeStart(gen, name, cx, cz);
+    if (SG.TYPES && SG.TYPES[type]) {
+      const r = new WG.JRand(123456789n);
+      r.largeFeatureSeed(seed, cx, cz);
+      // 下界化石按高度区间随机取 y，合成高度下把生成高度固定在合成地表上方，避免随机到实心层直接失败
+      const useDef = synthetic && type === 'nether_fossil'
+        ? Object.assign({}, def, { height: { type: 'minecraft:constant', value: { absolute: SYNTH_BASE + 8 } } })
+        : def;
+      return SG.TYPES[type](gen, name, useDef, cx, cz, r, SG.helpers);
+    }
+    return null;
+  };
+  const dynBase = (x, z) => (w.isLoaded(x, z) ? (w.surfaceY(x, z) + minY + 1) : anchorBase);
+  let gen = makeGen(dynBase, false), synthetic = false;
+  let start = null, lastErr = null;
+  try { start = build(gen); } catch (e) { lastErr = e; }
+  if (!start) {
+    synthetic = true;
+    gen = makeGen(() => SYNTH_BASE, true);
+    try { start = build(gen); } catch (e) { lastErr = e; }
+  }
+  if (!start || !start.box) {
+    throw new Error('原版结构「' + name + '」生成失败' + (lastErr ? '：' + ((lastErr && lastErr.message) || lastErr) : (type === 'jigsaw' || (SG.TYPES && SG.TYPES[type]) ? '' : '（这个结构类型暂不支持命令放置）')));
+  }
+  // 垂直对齐：拼图结构带 project_start_to_heightmap 的已经贴地；古代城市/试炼密室/堡垒遗迹这类
+  // 固定 start_height 的结构移到玩家脚下；在超平坦/海平面以下原本生成不出来的沙漠神殿等用合成高度生成后平移回地表。
+  const pieces = start.pieces || [];
+  const targetGround = targetWorldY - 1;
+  const absolute = (type === 'jigsaw' && !def.project_start_to_heightmap) || type === 'nether_fossil';
+  let dy = 0;
+  if (absolute) dy = targetGround - start.box[1];
+  else if (synthetic) dy = anchorBase - SYNTH_BASE;
+  else if (start.box[1] > targetGround + 4) dy = targetGround - start.box[1];
+  if (dy) {
+    const shiftedBoxes = new Set();
+    for (const p of pieces) {
+      if (p.pos) p.pos[1] += dy;
+      if (p.box && !shiftedBoxes.has(p.box)) { shiftedBoxes.add(p.box); p.box[1] += dy; p.box[4] += dy; }
+    }
+    if (!shiftedBoxes.has(start.box)) { start.box[1] += dy; start.box[4] += dy; }
+    if (start.fortress) start.fortress[1] += dy;
+  }
+  const minCX = Math.floor(start.box[0] / 16), maxCX = Math.floor(start.box[3] / 16);
+  const minCZ = Math.floor(start.box[2] / 16), maxCZ = Math.floor(start.box[5] / 16);
+  const totalChunks = (maxCX - minCX + 1) * (maxCZ - minCZ + 1);
+  if (totalChunks > 600) throw new Error('原版结构「' + name + '」覆盖范围过大（' + totalChunks + ' 个区块），无法一次放置');
+  let loaded = 0;
+  for (let ccx = minCX; ccx <= maxCX; ccx++) for (let ccz = minCZ; ccz <= maxCZ; ccz++) {
+    try { cmdEnsureChunk(g, ccx * 16 + 8, ccz * 16 + 8); } catch (e) { }
+    if ((++loaded % 8) === 0) await new Promise((r) => setTimeout(r, 0));
+    if (g.world !== w) throw new Error('世界已切换，放置已取消');
+  }
+  const blocks = new Int32Array(16 * 16 * HEIGHT), meta = new Uint8Array(16 * 16 * HEIGHT), hm = new Int16Array(256);
+  const sxMap = new Map(), refMap = new Map(), touchChunks = new Set();
+  let placed = 0, cleared = 0, skipped = 0, featCount = 0;
+  const getSx = (ccx, ccz) => {
+    const k = ccx + ',' + ccz;
+    let sx = sxMap.get(k);
+    if (!sx) sxMap.set(k, sx = { worldY: true, loot: [], be: [], ent: [] });
+    return sx;
+  };
+  for (let ccx = minCX; ccx <= maxCX; ccx++) for (let ccz = minCZ; ccz <= maxCZ; ccz++) {
+    const ch = w.getChunk(ccx, ccz);
+    if (!ch) { skipped++; continue; }
+    blocks.fill(0); meta.fill(0);
+    const bx = ccx * 16, bz = ccz * 16;
+    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+      const wx = bx + x, wz = bz + z;
+      hm[(z << 4) | x] = w.isLoaded(wx, wz) ? (w.surfaceY(wx, wz) + minY) : anchorSurf;
+    }
+    let out = {};
+    try { out = SG.place(gen, ccx, ccz, blocks, meta, hm, [start], { noWater: (type === 'monument' || type === 'ocean_monument') && dy !== 0 }) || {}; } catch (e) { skipped++; continue; }
+    const touch = out.touch;
+    let changed = false;
+    for (let y = 0; y < HEIGHT; y++) {
+      const yw = y + minY;
+      for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+        const i = (y << 8) | (z << 4) | x, id = blocks[i];
+        if (!id && !(touch && touch[i])) continue;
+        // 和超平坦结构一致：模板空气不挖掉地表及以下的草皮/泥土，只清理地表以上的旧方块
+        if (!id && yw <= hm[(z << 4) | x]) continue;
+        if (w.setBlock(bx + x, y, bz + z, id, meta[i], 2)) { if (id) placed++; else cleared++; changed = true; }
+      }
+    }
+    if (changed) { ch.modified = true; touchChunks.add(ccx + ',' + ccz); }
+    for (const l of (out.loot || [])) {
+      const sx = getSx(l[0] >> 4, l[2] >> 4);
+      if (l[3] === 'loot') sx.loot.push(l); else sx.be.push(l);
+    }
+    for (const e of (out.ent || [])) getSx(e[0] >> 4, e[2] >> 4).ent.push(e);
+    for (const r of (out.refs || [])) {
+      const key = r[0] + ':' + r[1][0] + ',' + r[1][2];
+      if (!refMap.has(key)) refMap.set(key, [r[0], r[1], r[2]]);
+    }
+    if (out.feat && out.feat.length) featCount += out.feat.length;
+  }
+  if (refMap.size) {
+    const refs = w.structRefs || (w.structRefs = new Map());
+    for (const [key, r] of refMap) refs.set(key, { name: r[0], box: r[1], f: r[2] });
+  }
+  let looted = 0;
+  for (const [k, sx] of sxMap) {
+    const [ccx, ccz] = k.split(',').map(Number);
+    const ch = w.getChunk(ccx, ccz);
+    if (!ch) continue;
+    ch.sx = sx;
+    try { g.structureExtras(ch, false); } catch (e) { }
+    for (const l of sx.loot) if (l[3] === 'loot') looted++;
+  }
+  for (const key of touchChunks) {
+    const [ccx, ccz] = key.split(',').map(Number);
+    const ch = w.getChunk(ccx, ccz);
+    if (!ch) continue;
+    ch.lit = false; w.initLight(ch); ch.dirty = ALL_SECTIONS; ch.modified = true;
+  }
+  if (g.flushMesh) g.flushMesh();
+  return {
+    builtin: true, name, pieces: pieces.length, placed, cleared, skipped, looted, feats: featCount,
+    w: maxCX - minCX + 1, h: Math.max(0, start.box[4] - start.box[1] + 1), d: maxCZ - minCZ + 1,
+  };
+}
+async function dpPlaceStructureCommand(g, id, pos, rot) {
+  const rec = await DPStruct.get(id).catch(() => null);
+  if (rec) return DPStruct.place(g, id, pos[0], pos[1], pos[2], rot);
+  const name = dpStrip(id);
+  const def = self.STRUCT_DATA && self.STRUCT_DATA.structure && self.STRUCT_DATA.structure[name];
+  if (!def) throw new Error('没有结构「' + id + '」：既不是已导入的数据包结构，也不是支持的原版结构');
+  return dpPlaceBuiltin(g, name, def, pos, rot);
+}
+
 // /place structure <ns:路径> [x y z] [0|90|180|270]
 // /place feature <ns:路径> [x y z]（Iris 之外的原版 /place feature：调用内置地物系统）
 CMD_RUN.place = function (ctx, a) {
@@ -242,13 +467,19 @@ CMD_RUN.place = function (ctx, a) {
   if (rest.length >= 4 && ROT[String(rest[3]).toLowerCase()] !== undefined) rot = ROT[String(rest[3]).toLowerCase()];
   const pos = rest.length >= 3 ? cmdBlockPos(ctx, rest[0], rest[1], rest[2])
     : [Math.floor(ctx.pos[0]), Math.floor(ctx.pos[1]), Math.floor(ctx.pos[2])];
-  DPStruct.place(g, id, pos[0], pos[1], pos[2], rot).then((r) => {
-    ctx.say('已放置结构 ' + id + '（' + r.w + '×' + r.h + '×' + r.d + '，' + r.placed + ' 格' +
-      (r.skipped ? '，' + r.skipped + ' 格区块未加载' : '') + (r.looted ? '，' + r.looted + ' 个箱子' : '') + '）', '#FFFFFF', true);
+  dpPlaceStructureCommand(g, id, pos, rot).then((r) => {
+    if (r.builtin) {
+      ctx.say('已放置原版结构 ' + id + '（' + (r.pieces ? r.pieces + ' 个结构件，' : '') + r.placed + ' 格方块' +
+        (r.cleared ? '，清理 ' + r.cleared + ' 格' : '') + (r.skipped ? '，' + r.skipped + ' 格区块未加载' : '') +
+        (r.looted ? '，' + r.looted + ' 个箱子' : '') + '）', '#FFFFFF', true);
+    } else {
+      ctx.say('已放置结构 ' + id + '（' + r.w + '×' + r.h + '×' + r.d + '，' + r.placed + ' 格' +
+        (r.skipped ? '，' + r.skipped + ' 格区块未加载' : '') + (r.looted ? '，' + r.looted + ' 个箱子' : '') + '）', '#FFFFFF', true);
+    }
   }).catch((e) => {
     const keys = DPStruct.cache.size ? [...DPStruct.cache.keys()] : [];
     ctx.say((e && e.message) || String(e), '#FF5555', true);
-    if (!keys.length) ctx.say('这个数据包里没有结构（data/<ns>/structure/*.nbt）', '#AAAAAA', true);
-    else ctx.say('可用的结构：' + keys.slice(0, 8).join('、') + (keys.length > 8 ? ' …' : ''), '#AAAAAA', true);
+    if (keys.length) ctx.say('可用的数据包结构：' + keys.slice(0, 8).join('、') + (keys.length > 8 ? ' …' : ''), '#AAAAAA', true);
+    else ctx.say('内置原版结构可用，例如：village_plains、village_desert、pillager_outpost、desert_pyramid、ancient_city、trial_chambers、stronghold、fortress', '#AAAAAA', true);
   });
 };

@@ -62,6 +62,7 @@
     constructor(px, pz, minY, H, blocks, meta, getId, idx, out, sea) {
       this.px = px; this.pz = pz; this.minY = minY; this.H = H; this.blocks = blocks; this.meta = meta;
       this.getId = getId; this.idx = idx; this.out = out; this.sea = sea; this.PAL = SG.PAL;
+      this.noWater = !!(out && out.noWater);
     }
     id(key) {
       const p = this.PAL || {}; const v = p[key];
@@ -530,7 +531,7 @@
 
     render(r) {
       const waterHeight = Math.max(this.b.sea, 64) - this.box[1];
-      this.water(0, 0, 0, 58, waterHeight, 58);
+      if (!this.b.noWater) this.water(0, 0, 0, 58, waterHeight, 58);
       this.genWing(false, 0); this.genWing(true, 33);
       this.genEntranceArchs(); this.genEntranceWall(); this.genRoofPiece(); this.genLowerWall(); this.genMiddleWall(); this.genUpperWall();
       for (let px = 0; px < 7; px++) {

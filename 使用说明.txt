@@ -1,58 +1,52 @@
-OpusMC 独立增量升级包（20261230g，只含本轮修改文件）
+OpusMC 独立增量升级包（20261230h，只含本轮修改文件）
 ================================================
-本包是独立增量升级包，只包含本轮 20261230g 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+本包是独立增量升级包，只包含本轮 20261230h 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
 安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
 本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
 
-本次更新（20261230g，材质包实体贴图 / 方块实体原版 NBT）：
+本次更新（20261230h，修复 /place structure 原版内置结构）：
 
-1. 材质包自定义实体贴图（旧版箱式模型 + 原版 VMob 模型都支持）：
-   - 以前资源包里的 entity/**.png 会被当作 16×16 界面小图标压扁，而且没有送进 3D 实体模型渲染管线，导入后僵尸等生物外观基本不变。
-   - 现在资源包解析会单独收集 assets/minecraft/textures/entity/**.png（按 window.ETEX 里已有的 817 个实体贴图路径匹配），
-     以原分辨率保存为 p.etex 字段，不经过 16×16 界面图标缩放；支持 64×64、128×128 等自定义实体贴图。
-   - 同时界面图片覆盖管线对 entity 路径保留原分辨率（上限 1024×1024），旧版箱式模型（僵尸、骷髅、苦力怕、蜘蛛等）
-     也能清晰显示自定义实体贴图，不再被压成模糊色块。
-   - 新增 Renderer.etex 覆盖读取：实体渲染时优先读取已启用材质包的 p.etex，未覆盖时回退原版 ETEX。
-   - 切换/启用/禁用材质包时自动清空 @ 实体贴图缓存并重新上传 GL 纹理，无需刷新页面即可看到变化；
-     旧版箱式模型与 VMob（尸壳、溺尸、巨人等）都会同步更新。
-   - 材质包统计新增「实体贴图 N」，列表显示「N 实体贴图」和「实体贴图 N」；保存到本地包列表时保留 etex，刷新后继续生效。
-   - 测试包实测：导入含 entity/zombie/zombie.png 与 entity/zombie/husk.png 的测试包后 stats.etex=2，
-     _etexOverrides 含两条路径；旧版僵尸贴图由原版绿变为 64×64 自定义紫青条纹（mag/cyan 各 592 像素），
-     VMob 尸壳由原版棕变为 64×64 自定义橙蓝条纹（orange/blue 约 590/594 像素）；禁用材质包后两者恢复原版像素。
+1. 修复 `/place structure village_plains` 报“没有结构「village_plains」/ 这个数据包里没有结构”的问题：
+   - 以前 `/place structure` 只查 IndexedDB 里导入的数据包结构，没有查原版内置结构表，所以输入原版结构 ID 一定报错。
+   - 现在先查已导入的数据包结构；找不到时自动查原版 STRUCT_DATA 内置结构表，用现有结构生成引擎直接放置。
+   - 支持原版内置结构：village_plains / village_desert / village_savanna / village_snowy / village_taiga、
+     pillager_outpost、desert_pyramid、jungle_pyramid、swamp_hut、igloo、shipwreck、ocean_ruin_cold / ocean_ruin_warm、
+     buried_treasure、ruined_portal、mineshaft、mansion、monument、ancient_city、trial_chambers、trail_ruins、
+     bastion_remnant、nether_fossil、stronghold、fortress 等。
+   - 用法与原来一样：站在要放的位置输入 `/place structure village_plains`（不写坐标就放在玩家脚下），
+     也可以写 `/place structure village_plains <x> <y> <z>`；末地城（end_city）仍需在末地自然生成，暂不支持命令放置。
+   - 生成成功会在聊天栏显示：已放置原版结构 village_plains（N 个结构件，X 格方块，Z 个箱子）；
+     失败时会提示已导入的数据包结构或内置原版结构示例，不再一律说“数据包里没有结构”。
+   - 生成时会按结构包围盒自动加载区块并补齐箱子战利品、刷怪/村民实体、酿造台等方块实体，最后重算光照与网格。
+   - 生成前会清除结构范围内的旧方块（只清理地表以上，不会把超平坦草皮/泥土挖穿）；模板明确写的空气也会清掉旧建筑，
+     不再出现新旧方块叠在一起。
 
-2. 方块实体 NBT 原版化（/data get|merge|modify|remove block）：
-   - 告示牌（sign / hanging_sign）：支持原版 front_text、back_text（messages、color、has_glowing_text）与 is_waxed；
-     内部 be.text 原地更新，告示牌界面会直接显示新文字/颜色/发光；旧的 text 路径仍可读取。
-   - 命令方块（command_block / chain_command_block / repeating_command_block）：支持 Command、TrackOutput、auto、
-     powered、conditionMet、SuccessCount、LastOutput、UpdateLastExecution；修改后界面与命令方块执行逻辑直接使用新值。
-   - 横幅：patterns 按原版 [{pattern:"minecraft:...", color:"..."}] 读写，内部仍保持 [pattern,color] 数组。
-   - 饰纹陶罐：sherds 按原版 "minecraft:xxx_pottery_sherd" 读写，并兼容内部短名称。
-   - 唱片机：RecordItem（空唱片机返回 minecraft:air）、IsPlaying、ticks_since_song_started；可写入唱片物品。
-   - 讲台：Book（物品 NBT，空书移除）、Page 页码；容器方块的 Items/slots 与旧路径保持兼容。
-   - /data get block 输出改为原版字段名，/data merge block、/data modify block ... set value、/data remove block 都能写回；
-     实测告示牌 front_text 文本/颜色/发光/上蜡全部写入并可用 /data modify 修改，命令方块 Command 等字段同样可修改。
+2. 内置结构生成细节修复：
+   - js/structgen.js：SG.place 记录 out.touch（模板明确写入的空气 vs 没碰过的区域），用于命令放置时精准清理旧方块；
+     新增可选参数 { noWater }，平移后的海底神殿不再把 58×58 的水柱一直灌到 y=64。
+   - js/monument.js：海底神殿平移后跳过整片海水填充，保留房间通道水；自然生成海里的海底神殿不受影响。
+   - js/dpstruct.js：修复海底神殿包围盒被平移两次导致放在虚空的问题；修复下界要塞在超平坦（负 y）全部写空的问题；
+     修复下界化石在合成高度下随机到实心层导致生成失败的问题；非拼图结构使用合成高度生成后平移回玩家脚下。
 
-3. 验证（真实 Chromium 用压缩后的 20261230g 分片实测，0 pageerror）：
-   - node --check 通过 js/emodel.js、js/respack.js、js/commands_extra.js。
-   - 实体贴图材质包实测：导入后 p.stats.etex=2，存储记录保留两条 etex；应用前旧版僵尸 64×64 原版像素（mag=0），
-     应用后 mag=592/cyan=592；VMob 尸壳应用前 orange=0，应用后 orange=590/blue=594；禁用包后恢复 mag=0/orange=0，
-     重新启用后再次生效；截图可见两只 64×64 自定义条纹生物。
-   - 方块实体 NBT 实测：
-     /data merge block 1 -60 2 {front_text:{messages:["欢迎来到","OpusMC","",""],color:"gold",has_glowing_text:1b},
-     back_text:{messages:["背面文字","","",""]},is_waxed:1b} 成功，内部 lines/color/glow/back0/wax 全部正确；
-     /data modify block ... front_text.messages[0] set value "已修改标题" 成功并输出 "已修改标题"；
-     has_glowing_text 0b 关闭成功；
-     /data merge block -1 -60 2 {Command:"say 方块命令成功",TrackOutput:1b,auto:1b,SuccessCount:3,LastOutput:"方块命令输出"} 成功，
-     内部 command/track/auto/success/output 正确；/data modify ... Command set value "say 已修改命令" 成功并输出 "say 已修改命令"，
-     powered 0b 关闭成功。
-   - 验收截图（验收截图目录）：20261230g_实体贴图前.png（原版对照）、20261230g_实体贴图资源包.png（自定义实体贴图生效）、
-     20261230g_方块实体NBT.png（发光告示牌文字与 /data get block 聊天输出）。
+3. 验证（真实 Chromium 用压缩后的 20261230h 分片实测，0 pageerror）：
+   - 超平坦创造世界，站在 (1000,-60,1000) 直接输入 `/place structure village_plains`（不带坐标）：
+     聊天栏输出「已放置原版结构 village_plains（91 个结构件，3484 格方块，4 个箱子）」；
+     扫描 x900..1050 / z920..1060 / y1..100 共 65703 个方块，含 dirt_path 2006、oak_stairs 834、
+     oak_planks 745、cobblestone 729、oak_log 427、oak_fence 208、wall_torch 92、farmland 74 等；
+     生成多个 villager、cat、iron_golem，方块实体 10 个（含箱子），与自然生成的平原村庄一致。
+   - 批量真实命令验证 23 种原版结构均成功：5 种村庄、掠夺者前哨站、古迹废墟、试炼密室、古城、堡垒遗迹、
+     沙漠神殿、丛林神庙、沼泽小屋、雪屋、沉船、海底废墟、废弃传送门、废弃矿井、林地府邸、海底神殿（62536 格方块）、
+     下界化石、要塞（33060 格方块）、下界要塞（3666 格方块）；全程 0 pageerror。
+   - 验收截图（验收截图目录）：
+     20261231_village_command_success.png（聊天栏显示已放置原版结构 village_plains 成功提示 + 村庄街景）、
+     20261231_village_ground.png（村庄地面街景：房屋、道路、农田、花盆火把）、
+     20261231_village_aerial.png（高空俯视完整村庄布局）。
 
 包内文件：
-- index.html（版本号 20261230g）
-- js/respack.js（实体贴图单独解析 p.etex、entity 图片原分辨率、热切换缓存清理、统计与列表标签）
-- js/emodel.js（Renderer.etex 读取 ResPack._etexOverrides 覆盖，回退原版 ETEX）
-- js/commands_extra.js（方块实体 NBT 原版字段视图与写回、告示牌/命令方块/横幅/陶罐/唱片机/讲台）
-- js/pages-part3.js（更新后的源码分片）
-- js/min/pages-part1…6-20261230g.js 与 .dat（压缩分片，共 6 组）
+- index.html（版本号 20261230h）
+- js/structgen.js（SG.place 增加 out.touch 与可选 noWater，区分模板空气/未触碰区域）
+- js/dpstruct.js（/place structure 支持原版内置结构、内置结构放置与箱子/实体/光照处理、修复要塞/海底神殿/下界化石）
+- js/monument.js（平移后的海底神殿跳过整片海水填充）
+- js/pages-part3.js、js/pages-part4.js（更新后的源码分片）
+- js/min/pages-part1…6-20261230h.js 与 .dat（压缩分片，共 6 组）
 - 使用说明.txt（本说明）
