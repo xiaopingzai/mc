@@ -2034,7 +2034,7 @@ class TitleScreen extends MenuScreen {
       c.globalAlpha = 0.6; c.fillStyle = '#000'; c.fillRect(Math.floor(w / 2 - Font.width(q) / 2 - 4), l - 2, Font.width(q) + 8, 12); c.globalAlpha = 1;
       Font.center(c, q, w / 2, l, '#FFFF55');
     }
-    const t1 = '原作者：OpusMC（B站 Toy 平台）';
+    const t1 = '原作者：OpusMC（bilibili.com/toy/OpusMC）';
     const t = '本页二创部署：xiaopingzai · 非官方作品，仅供学习交流';
     Font.draw(c, t1, 2, ui.h - 10, '#FFFFFF');
     if (narrow || Font.width(t1) + Font.width(t) + 12 > ui.w) Font.draw(c, '二创部署：xiaopingzai · 非官方作品', 2, ui.h - 21, '#FFFFFF');
@@ -43013,10 +43013,10 @@ addEventListener('load', () => Stage.init());
 // on or off, what changed in an update.
 // ---------------------------------------------------------------------------
 const LEGAL = {
-  v: 4,
+  v: 5,
   agreement: [
     '《用户协议》（2026 年 11 月 19 日生效）',
-    '1. 本游戏原作是 UP 主「土豆味小哲」独立制作的非官方网页作品（OpusMC），与 Mojang、微软无关；本站为非官方二创部署，免费游玩。',
+    '1. 本游戏原作是 UP 主「土豆味小哲」独立制作的非官方网页作品（OpusMC），原版发布在 B站 Toy：https://www.bilibili.com/toy/OpusMC，与 Mojang、微软无关；本站为非官方二创部署，免费游玩。',
     '2. 游戏中保留的部分原版素材（音效、模型、方块结构等）版权归原作者所有；我们原创的代码、界面、披风、玩法等受著作权法保护。',
     '3. 禁止：逆向、反编译游戏代码；抓取后未经书面许可公开或分发；搭建仿冒服务器或镜像站；使用作弊程序、改包连接我们的服务器。',
     '   违反的会被封号，必要时追究法律责任。',
@@ -43024,7 +43024,7 @@ const LEGAL = {
     '5. 账号由你自己保管：请不要把本站用户名、密码告诉别人；账号保存在本站自建的文件后端。',
     '6. 服务器可能维护或调整；云存档超过 5 天未更新会自动清理，房间按说明的时间清理。因不可抗力或第三方原因造成的数据损失，会尽力恢复但不承担责任。',
     '7. 协议更新时会在游戏里再提示一次。问题和建议：游戏里的「反馈问题」提交给本站管理员 xiaopingzai。',
-    '8. 本离线二创部署由 xiaopingzai（游戏名 xpz）搭建；原版著作权归原作者所有，本站不代表官方立场。',
+    '8. 本离线二创部署由 xiaopingzai（游戏名 xpz）搭建；原版著作权归原作者所有，本站不代表官方立场，原版来源见第 1 条。',
   ],
   privacy: [
     '《隐私说明》',

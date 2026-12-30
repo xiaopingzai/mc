@@ -293,7 +293,7 @@ class TitleScreen extends MenuScreen {
       c.globalAlpha = 0.6; c.fillStyle = '#000'; c.fillRect(Math.floor(w / 2 - Font.width(q) / 2 - 4), l - 2, Font.width(q) + 8, 12); c.globalAlpha = 1;
       Font.center(c, q, w / 2, l, '#FFFF55');
     }
-    const t1 = '原作者：OpusMC（B站 Toy 平台）';
+    const t1 = '原作者：OpusMC（bilibili.com/toy/OpusMC）';
     const t = '本页二创部署：xiaopingzai · 非官方作品，仅供学习交流';
     Font.draw(c, t1, 2, ui.h - 10, '#FFFFFF');
     if (narrow || Font.width(t1) + Font.width(t) + 12 > ui.w) Font.draw(c, '二创部署：xiaopingzai · 非官方作品', 2, ui.h - 21, '#FFFFFF');
