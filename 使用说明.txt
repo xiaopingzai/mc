@@ -1,38 +1,21 @@
-OpusMC 独立增量升级包（20261230a，只含本轮新增/修改文件）
+OpusMC 独立增量升级包（20261230b，只含本轮修改文件）
 ================================================
-本包是独立增量升级包，不是合并历史的大包：只包含本轮 20261230a 新增和修改的文件，适用于已经装过 20261229e（或当前线上版本就是 20261229e）的网站目录。
-安装方法：先把原来的网站目录备份一下，然后把压缩包里的文件按原目录结构覆盖到网站根目录（主要是 index.html 和 js/ 下对应文件），刷新页面即可；如果浏览器有缓存，按 Ctrl+F5 强制刷新。
-本包不包含 OpusBridge 服务器插件、api/、netlify/ 和以前的历史源码模块——它们没有变化，保留原目录里的文件即可；云端服务器不需要改配置。
+本包是独立增量升级包，只包含本轮 20261230b 修改的文件；在已经装过 20261230a 的网站目录上按原目录结构覆盖即可（也可以直接覆盖到 20261229e 或更早的完整目录）。
+安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录（主要是 index.html 和 js/ 下对应文件），刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
+本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可，云端服务器不需要改配置。
 
-本次更新（20261230a，资源包 TTF 字体 / 粒子定义 JSON / 容器方块 Items）：
-1. 资源包 TTF / OTF 字体支持：
-   - 之前只支持 bitmap / space / reference 字体提供器；现在读取 assets/minecraft/font/*.json 里的 ttf / otf 提供器（file、size、oversample、shift），把包内字体文件加载为 FontFace 并加入文档字体集。
-   - 按字符懒栅格化成 2x 字形画布，接入现有界面字体渲染管线，所以聊天、提示、资源包统计等所有界面文字都会生效；支持多个 TTF 提供器叠加。
-   - 拉丁字母、数字、标点和符号（码点 <= 0x2FFF）走自定义 TTF，中日韩文字继续使用内置 Unifont，小字不会缺字或变豆腐块；bitmap 字体字形仍然优先于 TTF。
-   - 已安装页统计显示「字体 N 个 TTF」；停用/切换资源包时正确恢复原版字体，不会残留上一个包的字体。
-   - 实测：Lato Medium TTF 测试包导入后，Font.ttfs 加载成功，A 字宽从 6 变为 6.12、聊天界面的英文/数字改用 TTF 比例字形，中文保持内置字体，GL 错误 0。
-2. 资源包粒子定义 JSON 驱动：
-   - 之前只统计 assets/minecraft/particles/*.json；现在解析其中的 textures 数组并真正驱动粒子显示：单张贴图覆盖该粒子贴图，多张贴图按顺序作为逐帧序列播放（粒子生命周期内轮换）。
-   - 资源包里原版没有的自定义粒子贴图（textures/particle/<名>.png）也会自动分配到图集空闲槽位（rp:p_<名>），不再被丢掉；原版已有的 p_<名> 图块仍按覆盖处理。
-   - 兼容原版粒子命名别名（如 smoke → big_smoke），实测 flame.json = ["flame_a","flame_b"] 时火焰粒子先红后蓝两帧切换，smoke.json = ["smoke_custom"] 时烟雾使用自定义绿色贴图；已安装统计显示「粒子 N 张贴图 / M 个定义」。
-3. 容器方块 /data 支持原版 Items 结构：
-   - /data get|merge|modify block 现在支持和 Java 原版一致的 Items:[{Slot,id,count}] 路径，例如：
-     /data modify block 10 -59 0 Items set value [{Slot:0,id:"minecraft:diamond",count:5},{Slot:2,id:"minecraft:iron_ingot",count:12}]
-     /data get block 10 -59 0 Items
-     /data modify block 10 -59 0 Items[0].count set value 20
-     /data modify block 10 -59 0 Items append value {Slot:4,id:"minecraft:gold_ingot",count:3}
-     /data merge block 10 -59 0 {Items:[{Slot:1,id:"minecraft:stone",count:64}]}
-   - 写入时自动转换回引擎内部 slots（id/count 校验、槽位越界忽略、数量 1~6400），读取/显示时同时保留旧的 slots 路径兼容（旧 /data … slots[0] 命令继续可用）；修改数量会保留原有附魔、自定义名称等物品数据。
-   - 熔炉 Items 映射原版槽位：Slot 0 输入、Slot 1 燃料、Slot 2 产物；箱子/木桶/潜影盒等容器继续使用 27 格 slots。
-   - /execute store result|success block <x> <y> <z> Items[0].count … 与 /execute if data block … Items[…] 同步支持 Items 路径。
-   - 实测：箱子 Items 的 set / get / count 修改 / append / merge 全部通过（附魔锋利 III 改数量后保留）；/execute store result block … Items[0].count 正确写入 7；旧的 slots[0] 命令仍可读写；熔炉 Items 三个槽位正确映射到输入/燃料/产物；GL 错误 0、控制台无报错。
-4. 验证与兼容：
-   - 分别用源码分片和压缩后的 20261230a 分片在真实 Chromium 中跑过：TTF 字体渲染有像素输出（绘制 836 个不透明像素）、粒子定义两帧构建层从红色槽位切到蓝色槽位、箱子/熔炉 Items 命令全部通过，压缩分片回归旧资源包（bitmap 字体 4 字、p_flame 覆盖、36 个新图块、图集 2944 槽）也全部通过，无 pageerror。
-   - 本包未包含：资源包 builtin/entity 自定义实体模型、光影包网页端渲染（仍仅下载）、标题页置灰的联机按钮（游戏内其他联机入口可正常使用）；这些仍留待后续版本。
+本次更新（20261230b，用户协议版权与反作弊条款同步）：
+1. 用户协议第 2、3 条改为截图中的原文：
+   - 第 2 条：游戏中保留的部分原版素材（音效、模型、方块结构等）版权归原作者所有；我们原创的代码、界面、披风、玩法等受著作权法保护。
+   - 第 3 条：禁止：逆向、反编译游戏代码；抓取后未经书面许可公开或分发；搭建仿冒服务器或镜像站；使用作弊程序、改包连接我们的服务器。违反的会被封号，必要时追究法律责任。
+2. 协议版本从 v3 升到 v4：已经同意过旧协议的玩家下次进入游戏会看到「用户协议有更新」，重新勾选同意后才能继续；新玩家首次进入同样会看到新版条款。
+3. 多语言词典同步更新了这两条的主键，已选英文/日文等语言的玩家仍会走对应翻译，不会退回中文或漏翻。
+4. 验证：真实 Chromium 用压缩后的 20261230b 分片实测，旧协议版本 legalV=3 进入会弹出「用户协议有更新」，点开《用户协议》全文可看到新版第 2、3 条（含「我们原创的代码…」「连接我们的服务器」），无 pageerror；旧文案已不再出现。
 
 包内文件：
-- index.html（版本号 20261230a）
-- js/ui.js（Font TTF/OTF）、js/entity.js（粒子帧层）、js/respack.js（TTF/粒子定义/统计）、js/cmdrun.js、js/commands_extra.js（容器 Items 数据）
-- js/pages-part2.js、js/pages-part3.js（更新后的源码分片，pages-part1/4/5/6 未变化）
-- js/min/pages-part1…6-20261230a.js 与 .dat（压缩分片，共 6 组；index.html 指向 20261230a）
+- index.html（版本号 20261230b，指向 6 组 20261230b 压缩分片）
+- js/onboard.js（用户协议第 2、3 条与协议版本 v4）
+- js/lang_data.js（协议第 2、3 条词典主键）
+- js/pages-part3.js、js/pages-part6.js（更新后的源码分片）
+- js/min/pages-part1…6-20261230b.js 与 .dat（压缩分片，共 6 组）
 - 使用说明.txt（本说明）
