@@ -1,52 +1,62 @@
-OpusMC 独立增量升级包（20261230h，只含本轮修改文件）
+OpusMC 独立增量升级包（20261230i，只含本轮修改文件）
 ================================================
-本包是独立增量升级包，只包含本轮 20261230h 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+本包是独立增量升级包，只包含本轮 20261230i 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
 安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
 本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
 
-本次更新（20261230h，修复 /place structure 原版内置结构）：
+本次更新（20261230i，补齐 /place 命令的未完成部分）：
 
-1. 修复 `/place structure village_plains` 报“没有结构「village_plains」/ 这个数据包里没有结构”的问题：
-   - 以前 `/place structure` 只查 IndexedDB 里导入的数据包结构，没有查原版内置结构表，所以输入原版结构 ID 一定报错。
-   - 现在先查已导入的数据包结构；找不到时自动查原版 STRUCT_DATA 内置结构表，用现有结构生成引擎直接放置。
-   - 支持原版内置结构：village_plains / village_desert / village_savanna / village_snowy / village_taiga、
-     pillager_outpost、desert_pyramid、jungle_pyramid、swamp_hut、igloo、shipwreck、ocean_ruin_cold / ocean_ruin_warm、
-     buried_treasure、ruined_portal、mineshaft、mansion、monument、ancient_city、trial_chambers、trail_ruins、
-     bastion_remnant、nether_fossil、stronghold、fortress 等。
-   - 用法与原来一样：站在要放的位置输入 `/place structure village_plains`（不写坐标就放在玩家脚下），
-     也可以写 `/place structure village_plains <x> <y> <z>`；末地城（end_city）仍需在末地自然生成，暂不支持命令放置。
-   - 生成成功会在聊天栏显示：已放置原版结构 village_plains（N 个结构件，X 格方块，Z 个箱子）；
-     失败时会提示已导入的数据包结构或内置原版结构示例，不再一律说“数据包里没有结构”。
-   - 生成时会按结构包围盒自动加载区块并补齐箱子战利品、刷怪/村民实体、酿造台等方块实体，最后重算光照与网格。
-   - 生成前会清除结构范围内的旧方块（只清理地表以上，不会把超平坦草皮/泥土挖穿）；模板明确写的空气也会清掉旧建筑，
-     不再出现新旧方块叠在一起。
+1. `/place structure end_city` 现在可以真正放置末地城：
+   - 以前输入会提示“网页版暂不支持用命令放置末地城”，现在复用自然生成时的完整末地城递归布局
+     （基地平台 → 多层房间 → 塔楼 → 连桥 → 末地船），直接铺到玩家脚下或指定坐标周围。
+   - 每个区块走同一套 endCityPlace + structureExtras 逻辑：紫珀块、末地石砖、末地烛、梯子、箱子战利品、
+     潜影贝、鞘翅展示框、酿造台等都会正常生成；实迷宫跨区块也能完整拼起来。
+   - 实测：超平坦创造世界无坐标输入 `/place structure end_city`，聊天栏输出
+     「已放置原版结构 end_city（79 个结构件，8592 格方块，5 个箱子）」，扫描到 purpur_block、purpur_pillar、
+     purpur_stairs、end_stone_bricks 等末地城方块和潜影贝实体，0 pageerror。
 
-2. 内置结构生成细节修复：
-   - js/structgen.js：SG.place 记录 out.touch（模板明确写入的空气 vs 没碰过的区域），用于命令放置时精准清理旧方块；
-     新增可选参数 { noWater }，平移后的海底神殿不再把 58×58 的水柱一直灌到 y=64。
-   - js/monument.js：海底神殿平移后跳过整片海水填充，保留房间通道水；自然生成海里的海底神殿不受影响。
-   - js/dpstruct.js：修复海底神殿包围盒被平移两次导致放在虚空的问题；修复下界要塞在超平坦（负 y）全部写空的问题；
-     修复下界化石在合成高度下随机到实心层导致生成失败的问题；非拼图结构使用合成高度生成后平移回玩家脚下。
+2. `/place jigsaw <模板池> <目标拼图名> <最大深度> <x y z>` 不再报“网页版暂不支持”：
+   - 支持直接指定模板池、起始拼图块名字和最大深度现拼一座结构；坐标可省略（默认放在玩家位置），
+     目标拼图名写 `empty` 表示直接把起始结构原点放在该坐标。
+   - 起始拼图块会精确对齐到给定位置（不贴地、不额外平移）；模板池不存在或起始拼图名字找不到时会给出明确提示和示例池名。
+   - 实测：`/place jigsaw village/plains/town_centers empty 6` 输出
+     「已放置拼图结构 village/plains/town_centers（86 个结构件，1622 格方块，9 处地物）」，
+     生成村庄道路、房屋、树木、村民和铁傀儡，小地图可见完整村庄。
 
-3. 验证（真实 Chromium 用压缩后的 20261230h 分片实测，0 pageerror）：
-   - 超平坦创造世界，站在 (1000,-60,1000) 直接输入 `/place structure village_plains`（不带坐标）：
-     聊天栏输出「已放置原版结构 village_plains（91 个结构件，3484 格方块，4 个箱子）」；
-     扫描 x900..1050 / z920..1060 / y1..100 共 65703 个方块，含 dirt_path 2006、oak_stairs 834、
-     oak_planks 745、cobblestone 729、oak_log 427、oak_fence 208、wall_torch 92、farmland 74 等；
-     生成多个 villager、cat、iron_golem，方块实体 10 个（含箱子），与自然生成的平原村庄一致。
-   - 批量真实命令验证 23 种原版结构均成功：5 种村庄、掠夺者前哨站、古迹废墟、试炼密室、古城、堡垒遗迹、
-     沙漠神殿、丛林神庙、沼泽小屋、雪屋、沉船、海底废墟、废弃传送门、废弃矿井、林地府邸、海底神殿（62536 格方块）、
-     下界化石、要塞（33060 格方块）、下界要塞（3666 格方块）；全程 0 pageerror。
-   - 验收截图（验收截图目录）：
-     20261231_village_command_success.png（聊天栏显示已放置原版结构 village_plains 成功提示 + 村庄街景）、
-     20261231_village_ground.png（村庄地面街景：房屋、道路、农田、花盆火把）、
-     20261231_village_aerial.png（高空俯视完整村庄布局）。
+3. `/place structure` 的旋转参数（0/90/180/270，也支持 none/clockwise_90/180_/counterclockwise_90）：
+   - 以前解析了旋转值但没有真正旋转；现在对拼图结构（村庄、古城、试炼密室、古迹废墟、堡垒遗迹等）
+     绕起始包围盒中心整体旋转所有结构件、模板朝向和包围盒，街道走向、楼梯、箱子朝向都会跟着转。
+   - 实测：`/place structure village_plains ~ ~ ~ 90` 输出
+     「已放置原版结构 village_plains（115 个结构件，5303 格方块，3 个箱子，7 处地物）」。
+
+4. 拼图结构里的地物（feature_pool_element）现在会实际生成：
+   - 以前 SG.place 只把 feature 坐标收集到 out.feat 计数，不放置；现在结构方块写完后逐个调用地物系统
+     （configured_feature / placed_feature）真正生成。
+   - 远古城市的幽匿斑块 sculk_patch_ancient_city、村庄的干草堆 pile_hay 等都会出现；成功提示新增“N 处地物”。
+   - 实测：`/place structure ancient_city` 输出
+     「已放置原版结构 ancient_city（100 个结构件，47411 格方块，27 个箱子，18 处地物）」，
+     扫描到 sculk、deepslate 等方块；`/place feature oak` 仍正常工作（变更 62 格方块，生成橡树）。
+
+5. 代码改动位置：
+   - js/dpstruct.js：新增末地城命令放置（临时区块缓冲 + structureExtras）；抽出 dpPlaceFeatureAt 供
+     /place feature 与结构地物共用；新增 /place jigsaw 参数解析与放置；dpPlaceBuiltin 支持外部传入 start
+     并跳过对齐；拼图结构旋转；成功提示补充地物数量。
+   - js/structgen.js：jigsaw 支持精确坐标 opts.at（不贴地不平移）；新增 SG.makeJigsawAt 按模板池/起始拼图名/深度现拼结构。
+   - 其余源码未动；压缩分片 20261230i 已重新生成，index.html 版本号切到 20261230i。
+
+验收截图（验收截图目录，真实 Chromium 用 20261230i 压缩分片）：
+- 20261231_i_endcity_view.png：聊天栏「已放置原版结构 end_city（79 个结构件，8592 格方块，5 个箱子）」+ 紫珀塔楼/连桥实景
+- 20261231_i_endcity_clean.png：末地城干净实景（无聊天栏）
+- 20261231_i_jigsaw_view.png：聊天栏「已放置拼图结构 village/plains/town_centers（86 个结构件，1622 格方块，9 处地物）」+ 村庄街景
+- 20261231_i_rot_view.png：聊天栏「已放置原版结构 village_plains（115 个结构件，5303 格方块，3 个箱子，7 处地物）」+ 旋转 90° 后的村庄街景
+- 20261231_i_rot_aerial.png：旋转后村庄高空俯视图
+- 20261231_i_ancient_view.png：聊天栏「已放置原版结构 ancient_city（100 个结构件，47411 格方块，27 个箱子，18 处地物）」+ 远古城市中央传送门框与幽匿斑块
+- 20261231_i_ancient_clean.png：远古城市干净实景
 
 包内文件：
-- index.html（版本号 20261230h）
-- js/structgen.js（SG.place 增加 out.touch 与可选 noWater，区分模板空气/未触碰区域）
-- js/dpstruct.js（/place structure 支持原版内置结构、内置结构放置与箱子/实体/光照处理、修复要塞/海底神殿/下界化石）
-- js/monument.js（平移后的海底神殿跳过整片海水填充）
+- index.html（版本号 20261230i）
+- js/dpstruct.js（末地城命令放置、/place jigsaw、结构地物实际生成、拼图结构旋转）
+- js/structgen.js（jigsaw 精确坐标 opts.at、SG.makeJigsawAt）
 - js/pages-part3.js、js/pages-part4.js（更新后的源码分片）
-- js/min/pages-part1…6-20261230h.js 与 .dat（压缩分片，共 6 组）
+- js/min/pages-part1…6-20261230i.js 与 .dat（压缩分片，共 6 组）
 - 使用说明.txt（本说明）

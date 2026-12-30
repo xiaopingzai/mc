@@ -32153,6 +32153,43 @@ function dpLiveRegion(g, world) {
   };
   return R;
 }
+// 在真实世界里放一个世界生成地物（/place feature 与拼图结构里的 feature_pool_element 共用）。
+// pos 用世界 y；成功返回 { ok, changed, mode }，找不到或地物系统未加载时返回 { ok:false, error }。
+function dpPlaceFeatureAt(g, w, id, pos) {
+  if (typeof Features === 'undefined' || !self.WG_DATA) return { ok: false, error: '地物系统尚未加载，无法放置 feature' };
+  const D = self.WG_DATA;
+  const isCF = D.configured_feature && D.configured_feature[id] !== undefined;
+  const isPF = D.placed_feature && D.placed_feature[id] !== undefined;
+  if (!isCF && !isPF) return { ok: false, error: '找不到地物「' + id + '」' };
+  const p = [Math.floor(pos[0]), Math.floor(pos[1]), Math.floor(pos[2])];
+  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+    try { cmdEnsureChunk(g, p[0] + dx * 16, p[2] + dz * 16); } catch (e) { }
+  }
+  const R = dpLiveRegion(g, w);
+  const seedStr = String(w.seedStr !== undefined ? w.seedStr : (w.seed !== undefined ? w.seed : '0'));
+  let seedBig = 0n; try { seedBig = BigInt(seedStr); } catch (e) { seedBig = 0n; }
+  const cctx = {
+    R, top: null, seed: seedStr,
+    biomeAt: (x, y, z) => {
+      try {
+        const c = w.getChunk(x >> 4, z >> 4);
+        if (c && c.biome) { const nm = BIOMES[c.biome[((z & 15) << 4) | (x & 15)]]; if (nm && DP_BIOME_EN[nm]) return DP_BIOME_EN[nm]; }
+      } catch (e) { }
+      return 'plains';
+    },
+    biomeHas: (p2, top) => !!top,
+  };
+  const rand = new Features.WRand();
+  try {
+    rand.decorationSeed(seedBig, p[0], p[2]);
+    let placed = false, mode = '';
+    if (isCF) { placed = Features.placeCF(cctx, id, rand, p); mode = 'configured_feature'; }
+    else { placed = Features.placePF(cctx, id, rand, p, id); mode = 'placed_feature'; }
+    return { ok: true, placed: !!placed, changed: R.changed, mode, pos: p };
+  } catch (e) {
+    return { ok: false, error: '放置地物失败：' + ((e && e.message) || e), pos: p };
+  }
+}
 
 
 // ---- 内置原版结构（/place structure village_plains 等，不需要数据包） ------------------------------
@@ -32208,7 +32245,7 @@ async function dpApplyStructBuilder(g, S) {
   if (g.flushMesh) g.flushMesh();
   return { builtin: true, name: '', pieces: 0, placed, cleared: 0, skipped, looted: 0, w: 0, h: 0, d: 0, touchedChunks };
 }
-async function dpPlaceBuiltin(g, name, def, pos, rot) {
+async function dpPlaceBuiltin(g, name, def, pos, rot, opts) {
   const w = g.world, dim = w.dim || g.dim || 'overworld';
   const minY = w.minY || 0;
   const px = Math.floor(pos[0]), py = Math.floor(pos[1]), pz = Math.floor(pos[2]);
@@ -32231,7 +32268,80 @@ async function dpPlaceBuiltin(g, name, def, pos, rot) {
     r.name = name;
     return r;
   }
-  if (type === 'end_city') throw new Error('网页版暂不支持用命令放置末地城（end_city），请在末地自然生成');
+  if (type === 'end_city') {
+    // 复用自然生成时的完整末地城递归布局（基地→楼层→塔→桥→末地船），
+    // 把这座城铺进当前坐标周围已加载的区块；每个区块用独立的临时缓冲区跑 endCityPlace + structureExtras，
+    // 这样箱子战利品、潜影贝、鞘翅展示框、酿造台都按自然生成同一套逻辑还原。
+    if (!w.endCityPlan || !w.endCityPlace || !w.endCityTpl) throw new Error('末地城生成器尚未加载');
+    try { if (w._ecPlans) w._ecPlans.delete(ckey(cx, cz)); } catch (e) { }
+    const pieces = w.endCityPlan(cx, cz, { x: px, y: py, z: pz });
+    if (!pieces || !pieces.length) throw new Error('末地城布局生成失败');
+    let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+    for (const p of pieces) {
+      const b = p.bx; if (!b) continue;
+      if (b[0] < x0) x0 = b[0]; if (b[2] < z0) z0 = b[2];
+      if (b[3] > x1) x1 = b[3]; if (b[5] > z1) z1 = b[5];
+    }
+    const minCX = Math.floor(x0 / 16), maxCX = Math.floor(x1 / 16), minCZ = Math.floor(z0 / 16), maxCZ = Math.floor(z1 / 16);
+    const totalChunks = (maxCX - minCX + 1) * (maxCZ - minCZ + 1);
+    if (totalChunks > 600) throw new Error('末地城覆盖范围过大（' + totalChunks + ' 个区块），无法一次放置');
+    for (let ccx = minCX; ccx <= maxCX; ccx++) for (let ccz = minCZ; ccz <= maxCZ; ccz++) {
+      try { cmdEnsureChunk(g, ccx * 16 + 8, ccz * 16 + 8); } catch (e) { }
+      if (g.world !== w) throw new Error('世界已切换，放置已取消');
+    }
+    const size = 16 * 16 * HEIGHT;
+    const blocks = new Int32Array(size), meta = new Uint8Array(size);
+    let placed = 0, cleared = 0, skipped = 0, looted = 0;
+    const touchChunks = new Set();
+    for (let ccx = minCX; ccx <= maxCX; ccx++) for (let ccz = minCZ; ccz <= maxCZ; ccz++) {
+      const ch = w.getChunk(ccx, ccz);
+      if (!ch) { skipped++; continue; }
+      const bx = ccx * 16, bz = ccz * 16;
+      // -1 表示本区块这块没被结构模板触碰；0 表示模板显式写入的空气（overwrite 结构件才会写空气）
+      blocks.fill(-1); meta.fill(0);
+      const tmp = {
+        cx: ccx, cz: ccz, blocks, meta, sx: { loot: [], ent: [], be: [] },
+        setM(i, v) { meta[i] = v; },
+      };
+      let hit = false;
+      for (const p of pieces) {
+        const b = p.bx; if (!b) continue;
+        if (b[3] < bx || b[0] > bx + 15 || b[5] < bz || b[2] > bz + 15) continue;
+        hit = true;
+        try { w.endCityPlace(tmp, p); } catch (e) { }
+      }
+      if (!hit) continue;
+      const tmpSx = tmp.sx;
+      try { g.structureExtras(tmp, false); } catch (e) { }
+      let changed = false;
+      for (let y = 1; y < HEIGHT; y++) {
+        for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+          const i = (y << 8) | (lz << 4) | lx, id = blocks[i];
+          if (id === -1) continue;
+          if (w.setBlock(bx + lx, y, bz + lz, id, meta[i], 2)) {
+            if (id) placed++; else cleared++;
+            changed = true;
+          }
+        }
+      }
+      for (const l of tmpSx.loot) if (l[3] === 'loot') looted++;
+      if (changed) {
+        ch.modified = true; ch.lit = false;
+        try { w.initLight(ch); } catch (e) { }
+        ch.dirty = ALL_SECTIONS; touchChunks.add(ccx + ',' + ccz);
+      }
+    }
+    for (const key of touchChunks) {
+      const [ccx, ccz] = key.split(',').map(Number);
+      const ch = w.getChunk(ccx, ccz);
+      if (ch) { ch.dirty = ALL_SECTIONS; ch.modified = true; }
+    }
+    if (g.flushMesh) g.flushMesh();
+    return {
+      builtin: true, name, pieces: pieces.length, placed, cleared, skipped, looted, feats: 0,
+      w: maxCX - minCX + 1, h: 1, d: maxCZ - minCZ + 1,
+    };
+  }
   if (!(await dpPrepareSGStruct())) throw new Error('结构生成引擎尚未加载，无法放置原版结构');
   const seedStr = String(w.seedStr !== undefined ? w.seedStr : (w.seed !== undefined ? w.seed : '0'));
   let seed = 0n;
@@ -32264,11 +32374,14 @@ async function dpPlaceBuiltin(g, name, def, pos, rot) {
   const dynBase = (x, z) => (w.isLoaded(x, z) ? (w.surfaceY(x, z) + minY + 1) : anchorBase);
   let gen = makeGen(dynBase, false), synthetic = false;
   let start = null, lastErr = null;
-  try { start = build(gen); } catch (e) { lastErr = e; }
-  if (!start) {
-    synthetic = true;
-    gen = makeGen(() => SYNTH_BASE, true);
+  if (opts && opts.start) { start = opts.start; if (opts.gen) gen = opts.gen; }
+  else {
     try { start = build(gen); } catch (e) { lastErr = e; }
+    if (!start) {
+      synthetic = true;
+      gen = makeGen(() => SYNTH_BASE, true);
+      try { start = build(gen); } catch (e) { lastErr = e; }
+    }
   }
   if (!start || !start.box) {
     throw new Error('原版结构「' + name + '」生成失败' + (lastErr ? '：' + ((lastErr && lastErr.message) || lastErr) : (type === 'jigsaw' || (SG.TYPES && SG.TYPES[type]) ? '' : '（这个结构类型暂不支持命令放置）')));
@@ -32279,9 +32392,11 @@ async function dpPlaceBuiltin(g, name, def, pos, rot) {
   const targetGround = targetWorldY - 1;
   const absolute = (type === 'jigsaw' && !def.project_start_to_heightmap) || type === 'nether_fossil';
   let dy = 0;
-  if (absolute) dy = targetGround - start.box[1];
-  else if (synthetic) dy = anchorBase - SYNTH_BASE;
-  else if (start.box[1] > targetGround + 4) dy = targetGround - start.box[1];
+  if (!(opts && opts.skipAlign)) {
+    if (absolute) dy = targetGround - start.box[1];
+    else if (synthetic) dy = anchorBase - SYNTH_BASE;
+    else if (start.box[1] > targetGround + 4) dy = targetGround - start.box[1];
+  }
   if (dy) {
     const shiftedBoxes = new Set();
     for (const p of pieces) {
@@ -32290,6 +32405,31 @@ async function dpPlaceBuiltin(g, name, def, pos, rot) {
     }
     if (!shiftedBoxes.has(start.box)) { start.box[1] += dy; start.box[4] += dy; }
     if (start.fortress) start.fortress[1] += dy;
+  }
+  // /place structure ... 90/180/270 对拼图结构绕起始包围盒中心整体旋转：
+  // 所有结构件 pos、rot（模板朝向）和 box 一起转，保证街道朝向、楼梯、箱子等都跟着旋转。
+  if (rot && type === 'jigsaw' && !(opts && opts.skipAlign) && pieces.length) {
+    const cx2 = start.box[0] + start.box[3], cz2 = start.box[2] + start.box[5];
+    const rp = (x, z) => {
+      let dx = 2 * x - cx2, dz = 2 * z - cz2;
+      if (rot === 1) { const t = dx; dx = -dz; dz = t; }
+      else if (rot === 2) { dx = -dx; dz = -dz; }
+      else if (rot === 3) { const t = dx; dx = dz; dz = -t; }
+      return [(cx2 + dx) >> 1, (cz2 + dz) >> 1];
+    };
+    const seenBox = new Set();
+    const rotBox = (b) => {
+      if (!b || seenBox.has(b)) return; seenBox.add(b);
+      const a = rp(b[0], b[2]), c = rp(b[0], b[5]), d = rp(b[3], b[2]), e = rp(b[3], b[5]);
+      b[0] = Math.min(a[0], c[0], d[0], e[0]); b[3] = Math.max(a[0], c[0], d[0], e[0]);
+      b[2] = Math.min(a[1], c[1], d[1], e[1]); b[5] = Math.max(a[1], c[1], d[1], e[1]);
+    };
+    for (const p of pieces) {
+      if (p.pos) { const q = rp(p.pos[0], p.pos[2]); p.pos[0] = q[0]; p.pos[2] = q[1]; }
+      p.rot = ((p.rot || 0) + rot) & 3;
+      rotBox(p.box);
+    }
+    rotBox(start.box);
   }
   const minCX = Math.floor(start.box[0] / 16), maxCX = Math.floor(start.box[3] / 16);
   const minCZ = Math.floor(start.box[2] / 16), maxCZ = Math.floor(start.box[5] / 16);
@@ -32304,6 +32444,7 @@ async function dpPlaceBuiltin(g, name, def, pos, rot) {
   const blocks = new Int32Array(16 * 16 * HEIGHT), meta = new Uint8Array(16 * 16 * HEIGHT), hm = new Int16Array(256);
   const sxMap = new Map(), refMap = new Map(), touchChunks = new Set();
   let placed = 0, cleared = 0, skipped = 0, featCount = 0;
+  const featList = [];
   const getSx = (ccx, ccz) => {
     const k = ccx + ',' + ccz;
     let sx = sxMap.get(k);
@@ -32343,7 +32484,7 @@ async function dpPlaceBuiltin(g, name, def, pos, rot) {
       const key = r[0] + ':' + r[1][0] + ',' + r[1][2];
       if (!refMap.has(key)) refMap.set(key, [r[0], r[1], r[2]]);
     }
-    if (out.feat && out.feat.length) featCount += out.feat.length;
+    if (out.feat && out.feat.length) for (const f of out.feat) featList.push(f);
   }
   if (refMap.size) {
     const refs = w.structRefs || (w.structRefs = new Map());
@@ -32357,6 +32498,11 @@ async function dpPlaceBuiltin(g, name, def, pos, rot) {
     ch.sx = sx;
     try { g.structureExtras(ch, false); } catch (e) { }
     for (const l of sx.loot) if (l[3] === 'loot') looted++;
+  }
+  // 拼图结构里 feature_pool_element 指定的地物（如远古城市的幽匿斑块、村庄的干草堆）现在真的生成
+  for (const f of featList) {
+    const fr = dpPlaceFeatureAt(g, w, f[3], f);
+    if (fr.ok && fr.changed > 0) featCount++;
   }
   for (const key of touchChunks) {
     const [ccx, ccz] = key.split(',').map(Number);
@@ -32383,7 +32529,45 @@ async function dpPlaceStructureCommand(g, id, pos, rot) {
 // /place feature <ns:路径> [x y z]（Iris 之外的原版 /place feature：调用内置地物系统）
 CMD_RUN.place = function (ctx, a) {
   const g = this, sub = String(a[0] || '').toLowerCase();
-  if (sub === 'jigsaw') cmdFail('网页版暂不支持 /place jigsaw（模板池拼图结构）；可用 /place feature <地物> 或 /place structure <结构>');
+  if (sub === 'jigsaw') {
+    const pool = a[1] || '', target = a[2] || 'empty';
+    const maxDepth = Number(a[3]);
+    if (!pool || !a[3] || !isFinite(maxDepth)) cmdFail('用法：/place jigsaw <模板池> <目标拼图名> <最大深度> <x y z>，例如 /place jigsaw village/plains/town_centers bottom 6');
+    if (typeof SG === 'undefined' || typeof SG.makeJigsawAt !== 'function') cmdFail('拼图结构生成器尚未加载，无法放置 /place jigsaw');
+    const rest = a.slice(4), w = g.world, off = w.minY || 0;
+    const p0 = rest.length >= 3 ? cmdBlockPos(ctx, rest[0], rest[1], rest[2]) : [Math.floor(ctx.pos[0]), Math.floor(ctx.pos[1]), Math.floor(ctx.pos[2])];
+    const px = Math.floor(p0[0]), py = Math.floor(p0[1]), pz = Math.floor(p0[2]);
+    (async () => {
+      if (!(await dpPrepareSGStruct())) throw new Error('拼图结构生成器尚未加载，无法放置 /place jigsaw');
+      const pid = dpStrip(pool);
+      if (!SG.helpers || !SG.helpers.D || !SG.helpers.D.template_pool || !SG.helpers.D.template_pool[pid]) {
+        const keys = SG.helpers && SG.helpers.D && SG.helpers.D.template_pool ? Object.keys(SG.helpers.D.template_pool) : [];
+        const ex = keys.filter((k) => /village|ancient_city|trial_chambers|bastion|trail_ruins/.test(k)).slice(0, 8);
+        throw new Error('没有模板池「' + pool + '」' + (ex.length ? '；例如：' + ex.join('、') : ''));
+      }
+      const seedStr = String(w.seedStr !== undefined ? w.seedStr : (w.seed !== undefined ? w.seed : '0'));
+      let seed = 0n; try { seed = BigInt(seedStr); } catch (e) { seed = BigInt(w.seed || 0); }
+      const forcedBiome = dpBuiltinBiome({ biomes: [] });
+      const dim = w.dim || g.dim || 'overworld';
+      const anchorSurf = w.isLoaded(px, pz) ? (w.surfaceY(px, pz) + off) : (off + 64);
+      const dynBase = (x, z) => (w.isLoaded(x, z) ? (w.surfaceY(x, z) + off + 1) : anchorSurf + 1);
+      const gen = {
+        seed, minY: off, height: HEIGHT, dim, rs: { seed }, sea: dim === 'nether' ? 32 : 63,
+        biomeAtQuart: () => forcedBiome, biomeAt: () => forcedBiome, baseHeight: dynBase,
+        densityAt: (x, y, z) => (y <= anchorSurf ? 1 : -1),
+      };
+      // pos 的 y 是内部层号，拼图生成器用世界 y
+      const st = SG.makeJigsawAt(gen, pool, target, maxDepth, [px, py + off, pz]);
+      if (!st || !st.box) throw new Error('拼图生成失败：模板池「' + pool + '」里没有名为「' + target + '」的起始拼图块，或该模板池为空');
+      const r = await dpPlaceBuiltin(g, pid, { type: 'minecraft:jigsaw' }, [px, py, pz], 0, { start: st, gen, skipAlign: true });
+      ctx.say('已放置拼图结构 ' + pid + '（' + (r.pieces || st.pieces.length) + ' 个结构件，' + r.placed + ' 格方块' +
+        (r.cleared ? '，清理 ' + r.cleared + ' 格' : '') + (r.skipped ? '，' + r.skipped + ' 格区块未加载' : '') +
+        (r.looted ? '，' + r.looted + ' 个箱子' : '') + (r.feats ? '，' + r.feats + ' 处地物' : '') + '）', '#FFFFFF', true);
+    })().catch((e) => {
+      ctx.say((e && e.message) || String(e), '#FF5555', true);
+    });
+    return;
+  }
   if (sub === 'feature') {
     if (typeof Features === 'undefined' || !self.WG_DATA) cmdFail('地物系统尚未加载，无法放置 feature');
     const id = dpStrip(a[1] || '');
@@ -32391,44 +32575,16 @@ CMD_RUN.place = function (ctx, a) {
     const rest = a.slice(2), w = g.world, off = w.minY || 0;
     const p0 = rest.length >= 3 ? cmdBlockPos(ctx, rest[0], rest[1], rest[2]) : [Math.floor(ctx.pos[0]), Math.floor(ctx.pos[1]), Math.floor(ctx.pos[2])];
     const pos = [Math.floor(p0[0]), Math.floor(p0[1]) + off, Math.floor(p0[2])];
-    const D = self.WG_DATA;
-    const isCF = D.configured_feature && D.configured_feature[id] !== undefined;
-    const isPF = D.placed_feature && D.placed_feature[id] !== undefined;
-    if (!isCF && !isPF) {
-      const keys = Object.keys(D.configured_feature || {}).slice(0, 12);
-      ctx.say('找不到地物「' + id + '」。可用的 configured_feature 示例：' + keys.join('、') + ' …', '#FF5555', true);
-      return;
-    }
-    // Features may reach into the 3x3 chunk neighbourhood (trees, lakes, ore veins); load it like block commands do.
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-      try { cmdEnsureChunk(g, pos[0] + dx * 16, pos[2] + dz * 16); } catch (e) { }
-    }
-    const R = dpLiveRegion(g, w);
-    const seedStr = String(w.seedStr !== undefined ? w.seedStr : (w.seed !== undefined ? w.seed : '0'));
-    let seedBig = 0n; try { seedBig = BigInt(seedStr); } catch (e) { seedBig = 0n; }
-    const cctx = {
-      R, top: null, seed: seedStr,
-      biomeAt: (x, y, z) => {
-        try {
-          const c = w.getChunk(x >> 4, z >> 4);
-          if (c && c.biome) { const nm = BIOMES[c.biome[((z & 15) << 4) | (x & 15)]]; if (nm && DP_BIOME_EN[nm]) return DP_BIOME_EN[nm]; }
-        } catch (e) { }
-        return 'plains';
-      },
-      biomeHas: (p, top) => !!top,
-    };
-    const rand = new Features.WRand();
-    let placed = false, mode = '';
-    try {
-      rand.decorationSeed(seedBig, Math.floor(pos[0]), Math.floor(pos[2]));
-      if (isCF) { placed = Features.placeCF(cctx, id, rand, pos); mode = 'configured_feature'; }
-      else { placed = Features.placePF(cctx, id, rand, pos, id); mode = 'placed_feature'; }
-    } catch (e) {
-      ctx.say('放置地物失败：' + ((e && e.message) || e), '#FF5555', true);
+    const fr = dpPlaceFeatureAt(g, w, id, pos);
+    if (!fr.ok) {
+      if (fr.error && fr.error.indexOf('找不到') === 0) {
+        const keys = Object.keys(self.WG_DATA.configured_feature || {}).slice(0, 12);
+        ctx.say(fr.error + '。可用的 configured_feature 示例：' + keys.join('、') + ' …', '#FF5555', true);
+      } else ctx.say(fr.error || '放置地物失败', '#FF5555', true);
       return;
     }
     if (g.flushMesh) g.flushMesh();
-    if (R.changed > 0) ctx.say('已放置地物 ' + id + '（' + mode + '，于 ' + pos.join(', ') + '，变更 ' + R.changed + ' 格方块）', '#FFFFFF', true);
+    if (fr.changed > 0) ctx.say('已放置地物 ' + id + '（' + fr.mode + '，于 ' + fr.pos.join(', ') + '，变更 ' + fr.changed + ' 格方块）', '#FFFFFF', true);
     else ctx.say('地物 ' + id + ' 没有生成方块（位置不合适，或这个地物需要特定群系/高度/地面）', '#FFAA55', true);
     return;
   }
@@ -32445,7 +32601,7 @@ CMD_RUN.place = function (ctx, a) {
     if (r.builtin) {
       ctx.say('已放置原版结构 ' + id + '（' + (r.pieces ? r.pieces + ' 个结构件，' : '') + r.placed + ' 格方块' +
         (r.cleared ? '，清理 ' + r.cleared + ' 格' : '') + (r.skipped ? '，' + r.skipped + ' 格区块未加载' : '') +
-        (r.looted ? '，' + r.looted + ' 个箱子' : '') + '）', '#FFFFFF', true);
+        (r.looted ? '，' + r.looted + ' 个箱子' : '') + (r.feats ? '，' + r.feats + ' 处地物' : '') + '）', '#FFFFFF', true);
     } else {
       ctx.say('已放置结构 ' + id + '（' + r.w + '×' + r.h + '×' + r.d + '，' + r.placed + ' 格' +
         (r.skipped ? '，' + r.skipped + ' 格区块未加载' : '') + (r.looted ? '，' + r.looted + ' 个箱子' : '') + '）', '#FFFFFF', true);

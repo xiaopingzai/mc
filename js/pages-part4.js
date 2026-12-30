@@ -336,11 +336,12 @@ self.CAMP263_LOOT={"chests/abandoned_camp_common_chest":{"type":"minecraft:chest
     return map;
   }
 
-  function jigsaw(gen, name, def, cx, cz, r) {
-    const startY = sampleHeight(gen, def.start_height, r);
-    const pos = [cx * 16, startY, cz * 16];
+  function jigsaw(gen, name, def, cx, cz, r, opts) {
+    const exact = !!(opts && opts.at && opts.at.length >= 3);
+    const startY = exact ? Math.floor(opts.at[1]) : sampleHeight(gen, def.start_height, r);
+    const pos = exact ? [Math.floor(opts.at[0]), startY, Math.floor(opts.at[2])] : [cx * 16, startY, cz * 16];
     const al = aliases(def, pos, gen.rs.seed), A = (p) => al.get(strip(p)) || strip(p);
-    const rot = r.nextInt(4);
+    const rot = exact && opts.rot !== undefined ? (opts.rot & 3) : r.nextInt(4);
     const sp = pool(A(def.start_pool));
     if (!sp || !sp.els.length) return null;
     const el = sp.els[r.nextInt(sp.els.length)];
@@ -356,8 +357,9 @@ self.CAMP263_LOOT={"chests/abandoned_camp_common_chest":{"type":"minecraft:chest
     const start = piece(el, p1, rot, 1);
     const bb = start.box;
     const ci = Math.trunc((bb[3] + bb[0]) / 2), cj = Math.trunc((bb[5] + bb[2]) / 2);
-    const k = def.project_start_to_heightmap ? pos[1] + gen.baseHeight(ci, cj) : p1[1];
-    movePiece(start, k - (bb[1] + start.gld));
+    // /place jigsaw 用精确坐标：不贴地也不平移，起始拼图块就落在传入位置
+    const k = exact ? p1[1] : (def.project_start_to_heightmap ? pos[1] + gen.baseHeight(ci, cj) : p1[1]);
+    if (!exact) movePiece(start, k - (bb[1] + start.gld));
     const cy = k + off[1];
     // Structure.isValidBiome at the start's centre
     if (!new Set(biomeSet(def.biomes)).has(gen.biomeAtQuart(ci >> 2, cy >> 2, cj >> 2))) return null;
@@ -590,6 +592,24 @@ self.CAMP263_LOOT={"chests/abandoned_camp_common_chest":{"type":"minecraft:chest
     const r = JR();
     r.largeFeatureSeed(gen.rs.seed, cx, cz);
     return jigsaw(gen, strip(name), def, cx, cz, r);
+  };
+  // /place jigsaw <模板池> <目标拼图名> <最大深度> <x y z>：按给定模板池和深度现拼一座结构，
+  // 起始拼图块对齐到 (x,y,z)（y 用世界坐标）；target 为 empty 时直接把起始结构原点放在该坐标。
+  SG.makeJigsawAt = function (gen, poolName, target, maxDepth, at) {
+    const id = strip(poolName);
+    if (!D.template_pool || !D.template_pool[id]) return null;
+    const tgt = strip(target || 'empty');
+    const def = {
+      type: 'minecraft:jigsaw', start_pool: id,
+      start_jigsaw_name: (tgt && tgt !== 'empty') ? tgt : undefined,
+      size: Math.max(0, Math.floor(maxDepth) || 0),
+      max_distance_from_center: 128, project_start_to_heightmap: false,
+      use_expansion_hack: false, terrain_adaptation: 'none', dimension_padding: 0,
+      biomes: [gen.biomeAtQuart(Math.floor(at[0]) >> 2, Math.floor(at[1]) >> 2, Math.floor(at[2]) >> 2) || 'plains'],
+    };
+    const cx = Math.floor(at[0] / 16), cz = Math.floor(at[2] / 16), r = JR();
+    r.largeFeatureSeed(gen.rs.seed, cx, cz);
+    return jigsaw(gen, 'jigsaw', def, cx, cz, r, { at: at.slice() });
   };
   SG.place = function (gen, cx, cz, blocks, meta, hm, starts, opts) {
     const out = { loot: [], ent: [], feat: [], refs: [], wl: new Set(), noWater: !!(opts && opts.noWater) };

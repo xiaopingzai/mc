@@ -1,0 +1,62 @@
+OpusMC 独立增量升级包（20261230i，只含本轮修改文件）
+================================================
+本包是独立增量升级包，只包含本轮 20261230i 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
+本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
+
+本次更新（20261230i，补齐 /place 命令的未完成部分）：
+
+1. `/place structure end_city` 现在可以真正放置末地城：
+   - 以前输入会提示“网页版暂不支持用命令放置末地城”，现在复用自然生成时的完整末地城递归布局
+     （基地平台 → 多层房间 → 塔楼 → 连桥 → 末地船），直接铺到玩家脚下或指定坐标周围。
+   - 每个区块走同一套 endCityPlace + structureExtras 逻辑：紫珀块、末地石砖、末地烛、梯子、箱子战利品、
+     潜影贝、鞘翅展示框、酿造台等都会正常生成；实迷宫跨区块也能完整拼起来。
+   - 实测：超平坦创造世界无坐标输入 `/place structure end_city`，聊天栏输出
+     「已放置原版结构 end_city（79 个结构件，8592 格方块，5 个箱子）」，扫描到 purpur_block、purpur_pillar、
+     purpur_stairs、end_stone_bricks 等末地城方块和潜影贝实体，0 pageerror。
+
+2. `/place jigsaw <模板池> <目标拼图名> <最大深度> <x y z>` 不再报“网页版暂不支持”：
+   - 支持直接指定模板池、起始拼图块名字和最大深度现拼一座结构；坐标可省略（默认放在玩家位置），
+     目标拼图名写 `empty` 表示直接把起始结构原点放在该坐标。
+   - 起始拼图块会精确对齐到给定位置（不贴地、不额外平移）；模板池不存在或起始拼图名字找不到时会给出明确提示和示例池名。
+   - 实测：`/place jigsaw village/plains/town_centers empty 6` 输出
+     「已放置拼图结构 village/plains/town_centers（86 个结构件，1622 格方块，9 处地物）」，
+     生成村庄道路、房屋、树木、村民和铁傀儡，小地图可见完整村庄。
+
+3. `/place structure` 的旋转参数（0/90/180/270，也支持 none/clockwise_90/180_/counterclockwise_90）：
+   - 以前解析了旋转值但没有真正旋转；现在对拼图结构（村庄、古城、试炼密室、古迹废墟、堡垒遗迹等）
+     绕起始包围盒中心整体旋转所有结构件、模板朝向和包围盒，街道走向、楼梯、箱子朝向都会跟着转。
+   - 实测：`/place structure village_plains ~ ~ ~ 90` 输出
+     「已放置原版结构 village_plains（115 个结构件，5303 格方块，3 个箱子，7 处地物）」。
+
+4. 拼图结构里的地物（feature_pool_element）现在会实际生成：
+   - 以前 SG.place 只把 feature 坐标收集到 out.feat 计数，不放置；现在结构方块写完后逐个调用地物系统
+     （configured_feature / placed_feature）真正生成。
+   - 远古城市的幽匿斑块 sculk_patch_ancient_city、村庄的干草堆 pile_hay 等都会出现；成功提示新增“N 处地物”。
+   - 实测：`/place structure ancient_city` 输出
+     「已放置原版结构 ancient_city（100 个结构件，47411 格方块，27 个箱子，18 处地物）」，
+     扫描到 sculk、deepslate 等方块；`/place feature oak` 仍正常工作（变更 62 格方块，生成橡树）。
+
+5. 代码改动位置：
+   - js/dpstruct.js：新增末地城命令放置（临时区块缓冲 + structureExtras）；抽出 dpPlaceFeatureAt 供
+     /place feature 与结构地物共用；新增 /place jigsaw 参数解析与放置；dpPlaceBuiltin 支持外部传入 start
+     并跳过对齐；拼图结构旋转；成功提示补充地物数量。
+   - js/structgen.js：jigsaw 支持精确坐标 opts.at（不贴地不平移）；新增 SG.makeJigsawAt 按模板池/起始拼图名/深度现拼结构。
+   - 其余源码未动；压缩分片 20261230i 已重新生成，index.html 版本号切到 20261230i。
+
+验收截图（验收截图目录，真实 Chromium 用 20261230i 压缩分片）：
+- 20261231_i_endcity_view.png：聊天栏「已放置原版结构 end_city（79 个结构件，8592 格方块，5 个箱子）」+ 紫珀塔楼/连桥实景
+- 20261231_i_endcity_clean.png：末地城干净实景（无聊天栏）
+- 20261231_i_jigsaw_view.png：聊天栏「已放置拼图结构 village/plains/town_centers（86 个结构件，1622 格方块，9 处地物）」+ 村庄街景
+- 20261231_i_rot_view.png：聊天栏「已放置原版结构 village_plains（115 个结构件，5303 格方块，3 个箱子，7 处地物）」+ 旋转 90° 后的村庄街景
+- 20261231_i_rot_aerial.png：旋转后村庄高空俯视图
+- 20261231_i_ancient_view.png：聊天栏「已放置原版结构 ancient_city（100 个结构件，47411 格方块，27 个箱子，18 处地物）」+ 远古城市中央传送门框与幽匿斑块
+- 20261231_i_ancient_clean.png：远古城市干净实景
+
+包内文件：
+- index.html（版本号 20261230i）
+- js/dpstruct.js（末地城命令放置、/place jigsaw、结构地物实际生成、拼图结构旋转）
+- js/structgen.js（jigsaw 精确坐标 opts.at、SG.makeJigsawAt）
+- js/pages-part3.js、js/pages-part4.js（更新后的源码分片）
+- js/min/pages-part1…6-20261230i.js 与 .dat（压缩分片，共 6 组）
+- 使用说明.txt（本说明）
