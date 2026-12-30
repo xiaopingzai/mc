@@ -27,6 +27,41 @@ const FX_CFG = [
   { shadow: 2048, casc: [20, 56, 150], taps: 8, vl: 16, ssr: 1, taa: 1, clouds: 1 },
 ];
 
+// 导入的光影包（Iris/OptiFine ZIP）：浏览器不能直接编译桌面 GLSL，网页版按包内的
+// shader 文件/配置识别画质档位，套用同一套内置 HDR 光影管线（阴影、体积光、水面反射），
+// 作为「网页兼容」档位追加在 极限 后面，可在 设置 → 视频设置 → 光影 里循环切换。
+const FX_META = [null, null, null, null, null];
+const FX_PACK_KEY = 'opusmc.shaderpacks.v1';
+function fxPackName(title) {
+  const t = String(title || '光影包').replace(/[\r\n\t]/g, ' ').trim();
+  return t.length > 12 ? t.slice(0, 11) + '…' : t;
+}
+function fxPackCfg(level, cfg) {
+  if (cfg && typeof cfg === 'object' && cfg.shadow !== undefined) return Object.assign({}, cfg);
+  const base = FX_CFG[Math.max(1, Math.min(4, Math.round(Number(level) || 3)))];
+  return Object.assign({}, base, { casc: base.casc ? base.casc.slice() : null });
+}
+function fxLoadShaderPacks() {
+  let arr = [];
+  try { arr = JSON.parse(localStorage.getItem(FX_PACK_KEY) || '[]') || []; } catch (e) { arr = []; }
+  const seen = {};
+  for (const p of arr) {
+    if (!p || !p.id) continue;
+    const key = String(p.title || p.id);
+    if (seen[key] !== undefined) continue;
+    seen[key] = FX_NAMES.length;
+    FX_NAMES.push(fxPackName(p.title || '光影包'));
+    FX_CFG.push(fxPackCfg(p.level, p.cfg));
+    FX_META.push(Object.assign({}, p));
+  }
+}
+function fxSaveShaderPacks() {
+  const out = [];
+  for (let i = 5; i < FX_META.length; i++) if (FX_META[i]) out.push(FX_META[i]);
+  try { localStorage.setItem(FX_PACK_KEY, JSON.stringify(out)); } catch (e) { }
+}
+fxLoadShaderPacks();
+
 // material ids per texture layer (red channel of the material texture)
 const MAT_LEAVES = 1, MAT_PLANT = 2, MAT_WATER = 3, MAT_EMIT = 4, MAT_LAVA = 5;
 // surface classes (green channel): how smooth / shiny the block is, worked out from its texels

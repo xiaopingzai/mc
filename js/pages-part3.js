@@ -3264,7 +3264,7 @@ class OptionsScreen extends MenuScreen {
       { slider: true, x: narrow ? 6 : cx - 155, y: sliderY, w: narrow ? u.w - 12 : 150, h: rowH, value: (s.fov - 30) / 80, label: () => '视场角：' + (Math.round(s.fov) === 70 ? '中' : Math.round(s.fov) === 110 ? '超广角' : Math.round(s.fov)), onChange: (v) => { s.fov = Math.round(30 + v * 80); g.applySettings(); g.saveSettings(); } },
       g.state === 'play'
         ? { x: narrow ? 6 : cx + 5, y: narrow ? sliderY + rowStep : sliderY, w: narrow ? u.w - 12 : 150, h: rowH, label: () => '难度：' + (g.hardcore ? '极限' : DIFF[g.difficulty]), enabled: !g.hardcore, onClick: () => { g.difficulty = (g.difficulty + 1) % 4; } }
-        : { x: narrow ? 6 : cx + 5, y: narrow ? sliderY + rowStep : sliderY, w: narrow ? u.w - 12 : 150, h: rowH, label: '联机…', enabled: false },
+        : { x: narrow ? 6 : cx + 5, y: narrow ? sliderY + rowStep : sliderY, w: narrow ? u.w - 12 : 150, h: rowH, label: '联机…', onClick: () => onlineGate(g, () => g.ui.open(new MultiplayerScreen(g, this)), this), tip: ['登录后加入公开房间、用邀请码加入朋友的房间，或自己开一个服务器'] },
       sub(0, '皮肤自定义…', () => new WardrobeScreen(g, this)),
       sub(1, '声音…', () => new OptionsListScreen(g, this, '声音选项', 'sound')),
       sub(2, '视频设置…', () => new OptionsListScreen(g, this, '视频设置', 'video')),
@@ -3368,7 +3368,7 @@ class OptionsListScreen extends MenuScreen {
       }, { tip: ['自动：按设备性能选择（' + TouchDevice.name + '）', '低 / 中 / 高 / 极高：渲染距离、分辨率、云、图形品质'] }),
       bt(() => '图形品质：' + (s.graphics === 'fast' ? '流畅' : '高品质'), own(() => { s.graphics = s.graphics === 'fast' ? 'fancy' : 'fast'; g.graphicsChanged(); }),
         { tip: ['流畅：树叶不透明，相邻树叶之间的面不绘制', '省显存和显卡，森林里更流畅'] }),
-      bt(() => '光影：' + FX_NAMES[s.shaders || 0] + (g.renderer.fx && !g.renderer.fx.ok ? '（不支持）' : ''), () => { if (g.renderer.fx && g.renderer.fx.ok) s.shaders = ((s.shaders || 0) + 1) % FX_NAMES.length; }, { tip: ['关 / 低 / 中 / 高 / 极限：实时阴影、水面反射、体积光等'] }),
+      bt(() => '光影：' + FX_NAMES[s.shaders || 0] + (s.shaders >= 5 ? '（网页兼容）' : '') + (g.renderer.fx && !g.renderer.fx.ok ? '（不支持）' : ''), () => { if (g.renderer.fx && g.renderer.fx.ok) s.shaders = ((s.shaders || 0) + 1) % FX_NAMES.length; }, { tip: ['关 / 低 / 中 / 高 / 极限：实时阴影、水面反射、体积光等', '已导入的光影包排在「极限」后面（网页兼容模式）', '导入光影包：材质包 → 光影包 → 从文件 / 版本列表下载并导入'] }),
       bt(() => '渲染分辨率：' + Math.round(s.resScale * 100) + '%', own(() => { s.resScale = s.resScale >= 1 ? 0.5 : s.resScale + 0.25; })),
       sl(() => '渲染距离：' + s.renderDist + '个区块', (s.renderDist - 2) / 14, own(v => s.renderDist = Math.round(2 + v * 14)), true),
       // vanilla: 10 - 260 in steps of 10, the top end is "unlimited"
@@ -27308,8 +27308,8 @@ const RPack = {
       if (!m.elements && base.compiledElements) { /* 父级是原版烘焙模型：图形保留，只继承显示变换与子贴图覆盖 */ }
       memo.set(key, base); return base;
     };
-    const convDisplay = (disp, fallback) => {
-      if (!disp || !Object.keys(disp).length) disp = (TPL[fallback] && TPL[fallback].display) || {};
+    const convDisplay = (disp, fallback, defDisp) => {
+      if (!disp || !Object.keys(disp).length) disp = defDisp || (TPL[fallback] && TPL[fallback].display) || {};
       const out = {};
       for (const k in disp) {
         const d = disp[k] || {};
@@ -27366,7 +27366,26 @@ const RPack = {
       }
       return { name: key, ao: r.ao !== false, gen: false, light: r.light || 'side', elements: els, display: convDisplay(r.display, 'block/block'), tints: r.tints ? normTints(r.tints) : null };
     };
-    const idx = new Map(), list = [];
+    // builtin/entity：宝箱、潜影盒、盾牌、旗帜、头颅、三叉戟等原版特殊渲染物品。
+    // 保留并合并资源包给的 display 变换（GUI/手持/展示框朝向与大小），特殊渲染器按它画图标；
+    // 方块状态引用 builtin/entity 不进入方块列表（避免空模型覆盖方块几何）。
+    const entityModel = (key) => {
+      const r = resolve(key);
+      if (!r || !r.entity || (r.elements && r.elements.length)) return null;
+      const bi = baseIn[key] || {};
+      const bd = bi.display || {}, md = Object.assign({}, bd);
+      for (const k in (r.display || {})) md[k] = r.display[k];
+      return { name: key, ao: false, gen: false, light: r.light || 'side', elements: [], entity: true,
+        display: convDisplay(md, 'item/generated', bd), baseGui: (bd.gui || null),
+        tints: r.tints ? normTints(r.tints) : null };
+    };
+    const idx = new Map(), list = [], entIdx = new Map();
+    const getEntityModel = (name) => {
+      name = mkey(name);
+      if (entIdx.has(name)) return entIdx.get(name);
+      const em = entityModel(name); if (!em) return -1;
+      const i = list.length; entIdx.set(name, i); list.push(em); return i;
+    };
     const get = (name) => {
       name = mkey(name);
       if (idx.has(name)) return idx.get(name);
@@ -27414,6 +27433,15 @@ const RPack = {
     // 物品模型：models/item/*.json；方块物品（内置 item.m 指向 block/xxx）也跟随包内 block 模型更新
     const items = {}; let itemCount = 0;
     const overrideItem = (ik, baseEnt, modelName) => {
+      const r = resolve(modelName);
+      if (r && r.entity && !(r.elements && r.elements.length)) {
+        if (!(baseEnt && baseEnt.special)) return false;
+        const emi = getEntityModel(modelName); if (emi < 0) return false;
+        const em = list[emi], ent = { m: emi, entity: true, special: baseEnt.special };
+        if (em.tints || (baseEnt && baseEnt.tints)) ent.tints = em.tints || baseEnt.tints;
+        items[ik] = ent; itemCount++;
+        return true;
+      }
       const mi = get(modelName); if (mi < 0) return false;
       const m = list[mi];
       if (!(m && (m.gen ? (m.layers && m.layers.length) : (m.elements && m.elements.length)))) return false;
@@ -28026,6 +28054,97 @@ const RPack = {
 // ---------------------------------------------------------------------------
 // 浏览页（启动器式：打开就列榜单，左边分类，上方搜索 + 排序）
 // ---------------------------------------------------------------------------
+// 光影包（Iris / OptiFine 格式 ZIP）：网页版无法直接编译桌面 GLSL，这里解析包内的
+// shaders 文件与 shaders.properties，识别阴影/后处理/体积光/水面等特性，映射到内置
+// HDR 光影管线的档位（低/中/高/极限），作为「网页兼容」光影档位注册到 FX_NAMES/FX_CFG。
+const ShaderPacks = {
+  installed() {
+    const out = [];
+    for (let i = 5; i < FX_META.length; i++) if (FX_META[i]) out.push(Object.assign({ idx: i }, FX_META[i]));
+    return out;
+  },
+  async looksLike(buf) {
+    try {
+      const z = RPack.zipOpen(buf);
+      for (const en of z.entries) {
+        const n = en.name;
+        if (/(^|\/)shaders\/.+\.(fsh|vsh)$/i.test(n) || /(^|\/)shaders\/(shaders\.properties|shader\.properties)$/i.test(n)) return true;
+      }
+    } catch (e) { }
+    return false;
+  },
+  async parseZip(buf, fallbackTitle) {
+    const z = RPack.zipOpen(buf);
+    const entries = z.entries || [];
+    let prefix = '';
+    for (const en of entries) {
+      const m = en.name.match(/^(.*?)shaders\//);
+      if (m && m[1].length < 120) { prefix = m[1]; break; }
+    }
+    if (!prefix && !entries.some((en) => /^shaders\//.test(en.name))) throw new Error('这个 ZIP 里没有找到 shaders 文件夹，确认是 Java 版光影包（Iris/OptiFine）');
+    const inside = entries.filter((en) => en.name.indexOf(prefix + 'shaders/') === 0);
+    let fsh = 0, vsh = 0, shadow = false, composite = false, deferred = false, final = false, water = false, entities = false, bloom = false;
+    for (const en of inside) {
+      const n = en.name.toLowerCase();
+      if (n.endsWith('.fsh')) { fsh++; if (/shadow|shadowcomp/.test(n)) shadow = true; if (/composite|deferred|final/.test(n)) composite = true; if (/deferred/.test(n)) deferred = true; if (/final\.fsh$/.test(n)) final = true; if (/water/.test(n)) water = true; if (/entities/.test(n)) entities = true; }
+      else if (n.endsWith('.vsh')) { vsh++; if (/shadow|shadowcomp/.test(n)) shadow = true; }
+    }
+    const propNames = [prefix + 'shaders/shaders.properties', prefix + 'shaders/shader.properties', prefix + 'shaders.properties'];
+    let props = '';
+    for (const pn of propNames) {
+      const en = z.byName[pn]; if (!en || en.usize > 512 * 1024) continue;
+      try { const b = await RPack.zipBytes(z, en); if (b) props += new TextDecoder().decode(b) + '\n'; } catch (e) { }
+    }
+    let shadowRes = 0;
+    const rm = props.match(/shadowMapResolution\s*[=:]\s*(\d+)/i) || props.match(/shadow\.resolution\s*[=:]\s*(\d+)/i);
+    if (rm) shadowRes = Math.max(0, parseInt(rm[1], 10) || 0);
+    const volumetric = /volumetric|godray|light.?shaft|volumetriclight/i.test(props);
+    bloom = /bloom/i.test(props);
+    const hasVol = volumetric || inside.some((en) => /volumetric|godray|lightshaft/i.test(en.name));
+    if (!fsh && !vsh) throw new Error('这个光影包里没有 .fsh / .vsh 着色器文件，无法识别');
+    let level = 2;
+    if (shadow && (composite || deferred || final || shadowRes > 0)) level = (shadowRes >= 1536 || deferred || final) ? 3 : 2;
+    else if (shadow) level = 2;
+    else if (deferred || final || composite) level = 2;
+    else level = 1;
+    // （WebGL 管线用 2048 阴影贴图封顶，即使原包阴影分辨率更高也不直接套 4 档，避免手机/集显掉帧）
+    const cfg = fxPackCfg(level);
+    const title = String(fallbackTitle || '光影包').replace(/\.zip$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || '光影包';
+    return { title, level, cfg, stats: { files: inside.length, fsh, vsh, shadow, composite, deferred, final, water, entities, bloom, volumetric: hasVol, shadowRes } };
+  },
+  async installZip(buf, fallbackTitle) {
+    const parsed = await this.parseZip(buf, fallbackTitle);
+    let idx = -1;
+    for (let i = 5; i < FX_META.length; i++) if (FX_META[i] && String(FX_META[i].title).toLowerCase() === parsed.title.toLowerCase()) { idx = i; break; }
+    const meta = { id: 'sp_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1000), title: parsed.title, level: parsed.level, cfg: parsed.cfg, stats: parsed.stats, added: Date.now() };
+    if (idx < 0) {
+      idx = FX_NAMES.length;
+      FX_NAMES.push(fxPackName(parsed.title)); FX_CFG.push(parsed.cfg); FX_META.push(meta);
+    } else { meta.id = FX_META[idx].id || meta.id; FX_NAMES[idx] = fxPackName(parsed.title); FX_CFG[idx] = parsed.cfg; FX_META[idx] = meta; }
+    fxSaveShaderPacks();
+    return { idx, meta };
+  },
+  summary(meta) {
+    const s = (meta && meta.stats) || {};
+    const lv = ({ 1: '低', 2: '中', 3: '高', 4: '极限' })[meta && meta.level] || '高';
+    const feat = [];
+    if (s.shadow) feat.push('阴影' + (s.shadowRes ? ' ' + s.shadowRes : ''));
+    if (s.water) feat.push('水面反射');
+    if (s.volumetric) feat.push('体积光');
+    if (s.deferred || s.composite) feat.push('后处理');
+    if (s.bloom) feat.push('泛光');
+    return '网页兼容档位：' + lv + '（' + (s.fsh + s.vsh) + ' 个着色器' + (feat.length ? '，识别到 ' + feat.join('、') : '') + '）';
+  },
+  select(idx, game) {
+    const g = game || window.game;
+    if (!g || !g.settings) return;
+    g.settings.shaders = idx;
+    if (typeof g.saveSettings === 'function') g.saveSettings();
+    if (g.renderer && g.renderer.fx) g.renderer.fx.level = idx;
+  },
+};
+
+// ---------------------------------------------------------------------------
 class PacksScreen extends MenuScreen {
   constructor(game, parent) {
     super(game, '材质包');
@@ -28067,7 +28186,7 @@ class PacksScreen extends MenuScreen {
       for (const h of this.hits) h.type = catType;
       if (this.page > this.maxPage()) { this.page = this.maxPage(); }
       if (!r.hits.length) this.note = this.q ? '没搜到，换个关键词' : '榜单拉取失败，点「刷新」重试';
-      else if (catType === 'shader') this.note = '网页版不渲染光影包，可在版本列表下载 ZIP 给本地启动器使用';
+      else if (catType === 'shader') this.note = '网页可导入光影包（网页兼容模式）：选版本下载并导入，或「从文件」导入 ZIP，再到 视频设置 → 光影 切换';
       else if (catType === 'datapack') this.note = '数据包下载导入后自动启用，对所有存档生效';
       this.firstLoaded = true;
     } catch (e) { if (tok !== this._tok) return; this.hits = []; this.note = rpNetMsg(e, '连不上资源站，请检查网络后再试'); }
@@ -28411,6 +28530,16 @@ class PacksScreen extends MenuScreen {
   async importOne(file) {
     this.busy = '正在读取…'; this.note = ''; this.layout();
     try {
+      const rawBuf = await file.arrayBuffer();
+      if (await ShaderPacks.looksLike(rawBuf)) {
+        this.busy = '解析光影包…'; this.layout();
+        const sr = await ShaderPacks.installZip(rawBuf, file.name);
+        ShaderPacks.select(sr.idx, this.game);
+        this.busy = '';
+        this.note = '已导入光影包「' + sr.meta.title + '」：' + ShaderPacks.summary(sr.meta) + '，已设为当前光影；可在 视频设置 → 光影 切换';
+        this.layout(); this.game.ui.message('已导入并启用光影包「' + sr.meta.title + '」（网页兼容）', '#55FF55');
+        return;
+      }
       const PH = { scan: '扫描压缩包…', models: '解析模型…', textures: '识别贴图…', overlay: '生成贴图覆盖图…', ui: '识别界面/实体贴图…', sounds: '解析音效…' };
       let lastPh = '';
       const onProg = (phase, a, b) => {
@@ -28667,7 +28796,7 @@ class PackVersionsScreen extends MenuScreen {
     try {
       this.list = this.pack.cfId ? await RPack.versionsCF(this.pack.cfId) : await RPack.versions(this.pack.slug);
       if (!this.list.length) this.note = '这个包没有 zip 版本';
-      else if (this.packType === 'shader') this.note = '网页版不渲染光影包，可点「下载光影包」保存 ZIP 给本地启动器使用';
+      else if (this.packType === 'shader') this.note = '网页兼容模式：下载并导入后按包内配置套用内置光影管线（阴影/水面反射/体积光），再到 视频设置 → 光影 选择';
       else if (this.packType === 'datapack') this.note = '下载后自动导入数据包并启用';
     } catch (e) { this.note = rpNetMsg(e, '取版本失败，请检查网络后再试'); }
     this.busy = ''; this.layout();
@@ -28693,7 +28822,7 @@ class PackVersionsScreen extends MenuScreen {
       this.widgets = [
         { x: 4, y: this.btnTop, w: 24, h: 16, label: '‹', enabled: this.page > 0 && !this.busy, onClick: () => { this.page--; this.layout(); } },
         { x: 31, y: this.btnTop, w: 24, h: 16, label: '›', enabled: (this.page + 1) * this.per < this.list.length && !this.busy, onClick: () => { this.page++; this.layout(); } },
-        { x: instX, y: this.btnTop, w: instW, h: 16, label: () => this.busy ? '请稍候…' : (this.packType === 'shader' ? '下载光影包' : (this.packType === 'datapack' ? '下载并导入数据包' : '下载并导入')), gold: true, enabled: !!this.list[this.sel] && !this.busy, onClick: () => this.install() },
+        { x: instX, y: this.btnTop, w: instW, h: 16, label: () => this.busy ? '请稍候…' : (this.packType === 'shader' ? '下载并导入光影包' : (this.packType === 'datapack' ? '下载并导入数据包' : '下载并导入')), gold: true, enabled: !!this.list[this.sel] && !this.busy, onClick: () => this.install() },
         { x: openX, y: this.btnTop, w: ow, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(rpSite(this.pack), '_blank') },
         { x: retX, y: this.btnTop, w: rw, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
       ];
@@ -28702,7 +28831,7 @@ class PackVersionsScreen extends MenuScreen {
       this.widgets = [
         { x: 4, y: this.btnTop, w: 22, h: 16, label: '‹', enabled: this.page > 0 && !this.busy, onClick: () => { this.page--; this.layout(); } },
         { x: 29, y: this.btnTop, w: 22, h: 16, label: '›', enabled: (this.page + 1) * this.per < this.list.length && !this.busy, onClick: () => { this.page++; this.layout(); } },
-        { x: 54, y: this.btnTop, w: w - 58, h: 16, label: () => this.busy ? '请稍候…' : (this.packType === 'shader' ? '下载光影包' : (this.packType === 'datapack' ? '下载并导入数据包' : '下载并导入')), gold: true, enabled: !!this.list[this.sel] && !this.busy, onClick: () => this.install() },
+        { x: 54, y: this.btnTop, w: w - 58, h: 16, label: () => this.busy ? '请稍候…' : (this.packType === 'shader' ? '下载并导入光影包' : (this.packType === 'datapack' ? '下载并导入数据包' : '下载并导入')), gold: true, enabled: !!this.list[this.sel] && !this.busy, onClick: () => this.install() },
         { x: 4, y: h - 20, w: half, h: 16, label: '打开网页', enabled: !!this.pack.slug, onClick: () => window.open(rpSite(this.pack), '_blank') },
         { x: w - 4 - half, y: h - 20, w: half, h: 16, label: '返回', onClick: () => this.game.ui.open(this.parent) },
       ];
@@ -28713,15 +28842,15 @@ class PackVersionsScreen extends MenuScreen {
     if (this.packType === 'shader') {
       this.busy = '正在下载光影包…'; this.note = ''; this.layout();
       try {
-        const blob = await RPack.download(v, (phase, a, b) => { this.busy = phase === 'dl' ? ('下载中 ' + Math.round((a || 0) / 1024) + ' KB') : '处理中…'; this.layout(); });
-        const a = document.createElement('a'); const u = URL.createObjectURL(blob);
-        a.href = u; a.download = String(v.file || ((this.pack.title || 'shader') + '.zip')).replace(/[\\/:*?"<>|]/g, '_');
-        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => { try { URL.revokeObjectURL(u); } catch (e) { } }, 5000);
+        const blob = await RPack.download(v, (phase, a, b) => { this.busy = phase === 'dl' ? ('下载中 ' + Math.round((a || 0) / 1024) + ' KB') : '解析光影包…'; this.layout(); });
+        if (blob.size > RPack.MAX) throw new Error('光影包太大（' + (blob.size / 1048576).toFixed(1) + 'MB，上限 60MB）');
+        const r = await ShaderPacks.installZip(await blob.arrayBuffer(), this.pack.title || v.file || '光影包');
+        ShaderPacks.select(r.idx, this.game);
         this.busy = '';
-        this.note = '已开始下载「' + a.download + '」，放到本地启动器的光影包目录即可使用（网页版不渲染光影）';
-        this.layout(); this.game.ui.message('光影包已开始下载', '#55FF55');
+        this.note = '已导入光影包「' + r.meta.title + '」：' + ShaderPacks.summary(r.meta) + '，已设为当前光影；可在 视频设置 → 光影 切换';
+        this.layout(); this.game.ui.message('已导入并启用光影包「' + r.meta.title + '」（网页兼容）', '#55FF55');
       } catch (e) {
-        this.busy = ''; this.note = '更新下载失败：' + (e.message || e); this.layout();
+        this.busy = ''; this.note = '光影包导入失败：' + (e.message || e); this.layout();
         this.game.ui.message(this.note, '#FF5555');
       }
       return;

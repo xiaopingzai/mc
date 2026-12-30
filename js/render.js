@@ -492,6 +492,7 @@ class Renderer {
     const old = this.texArray;
     await this.loadTiles(stripURL || ASSETS.strip);
     if (old) { try { this.gl.deleteTexture(old); } catch (e) { } }
+    this._itemModels = null;
     try { this.buildIcons(); } catch (e) { console.warn('图标重建失败', e); }
     this.iconAtlasKey = null;
   }
@@ -1661,7 +1662,7 @@ void main(){ vec4 t = texture(u_tex, v_uv); o = t * vec4(1.0, 1.0, 1.0, v_a); }`
       if (shield || (b && ((b.be && b.be !== 'invisible') || (b.chestLike && b.id !== 52)))) {
         gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
-        if (shield) this.shieldIcon(model && model.display && model.display.gui, env, vp); else this.beIcon(b, env, vp);
+        if (shield) this.shieldIcon(model && model.display && model.display.gui, env, vp); else this.beIcon(b, env, vp, model && model.display && model.display.gui, model && model.baseGui);
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, S, S);
         gl.readPixels(0, 0, S, S, gl.RGBA, gl.UNSIGNED_BYTE, px);
         for (let y = 0; y < S; y++) img.data.set(px.subarray((S - 1 - y) * S * 4, (S - y) * S * 4), y * S * 4);
@@ -1725,12 +1726,24 @@ void main(){ vec4 t = texture(u_tex, v_uv); o = t * vec4(1.0, 1.0, 1.0, v_a); }`
   }
   // a block-entity block's icon: its model turned like vanilla's GUI items (heads face front-left, banners nearly
   // front-on), scaled to fit
-  beIcon(b, env, vp) {
+  beIcon(b, env, vp, disp, baseDisp) {
     const fam = b.chestLike ? 'chest' : b.be;
     const [ry, sc, h] = { head: [45, 1.1, 8], wall_head: [45, 1.1, 8], banner: [20, 0.36, 42], wall_banner: [20, 0.36, 42], decorated_pot: [225, 0.55, 20],
       conduit: [225, 1.2, 16], golem_statue: [225, 0.6, 24], shulker_box: [225, 0.625, 16], chest: [225, 0.625, 14] }[fam] || [225, 0.625, 16];
+    // 资源包 builtin/entity 模型的 display.gui：以原版基础 GUI 变换为基准求差值，
+    // 默认包得到的就是原来的角度/大小；改了 rotation/scale 的包会按比例生效。
+    let rx = 30, cy = ry, cz = 0, cs = sc;
+    const gf = { head: 1, wall_head: 1, banner: 1, wall_banner: 1, chest: 1, shulker_box: 1, conduit: 1, decorated_pot: 1, golem_statue: 1 };
+    if (disp && baseDisp && baseDisp.r && baseDisp.s && disp.r && disp.s && gf[fam]) {
+      const flip = (fam === 'chest' || fam === 'shulker_box' || fam === 'conduit' || fam === 'decorated_pot') ? 180 : 0;
+      rx = disp.r[0] || 0; cy = (disp.r[1] || 0) + flip; cz = disp.r[2] || 0;
+      const bs = baseDisp.s[0] || 1;
+      cs = sc * ((disp.s[0] || 1) / bs);
+    }
     const base = M4.create();
-    M4.rotX(base, 30 * Math.PI / 180); M4.rotY(base, ry * Math.PI / 180); M4.scale(base, sc, sc, sc);
+    M4.rotX(base, rx * Math.PI / 180); M4.rotY(base, cy * Math.PI / 180);
+    if (cz) M4.rotZ(base, cz * Math.PI / 180);
+    M4.scale(base, cs, cs, cs);
     M4.translate(base, 0, -h / 32, 0);
     const L = [1, 0], e = { ...env, ambient: [0.3, 0.3, 0.3] };
     if (b.chestLike) {

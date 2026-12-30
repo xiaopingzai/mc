@@ -808,6 +808,7 @@ class Renderer {
     const old = this.texArray;
     await this.loadTiles(stripURL || ASSETS.strip);
     if (old) { try { this.gl.deleteTexture(old); } catch (e) { } }
+    this._itemModels = null;
     try { this.buildIcons(); } catch (e) { console.warn('图标重建失败', e); }
     this.iconAtlasKey = null;
   }
@@ -1977,7 +1978,7 @@ void main(){ vec4 t = texture(u_tex, v_uv); o = t * vec4(1.0, 1.0, 1.0, v_a); }`
       if (shield || (b && ((b.be && b.be !== 'invisible') || (b.chestLike && b.id !== 52)))) {
         gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
-        if (shield) this.shieldIcon(model && model.display && model.display.gui, env, vp); else this.beIcon(b, env, vp);
+        if (shield) this.shieldIcon(model && model.display && model.display.gui, env, vp); else this.beIcon(b, env, vp, model && model.display && model.display.gui, model && model.baseGui);
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, S, S);
         gl.readPixels(0, 0, S, S, gl.RGBA, gl.UNSIGNED_BYTE, px);
         for (let y = 0; y < S; y++) img.data.set(px.subarray((S - 1 - y) * S * 4, (S - y) * S * 4), y * S * 4);
@@ -2041,12 +2042,24 @@ void main(){ vec4 t = texture(u_tex, v_uv); o = t * vec4(1.0, 1.0, 1.0, v_a); }`
   }
   // a block-entity block's icon: its model turned like vanilla's GUI items (heads face front-left, banners nearly
   // front-on), scaled to fit
-  beIcon(b, env, vp) {
+  beIcon(b, env, vp, disp, baseDisp) {
     const fam = b.chestLike ? 'chest' : b.be;
     const [ry, sc, h] = { head: [45, 1.1, 8], wall_head: [45, 1.1, 8], banner: [20, 0.36, 42], wall_banner: [20, 0.36, 42], decorated_pot: [225, 0.55, 20],
       conduit: [225, 1.2, 16], golem_statue: [225, 0.6, 24], shulker_box: [225, 0.625, 16], chest: [225, 0.625, 14] }[fam] || [225, 0.625, 16];
+    // 资源包 builtin/entity 模型的 display.gui：以原版基础 GUI 变换为基准求差值，
+    // 默认包得到的就是原来的角度/大小；改了 rotation/scale 的包会按比例生效。
+    let rx = 30, cy = ry, cz = 0, cs = sc;
+    const gf = { head: 1, wall_head: 1, banner: 1, wall_banner: 1, chest: 1, shulker_box: 1, conduit: 1, decorated_pot: 1, golem_statue: 1 };
+    if (disp && baseDisp && baseDisp.r && baseDisp.s && disp.r && disp.s && gf[fam]) {
+      const flip = (fam === 'chest' || fam === 'shulker_box' || fam === 'conduit' || fam === 'decorated_pot') ? 180 : 0;
+      rx = disp.r[0] || 0; cy = (disp.r[1] || 0) + flip; cz = disp.r[2] || 0;
+      const bs = baseDisp.s[0] || 1;
+      cs = sc * ((disp.s[0] || 1) / bs);
+    }
     const base = M4.create();
-    M4.rotX(base, 30 * Math.PI / 180); M4.rotY(base, ry * Math.PI / 180); M4.scale(base, sc, sc, sc);
+    M4.rotX(base, rx * Math.PI / 180); M4.rotY(base, cy * Math.PI / 180);
+    if (cz) M4.rotZ(base, cz * Math.PI / 180);
+    M4.scale(base, cs, cs, cs);
     M4.translate(base, 0, -h / 32, 0);
     const L = [1, 0], e = { ...env, ambient: [0.3, 0.3, 0.3] };
     if (b.chestLike) {
@@ -2465,6 +2478,41 @@ const FX_CFG = [
   // ultra: more shadow and light shaft samples
   { shadow: 2048, casc: [20, 56, 150], taps: 8, vl: 16, ssr: 1, taa: 1, clouds: 1 },
 ];
+
+// 导入的光影包（Iris/OptiFine ZIP）：浏览器不能直接编译桌面 GLSL，网页版按包内的
+// shader 文件/配置识别画质档位，套用同一套内置 HDR 光影管线（阴影、体积光、水面反射），
+// 作为「网页兼容」档位追加在 极限 后面，可在 设置 → 视频设置 → 光影 里循环切换。
+const FX_META = [null, null, null, null, null];
+const FX_PACK_KEY = 'opusmc.shaderpacks.v1';
+function fxPackName(title) {
+  const t = String(title || '光影包').replace(/[\r\n\t]/g, ' ').trim();
+  return t.length > 12 ? t.slice(0, 11) + '…' : t;
+}
+function fxPackCfg(level, cfg) {
+  if (cfg && typeof cfg === 'object' && cfg.shadow !== undefined) return Object.assign({}, cfg);
+  const base = FX_CFG[Math.max(1, Math.min(4, Math.round(Number(level) || 3)))];
+  return Object.assign({}, base, { casc: base.casc ? base.casc.slice() : null });
+}
+function fxLoadShaderPacks() {
+  let arr = [];
+  try { arr = JSON.parse(localStorage.getItem(FX_PACK_KEY) || '[]') || []; } catch (e) { arr = []; }
+  const seen = {};
+  for (const p of arr) {
+    if (!p || !p.id) continue;
+    const key = String(p.title || p.id);
+    if (seen[key] !== undefined) continue;
+    seen[key] = FX_NAMES.length;
+    FX_NAMES.push(fxPackName(p.title || '光影包'));
+    FX_CFG.push(fxPackCfg(p.level, p.cfg));
+    FX_META.push(Object.assign({}, p));
+  }
+}
+function fxSaveShaderPacks() {
+  const out = [];
+  for (let i = 5; i < FX_META.length; i++) if (FX_META[i]) out.push(FX_META[i]);
+  try { localStorage.setItem(FX_PACK_KEY, JSON.stringify(out)); } catch (e) { }
+}
+fxLoadShaderPacks();
 
 // material ids per texture layer (red channel of the material texture)
 const MAT_LEAVES = 1, MAT_PLANT = 2, MAT_WATER = 3, MAT_EMIT = 4, MAT_LAVA = 5;

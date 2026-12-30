@@ -1523,7 +1523,7 @@ class OptionsScreen extends MenuScreen {
       { slider: true, x: narrow ? 6 : cx - 155, y: sliderY, w: narrow ? u.w - 12 : 150, h: rowH, value: (s.fov - 30) / 80, label: () => '视场角：' + (Math.round(s.fov) === 70 ? '中' : Math.round(s.fov) === 110 ? '超广角' : Math.round(s.fov)), onChange: (v) => { s.fov = Math.round(30 + v * 80); g.applySettings(); g.saveSettings(); } },
       g.state === 'play'
         ? { x: narrow ? 6 : cx + 5, y: narrow ? sliderY + rowStep : sliderY, w: narrow ? u.w - 12 : 150, h: rowH, label: () => '难度：' + (g.hardcore ? '极限' : DIFF[g.difficulty]), enabled: !g.hardcore, onClick: () => { g.difficulty = (g.difficulty + 1) % 4; } }
-        : { x: narrow ? 6 : cx + 5, y: narrow ? sliderY + rowStep : sliderY, w: narrow ? u.w - 12 : 150, h: rowH, label: '联机…', enabled: false },
+        : { x: narrow ? 6 : cx + 5, y: narrow ? sliderY + rowStep : sliderY, w: narrow ? u.w - 12 : 150, h: rowH, label: '联机…', onClick: () => onlineGate(g, () => g.ui.open(new MultiplayerScreen(g, this)), this), tip: ['登录后加入公开房间、用邀请码加入朋友的房间，或自己开一个服务器'] },
       sub(0, '皮肤自定义…', () => new WardrobeScreen(g, this)),
       sub(1, '声音…', () => new OptionsListScreen(g, this, '声音选项', 'sound')),
       sub(2, '视频设置…', () => new OptionsListScreen(g, this, '视频设置', 'video')),
@@ -1627,7 +1627,7 @@ class OptionsListScreen extends MenuScreen {
       }, { tip: ['自动：按设备性能选择（' + TouchDevice.name + '）', '低 / 中 / 高 / 极高：渲染距离、分辨率、云、图形品质'] }),
       bt(() => '图形品质：' + (s.graphics === 'fast' ? '流畅' : '高品质'), own(() => { s.graphics = s.graphics === 'fast' ? 'fancy' : 'fast'; g.graphicsChanged(); }),
         { tip: ['流畅：树叶不透明，相邻树叶之间的面不绘制', '省显存和显卡，森林里更流畅'] }),
-      bt(() => '光影：' + FX_NAMES[s.shaders || 0] + (g.renderer.fx && !g.renderer.fx.ok ? '（不支持）' : ''), () => { if (g.renderer.fx && g.renderer.fx.ok) s.shaders = ((s.shaders || 0) + 1) % FX_NAMES.length; }, { tip: ['关 / 低 / 中 / 高 / 极限：实时阴影、水面反射、体积光等'] }),
+      bt(() => '光影：' + FX_NAMES[s.shaders || 0] + (s.shaders >= 5 ? '（网页兼容）' : '') + (g.renderer.fx && !g.renderer.fx.ok ? '（不支持）' : ''), () => { if (g.renderer.fx && g.renderer.fx.ok) s.shaders = ((s.shaders || 0) + 1) % FX_NAMES.length; }, { tip: ['关 / 低 / 中 / 高 / 极限：实时阴影、水面反射、体积光等', '已导入的光影包排在「极限」后面（网页兼容模式）', '导入光影包：材质包 → 光影包 → 从文件 / 版本列表下载并导入'] }),
       bt(() => '渲染分辨率：' + Math.round(s.resScale * 100) + '%', own(() => { s.resScale = s.resScale >= 1 ? 0.5 : s.resScale + 0.25; })),
       sl(() => '渲染距离：' + s.renderDist + '个区块', (s.renderDist - 2) / 14, own(v => s.renderDist = Math.round(2 + v * 14)), true),
       // vanilla: 10 - 260 in steps of 10, the top end is "unlimited"
