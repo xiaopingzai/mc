@@ -14241,7 +14241,8 @@ Renderer.prototype.etex = function (path) {
   if (this.entityTex[k]) return k;
   if (!this._etexWait) this._etexWait = new Set();
   if (this._etexWait.has(k)) return null;
-  const src = window.ETEX && ETEX[path];
+  const ov = (typeof RPack !== 'undefined' && RPack._etexOverrides) ? RPack._etexOverrides[path] : null;
+  const src = ov || (window.ETEX && ETEX[path]);
   if (!src) return null;
   this._etexWait.add(k);
   const im = new Image();
@@ -25281,21 +25282,107 @@ const blockSlotsApply = (be, arr) => {
   if (Array.isArray(be.slots)) { be.slots = arr; return; }
   if (be.type === 'furnace') { be.input = arr[0] || null; be.fuel = arr[1] || null; be.output = arr[2] || null; }
 };
+const dataBool = (v) => typeof v === 'string' ? !(v === '' || v === '0' || v === '0b' || v === 'false') : !!v;
+const blockSignSideView = (t) => ({ messages: [0, 1, 2, 3].map((i) => String((t && t.l && t.l[i]) || '')), color: (t && t.c) || 'black', has_glowing_text: (t && t.g) ? 1 : 0 });
+const blockSignSideApply = (dst, src) => {
+  if (!src || typeof src !== 'object') return;
+  if (!dst.l) dst.l = ['', '', '', ''];
+  if (Array.isArray(src.messages)) for (let i = 0; i < 4; i++) dst.l[i] = String(src.messages[i] == null ? '' : src.messages[i]);
+  if (src.color !== undefined) dst.c = String(src.color).replace(/^minecraft:/, '');
+  if (src.has_glowing_text !== undefined) dst.g = dataBool(src.has_glowing_text);
+};
 const blockDataView = (be) => {
-  const arr = blockSlotsOf(be); if (!arr) return be;
+  if (!be || typeof be !== 'object') return be;
+  const arr = blockSlotsOf(be);
+  const skip = new Set(['slots', 'Items', 'input', 'fuel', 'output']);
+  if (be.type === 'sign') { skip.add('text'); skip.add('waxed'); }
+  else if (be.type === 'command_block') ['command', 'track', 'auto', 'powered', 'met', 'success', 'output'].forEach((k) => skip.add(k));
+  else if (be.type === 'banner') skip.add('patterns');
+  else if (be.type === 'pot') skip.add('sherds');
+  else if (be.type === 'jukebox') ['disc', 'plSlot', 'plDone'].forEach((k) => skip.add(k));
+  else if (be.type === 'lectern') ['book', 'page'].forEach((k) => skip.add(k));
   const v = {};
-  for (const k in be) { if (k === 'slots' || k === 'Items' || k === 'input' || k === 'fuel' || k === 'output') continue; v[k] = be[k]; }
-  Object.defineProperty(v, 'slots', { value: Array.isArray(be.slots) ? be.slots : arr.slice(), enumerable: false, writable: true, configurable: true });
-  v.Items = [];
-  for (let i = 0; i < arr.length; i++) {
-    const st = arr[i]; if (!st || ITEMS[st.id] === undefined) continue;
-    v.Items.push({ Slot: i, id: 'minecraft:' + ITEMS[st.id].key, count: st.count });
+  for (const k in be) if (!skip.has(k)) v[k] = be[k];
+  if (be.type === 'sign') {
+    const t = be.text || {};
+    v.front_text = blockSignSideView(t.f); v.back_text = blockSignSideView(t.b);
+    v.is_waxed = (t.wax || be.waxed) ? 1 : 0;
+    Object.defineProperty(v, 'text', { value: be.text, enumerable: false, writable: true, configurable: true });
+  } else if (be.type === 'command_block') {
+    v.Command = String(be.command || '');
+    v.TrackOutput = be.track !== false ? 1 : 0;
+    v.auto = be.auto ? 1 : 0;
+    v.powered = be.powered ? 1 : 0;
+    v.conditionMet = be.met ? 1 : 0;
+    v.SuccessCount = Math.max(0, be.success | 0);
+    v.LastOutput = String(be.output || '');
+  } else if (be.type === 'banner') {
+    v.patterns = (be.patterns || []).map(([p, col]) => ({ color: String(col), pattern: 'minecraft:' + String(p).replace(/^minecraft:/, '') }));
+  } else if (be.type === 'pot') {
+    v.sherds = (be.sherds || []).map((k) => typeof k === 'number' ? 'minecraft:' + ((ITEMS[k] && ITEMS[k].key) || 'brick') : (/^minecraft:/.test(k) ? k : 'minecraft:' + k));
+  } else if (be.type === 'jukebox') {
+    v.RecordItem = be.disc ? (stackNBT(be.disc) || { id: 'minecraft:air', count: 1 }) : { id: 'minecraft:air', count: 1 };
+    v.IsPlaying = be.disc && be.plDone === false ? 1 : 0;
+    v.ticks_since_song_started = 0;
+  } else if (be.type === 'lectern') {
+    if (be.book) v.Book = stackNBT(be.book);
+    v.Page = Math.max(0, be.page | 0);
+  }
+  if (arr) {
+    Object.defineProperty(v, 'slots', { value: Array.isArray(be.slots) ? be.slots : arr.slice(), enumerable: false, writable: true, configurable: true });
+    v.Items = [];
+    for (let i = 0; i < arr.length; i++) {
+      const st = arr[i]; if (!st || ITEMS[st.id] === undefined) continue;
+      v.Items.push({ Slot: i, id: 'minecraft:' + ITEMS[st.id].key, count: st.count });
+    }
   }
   return v;
 };
 const blockDataApply = (be, view, changedRoot) => {
   if (!be || !view || typeof view !== 'object') return;
-  for (const k in view) { if (k === 'slots' || k === 'Items') continue; be[k] = view[k]; }
+  const skip = new Set(['slots', 'Items', 'text']);
+  if (be.type === 'sign') ['front_text', 'back_text', 'is_waxed', 'waxed'].forEach((k) => skip.add(k));
+  else if (be.type === 'command_block') ['Command', 'TrackOutput', 'auto', 'powered', 'conditionMet', 'SuccessCount', 'LastOutput', 'UpdateLastExecution'].forEach((k) => skip.add(k));
+  else if (be.type === 'banner') skip.add('patterns');
+  else if (be.type === 'pot') skip.add('sherds');
+  else if (be.type === 'jukebox') ['RecordItem', 'IsPlaying', 'ticks_since_song_started'].forEach((k) => skip.add(k));
+  else if (be.type === 'lectern') ['Book', 'Page'].forEach((k) => skip.add(k));
+  for (const k in view) if (!skip.has(k)) be[k] = view[k];
+  if (be.type === 'sign') {
+    let old = be.text || (be.text = { f: { l: ['', '', '', ''], c: 'black', g: false }, b: { l: ['', '', '', ''], c: 'black', g: false } });
+    if (!old.f) old.f = { l: ['', '', '', ''], c: 'black', g: false };
+    if (!old.b) old.b = { l: ['', '', '', ''], c: 'black', g: false };
+    if ('front_text' in view) blockSignSideApply(old.f, view.front_text);
+    if ('back_text' in view) blockSignSideApply(old.b, view.back_text);
+    if ('is_waxed' in view) old.wax = dataBool(view.is_waxed);
+    // 旧版内部路径兼容：{text:{f:...}} 写入的是另一个对象时直接用新对象
+    if (view.text && view.text !== old && typeof view.text === 'object') {
+      if (!view.text.f) view.text.f = old.f; if (!view.text.b) view.text.b = old.b;
+      be.text = view.text; old = view.text;
+    }
+  } else if (be.type === 'command_block') {
+    if ('Command' in view) be.command = String(view.Command == null ? '' : view.Command);
+    if ('TrackOutput' in view) be.track = dataBool(view.TrackOutput);
+    if ('auto' in view) be.auto = dataBool(view.auto);
+    if ('powered' in view) be.powered = dataBool(view.powered);
+    if ('conditionMet' in view) be.met = dataBool(view.conditionMet);
+    if ('SuccessCount' in view) be.success = Math.max(0, Math.min(2147483647, Math.trunc(Number(view.SuccessCount) || 0)));
+    if ('LastOutput' in view) be.output = String(view.LastOutput == null ? '' : view.LastOutput);
+  } else if (be.type === 'banner' && Array.isArray(view.patterns)) {
+    be.patterns = view.patterns.map((o) => [String((o && o.pattern) || '').replace(/^minecraft:/, ''), String((o && o.color) || 'white')]);
+  } else if (be.type === 'pot' && Array.isArray(view.sherds)) {
+    be.sherds = view.sherds.map((s) => String(s || 'brick').replace(/^minecraft:/, ''));
+  } else if (be.type === 'jukebox' && 'RecordItem' in view) {
+    const it = view.RecordItem, idRaw = String(it && (it.id != null ? it.id : it.Id) || '').replace(/^minecraft:/i, '').toLowerCase();
+    if (!it || !idRaw || idRaw === 'air') be.disc = null;
+    else { const st = stackFromData(it, be.disc); if (st) { st.count = 1; be.disc = st; } }
+  } else if (be.type === 'lectern') {
+    if ('Book' in view) {
+      const it = view.Book, idRaw = String(it && (it.id != null ? it.id : it.Id) || '').replace(/^minecraft:/i, '').toLowerCase();
+      if (!it || !idRaw || idRaw === 'air') delete be.book; else { const st = stackFromData(it, be.book); if (st) be.book = st; }
+    }
+    if ('Page' in view) be.page = Math.max(0, Math.trunc(Number(view.Page) || 0));
+  }
   if (changedRoot === 'slots') { if (Array.isArray(view.slots)) blockSlotsApply(be, view.slots); return; }
   if (changedRoot === 'Items' || (changedRoot == null && Array.isArray(view.Items))) {
     const oldSlots = blockSlotsOf(be) || [], items = Array.isArray(view.Items) ? view.Items : [];
@@ -27210,6 +27297,7 @@ const RPack = {
       if (s.font) parts.push(s.font + '字体');
       if (s.particle) parts.push(s.particle + '粒子');
       if (s.ui) parts.push(s.ui + '界面');
+      if (s.etex) parts.push(s.etex + '实体贴图');
       if (s.sounds) parts.push(s.sounds + '音效');
       if (parts.length) return parts.join(' ');
       return (p.count || 0) + ' 项';
@@ -27225,6 +27313,7 @@ const RPack = {
     if (s.font || s.fontTtf) { const fb = []; if (s.font) fb.push(s.font + ' 字'); if (s.fontTtf) fb.push(s.fontTtf + ' 个 TTF'); a.push('字体 ' + fb.join(' + ')); }
     if (s.particle || s.particleDefs) { const pb = []; if (s.particle) pb.push(s.particle + ' 张贴图'); if (s.particleDefs) pb.push(s.particleDefs + ' 个定义'); a.push('粒子 ' + pb.join(' / ')); }
     if (s.ui) a.push('界面/实体图 ' + s.ui);
+    if (s.etex) a.push('实体贴图 ' + s.etex);
     if (s.sounds) a.push('音效 ' + s.sounds);
     if (s.lang) a.push('语言 ' + s.lang);
     if (s.format) a.push('原版格式 ' + s.format);
@@ -27243,7 +27332,7 @@ const RPack = {
       for (const k in ASSETS.animMeta) if (!(k in this._animMetaBase)) delete ASSETS.animMeta[k];
       Object.assign(ASSETS.animMeta, this._animMetaBase);
     }
-    const uiImages = {};
+    const uiImages = {}, etexOverrides = {};
     const allLang = {}, sndFiles = {}, sndEvents = {}, fontGlyphs = {}, fontImages = {}, fontTtfs = [];
     const atlasCols = (window.ASSETS && ASSETS.cols) || 1;
     if (window.ASSETS) {
@@ -27253,6 +27342,7 @@ const RPack = {
     }
     for (const p of packs) {
       if (p.images) Object.assign(uiImages, p.images);
+      if (p.etex) Object.assign(etexOverrides, p.etex);
       if (p.lang && p.lang.zh_cn) Object.assign(allLang, p.lang.zh_cn);
       if (p.snd && p.snd.length) for (const r of p.snd) if (r && r.name && r.blob) sndFiles[r.name] = r.blob;
       if (p.sndEvents) for (const ev in p.sndEvents) sndEvents[ev] = p.sndEvents[ev];
@@ -27409,6 +27499,17 @@ const RPack = {
     // 音效事件与音频文件索引
     this.soundEvents = sndEvents;
     this.soundBlobs = sndFiles;
+    // 实体贴图覆盖（3D 实体模型）：由 Renderer.etex 优先读取；切包时清掉 @ 缓存以便重新上传 GL 纹理
+    const prevEtex = this._etexOverrides || {};
+    this._etexOverrides = etexOverrides;
+    this._lastEtexKeys = Object.keys(etexOverrides);
+    const etexChanged = this._lastEtexKeys.length !== Object.keys(prevEtex).length || this._lastEtexKeys.some((k) => prevEtex[k] !== etexOverrides[k]);
+    if (etexChanged && window.game && window.game.renderer) {
+      const r = window.game.renderer, gl = r.gl;
+      if (r.entityTex) for (const k of Object.keys(r.entityTex)) if (k.indexOf('@') === 0) { try { gl.deleteTexture(r.entityTex[k]); } catch (e) { } delete r.entityTex[k]; }
+      if (r.images) for (const k of Object.keys(r.images)) if (k.indexOf('@') === 0) delete r.images[k];
+      if (r._etexWait) r._etexWait.clear();
+    }
     if (window.Sound) { try { if (Sound.buffers && Sound.buffers.clear) { Sound.buffers.clear(); Sound.cacheBytes = 0; } if (Sound.pending && Sound.pending.clear) Sound.pending.clear(); } catch (e) { } }
     if (window.game && window.game.renderer && window.game.renderer.images && this._uiBase) {
       try {
@@ -27867,7 +27968,7 @@ const RPack = {
       return undefined;
     };
     const IMG = window.RPACK_IMG_MAP || {};
-    const tileFiles = [], ctilesMeta = [], uiFiles = {};
+    const tileFiles = [], ctilesMeta = [], uiFiles = {}, etexFiles = {};
     const seenTile = {}; let particleTiles = 0;
     const parseMeta = async (pngPath) => {
       const en = P.mcmeta[pngPath]; if (!en) return null;
@@ -27960,10 +28061,12 @@ const RPack = {
           }
         }
       }
+      // 2c-e) 实体贴图（assets/minecraft/textures/entity/**.png）：完整分辨率单独保存，不进 16×16 界面图标管线
+      if (ns === 'minecraft' && /^entity\//.test(relNo) && window.ETEX && ETEX[relNo] && !etexFiles[relNo]) etexFiles[relNo] = en;
       // 2c) 界面/实体/环境/字体外贴图（通过 RPACK_IMG_MAP 映射）
       if (ns === 'minecraft') {
         const keys = IMG[rel] || IMG[relKey] || (rel.indexOf('block/') === 0 ? IMG['blocks/' + rel.slice(6)] : rel.indexOf('blocks/') === 0 ? IMG['block/' + rel.slice(7)] : null) || IMG[relNo] || IMG[relNo.replace(/^blocks\//, 'block/').replace(/^items\//, 'item/')];
-        if (keys && keys.length) uiFiles[full] = { keys, en };
+        if (keys && keys.length) uiFiles[full] = { keys, en, fullRes: /^assets\/minecraft\/textures\/entity\//i.test(full) };
       }
     }
     if (tileFiles.length || ctilesMeta.length) prog('textures', texFiles.length, texFiles.length);
@@ -27997,18 +28100,30 @@ const RPack = {
       if (++uiDone % 20 === 0) { prog('ui', uiDone, uiTot); await new Promise((r) => setTimeout(r, 0)); }
       const b = await this.zipBytes(z, u.en); if (!b) continue;
       let im; try { im = await this.decode(new Blob([b], { type: 'image/png' })); } catch (e) { continue; }
-      const cw = Math.min(im.width || 16, 256), ch = Math.min(im.height || 16, 256);
       let dataUrl = null;
       try {
-        const c = document.createElement('canvas'); c.width = 16; c.height = 16;
+        // 实体贴图保留原分辨率（旧版箱式模型按原版 64×64 等 UV 采样；16×16 会把自定义实体贴图糊成色块）
+        const fullRes = !!u.fullRes, cw = fullRes ? Math.min(im.width || 64, 1024) : 16, ch = fullRes ? Math.min(im.height || 64, 1024) : 16;
+        const c = document.createElement('canvas'); c.width = cw; c.height = ch;
         const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
         // 动画/多帧图只取第一帧（第一帧通常按原尺寸，动态界面这里不做逐帧动画）
-        x.drawImage(im, 0, 0, Math.min(16, im.width), Math.min(16, im.height), 0, 0, 16, 16);
+        if (fullRes) x.drawImage(im, 0, 0, im.width, im.height, 0, 0, cw, ch);
+        else x.drawImage(im, 0, 0, Math.min(16, im.width), Math.min(16, im.height), 0, 0, 16, 16);
         dataUrl = c.toDataURL('image/png');
       } catch (e) { dataUrl = null; }
       if (im.close) im.close(); else if (im.src) URL.revokeObjectURL(im.src);
       if (!dataUrl) continue;
       for (const key of u.keys) { if (key in (window.ASSETS.images || {})) { images[key] = dataUrl; uiCount++; } }
+    }
+    // 5b) 实体贴图（3D 模型用，保持原分辨率）
+    const etex = {}; let etexCount = 0;
+    for (const ep in etexFiles) {
+      const en = etexFiles[ep]; if (!en || en.usize > 4 * 1024 * 1024) continue;
+      const b = await this.zipBytes(z, en); if (!b) continue;
+      const u8 = b instanceof Uint8Array ? b : new Uint8Array(b); let bin = '';
+      for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      etex[ep] = 'data:image/png;base64,' + btoa(bin); etexCount++;
+      if (etexCount % 16 === 0) await new Promise((r) => setTimeout(r, 0));
     }
     // 6) 音效
     const snd = [], sndEvents = {};
@@ -28070,11 +28185,12 @@ const RPack = {
     if (P.counts.shader) unsupported.shader = P.counts.shader;
     const stats = { tex: tileFiles.length, custom: ctilesMeta.length, anim: animCount + ctilesMeta.filter((c) => c.frames > 1).length,
       models: vm ? (vm.count || 0) : 0, blocks: vm ? (vm.blockCount || 0) : 0, items: vm ? (vm.itemCount || 0) : 0,
-      ui: uiCount, sounds: snd.length, events: Object.keys(sndEvents).length, lang: langs ? Object.keys(langs.zh_cn || {}).length : 0,
+      ui: uiCount, etex: etexCount, sounds: snd.length, events: Object.keys(sndEvents).length, lang: langs ? Object.keys(langs.zh_cn || {}).length : 0,
       font: fontGlyphs, fontTtf, particle: particleTiles, particleDefs: particleDefs ? Object.keys(particleDefs).length : 0, format: packFormat, unsupported };
     const langKeys = langs && langs.zh_cn ? Object.keys(langs.zh_cn).length : 0;
-    const total = tileFiles.length + ctilesMeta.length + uiCount + snd.length + (vm ? (vm.count || 0) : 0) + langKeys + ((fontGlyphs || fontTtf) ? 1 : 0) + (particleDefs ? 1 : 0);
+    const total = tileFiles.length + ctilesMeta.length + uiCount + etexCount + snd.length + (vm ? (vm.count || 0) : 0) + langKeys + ((fontGlyphs || fontTtf) ? 1 : 0) + (particleDefs ? 1 : 0);
     return { vm, overlay, tileFiles, ctiles: ctilesMeta, particleDefs, anims: Object.keys(anims).length ? anims : null, animMeta: Object.keys(animMeta).length ? animMeta : null, images: uiCount ? images : null,
+      etex: etexCount ? etex : null,
       snd: snd.length ? snd : null, sndEvents: Object.keys(sndEvents).length ? sndEvents : null, langs, fonts: fontData, iconData, packDesc, packFormat,
       meta, stats, total, modelErr, hadContent: !!(P.counts.png || P.counts.models || P.counts.bs || P.counts.sound || P.counts.lang || fontData || particleTiles || particleDefs) };
   },
@@ -28240,7 +28356,7 @@ const RPack = {
       ord: Date.now(),
       ctiles: data.ctiles && data.ctiles.length ? data.ctiles : null,
       particleDefs: data.particleDefs || null,
-      anims: data.anims || null, animMeta: data.animMeta || null, images: data.images || null,
+      anims: data.anims || null, animMeta: data.animMeta || null, images: data.images || null, etex: data.etex || null,
       snd: data.snd || null, sndEvents: data.sndEvents || null, lang: data.langs || null, font: data.fonts || null,
       packDesc: data.packDesc || '', packFormat: data.packFormat || 0, desc,
       iconData: data.iconData || baseRec.iconData || '',

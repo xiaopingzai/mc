@@ -119,7 +119,8 @@ Renderer.prototype.etex = function (path) {
   if (this.entityTex[k]) return k;
   if (!this._etexWait) this._etexWait = new Set();
   if (this._etexWait.has(k)) return null;
-  const src = window.ETEX && ETEX[path];
+  const ov = (typeof RPack !== 'undefined' && RPack._etexOverrides) ? RPack._etexOverrides[path] : null;
+  const src = ov || (window.ETEX && ETEX[path]);
   if (!src) return null;
   this._etexWait.add(k);
   const im = new Image();

@@ -1,83 +1,58 @@
-OpusMC 独立增量升级包（20261230f，只含本轮修改文件）
+OpusMC 独立增量升级包（20261230g，只含本轮修改文件）
 ================================================
-本包是独立增量升级包，只包含本轮 20261230f 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+本包是独立增量升级包，只包含本轮 20261230g 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
 安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
 本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
 
-本次更新（20261230f，Iris 光影包支持 / /place feature / 实体 NBT 补完）：
+本次更新（20261230g，材质包实体贴图 / 方块实体原版 NBT）：
 
-1. Iris / OptiFine 光影包导入与网页兼容渲染：
-   以前光影包只按文件名粗略判断，导入后只能套一个很弱的色调。本轮重做了光影包解析与渲染管线：
-   - 识别标准光影包目录：shaders/iris.properties、shaders/shaders.properties（也兼容 shader.properties / 根目录 shaders.properties）、
-     block.properties、entity.properties，以及 .fsh/.vsh/.glsl/.inc 着色器源码。
-   - 读取 shaders.properties：shadowMapResolution、shadowDistance、shadowFilterSamples、shadowFilterNearest、clouds、waving、
-     profile.* 配置方案、screen.* 界面布局与 sliders 选项列表。
-   - 扫描着色器源码识别特性：阴影、体积光/丁达尔光、水面反射/屏幕空间反射、泛光、SSAO 环境光遮蔽、TAA、FXAA、
-     景深、色散、暗角、锐化、ACES/Reinhard/Lottes 色调映射、法线/PBR、摇曳植被、自定义天空、极光、彩虹、云、彩色光、自发光、运动模糊等。
-   - 把识别到的特性映射到网页版内置渲染参数：真实阴影分辨率（512~2048 自适应）、三段阴影视锥（按 shadowDistance 自动分配）、
-     阴影滤波采样数、体积光步数、SSR 水面反射、泛光强度、ACES/Reinhard/Lottes 色调、饱和度、对比度、暗角、色散、景深、锐化、
-     FXAA、植被摇曳与云开关等。
-   - 视频设置 → 光影：导入的 Iris 光影包会追加在「极限」档后面，按钮显示「光影：包名（Iris 兼容）」；
-     鼠标悬停/长按提示会列出识别的光影特性、配置方案数量、可用选项数量。
-   - 光影包保存到本地存储时保留 kind=iris 与完整 cfg，刷新页面后仍可继续使用。
-   - 说明：网页版不会直接执行光影包里的任意 GLSL 着色器（WebGL 兼容性与安全限制），而是解析安装包并映射到上述内置后期效果，
-     属于“Iris 光影包网页兼容渲染”，不等同于桌面 Iris 逐像素执行原包全部着色器代码。
+1. 材质包自定义实体贴图（旧版箱式模型 + 原版 VMob 模型都支持）：
+   - 以前资源包里的 entity/**.png 会被当作 16×16 界面小图标压扁，而且没有送进 3D 实体模型渲染管线，导入后僵尸等生物外观基本不变。
+   - 现在资源包解析会单独收集 assets/minecraft/textures/entity/**.png（按 window.ETEX 里已有的 817 个实体贴图路径匹配），
+     以原分辨率保存为 p.etex 字段，不经过 16×16 界面图标缩放；支持 64×64、128×128 等自定义实体贴图。
+   - 同时界面图片覆盖管线对 entity 路径保留原分辨率（上限 1024×1024），旧版箱式模型（僵尸、骷髅、苦力怕、蜘蛛等）
+     也能清晰显示自定义实体贴图，不再被压成模糊色块。
+   - 新增 Renderer.etex 覆盖读取：实体渲染时优先读取已启用材质包的 p.etex，未覆盖时回退原版 ETEX。
+   - 切换/启用/禁用材质包时自动清空 @ 实体贴图缓存并重新上传 GL 纹理，无需刷新页面即可看到变化；
+     旧版箱式模型与 VMob（尸壳、溺尸、巨人等）都会同步更新。
+   - 材质包统计新增「实体贴图 N」，列表显示「N 实体贴图」和「实体贴图 N」；保存到本地包列表时保留 etex，刷新后继续生效。
+   - 测试包实测：导入含 entity/zombie/zombie.png 与 entity/zombie/husk.png 的测试包后 stats.etex=2，
+     _etexOverrides 含两条路径；旧版僵尸贴图由原版绿变为 64×64 自定义紫青条纹（mag/cyan 各 592 像素），
+     VMob 尸壳由原版棕变为 64×64 自定义橙蓝条纹（orange/blue 约 590/594 像素）；禁用材质包后两者恢复原版像素。
 
-2. /place feature <地物> [x y z] 补完：
-   - 支持 configured_feature（优先）与 placed_feature；例如：
-     /place feature oak
-     /place feature oak 0 -60 0
-     /place feature flower_plain 3 -60 3
-     /place feature minecraft:amethyst_geode
-   - 自动加载目标周围 3×3 区块；支持 WORLD_SURFACE、OCEAN_FLOOR、MOTION_BLOCKING(_NO_LEAVES) 高度图；
-     中文群系名称会映射为地物需要的英文群系名；放置后自动刷新区块网格并输出变更方块数。
-   - 相对坐标（~ ~ ~）与绝对坐标（按原版世界 y 坐标，例如超平坦地面 -60）都按原版习惯处理；
-     放置失败会给出橙色原因提示，未知地物会列出可用示例。
-   - /place jigsaw 明确提示暂不支持（模板池拼图），/place structure 保持原有结构放置逻辑。
-   - 已修复旧版 /place 只提示“暂不支持”的占位逻辑。
+2. 方块实体 NBT 原版化（/data get|merge|modify|remove block）：
+   - 告示牌（sign / hanging_sign）：支持原版 front_text、back_text（messages、color、has_glowing_text）与 is_waxed；
+     内部 be.text 原地更新，告示牌界面会直接显示新文字/颜色/发光；旧的 text 路径仍可读取。
+   - 命令方块（command_block / chain_command_block / repeating_command_block）：支持 Command、TrackOutput、auto、
+     powered、conditionMet、SuccessCount、LastOutput、UpdateLastExecution；修改后界面与命令方块执行逻辑直接使用新值。
+   - 横幅：patterns 按原版 [{pattern:"minecraft:...", color:"..."}] 读写，内部仍保持 [pattern,color] 数组。
+   - 饰纹陶罐：sherds 按原版 "minecraft:xxx_pottery_sherd" 读写，并兼容内部短名称。
+   - 唱片机：RecordItem（空唱片机返回 minecraft:air）、IsPlaying、ticks_since_song_started；可写入唱片物品。
+   - 讲台：Book（物品 NBT，空书移除）、Page 页码；容器方块的 Items/slots 与旧路径保持兼容。
+   - /data get block 输出改为原版字段名，/data merge block、/data modify block ... set value、/data remove block 都能写回；
+     实测告示牌 front_text 文本/颜色/发光/上蜡全部写入并可用 /data modify 修改，命令方块 Command 等字段同样可修改。
 
-3. 实体 NBT 数据补完：
-   - entityData / dataEntityView 与 /data modify entity、/data merge entity、/data get entity、/data remove entity
-     新增支持：Invisible、NoGravity、Silent、Glowing、CustomNameVisible，
-     玩家与普通生物均可读取/写入/删除；/data get entity 会输出这些字段。
-   - CustomName 设置时如果同一次数据里没有指定 CustomNameVisible，会默认设为 true（符合原版改名后显示名牌的行为）。
-   - 修复未命名实体执行 /data modify entity 时 entityData 错误返回「CustomName: 实体类型」的问题；
-     现在只有真正设置过 CustomName 才返回 CustomName，不会误给无名生物加名牌。
-   - 行为生效：
-     * NoGravity：生物/玩家在水中或空气中不再重力下沉（travel 重力分支跳过并保持 fallDist=0）；
-     * Silent：生物受伤/死亡/待机音效与实体音效入口直接静音；
-     * CustomNameVisible: 0b：不绘制头顶名牌，1b 恢复；生物名牌与普通生物/虚拟生物名牌均受控；
-     * Invisible：隐藏身体与影子，但盔甲、手持物等原有可见层保持原逻辑；
-     * Glowing：实体绘制时叠加金色发光着色（注意：网页版是可见范围内的金色叠色，不是原版穿墙描边/透视效果）。
-
-4. 验证（真实 Chromium 用压缩后的 20261230f 分片实测，无 pageerror）：
-   - node --check 通过本轮修改的 shaders.js / respack.js / screens.js / dpstruct.js / commands_extra.js / entity.js / vmobs.js / mobitems.js / game.js。
-   - 构造测试用 Iris 光影包 ZIP 实测：looksLike=true；kind=iris、flavor=iris；
-     识别阴影 1536、阴影距离 192、滤波 6 采样、体积光、SSR、SSAO、景深、色散、暗角、锐化、泛光、法线/PBR、摇曳、自定义天空、极光、彩虹、云、彩色光、自发光，色调 ACES，11 个选项，3 个配置方案；
-     cfg：shadow=1536、casc=[27,73,192]、taps=6、vl=10、ssr=1、clouds=1、bloom=0.14、sat=1.03、vig=0.28、contrast=1.03、
-     tone=1(ACES)、chroma=0.75、dof=0.35、sharp=0.3、wave=1、fxaa=1；
-     导入后序号 5，视频设置按钮显示「光影：IrisTest（Iris 兼容）」，tooltip 含完整摘要；保存到 localStorage 后仍保留 kind=iris/cfg；
-     进入世界渲染 fxOk=true，无 GLSL 编译错误。
-   - /place feature：在超平坦创造世界执行 /place feature oak（相对玩家脚下）成功，聊天输出「已放置地物 oak（configured_feature，于 0, -60, 0，变更 65 格方块）」，
-     实测生成 6 个橡木原木与 58 个橡木树叶方块；执行 /place feature flower_plain 3 -60 3 成功生成 oxeye_daisy；
-     显式坐标 /place feature oak 0 -60 0 成功并输出变更 64 格方块；未知地物 no_such_feature 返回失败。
-   - 实体 NBT：僵尸 CustomName/CustomNameVisible(0/1)/Glowing/Silent/NoAI/NoGravity/Invisible(1/0) 全部写入成功；
-     dataEntityView 读到对应值；无重力 travel 检验 velY=0，关闭 NoGravity 后 velY=-0.0784（重力生效）；
-     截图可见名牌「发光测试僵尸」和金色叠色。
-   - 验收截图（验收截图目录）：20261230f_视频设置Iris兼容.png、20261230f_地物与实体NBT.png、
-     20261230f_地物命令与实体数据.png、20261230f_Iris光影包效果.png。
+3. 验证（真实 Chromium 用压缩后的 20261230g 分片实测，0 pageerror）：
+   - node --check 通过 js/emodel.js、js/respack.js、js/commands_extra.js。
+   - 实体贴图材质包实测：导入后 p.stats.etex=2，存储记录保留两条 etex；应用前旧版僵尸 64×64 原版像素（mag=0），
+     应用后 mag=592/cyan=592；VMob 尸壳应用前 orange=0，应用后 orange=590/blue=594；禁用包后恢复 mag=0/orange=0，
+     重新启用后再次生效；截图可见两只 64×64 自定义条纹生物。
+   - 方块实体 NBT 实测：
+     /data merge block 1 -60 2 {front_text:{messages:["欢迎来到","OpusMC","",""],color:"gold",has_glowing_text:1b},
+     back_text:{messages:["背面文字","","",""]},is_waxed:1b} 成功，内部 lines/color/glow/back0/wax 全部正确；
+     /data modify block ... front_text.messages[0] set value "已修改标题" 成功并输出 "已修改标题"；
+     has_glowing_text 0b 关闭成功；
+     /data merge block -1 -60 2 {Command:"say 方块命令成功",TrackOutput:1b,auto:1b,SuccessCount:3,LastOutput:"方块命令输出"} 成功，
+     内部 command/track/auto/success/output 正确；/data modify ... Command set value "say 已修改命令" 成功并输出 "say 已修改命令"，
+     powered 0b 关闭成功。
+   - 验收截图（验收截图目录）：20261230g_实体贴图前.png（原版对照）、20261230g_实体贴图资源包.png（自定义实体贴图生效）、
+     20261230g_方块实体NBT.png（发光告示牌文字与 /data get block 聊天输出）。
 
 包内文件：
-- index.html（版本号 20261230f）
-- js/shaders.js（内置后期参数、ACES/Reinhard 色调、暗角/对比度/饱和度、色散/景深/锐化 uniforms 与渲染路径）
-- js/respack.js（Iris/OptiFine 光影包解析、特性扫描、cfg 映射、摘要、保存元数据）
-- js/screens.js（视频设置光影标签「Iris 兼容」与动态 tooltip）
-- js/dpstruct.js（/place feature 地物放置、dpLiveRegion、群系映射、高度图支持）
-- js/commands_extra.js（实体 NBT 新字段读取/写入、CustomName 默认可见、/place 提示更新）
-- js/entity.js（NoGravity 重力跳过、Silent 音效过滤）
-- js/vmobs.js（Silent 音效入口、CustomNameVisible 名牌控制）
-- js/mobitems.js（CustomNameVisible 名牌控制）
-- js/game.js（Glowing 金色叠加着色）
-- js/pages-part2.js、js/pages-part3.js（更新后的源码分片）
-- js/min/pages-part1…6-20261230f.js 与 .dat（压缩分片，共 6 组）
+- index.html（版本号 20261230g）
+- js/respack.js（实体贴图单独解析 p.etex、entity 图片原分辨率、热切换缓存清理、统计与列表标签）
+- js/emodel.js（Renderer.etex 读取 ResPack._etexOverrides 覆盖，回退原版 ETEX）
+- js/commands_extra.js（方块实体 NBT 原版字段视图与写回、告示牌/命令方块/横幅/陶罐/唱片机/讲台）
+- js/pages-part3.js（更新后的源码分片）
+- js/min/pages-part1…6-20261230g.js 与 .dat（压缩分片，共 6 组）
 - 使用说明.txt（本说明）

@@ -370,21 +370,107 @@ const blockSlotsApply = (be, arr) => {
   if (Array.isArray(be.slots)) { be.slots = arr; return; }
   if (be.type === 'furnace') { be.input = arr[0] || null; be.fuel = arr[1] || null; be.output = arr[2] || null; }
 };
+const dataBool = (v) => typeof v === 'string' ? !(v === '' || v === '0' || v === '0b' || v === 'false') : !!v;
+const blockSignSideView = (t) => ({ messages: [0, 1, 2, 3].map((i) => String((t && t.l && t.l[i]) || '')), color: (t && t.c) || 'black', has_glowing_text: (t && t.g) ? 1 : 0 });
+const blockSignSideApply = (dst, src) => {
+  if (!src || typeof src !== 'object') return;
+  if (!dst.l) dst.l = ['', '', '', ''];
+  if (Array.isArray(src.messages)) for (let i = 0; i < 4; i++) dst.l[i] = String(src.messages[i] == null ? '' : src.messages[i]);
+  if (src.color !== undefined) dst.c = String(src.color).replace(/^minecraft:/, '');
+  if (src.has_glowing_text !== undefined) dst.g = dataBool(src.has_glowing_text);
+};
 const blockDataView = (be) => {
-  const arr = blockSlotsOf(be); if (!arr) return be;
+  if (!be || typeof be !== 'object') return be;
+  const arr = blockSlotsOf(be);
+  const skip = new Set(['slots', 'Items', 'input', 'fuel', 'output']);
+  if (be.type === 'sign') { skip.add('text'); skip.add('waxed'); }
+  else if (be.type === 'command_block') ['command', 'track', 'auto', 'powered', 'met', 'success', 'output'].forEach((k) => skip.add(k));
+  else if (be.type === 'banner') skip.add('patterns');
+  else if (be.type === 'pot') skip.add('sherds');
+  else if (be.type === 'jukebox') ['disc', 'plSlot', 'plDone'].forEach((k) => skip.add(k));
+  else if (be.type === 'lectern') ['book', 'page'].forEach((k) => skip.add(k));
   const v = {};
-  for (const k in be) { if (k === 'slots' || k === 'Items' || k === 'input' || k === 'fuel' || k === 'output') continue; v[k] = be[k]; }
-  Object.defineProperty(v, 'slots', { value: Array.isArray(be.slots) ? be.slots : arr.slice(), enumerable: false, writable: true, configurable: true });
-  v.Items = [];
-  for (let i = 0; i < arr.length; i++) {
-    const st = arr[i]; if (!st || ITEMS[st.id] === undefined) continue;
-    v.Items.push({ Slot: i, id: 'minecraft:' + ITEMS[st.id].key, count: st.count });
+  for (const k in be) if (!skip.has(k)) v[k] = be[k];
+  if (be.type === 'sign') {
+    const t = be.text || {};
+    v.front_text = blockSignSideView(t.f); v.back_text = blockSignSideView(t.b);
+    v.is_waxed = (t.wax || be.waxed) ? 1 : 0;
+    Object.defineProperty(v, 'text', { value: be.text, enumerable: false, writable: true, configurable: true });
+  } else if (be.type === 'command_block') {
+    v.Command = String(be.command || '');
+    v.TrackOutput = be.track !== false ? 1 : 0;
+    v.auto = be.auto ? 1 : 0;
+    v.powered = be.powered ? 1 : 0;
+    v.conditionMet = be.met ? 1 : 0;
+    v.SuccessCount = Math.max(0, be.success | 0);
+    v.LastOutput = String(be.output || '');
+  } else if (be.type === 'banner') {
+    v.patterns = (be.patterns || []).map(([p, col]) => ({ color: String(col), pattern: 'minecraft:' + String(p).replace(/^minecraft:/, '') }));
+  } else if (be.type === 'pot') {
+    v.sherds = (be.sherds || []).map((k) => typeof k === 'number' ? 'minecraft:' + ((ITEMS[k] && ITEMS[k].key) || 'brick') : (/^minecraft:/.test(k) ? k : 'minecraft:' + k));
+  } else if (be.type === 'jukebox') {
+    v.RecordItem = be.disc ? (stackNBT(be.disc) || { id: 'minecraft:air', count: 1 }) : { id: 'minecraft:air', count: 1 };
+    v.IsPlaying = be.disc && be.plDone === false ? 1 : 0;
+    v.ticks_since_song_started = 0;
+  } else if (be.type === 'lectern') {
+    if (be.book) v.Book = stackNBT(be.book);
+    v.Page = Math.max(0, be.page | 0);
+  }
+  if (arr) {
+    Object.defineProperty(v, 'slots', { value: Array.isArray(be.slots) ? be.slots : arr.slice(), enumerable: false, writable: true, configurable: true });
+    v.Items = [];
+    for (let i = 0; i < arr.length; i++) {
+      const st = arr[i]; if (!st || ITEMS[st.id] === undefined) continue;
+      v.Items.push({ Slot: i, id: 'minecraft:' + ITEMS[st.id].key, count: st.count });
+    }
   }
   return v;
 };
 const blockDataApply = (be, view, changedRoot) => {
   if (!be || !view || typeof view !== 'object') return;
-  for (const k in view) { if (k === 'slots' || k === 'Items') continue; be[k] = view[k]; }
+  const skip = new Set(['slots', 'Items', 'text']);
+  if (be.type === 'sign') ['front_text', 'back_text', 'is_waxed', 'waxed'].forEach((k) => skip.add(k));
+  else if (be.type === 'command_block') ['Command', 'TrackOutput', 'auto', 'powered', 'conditionMet', 'SuccessCount', 'LastOutput', 'UpdateLastExecution'].forEach((k) => skip.add(k));
+  else if (be.type === 'banner') skip.add('patterns');
+  else if (be.type === 'pot') skip.add('sherds');
+  else if (be.type === 'jukebox') ['RecordItem', 'IsPlaying', 'ticks_since_song_started'].forEach((k) => skip.add(k));
+  else if (be.type === 'lectern') ['Book', 'Page'].forEach((k) => skip.add(k));
+  for (const k in view) if (!skip.has(k)) be[k] = view[k];
+  if (be.type === 'sign') {
+    let old = be.text || (be.text = { f: { l: ['', '', '', ''], c: 'black', g: false }, b: { l: ['', '', '', ''], c: 'black', g: false } });
+    if (!old.f) old.f = { l: ['', '', '', ''], c: 'black', g: false };
+    if (!old.b) old.b = { l: ['', '', '', ''], c: 'black', g: false };
+    if ('front_text' in view) blockSignSideApply(old.f, view.front_text);
+    if ('back_text' in view) blockSignSideApply(old.b, view.back_text);
+    if ('is_waxed' in view) old.wax = dataBool(view.is_waxed);
+    // 旧版内部路径兼容：{text:{f:...}} 写入的是另一个对象时直接用新对象
+    if (view.text && view.text !== old && typeof view.text === 'object') {
+      if (!view.text.f) view.text.f = old.f; if (!view.text.b) view.text.b = old.b;
+      be.text = view.text; old = view.text;
+    }
+  } else if (be.type === 'command_block') {
+    if ('Command' in view) be.command = String(view.Command == null ? '' : view.Command);
+    if ('TrackOutput' in view) be.track = dataBool(view.TrackOutput);
+    if ('auto' in view) be.auto = dataBool(view.auto);
+    if ('powered' in view) be.powered = dataBool(view.powered);
+    if ('conditionMet' in view) be.met = dataBool(view.conditionMet);
+    if ('SuccessCount' in view) be.success = Math.max(0, Math.min(2147483647, Math.trunc(Number(view.SuccessCount) || 0)));
+    if ('LastOutput' in view) be.output = String(view.LastOutput == null ? '' : view.LastOutput);
+  } else if (be.type === 'banner' && Array.isArray(view.patterns)) {
+    be.patterns = view.patterns.map((o) => [String((o && o.pattern) || '').replace(/^minecraft:/, ''), String((o && o.color) || 'white')]);
+  } else if (be.type === 'pot' && Array.isArray(view.sherds)) {
+    be.sherds = view.sherds.map((s) => String(s || 'brick').replace(/^minecraft:/, ''));
+  } else if (be.type === 'jukebox' && 'RecordItem' in view) {
+    const it = view.RecordItem, idRaw = String(it && (it.id != null ? it.id : it.Id) || '').replace(/^minecraft:/i, '').toLowerCase();
+    if (!it || !idRaw || idRaw === 'air') be.disc = null;
+    else { const st = stackFromData(it, be.disc); if (st) { st.count = 1; be.disc = st; } }
+  } else if (be.type === 'lectern') {
+    if ('Book' in view) {
+      const it = view.Book, idRaw = String(it && (it.id != null ? it.id : it.Id) || '').replace(/^minecraft:/i, '').toLowerCase();
+      if (!it || !idRaw || idRaw === 'air') delete be.book; else { const st = stackFromData(it, be.book); if (st) be.book = st; }
+    }
+    if ('Page' in view) be.page = Math.max(0, Math.trunc(Number(view.Page) || 0));
+  }
   if (changedRoot === 'slots') { if (Array.isArray(view.slots)) blockSlotsApply(be, view.slots); return; }
   if (changedRoot === 'Items' || (changedRoot == null && Array.isArray(view.Items))) {
     const oldSlots = blockSlotsOf(be) || [], items = Array.isArray(view.Items) ? view.Items : [];
