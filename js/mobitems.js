@@ -57,7 +57,7 @@ Game.prototype.drawFarmMob = function (e, ip, a, env, l) {
       r.drawEM(wm, r.etex('entity/sheep/sheep_wool' + (e.baby ? '_baby' : '')), m, lt, env, { overlay, tint: col });
     }
   }
-  if (e.customName && this.drawNameTag) this.drawNameTag(e, ip, e.customName);
+  if (e.customName && e.customNameVisible !== false && this.drawNameTag) this.drawNameTag(e, ip, e.customName);
   if (e.deathTime === 0 && !e.displayMatrix) {
     const fx = Math.floor(ip[0]), fz = Math.floor(ip[2]);
     let gy = Math.floor(ip[1] + 0.01);
@@ -216,7 +216,7 @@ Game.prototype.drawNameTag = function (e, ip, name, o = {}) {
 (() => {
   // old-style mobs show their names too
   const _dm = Game.prototype.drawMob;
-  Game.prototype.drawMob = function (e, ip, a, env, l) { const r = _dm.call(this, e, ip, a, env, l); if (!e.vm && e.customName && !FARM_SKIN[e.type] && e !== this.player) this.drawNameTag(e, ip, e.customName); return r; };
+  Game.prototype.drawMob = function (e, ip, a, env, l) { const r = _dm.call(this, e, ip, a, env, l); if (!e.vm && e.customName && e.customNameVisible !== false && !FARM_SKIN[e.type] && e !== this.player) this.drawNameTag(e, ip, e.customName); return r; };
 })();
 
 // ---- leads and lead knots ---------------------------------------------------------------------------------------------------------------

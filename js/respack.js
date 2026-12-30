@@ -1675,12 +1675,35 @@ const ShaderPacks = {
     for (let i = 5; i < FX_META.length; i++) if (FX_META[i]) out.push(Object.assign({ idx: i }, FX_META[i]));
     return out;
   },
+  // Iris / OptiFine shader packs keep their settings in properties files and plain GLSL. Browsers cannot compile
+  // the desktop GLSL pipeline, so the pack is analysed here (properties + GLSL feature markers) and mapped onto
+  // the built-in HDR pipeline: shadows, light shafts, water SSR, bloom, tone curve, DOF, chromatic aberration, ...
+  _props(text) {
+    const map = Object.create(null);
+    const clean = String(text || '').replace(/\\\r?\n/g, '');
+    for (const raw of clean.split(/\r?\n/)) {
+      const line = raw.trim(); if (!line || line[0] === '#') continue;
+      let i = line.indexOf('='); if (i < 0) i = line.indexOf(':');
+      if (i <= 0) continue;
+      const k = line.slice(0, i).trim(); if (!k) continue;
+      let v = line.slice(i + 1).trim();
+      if (v.indexOf('#') > 0) v = v.slice(0, v.indexOf('#')).trim(); // inline comment in some packs
+      (map[k] || (map[k] = [])).push(v);
+    }
+    return map;
+  },
+  _first(map, re) {
+    for (const k of Object.keys(map)) if (re.test(k)) {
+      for (const v of map[k]) if (String(v).trim() !== '') return String(v).trim();
+    }
+    return '';
+  },
   async looksLike(buf) {
     try {
       const z = RPack.zipOpen(buf);
       for (const en of z.entries) {
         const n = en.name;
-        if (/(^|\/)shaders\/.+\.(fsh|vsh)$/i.test(n) || /(^|\/)shaders\/(shaders\.properties|shader\.properties)$/i.test(n)) return true;
+        if (/(^|\/)shaders\/.+\.(fsh|vsh)$/i.test(n) || /(^|\/)shaders\/(shaders\.properties|shader\.properties|iris\.properties)$/i.test(n)) return true;
       }
     } catch (e) { }
     return false;
@@ -1695,40 +1718,159 @@ const ShaderPacks = {
     }
     if (!prefix && !entries.some((en) => /^shaders\//.test(en.name))) throw new Error('这个 ZIP 里没有找到 shaders 文件夹，确认是 Java 版光影包（Iris/OptiFine）');
     const inside = entries.filter((en) => en.name.indexOf(prefix + 'shaders/') === 0);
-    let fsh = 0, vsh = 0, shadow = false, composite = false, deferred = false, final = false, water = false, entities = false, bloom = false;
+    let fsh = 0, vsh = 0, shadowFile = false, composite = false, deferred = false, final = false, waterFile = false, entities = false;
     for (const en of inside) {
       const n = en.name.toLowerCase();
-      if (n.endsWith('.fsh')) { fsh++; if (/shadow|shadowcomp/.test(n)) shadow = true; if (/composite|deferred|final/.test(n)) composite = true; if (/deferred/.test(n)) deferred = true; if (/final\.fsh$/.test(n)) final = true; if (/water/.test(n)) water = true; if (/entities/.test(n)) entities = true; }
-      else if (n.endsWith('.vsh')) { vsh++; if (/shadow|shadowcomp/.test(n)) shadow = true; }
+      if (n.endsWith('.fsh')) { fsh++; if (/shadow|shadowcomp/.test(n)) shadowFile = true; if (/composite|deferred|final/.test(n)) composite = true; if (/deferred/.test(n)) deferred = true; if (/final\.fsh$/.test(n)) final = true; if (/water/.test(n)) waterFile = true; if (/entities/.test(n)) entities = true; }
+      else if (n.endsWith('.vsh')) { vsh++; if (/shadow|shadowcomp/.test(n)) shadowFile = true; if (/water/.test(n)) waterFile = true; }
     }
-    const propNames = [prefix + 'shaders/shaders.properties', prefix + 'shaders/shader.properties', prefix + 'shaders.properties'];
-    let props = '';
-    for (const pn of propNames) {
-      const en = z.byName[pn]; if (!en || en.usize > 512 * 1024) continue;
-      try { const b = await RPack.zipBytes(z, en); if (b) props += new TextDecoder().decode(b) + '\n'; } catch (e) { }
-    }
-    let shadowRes = 0;
-    const rm = props.match(/shadowMapResolution\s*[=:]\s*(\d+)/i) || props.match(/shadow\.resolution\s*[=:]\s*(\d+)/i);
-    if (rm) shadowRes = Math.max(0, parseInt(rm[1], 10) || 0);
-    const volumetric = /volumetric|godray|light.?shaft|volumetriclight/i.test(props);
-    bloom = /bloom/i.test(props);
-    const hasVol = volumetric || inside.some((en) => /volumetric|godray|lightshaft/i.test(en.name));
     if (!fsh && !vsh) throw new Error('这个光影包里没有 .fsh / .vsh 着色器文件，无法识别');
+
+    // ---- properties: shaders.properties / iris.properties / block.entity properties --------------------
+    const propNames = [prefix + 'shaders/shaders.properties', prefix + 'shaders/shader.properties', prefix + 'shaders/iris.properties',
+      prefix + 'shaders/block.properties', prefix + 'shaders/entity.properties', prefix + 'shaders.properties'];
+    let propsText = '';
+    let hasIrisProps = false;
+    for (const pn of propNames) {
+      const en = z.byName[pn]; if (!en || en.usize > 768 * 1024) continue;
+      if (/\/iris\.properties$/.test(pn)) hasIrisProps = true;
+      try { const b = await RPack.zipBytes(z, en); if (b) propsText += new TextDecoder().decode(b) + '\n'; } catch (e) { }
+    }
+    const pm = this._props(propsText);
+    const numProp = (re) => { const v = this._first(pm, re); const m = v.match(/-?\d+(?:\.\d+)?/); return m ? parseFloat(m[0]) : 0; };
+    const shadowRes = Math.max(0, Math.round(numProp(/^shadowMapResolution$/i) || numProp(/^shadow\.resolution$/i) || numProp(/^shadowMapResolution/i)));
+    const shadowDist = Math.max(0, Math.round(numProp(/^shadowDistance$/i) || numProp(/^shadow\.distance$/i)));
+    const filterSamples = Math.max(0, Math.round(numProp(/^shadowFilterSamples$/i) || numProp(/^shadowSamples$/i)));
+    const shadowNearest = /^true$/i.test(this._first(pm, /^shadowFilterNearest$/i));
+    const cloudsV = this._first(pm, /^clouds$/i).toLowerCase();
+    const cloudsOff = /^(off|false|0)$/.test(cloudsV) || /^false$/i.test(this._first(pm, /^renderClouds$/i));
+    const waveV = this._first(pm, /^(waving|wave|wind|windEffect)$/i).toLowerCase();
+    const waveOff = /^(off|false|0)$/.test(waveV);
+    const bloomOff = /^(off|false|0)$/.test(this._first(pm, /^(bloom|useBloom)$/i).toLowerCase());
+
+    // ---- GLSL feature markers (bounded sample of source files) -----------------------------------------
+    let glsl = '', readBytes = 0, readFiles = 0;
+    for (const en of inside) {
+      if (readFiles >= 120 || readBytes >= 2 * 1024 * 1024) break;
+      const n = en.name.toLowerCase();
+      if (!/\.(fsh|vsh|glsl|inc)$/.test(n)) continue;
+      if (!en.usize || en.usize > 512 * 1024) continue;
+      try {
+        const b = await RPack.zipBytes(z, en); if (!b) continue;
+        readBytes += b.length; readFiles++;
+        glsl += '\n' + new TextDecoder().decode(b);
+      } catch (e) { }
+    }
+    const names = inside.map((en) => en.name).join('\n');
+    const all = (propsText + '\n' + glsl + '\n' + names).toLowerCase();
+    const has = (re) => re.test(all);
+    const shadow = shadowFile || has(/shadowmap|shadow\.fsh|shadow\.vsh|shadowMapResolution/);
+    const volumetric = has(/volumetric|godray|god.?ray|light.?shaft|volumetriclight|volumetric_light/);
+    const water = waterFile || has(/water.*reflect|reflect.*water|screen.?space.?reflect|ssr_ref|reflections?_water/);
+    const f = {
+      shadow, volumetric, water,
+      bloom: !bloomOff && has(/\bbloom\b|bloomfactor|bloomstrength/),
+      ssao: has(/\bssao\b|ambient.?occlusion|\bgtao\b|\bhbao\b/),
+      taa: has(/\btaa\b|temporal.?aa|temporal.?anti|taau\b|reprojection/),
+      fxaa: has(/\bfxaa\b|fast.?approximate.?anti/),
+      dof: has(/\bdof\b|depth.?of.?field|bokeh/),
+      chroma: has(/chromatic|chroma.?aberration/),
+      vignette: has(/vignette/),
+      sharpen: has(/sharpen|unsharp|\bcas\b/),
+      aces: has(/\baces\b|aces.?tonemap|aces_fitted/),
+      reinhard: has(/\breinhard\b/),
+      lottes: has(/\blottes\b/),
+      uncharted: has(/uncharted/),
+      normalMap: has(/normal.?map|\bpbr\b|specular.?map|roughness.?map/),
+      waving: !waveOff && has(/waving|wind.?effect|vertex.?wind|\bshake/),
+      customSky: has(/custom.?sky|skybox|skytexture|aurora|rainbow/),
+      aurora: has(/aurora/),
+      rainbow: has(/rainbow/),
+      clouds: has(/\bclouds?\b|cloud_/),
+      coloredLight: has(/colored.?light|colored_light|light.?color/),
+      emissive: has(/emissive|glow/),
+      motionBlur: has(/motion.?blur|motionblur/),
+    };
+    const flavor = (hasIrisProps || has(/iris_|iris\.|irisproperties|#define\s+iris/)) ? 'iris'
+      : (has(/optifine|sunpathrotation|oldlighting|antialiasinglevel|shaders\.properties/) ? 'optifine' : 'generic');
+
+    // ---- profiles / option screens from shaders.properties ----------------------------------------------
+    const profileVals = new Set(), options = new Set();
+    for (const k of Object.keys(pm)) {
+      if (/^profile(\.|$)/.test(k) && !/^profile\.[^.]+\./.test(k)) for (const v of pm[k]) if (v) profileVals.add(v);
+      if (/^screen(\.|$)/.test(k)) {
+        for (const raw of pm[k]) {
+          const line = String(raw).replace(/\[[^\]]*\]/g, ' ');
+          for (const tok of line.split(/\s+/)) {
+            const t = tok.replace(/^[!*]+|[!*]+$/g, '');
+            if (!t || /^(profile|profile!|sliders|sliders!|empty|screen|options|alpha|version)$/i.test(t)) continue;
+            if (/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(t)) options.add(t.toLowerCase());
+          }
+        }
+      }
+    }
+    const slidersV = this._first(pm, /^sliders$/i);
+    if (slidersV) for (const tok of slidersV.split(/\s+/)) if (/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(tok)) options.add(tok.toLowerCase());
+    const optionCount = options.size;
+    const profileCount = profileVals.size;
+
+    // ---- map to the built-in HDR pipeline ---------------------------------------------------------------
     let level = 2;
     if (shadow && (composite || deferred || final || shadowRes > 0)) level = (shadowRes >= 1536 || deferred || final) ? 3 : 2;
     else if (shadow) level = 2;
     else if (deferred || final || composite) level = 2;
     else level = 1;
-    // （WebGL 管线用 2048 阴影贴图封顶，即使原包阴影分辨率更高也不直接套 4 档，避免手机/集显掉帧）
-    const cfg = fxPackCfg(level);
+    const base = fxPackCfg(level);
+    const cfg = Object.assign({}, base, { casc: base.casc ? base.casc.slice() : null });
+    // WebGL shadow map capped at 2048 to protect phones / integrated GPUs
+    if (cfg.shadow && shadowRes > 0) cfg.shadow = Math.max(512, Math.min(2048, Math.round(shadowRes / 512) * 512));
+    if (cfg.shadow && shadowDist > 0) {
+      const d = Math.max(64, Math.min(256, shadowDist));
+      cfg.casc = [Math.max(12, Math.round(d * 0.14)), Math.max(28, Math.round(d * 0.38)), d];
+    }
+    if (cfg.shadow) {
+      if (shadowNearest) cfg.taps = 1;
+      else if (filterSamples > 0) cfg.taps = Math.max(1, Math.min(8, filterSamples));
+    }
+    if (volumetric) cfg.vl = Math.max(6, cfg.vl || 0);
+    cfg.ssr = (water || f.water || cfg.ssr) ? 1 : 0;
+    cfg.clouds = cloudsOff ? 0 : (base.clouds === undefined ? 1 : base.clouds);
+    let bloomK = base.bloom === undefined ? 0.12 : base.bloom;
+    if (bloomOff) bloomK = 0; else if (f.bloom) bloomK = Math.max(0.12, Math.min(0.20, base.bloom || 0.12) + 0.02); else bloomK = Math.min(bloomK, 0.08);
+    cfg.bloom = bloomK;
+    let tone = 0, toneName = 'lottes';
+    if (f.aces || f.uncharted) { tone = 1; toneName = f.aces ? 'aces' : 'uncharted'; }
+    else if (f.reinhard) { tone = 2; toneName = 'reinhard'; }
+    else if (f.lottes) { tone = 0; toneName = 'lottes'; }
+    cfg.tone = tone;
+    cfg.sat = tone === 1 ? 1.03 : (tone === 2 ? 1.05 : 1.07);
+    cfg.contrast = tone === 1 ? 1.03 : 1.0;
+    cfg.vig = f.vignette ? 0.28 : 0.20;
+    cfg.chroma = f.chroma ? 0.75 : 0;
+    cfg.dof = f.dof ? 0.35 : 0;
+    cfg.sharp = f.sharpen ? 0.30 : (base.sharp === undefined ? 0.25 : base.sharp);
+    cfg.fxaa = f.fxaa || !f.taa ? 1 : (base.fxaa === undefined ? 1 : base.fxaa);
+    cfg.wave = waveOff ? 0 : 1;
+
+    const stats = {
+      files: inside.length, fsh, vsh, shadow, composite, deferred, final, water, entities,
+      bloom: f.bloom, volumetric, shadowRes, shadowDistance: shadowDist, ssr: !!cfg.ssr,
+      ssao: f.ssao, taa: f.taa, fxaa: f.fxaa, dof: f.dof, chroma: f.chroma, vignette: f.vignette,
+      sharpen: f.sharpen, normalMap: f.normalMap, waving: f.waving, customSky: f.customSky,
+      aurora: f.aurora, rainbow: f.rainbow, clouds: f.clouds, coloredLight: f.coloredLight,
+      emissive: f.emissive, motionBlur: f.motionBlur,
+      tone: toneName, options: optionCount, profiles: Math.max(1, profileCount),
+      flavor, kind: 'iris',
+    };
     const title = String(fallbackTitle || '光影包').replace(/\.zip$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || '光影包';
-    return { title, level, cfg, stats: { files: inside.length, fsh, vsh, shadow, composite, deferred, final, water, entities, bloom, volumetric: hasVol, shadowRes } };
+    return { title, level, cfg, stats, kind: 'iris', flavor };
   },
   async installZip(buf, fallbackTitle) {
     const parsed = await this.parseZip(buf, fallbackTitle);
     let idx = -1;
     for (let i = 5; i < FX_META.length; i++) if (FX_META[i] && String(FX_META[i].title).toLowerCase() === parsed.title.toLowerCase()) { idx = i; break; }
-    const meta = { id: 'sp_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1000), title: parsed.title, level: parsed.level, cfg: parsed.cfg, stats: parsed.stats, added: Date.now() };
+    const meta = { id: 'sp_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1000), title: parsed.title, level: parsed.level,
+      cfg: parsed.cfg, stats: parsed.stats, kind: parsed.kind || 'iris', flavor: parsed.flavor || 'iris', added: Date.now() };
     if (idx < 0) {
       idx = FX_NAMES.length;
       FX_NAMES.push(fxPackName(parsed.title)); FX_CFG.push(parsed.cfg); FX_META.push(meta);
@@ -1741,11 +1883,18 @@ const ShaderPacks = {
     const lv = ({ 1: '低', 2: '中', 3: '高', 4: '极限' })[meta && meta.level] || '高';
     const feat = [];
     if (s.shadow) feat.push('阴影' + (s.shadowRes ? ' ' + s.shadowRes : ''));
-    if (s.water) feat.push('水面反射');
     if (s.volumetric) feat.push('体积光');
-    if (s.deferred || s.composite) feat.push('后处理');
+    if (s.ssr || s.water) feat.push('水面反射');
     if (s.bloom) feat.push('泛光');
-    return '网页兼容档位：' + lv + '（' + (s.fsh + s.vsh) + ' 个着色器' + (feat.length ? '，识别到 ' + feat.join('、') : '') + '）';
+    if (s.tone && s.tone !== 'lottes') feat.push('色调 ' + s.tone.toUpperCase());
+    if (s.dof) feat.push('景深');
+    if (s.chroma) feat.push('色散');
+    if (s.ssao) feat.push('环境光遮蔽');
+    if (s.vignette) feat.push('暗角');
+    if (s.deferred || s.composite) feat.push('后处理');
+    const kind = meta && meta.kind === 'iris' ? 'Iris 光影包（网页兼容渲染）' : '网页兼容';
+    const extra = (s.options ? '，选项 ' + s.options + ' 项' : '') + (s.profiles > 1 ? ' / 配置 ' + s.profiles + ' 个' : '');
+    return kind + '：' + lv + ' 档（' + ((s.fsh || 0) + (s.vsh || 0)) + ' 个着色器' + (feat.length ? '，识别到 ' + feat.join('、') : '') + extra + '）';
   },
   select(idx, game) {
     const g = game || window.game;
@@ -1798,7 +1947,7 @@ class PacksScreen extends MenuScreen {
       for (const h of this.hits) h.type = catType;
       if (this.page > this.maxPage()) { this.page = this.maxPage(); }
       if (!r.hits.length) this.note = this.q ? '没搜到，换个关键词' : '榜单拉取失败，点「刷新」重试';
-      else if (catType === 'shader') this.note = '网页可导入光影包（网页兼容模式）：选版本下载并导入，或「从文件」导入 ZIP，再到 视频设置 → 光影 切换';
+      else if (catType === 'shader') this.note = 'Iris / OptiFine 光影包（网页兼容渲染）：选版本下载，或「从文件」导入 ZIP；到 视频设置 → 光影 切换';
       else if (catType === 'datapack') this.note = '数据包下载导入后自动启用，对所有存档生效';
       this.firstLoaded = true;
     } catch (e) { if (tok !== this._tok) return; this.hits = []; this.note = rpNetMsg(e, '连不上资源站，请检查网络后再试'); }

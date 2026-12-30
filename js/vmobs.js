@@ -267,6 +267,7 @@ class VMob extends Mob {
   }
   grownUp() { this.baby = false; this.w = this.T.w; this.h = this.T.h; if (this.onGrown) this.onGrown(); }
   sound(kind, vol = 1, pitch) {
+    if (this.silent) return;
     const n = (this.D.sounds && this.D.sounds[kind]) || 'entity.' + (this.D.soundType || this.type) + '.' + kind;
     Sound.ev(n, this.pos, vol * (this.D.vol || 1), pitch ?? ((this.baby ? 1.5 : 1) + (Math.random() - Math.random()) * 0.2));
   }
@@ -567,7 +568,7 @@ Game.prototype.drawVMob = function (e, ip, a, env, l) {
   const lt = [l[0], l[1]];
   if (e.fire > 0 || e.D.bright) lt[1] = 1;
   e.drawVM(this, r, m, a, env, lt, overlay);
-  if (e.customName && this.player && e.distTo(this.player) < 32 && this.drawNameTag) this.drawNameTag(e, ip, e.customName);
+  if (e.customName && e.customNameVisible !== false && this.player && e.distTo(this.player) < 32 && this.drawNameTag) this.drawNameTag(e, ip, e.customName);
   if (e.deathTime === 0 && !e.displayMatrix && e.D.shadow !== false) {
     const fx = Math.floor(ip[0]), fz = Math.floor(ip[2]);
     let gy = Math.floor(ip[1] + 0.01);

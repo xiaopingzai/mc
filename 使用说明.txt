@@ -1,48 +1,83 @@
-OpusMC 独立增量升级包（20261230e，只含本轮修改文件）
+OpusMC 独立增量升级包（20261230f，只含本轮修改文件）
 ================================================
-本包是独立增量升级包，只包含本轮 20261230e 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+本包是独立增量升级包，只包含本轮 20261230f 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
 安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
 本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
 
-本次更新（20261230e，实体数据命令 / 计分板显示补完）：
-1. 实体 NBT 与 /data 数据命令补完：
-   以前 /data modify entity 只支持少数顶层字段，/data remove 完全没实现。本轮补齐：
-   - /data get entity 可读取完整实体数据：CustomName、Health、Pos、Rotation、Motion、Air、Fire、OnGround、Invulnerable、NoAI、PersistenceRequired、Tags、Attributes、HandItems、ArmorItems、equipment、UUID；
-     玩家另外提供 foodLevel、foodSaturationLevel、XpLevel、XpProgress、SelectedItemSlot 和稀疏的 Inventory 数组（含 Slot/id/count 等）。
-   - /data modify entity / data merge entity 支持上述路径；equipment.{mainhand,offhand,head,chest,legs,feet} 会自动映射到玩家背包槽位（主手=当前选中格、副手=40、头36/胸37/腿38/脚39）或生物的 HandItems/ArmorItems。
-   - Inventory、HandItems、ArmorItems 支持 set / merge / append / prepend / insert / remove；物品条目支持 id 与 count（或 Count），保留 dmg、ench、name、pot、mob 等附加字段。
-   - Attributes 可修改最大生命、移动速度、攻击力、护甲；生物首次修改会复制独立属性表，不再污染同类型生物。
-   - /data remove entity|block|storage <路径> 已实现：
-     `/data remove entity @e[type=zombie,limit=1] equipment.chest` 只清空胸甲槽，不会移除其它装备；
-     容器、storage 同样支持定点删除（数组下标会按原版行为移除并前移）。
-   - /execute if data entity ... 可直接判断 HandItems / ArmorItems / equipment 等新路径。
-   - 写入后的行为也同步生效：Invulnerable 实体免疫普通伤害、NoAI 实体停止移动与攻击、PersistenceRequired 阻止自然消失。
+本次更新（20261230f，Iris 光影包支持 / /place feature / 实体 NBT 补完）：
 
-2. 计分板 list（Tab 玩家列表）与 belowname（名牌下方分数）显示：
-   以前命令提示“当前版本只有侧边栏会显示”，现在：
-   - /scoreboard objectives setdisplay list <目标>：按住 Tab（手机点“玩家”）打开在线玩家列表时，在右侧显示该目标的红色分数；
-     单人游戏也会显示本地玩家行，列表上方显示目标显示名。
-   - /scoreboard objectives setdisplay belowname <目标>：实体/玩家头顶名牌下方显示红色分数。
-   - /scoreboard objectives remove 会同时清理 sidebar/list/belowname 三个显示槽位，不再残留失效显示。
+1. Iris / OptiFine 光影包导入与网页兼容渲染：
+   以前光影包只按文件名粗略判断，导入后只能套一个很弱的色调。本轮重做了光影包解析与渲染管线：
+   - 识别标准光影包目录：shaders/iris.properties、shaders/shaders.properties（也兼容 shader.properties / 根目录 shaders.properties）、
+     block.properties、entity.properties，以及 .fsh/.vsh/.glsl/.inc 着色器源码。
+   - 读取 shaders.properties：shadowMapResolution、shadowDistance、shadowFilterSamples、shadowFilterNearest、clouds、waving、
+     profile.* 配置方案、screen.* 界面布局与 sliders 选项列表。
+   - 扫描着色器源码识别特性：阴影、体积光/丁达尔光、水面反射/屏幕空间反射、泛光、SSAO 环境光遮蔽、TAA、FXAA、
+     景深、色散、暗角、锐化、ACES/Reinhard/Lottes 色调映射、法线/PBR、摇曳植被、自定义天空、极光、彩虹、云、彩色光、自发光、运动模糊等。
+   - 把识别到的特性映射到网页版内置渲染参数：真实阴影分辨率（512~2048 自适应）、三段阴影视锥（按 shadowDistance 自动分配）、
+     阴影滤波采样数、体积光步数、SSR 水面反射、泛光强度、ACES/Reinhard/Lottes 色调、饱和度、对比度、暗角、色散、景深、锐化、
+     FXAA、植被摇曳与云开关等。
+   - 视频设置 → 光影：导入的 Iris 光影包会追加在「极限」档后面，按钮显示「光影：包名（Iris 兼容）」；
+     鼠标悬停/长按提示会列出识别的光影特性、配置方案数量、可用选项数量。
+   - 光影包保存到本地存储时保留 kind=iris 与完整 cfg，刷新页面后仍可继续使用。
+   - 说明：网页版不会直接执行光影包里的任意 GLSL 着色器（WebGL 兼容性与安全限制），而是解析安装包并映射到上述内置后期效果，
+     属于“Iris 光影包网页兼容渲染”，不等同于桌面 Iris 逐像素执行原包全部着色器代码。
 
-3. 字体图集修正：
-   修正内置字体中数字 7 的点阵，解决此前 7 在快捷栏数量、计分板分数等位置看起来像问号“?”的问题；其它字符不变。
+2. /place feature <地物> [x y z] 补完：
+   - 支持 configured_feature（优先）与 placed_feature；例如：
+     /place feature oak
+     /place feature oak 0 -60 0
+     /place feature flower_plain 3 -60 3
+     /place feature minecraft:amethyst_geode
+   - 自动加载目标周围 3×3 区块；支持 WORLD_SURFACE、OCEAN_FLOOR、MOTION_BLOCKING(_NO_LEAVES) 高度图；
+     中文群系名称会映射为地物需要的英文群系名；放置后自动刷新区块网格并输出变更方块数。
+   - 相对坐标（~ ~ ~）与绝对坐标（按原版世界 y 坐标，例如超平坦地面 -60）都按原版习惯处理；
+     放置失败会给出橙色原因提示，未知地物会列出可用示例。
+   - /place jigsaw 明确提示暂不支持（模板池拼图），/place structure 保持原有结构放置逻辑。
+   - 已修复旧版 /place 只提示“暂不支持”的占位逻辑。
 
-4. 验证（真实 Chromium 用压缩后的 20261230e 分片实测，33 项断言全部通过，无 pageerror）：
-   - 玩家装备：equipment.mainhand/head 写入、Inventory 数量修改、追加带 Slot 条目、原槽位保持、读取 equipment 正常；
-   - 生物 NBT：僵尸 HandItems/ArmorItems/equipment 写入、Tags 与 /tag 命令、CustomName、NoAI、PersistenceRequired、Invulnerable（实际受击不掉血）、Health/Attributes 修改、Rotation、/data merge entity、/execute if data；
-   - /data remove：移除僵尸胸甲槽其它装备保留；storage 定点移除字段保留同级字段；
-   - 计分板：玩家侧边栏/名牌下/ Tab 列表分数 7，僵尸名牌下方红色 42；Tab 列表右侧分数 7 清晰可读；
-   - 验收截图：20261230e_实体装备与分数名牌.png、20261230e_数据命令聊天输出.png、20261230e_Tab计分板列表.png。
+3. 实体 NBT 数据补完：
+   - entityData / dataEntityView 与 /data modify entity、/data merge entity、/data get entity、/data remove entity
+     新增支持：Invisible、NoGravity、Silent、Glowing、CustomNameVisible，
+     玩家与普通生物均可读取/写入/删除；/data get entity 会输出这些字段。
+   - CustomName 设置时如果同一次数据里没有指定 CustomNameVisible，会默认设为 true（符合原版改名后显示名牌的行为）。
+   - 修复未命名实体执行 /data modify entity 时 entityData 错误返回「CustomName: 实体类型」的问题；
+     现在只有真正设置过 CustomName 才返回 CustomName，不会误给无名生物加名牌。
+   - 行为生效：
+     * NoGravity：生物/玩家在水中或空气中不再重力下沉（travel 重力分支跳过并保持 fallDist=0）；
+     * Silent：生物受伤/死亡/待机音效与实体音效入口直接静音；
+     * CustomNameVisible: 0b：不绘制头顶名牌，1b 恢复；生物名牌与普通生物/虚拟生物名牌均受控；
+     * Invisible：隐藏身体与影子，但盔甲、手持物等原有可见层保持原逻辑；
+     * Glowing：实体绘制时叠加金色发光着色（注意：网页版是可见范围内的金色叠色，不是原版穿墙描边/透视效果）。
+
+4. 验证（真实 Chromium 用压缩后的 20261230f 分片实测，无 pageerror）：
+   - node --check 通过本轮修改的 shaders.js / respack.js / screens.js / dpstruct.js / commands_extra.js / entity.js / vmobs.js / mobitems.js / game.js。
+   - 构造测试用 Iris 光影包 ZIP 实测：looksLike=true；kind=iris、flavor=iris；
+     识别阴影 1536、阴影距离 192、滤波 6 采样、体积光、SSR、SSAO、景深、色散、暗角、锐化、泛光、法线/PBR、摇曳、自定义天空、极光、彩虹、云、彩色光、自发光，色调 ACES，11 个选项，3 个配置方案；
+     cfg：shadow=1536、casc=[27,73,192]、taps=6、vl=10、ssr=1、clouds=1、bloom=0.14、sat=1.03、vig=0.28、contrast=1.03、
+     tone=1(ACES)、chroma=0.75、dof=0.35、sharp=0.3、wave=1、fxaa=1；
+     导入后序号 5，视频设置按钮显示「光影：IrisTest（Iris 兼容）」，tooltip 含完整摘要；保存到 localStorage 后仍保留 kind=iris/cfg；
+     进入世界渲染 fxOk=true，无 GLSL 编译错误。
+   - /place feature：在超平坦创造世界执行 /place feature oak（相对玩家脚下）成功，聊天输出「已放置地物 oak（configured_feature，于 0, -60, 0，变更 65 格方块）」，
+     实测生成 6 个橡木原木与 58 个橡木树叶方块；执行 /place feature flower_plain 3 -60 3 成功生成 oxeye_daisy；
+     显式坐标 /place feature oak 0 -60 0 成功并输出变更 64 格方块；未知地物 no_such_feature 返回失败。
+   - 实体 NBT：僵尸 CustomName/CustomNameVisible(0/1)/Glowing/Silent/NoAI/NoGravity/Invisible(1/0) 全部写入成功；
+     dataEntityView 读到对应值；无重力 travel 检验 velY=0，关闭 NoGravity 后 velY=-0.0784（重力生效）；
+     截图可见名牌「发光测试僵尸」和金色叠色。
+   - 验收截图（验收截图目录）：20261230f_视频设置Iris兼容.png、20261230f_地物与实体NBT.png、
+     20261230f_地物命令与实体数据.png、20261230f_Iris光影包效果.png。
 
 包内文件：
-- index.html（版本号 20261230e）
-- js/commands_extra.js（实体数据视图/写入、equipment 映射、/data remove、计分板 setdisplay 提示与清理）
-- js/entity.js（Invulnerable 受击豁免、NoAI 停止移动/攻击）
-- js/vmobs.js（虚拟生物 NoAI 分支）
-- js/mobitems.js（名牌下方 belowname 分数绘制）
-- js/extras.js（Tab 玩家列表单人显示与 list 分数绘制）
-- js/font.js（数字 7 字形修正）
-- js/pages-part1.js、js/pages-part2.js、js/pages-part3.js（更新后的源码分片）
-- js/min/pages-part1…6-20261230e.js 与 .dat（压缩分片，共 6 组）
+- index.html（版本号 20261230f）
+- js/shaders.js（内置后期参数、ACES/Reinhard 色调、暗角/对比度/饱和度、色散/景深/锐化 uniforms 与渲染路径）
+- js/respack.js（Iris/OptiFine 光影包解析、特性扫描、cfg 映射、摘要、保存元数据）
+- js/screens.js（视频设置光影标签「Iris 兼容」与动态 tooltip）
+- js/dpstruct.js（/place feature 地物放置、dpLiveRegion、群系映射、高度图支持）
+- js/commands_extra.js（实体 NBT 新字段读取/写入、CustomName 默认可见、/place 提示更新）
+- js/entity.js（NoGravity 重力跳过、Silent 音效过滤）
+- js/vmobs.js（Silent 音效入口、CustomNameVisible 名牌控制）
+- js/mobitems.js（CustomNameVisible 名牌控制）
+- js/game.js（Glowing 金色叠加着色）
+- js/pages-part2.js、js/pages-part3.js（更新后的源码分片）
+- js/min/pages-part1…6-20261230f.js 与 .dat（压缩分片，共 6 组）
 - 使用说明.txt（本说明）

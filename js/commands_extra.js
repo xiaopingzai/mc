@@ -93,6 +93,8 @@ const entityData = (g, e) => {
       Pos: p.pos.map((v, i) => i === 1 ? v + oy : v), Rotation: [p.yaw * 180 / Math.PI, -p.pitch * 180 / Math.PI],
       Motion: [...(p.vel || [0, 0, 0])], Air: p.air ?? 300, Fire: p.fire || 0, OnGround: !!p.onGround,
       Invulnerable: !!p.invulnerable, SelectedItemSlot: p.inv.sel, CustomName: p.customName || g.playerName || '玩家',
+      Invisible: !!p.invisible, NoGravity: !!p.noGravity, Silent: !!p.silent, Glowing: !!p.glowing,
+      CustomNameVisible: p.customNameVisible !== false,
       Inventory: sl.map((st, i) => st ? stackNBT(st, i) : null).filter(Boolean),
       equipment: eq, Tags: [...(p.tags || [])], Attributes: attrList(g, p),
     };
@@ -100,20 +102,23 @@ const entityData = (g, e) => {
     return o;
   }
   const o = {
-    id: 'minecraft:' + (e.type || 'entity'), CustomName: e.customName || e.type || 'entity', Health: e.health,
+    id: 'minecraft:' + (e.type || 'entity'), Health: e.health,
     Pos: e.pos.map((v, i) => i === 1 ? v + oy : v), Rotation: [(e.yaw || 0) * 180 / Math.PI, -(e.pitch || 0) * 180 / Math.PI],
     Motion: [...(e.vel || [0, 0, 0])], Air: e.air, Fire: e.fire || 0, OnGround: !!e.onGround,
     Invulnerable: !!e.invulnerable, NoAI: !!e.noAI, PersistenceRequired: !!e.persistent,
+    Invisible: !!e.invisible, NoGravity: !!e.noGravity, Silent: !!e.silent, Glowing: !!e.glowing,
+    CustomNameVisible: e.customNameVisible !== false,
     HandItems: [stackNBT(e.hand), stackNBT(e.offhand)],
     ArmorItems: [stackNBT((e.armorItems || [])[0]), stackNBT((e.armorItems || [])[1]), stackNBT((e.armorItems || [])[2]), stackNBT((e.armorItems || [])[3])],
     equipment: mobEquipment(e), Tags: [...(e.tags || [])], Attributes: attrList(g, e),
   };
+  if (e.customName !== undefined) o.CustomName = e.customName;
   if (e.uuid) o.UUID = e.uuid;
   return o;
 };
 const toNum = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 const dataEntityTop = (e, g, k) => {
-  if (['Health', 'CustomName', 'Pos', 'Rotation', 'Motion', 'Air', 'Fire', 'OnGround', 'Invulnerable', 'NoAI', 'PersistenceRequired', 'Tags', 'Attributes', 'HandItems', 'ArmorItems', 'equipment', 'Inventory', 'foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot'].includes(k)) return true;
+  if (['Health', 'CustomName', 'Pos', 'Rotation', 'Motion', 'Air', 'Fire', 'OnGround', 'Invulnerable', 'NoAI', 'PersistenceRequired', 'Invisible', 'NoGravity', 'Silent', 'Glowing', 'CustomNameVisible', 'Tags', 'Attributes', 'HandItems', 'ArmorItems', 'equipment', 'Inventory', 'foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot'].includes(k)) return true;
   return e === g.player && ['foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot', 'Inventory'].includes(k);
 };
 const applyEquipmentObj = (g, e, eq) => {
@@ -139,8 +144,13 @@ const applyEntity = (g, e, d, opts = {}) => {
   if (!d || typeof d !== 'object') return false;
   const oy = _wrldY(g);
   if (d.Health !== undefined && e.health !== undefined) e.health = Math.max(0, Math.min(e.maxHealth || 20, toNum(d.Health, e.health)));
-  if (d.CustomName !== undefined) e.customName = String(d.CustomName);
+  if (d.CustomName !== undefined) { e.customName = String(d.CustomName); if (d.CustomNameVisible === undefined) e.customNameVisible = true; }
+  if (d.CustomNameVisible !== undefined) e.customNameVisible = !!d.CustomNameVisible;
   if (d.Invulnerable !== undefined) e.invulnerable = !!d.Invulnerable;
+  if (d.Invisible !== undefined) e.invisible = !!d.Invisible;
+  if (d.NoGravity !== undefined) e.noGravity = !!d.NoGravity;
+  if (d.Silent !== undefined) e.silent = !!d.Silent;
+  if (d.Glowing !== undefined) e.glowing = !!d.Glowing;
   if (e !== g.player) {
     if (d.NoAI !== undefined) e.noAI = !!d.NoAI;
     if (d.PersistenceRequired !== undefined) e.persistent = !!d.PersistenceRequired;
@@ -766,7 +776,7 @@ CMD_RUN.fillbiome = function (ctx, a) {
   for (let x = Math.min(x1, x2); x <= Math.max(x1, x2); x++) for (let z = Math.min(z1, z2); z <= Math.max(z1, z2); z++) { const ch = w.getChunk(x >> 4, z >> 4); if (ch && ch.biome) ch.biome[(z & 15) * 16 + (x & 15)] = id; }
   ctx.say('已把区域生物群系设为 ' + biome); return;
 };
-CMD_RUN.place = function (ctx, a) { cmdFail('本版 /place 只支持结构方块放置；请用结构方块保存/加载，或 /setblock、/fill'); };
+CMD_RUN.place = function (ctx, a) { cmdFail('本版 /place 支持 /place structure 与 /place feature；请用对应子命令'); };
 
 // （命令补全规格已全部移入 commands.js，按原版 26.3 命令树实现；这里只保留执行器与 HUD）
 

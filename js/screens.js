@@ -1627,7 +1627,15 @@ class OptionsListScreen extends MenuScreen {
       }, { tip: ['自动：按设备性能选择（' + TouchDevice.name + '）', '低 / 中 / 高 / 极高：渲染距离、分辨率、云、图形品质'] }),
       bt(() => '图形品质：' + (s.graphics === 'fast' ? '流畅' : '高品质'), own(() => { s.graphics = s.graphics === 'fast' ? 'fancy' : 'fast'; g.graphicsChanged(); }),
         { tip: ['流畅：树叶不透明，相邻树叶之间的面不绘制', '省显存和显卡，森林里更流畅'] }),
-      bt(() => '光影：' + FX_NAMES[s.shaders || 0] + (s.shaders >= 5 ? '（网页兼容）' : '') + (g.renderer.fx && !g.renderer.fx.ok ? '（不支持）' : ''), () => { if (g.renderer.fx && g.renderer.fx.ok) s.shaders = ((s.shaders || 0) + 1) % FX_NAMES.length; }, { tip: ['关 / 低 / 中 / 高 / 极限：实时阴影、水面反射、体积光等', '已导入的光影包排在「极限」后面（网页兼容模式）', '导入光影包：材质包 → 光影包 → 从文件 / 版本列表下载并导入'] }),
+      (() => {
+        const fxm = s.shaders >= 5 && typeof FX_META !== 'undefined' ? FX_META[s.shaders] : null;
+        const tag = s.shaders >= 5 ? ((fxm && fxm.kind === 'iris') ? '（Iris 兼容）' : '（网页兼容）') : '';
+        const tip = ['关 / 低 / 中 / 高 / 极限：实时阴影、水面反射、体积光等',
+          '已导入的 Iris / OptiFine 光影包排在「极限」后面（网页兼容渲染）',
+          '导入光影包：材质包 → 光影包 → 从文件 / 版本列表下载并导入'];
+        if (fxm && typeof ShaderPacks !== 'undefined') tip.unshift(ShaderPacks.summary(fxm));
+        return bt(() => '光影：' + FX_NAMES[s.shaders || 0] + tag + (g.renderer.fx && !g.renderer.fx.ok ? '（不支持）' : ''), () => { if (g.renderer.fx && g.renderer.fx.ok) s.shaders = ((s.shaders || 0) + 1) % FX_NAMES.length; }, { tip });
+      })(),
       bt(() => '渲染分辨率：' + Math.round(s.resScale * 100) + '%', own(() => { s.resScale = s.resScale >= 1 ? 0.5 : s.resScale + 0.25; })),
       sl(() => '渲染距离：' + s.renderDist + '个区块', (s.renderDist - 2) / 14, own(v => s.renderDist = Math.round(2 + v * 14)), true),
       // vanilla: 10 - 260 in steps of 10, the top end is "unlimited"

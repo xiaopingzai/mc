@@ -3365,6 +3365,7 @@ class Game {
     this.frameA = a;
     let overlay = e.hurtTime > 0 || e.deathTime > 0 ? [1, 0, 0, 0.4] : null;
     if (e.type === 'creeper' && e.fuse >= 0 && (e.fuse / 4 | 0) % 2 === 0) overlay = [1, 1, 1, 0.5];
+    if (e.glowing && !overlay) overlay = [1.0, 0.96, 0.72, 0.32];
     const lt = [l[0], l[1]];
     if (e.fire > 0) lt[1] = 1;
     let heldId = null;

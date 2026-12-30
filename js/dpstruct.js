@@ -133,11 +133,107 @@ const DPStruct = {
   },
 };
 
+// ---- /place feature -----------------------------------------------------------------------------
+// A live world wrapper for Features.placeCF / placePF. The worldgen Region works on chunks that are still
+// in the feature stage; here the chunk is already final and only exists as World, so adapt the same small
+// Region interface (vanilla y coordinates; internal World y = y - world.minY) to the real world.
+const DP_BIOME_EN = {
+  '海洋': 'ocean', '沙滩': 'beach', '平原': 'plains', '森林': 'forest', '桦木森林': 'birch_forest',
+  '针叶林': 'taiga', '雪原': 'snowy_plains', '沙漠': 'desert', '山地': 'windswept_hills', '河流': 'river',
+  '雪山': 'snowy_peaks', '冻洋': 'frozen_ocean', '下界荒地': 'nether_wastes', '末地': 'the_end', '虚空': 'the_void',
+};
+function dpLiveRegion(g, world) {
+  const off = world.minY || 0, minY = off, maxY = off + HEIGHT;
+  let leaves = null;
+  try { leaves = Features.tagSet('leaves'); } catch (e) { leaves = new Set(); }
+  const matches = (type, id) => {
+    if (!id) return false;
+    const b = BLOCKS[id];
+    switch (type) {
+      case 'WORLD_SURFACE_WG': case 'WORLD_SURFACE': return true;
+      case 'OCEAN_FLOOR_WG': case 'OCEAN_FLOOR': return !!b && b.solid && !IS_FLUID[id];
+      case 'MOTION_BLOCKING': return !!b && (b.solid || IS_FLUID[id]);
+      case 'MOTION_BLOCKING_NO_LEAVES': return !!b && (b.solid || IS_FLUID[id]) && !leaves.has(id);
+    }
+    return true;
+  };
+  const R = {
+    w: world, minY, maxY, changed: 0,
+    id(x, y, z) { const iy = y - off; return iy < 0 || iy >= HEIGHT ? 0 : world.getBlock(x, iy, z); },
+    meta(x, y, z) { const iy = y - off; return iy < 0 || iy >= HEIGHT ? 0 : world.getMeta(x, iy, z); },
+    isAir(x, y, z) { return R.id(x, y, z) === 0; },
+    canWrite(x, y, z) { const iy = y - off; return iy >= 0 && iy < HEIGHT && !!world.getChunk(x >> 4, z >> 4); },
+    set(x, y, z, id, meta = 0) {
+      const iy = y - off;
+      if (iy < 0 || iy >= HEIGHT || !world.getChunk(x >> 4, z >> 4)) return false;
+      const ok = world.setBlock(x, iy, z, id, meta, 2);
+      if (ok) R.changed++;
+      return ok;
+    },
+    setState(x, y, z, s) { return s ? R.set(x, y, z, s[0], s[1]) : false; },
+    height(type, x, z) {
+      if (!world.getChunk(x >> 4, z >> 4)) return minY;
+      for (let iy = HEIGHT - 1; iy >= 0; iy--) if (matches(type, world.getBlock(x, iy, z))) return iy + off + 1;
+      return minY;
+    },
+  };
+  return R;
+}
+
 // /place structure <ns:路径> [x y z] [0|90|180|270]
+// /place feature <ns:路径> [x y z]（Iris 之外的原版 /place feature：调用内置地物系统）
 CMD_RUN.place = function (ctx, a) {
   const g = this, sub = String(a[0] || '').toLowerCase();
-  if (sub === 'feature' || sub === 'jigsaw') cmdFail('网页版不支持 feature / jigsaw 放置；结构请用 /place structure');
-  if (sub !== 'structure' && sub !== 'template') cmdFail('用法：/place structure <结构> [x y z] [旋转 0/90/180/270]');
+  if (sub === 'jigsaw') cmdFail('网页版暂不支持 /place jigsaw（模板池拼图结构）；可用 /place feature <地物> 或 /place structure <结构>');
+  if (sub === 'feature') {
+    if (typeof Features === 'undefined' || !self.WG_DATA) cmdFail('地物系统尚未加载，无法放置 feature');
+    const id = dpStrip(a[1] || '');
+    if (!id) cmdFail('缺少地物名，例如 /place feature oak 或 /place feature minecraft:amethyst_geode');
+    const rest = a.slice(2), w = g.world, off = w.minY || 0;
+    const p0 = rest.length >= 3 ? cmdBlockPos(ctx, rest[0], rest[1], rest[2]) : [Math.floor(ctx.pos[0]), Math.floor(ctx.pos[1]), Math.floor(ctx.pos[2])];
+    const pos = [Math.floor(p0[0]), Math.floor(p0[1]) + off, Math.floor(p0[2])];
+    const D = self.WG_DATA;
+    const isCF = D.configured_feature && D.configured_feature[id] !== undefined;
+    const isPF = D.placed_feature && D.placed_feature[id] !== undefined;
+    if (!isCF && !isPF) {
+      const keys = Object.keys(D.configured_feature || {}).slice(0, 12);
+      ctx.say('找不到地物「' + id + '」。可用的 configured_feature 示例：' + keys.join('、') + ' …', '#FF5555', true);
+      return;
+    }
+    // Features may reach into the 3x3 chunk neighbourhood (trees, lakes, ore veins); load it like block commands do.
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      try { cmdEnsureChunk(g, pos[0] + dx * 16, pos[2] + dz * 16); } catch (e) { }
+    }
+    const R = dpLiveRegion(g, w);
+    const seedStr = String(w.seedStr !== undefined ? w.seedStr : (w.seed !== undefined ? w.seed : '0'));
+    let seedBig = 0n; try { seedBig = BigInt(seedStr); } catch (e) { seedBig = 0n; }
+    const cctx = {
+      R, top: null, seed: seedStr,
+      biomeAt: (x, y, z) => {
+        try {
+          const c = w.getChunk(x >> 4, z >> 4);
+          if (c && c.biome) { const nm = BIOMES[c.biome[((z & 15) << 4) | (x & 15)]]; if (nm && DP_BIOME_EN[nm]) return DP_BIOME_EN[nm]; }
+        } catch (e) { }
+        return 'plains';
+      },
+      biomeHas: (p, top) => !!top,
+    };
+    const rand = new Features.WRand();
+    let placed = false, mode = '';
+    try {
+      rand.decorationSeed(seedBig, Math.floor(pos[0]), Math.floor(pos[2]));
+      if (isCF) { placed = Features.placeCF(cctx, id, rand, pos); mode = 'configured_feature'; }
+      else { placed = Features.placePF(cctx, id, rand, pos, id); mode = 'placed_feature'; }
+    } catch (e) {
+      ctx.say('放置地物失败：' + ((e && e.message) || e), '#FF5555', true);
+      return;
+    }
+    if (g.flushMesh) g.flushMesh();
+    if (R.changed > 0) ctx.say('已放置地物 ' + id + '（' + mode + '，于 ' + pos.join(', ') + '，变更 ' + R.changed + ' 格方块）', '#FFFFFF', true);
+    else ctx.say('地物 ' + id + ' 没有生成方块（位置不合适，或这个地物需要特定群系/高度/地面）', '#FFAA55', true);
+    return;
+  }
+  if (sub !== 'structure' && sub !== 'template') cmdFail('用法：/place structure <结构> [x y z] [旋转 0/90/180/270] 或 /place feature <地物> [x y z]');
   const id = dpStrip(a[1] || '');
   if (!id) cmdFail('缺少结构名，例如 /place structure test:小房子');
   const rest = a.slice(2);

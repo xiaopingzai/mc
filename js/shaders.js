@@ -18,13 +18,13 @@ const FX_CFG = [
   // shadow: the size of each of the 3 shadow cascades; casc: their half widths in blocks
   // taps: shadow filter samples (TAA averages them over frames); vl: light shaft samples (0 = off)
   // low: no shadow map (sky light decides the shade), clouds, FXAA
-  { shadow: 0, casc: null, taps: 0, vl: 0, ssr: 0, taa: 0, clouds: 1 },
+  { shadow: 0, casc: null, taps: 0, vl: 0, ssr: 0, taa: 0, clouds: 1, bloom: 0.12, sat: 1.07, vig: 0.30, contrast: 1.0, tone: 0, chroma: 0, dof: 0, sharp: 0.125, wave: 1 },
   // medium: shadows, TAA
-  { shadow: 1024, casc: [16, 44, 110], taps: 3, vl: 0, ssr: 0, taa: 1, clouds: 1 },
+  { shadow: 1024, casc: [16, 44, 110], taps: 3, vl: 0, ssr: 0, taa: 1, clouds: 1, bloom: 0.12, sat: 1.07, vig: 0.30, contrast: 1.0, tone: 0, chroma: 0, dof: 0, sharp: 0.25, wave: 1 },
   // high (the reference look): + light shafts, screen-space water reflections
-  { shadow: 2048, casc: [20, 56, 150], taps: 4, vl: 10, ssr: 1, taa: 1, clouds: 1 },
+  { shadow: 2048, casc: [20, 56, 150], taps: 4, vl: 10, ssr: 1, taa: 1, clouds: 1, bloom: 0.12, sat: 1.07, vig: 0.30, contrast: 1.0, tone: 0, chroma: 0, dof: 0, sharp: 0.25, wave: 1 },
   // ultra: more shadow and light shaft samples
-  { shadow: 2048, casc: [20, 56, 150], taps: 8, vl: 16, ssr: 1, taa: 1, clouds: 1 },
+  { shadow: 2048, casc: [20, 56, 150], taps: 8, vl: 16, ssr: 1, taa: 1, clouds: 1, bloom: 0.12, sat: 1.07, vig: 0.30, contrast: 1.0, tone: 0, chroma: 0, dof: 0, sharp: 0.25, wave: 1 },
 ];
 
 // 导入的光影包（Iris/OptiFine ZIP）：浏览器不能直接编译桌面 GLSL，网页版按包内的
@@ -52,7 +52,10 @@ function fxLoadShaderPacks() {
     seen[key] = FX_NAMES.length;
     FX_NAMES.push(fxPackName(p.title || '光影包'));
     FX_CFG.push(fxPackCfg(p.level, p.cfg));
-    FX_META.push(Object.assign({}, p));
+    const meta = Object.assign({}, p);
+    if (!meta.kind) meta.kind = 'iris';
+    if (!meta.flavor) meta.flavor = 'iris';
+    FX_META.push(meta);
   }
 }
 function fxSaveShaderPacks() {
@@ -789,22 +792,27 @@ const LOTTES_B = (LOTTES_HM * 0.25 - LOTTES_MI) / ((LOTTES_HM - LOTTES_MI) * 0.2
 const LOTTES_C = LOTTES_MI * (LOTTES_HM - LOTTES_HM * 0.25) / ((LOTTES_HM - LOTTES_MI) * 0.25);
 const GRADE_FS = POST_HEAD + `
 uniform sampler2D u_src; uniform sampler2D u_bloom; uniform float u_bloomK;
+uniform float u_sat; uniform float u_vig; uniform float u_contrast; uniform int u_tone;
 vec3 lottes(vec3 x){ vec3 xa = pow(max(x, vec3(0.0)), vec3(${LOTTES_A.toFixed(4)})); return xa / (xa * ${LOTTES_B.toFixed(6)} + ${LOTTES_C.toFixed(6)}); }
+// ACES filmic approximation (Narkowicz) and Reinhard: used when an Iris / OptiFine pack names its tone curve
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+vec3 reinhard(vec3 x){ return x / (1.0 + x); }
 vec3 toSRGB(vec3 c){ return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, 12.92 * c, vec3(lessThan(c, vec3(0.0031308)))); }
 void main(){
   vec3 c = texture(u_src, v_uv).rgb;
   c = mix(c, texture(u_bloom, v_uv).rgb * 0.2, u_bloomK);
   float L0 = lum(c);
-  vec3 t = toSRGB(clamp(lottes(c), 0.0, 1.0));
+  vec3 toneC = u_tone == 1 ? aces(c) : (u_tone == 2 ? reinhard(c) : lottes(c));
+  vec3 t = toSRGB(clamp(toneC, 0.0, 1.0));
   float dark = 1.0 - smoothstep(0.0, 0.1, L0);
   t = mix(t, pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)), dark * 0.75);
   t = mix(t, vec3(1.0), smoothstep(0.0, 16.0, L0));
   t = mix(t, vec3(lum(t)), dark * 0.25);
   t = clamp(t, 0.0, 1.0);
-  // a little more saturation
   float gv = (t.r + t.g + t.b) / 3.0;
-  t = t * 1.07 - gv * 0.07;
-  vec2 q = v_uv - 0.5; t *= 1.0 - dot(q, q) * 0.3;
+  t = mix(vec3(gv), t, u_sat);
+  t = clamp((t - 0.5) * u_contrast + 0.5, 0.0, 1.0);
+  vec2 q = v_uv - 0.5; t *= 1.0 - dot(q, q) * u_vig;
   t = clamp(t, 0.0, 1.0);
   o = vec4(t, dot(t, vec3(0.299, 0.587, 0.114)));
 }`;
@@ -836,10 +844,36 @@ void main(){
 }`;
 // to the screen: FXAA (without TAA) and a light sharpening
 const FINAL_FS = POST_HEAD + `
-uniform sampler2D u_src; uniform int u_fxaa; uniform float u_sharp;
+uniform sampler2D u_src; uniform highp sampler2D u_depth; uniform int u_fxaa; uniform float u_sharp;
+uniform float u_chroma; uniform float u_dof;
 void main(){
   vec3 rgbM = texture(u_src, v_uv).rgb;
   vec3 res = rgbM;
+  if (u_chroma > 0.0) {
+    vec2 q = v_uv - 0.5; vec2 off = q * dot(q, q) * u_chroma * 0.006;
+    rgbM.r = texture(u_src, v_uv + off).r;
+    rgbM.b = texture(u_src, v_uv - off).b;
+    res = rgbM;
+  }
+  if (u_dof > 0.0) {
+    float d0 = texture(u_depth, v_uv).r;
+    float nearW = smoothstep(0.94, 0.999, d0) * 0.8 + 0.2;
+    float rad = 2.4 * u_dof * nearW;
+    vec3 acc = rgbM; float wsum = 1.0;
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * 0.7853982;
+      vec2 uv2 = v_uv + vec2(cos(a), sin(a)) * rad * u_texel;
+      float ds = texture(u_depth, uv2).r;
+      float w = 1.0 + smoothstep(0.015, 0.08, abs(ds - d0)) * 2.0;
+      acc += texture(u_src, uv2).rgb * w; wsum += w;
+    }
+    res = acc / wsum; rgbM = res;
+  }
+  if (u_chroma > 0.0) {
+    vec2 q = v_uv - 0.5; vec2 off = q * dot(q, q) * u_chroma * 0.006;
+    res.r = mix(res.r, texture(u_src, v_uv + off).r, 0.35);
+    res.b = mix(res.b, texture(u_src, v_uv - off).b, 0.35);
+  }
   if (u_fxaa == 1) {
     float lM = texture(u_src, v_uv).a;
     float lNW = texture(u_src, v_uv + vec2(-1.0, -1.0) * u_texel).a, lNE = texture(u_src, v_uv + vec2(1.0, -1.0) * u_texel).a;
@@ -1204,7 +1238,7 @@ class ShaderPack {
     this.setLightUniforms(this.pEnt);
     for (const P of [this.pChunk, this.pChunkT]) {
       this.setLightUniforms(P);
-      gl.uniform1f(P.u.u_wave, 1);
+      gl.uniform1f(P.u.u_wave, cfg.wave === undefined ? 1 : (cfg.wave ? 1 : 0));
       gl.uniform1i(P.u.u_mat, 5);
       gl.uniform2f(P.u.u_nf, r.near, r.far);
       gl.uniform1i(P.u.u_ssr, cfg.ssr);
@@ -1519,7 +1553,14 @@ class ShaderPack {
     const bloom = chain[1].tex;
     // B: grade into LDR
     const ldr = this.target('ldr', W, H, 'ldr');
-    this.pass(this.pGrade, ldr, (bind, P) => { bind('u_src', lin.tex); bind('u_bloom', bloom); gl.uniform1f(P.u.u_bloomK, 0.12); });
+    this.pass(this.pGrade, ldr, (bind, P) => {
+      bind('u_src', lin.tex); bind('u_bloom', bloom);
+      gl.uniform1f(P.u.u_bloomK, cfg.bloom === undefined ? 0.12 : cfg.bloom);
+      gl.uniform1f(P.u.u_sat, cfg.sat === undefined ? 1.07 : cfg.sat);
+      gl.uniform1f(P.u.u_vig, cfg.vig === undefined ? 0.30 : cfg.vig);
+      gl.uniform1f(P.u.u_contrast, cfg.contrast === undefined ? 1.0 : cfg.contrast);
+      gl.uniform1i(P.u.u_tone, cfg.tone === undefined ? 0 : (cfg.tone | 0));
+    });
     let out = ldr;
     if (this.taa) {
       const cur = this.target('hist' + this.histI, W, H, 'ldr'), prev = this.target('hist' + (1 - this.histI), W, H, 'ldr');
@@ -1531,7 +1572,13 @@ class ShaderPack {
       this.histOK = true; this.histI = 1 - this.histI; out = cur;
     } else this.histOK = false;
     this.prevVP.set(this.vpU);
-    this.pass(this.pFinal, null, (bind, P) => { bind('u_src', out.tex); gl.uniform1i(P.u.u_fxaa, this.taa ? 0 : 1); gl.uniform1f(P.u.u_sharp, this.taa ? 0.25 : 0.125); });
+    this.pass(this.pFinal, null, (bind, P) => {
+      bind('u_src', out.tex); bind('u_depth', depth);
+      gl.uniform1i(P.u.u_fxaa, cfg.fxaa === 0 ? 0 : (this.taa ? 0 : 1));
+      gl.uniform1f(P.u.u_sharp, cfg.sharp === undefined ? (this.taa ? 0.25 : 0.125) : cfg.sharp);
+      gl.uniform1f(P.u.u_chroma, cfg.chroma || 0);
+      gl.uniform1f(P.u.u_dof, cfg.dof || 0);
+    });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, W, H);
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.enable(gl.CULL_FACE);

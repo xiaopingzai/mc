@@ -3368,7 +3368,15 @@ class OptionsListScreen extends MenuScreen {
       }, { tip: ['自动：按设备性能选择（' + TouchDevice.name + '）', '低 / 中 / 高 / 极高：渲染距离、分辨率、云、图形品质'] }),
       bt(() => '图形品质：' + (s.graphics === 'fast' ? '流畅' : '高品质'), own(() => { s.graphics = s.graphics === 'fast' ? 'fancy' : 'fast'; g.graphicsChanged(); }),
         { tip: ['流畅：树叶不透明，相邻树叶之间的面不绘制', '省显存和显卡，森林里更流畅'] }),
-      bt(() => '光影：' + FX_NAMES[s.shaders || 0] + (s.shaders >= 5 ? '（网页兼容）' : '') + (g.renderer.fx && !g.renderer.fx.ok ? '（不支持）' : ''), () => { if (g.renderer.fx && g.renderer.fx.ok) s.shaders = ((s.shaders || 0) + 1) % FX_NAMES.length; }, { tip: ['关 / 低 / 中 / 高 / 极限：实时阴影、水面反射、体积光等', '已导入的光影包排在「极限」后面（网页兼容模式）', '导入光影包：材质包 → 光影包 → 从文件 / 版本列表下载并导入'] }),
+      (() => {
+        const fxm = s.shaders >= 5 && typeof FX_META !== 'undefined' ? FX_META[s.shaders] : null;
+        const tag = s.shaders >= 5 ? ((fxm && fxm.kind === 'iris') ? '（Iris 兼容）' : '（网页兼容）') : '';
+        const tip = ['关 / 低 / 中 / 高 / 极限：实时阴影、水面反射、体积光等',
+          '已导入的 Iris / OptiFine 光影包排在「极限」后面（网页兼容渲染）',
+          '导入光影包：材质包 → 光影包 → 从文件 / 版本列表下载并导入'];
+        if (fxm && typeof ShaderPacks !== 'undefined') tip.unshift(ShaderPacks.summary(fxm));
+        return bt(() => '光影：' + FX_NAMES[s.shaders || 0] + tag + (g.renderer.fx && !g.renderer.fx.ok ? '（不支持）' : ''), () => { if (g.renderer.fx && g.renderer.fx.ok) s.shaders = ((s.shaders || 0) + 1) % FX_NAMES.length; }, { tip });
+      })(),
       bt(() => '渲染分辨率：' + Math.round(s.resScale * 100) + '%', own(() => { s.resScale = s.resScale >= 1 ? 0.5 : s.resScale + 0.25; })),
       sl(() => '渲染距离：' + s.renderDist + '个区块', (s.renderDist - 2) / 14, own(v => s.renderDist = Math.round(2 + v * 14)), true),
       // vanilla: 10 - 260 in steps of 10, the top end is "unlimited"
@@ -14641,6 +14649,7 @@ class VMob extends Mob {
   }
   grownUp() { this.baby = false; this.w = this.T.w; this.h = this.T.h; if (this.onGrown) this.onGrown(); }
   sound(kind, vol = 1, pitch) {
+    if (this.silent) return;
     const n = (this.D.sounds && this.D.sounds[kind]) || 'entity.' + (this.D.soundType || this.type) + '.' + kind;
     Sound.ev(n, this.pos, vol * (this.D.vol || 1), pitch ?? ((this.baby ? 1.5 : 1) + (Math.random() - Math.random()) * 0.2));
   }
@@ -14941,7 +14950,7 @@ Game.prototype.drawVMob = function (e, ip, a, env, l) {
   const lt = [l[0], l[1]];
   if (e.fire > 0 || e.D.bright) lt[1] = 1;
   e.drawVM(this, r, m, a, env, lt, overlay);
-  if (e.customName && this.player && e.distTo(this.player) < 32 && this.drawNameTag) this.drawNameTag(e, ip, e.customName);
+  if (e.customName && e.customNameVisible !== false && this.player && e.distTo(this.player) < 32 && this.drawNameTag) this.drawNameTag(e, ip, e.customName);
   if (e.deathTime === 0 && !e.displayMatrix && e.D.shadow !== false) {
     const fx = Math.floor(ip[0]), fz = Math.floor(ip[2]);
     let gy = Math.floor(ip[1] + 0.01);
@@ -19322,7 +19331,7 @@ Game.prototype.drawFarmMob = function (e, ip, a, env, l) {
       r.drawEM(wm, r.etex('entity/sheep/sheep_wool' + (e.baby ? '_baby' : '')), m, lt, env, { overlay, tint: col });
     }
   }
-  if (e.customName && this.drawNameTag) this.drawNameTag(e, ip, e.customName);
+  if (e.customName && e.customNameVisible !== false && this.drawNameTag) this.drawNameTag(e, ip, e.customName);
   if (e.deathTime === 0 && !e.displayMatrix) {
     const fx = Math.floor(ip[0]), fz = Math.floor(ip[2]);
     let gy = Math.floor(ip[1] + 0.01);
@@ -19481,7 +19490,7 @@ Game.prototype.drawNameTag = function (e, ip, name, o = {}) {
 (() => {
   // old-style mobs show their names too
   const _dm = Game.prototype.drawMob;
-  Game.prototype.drawMob = function (e, ip, a, env, l) { const r = _dm.call(this, e, ip, a, env, l); if (!e.vm && e.customName && !FARM_SKIN[e.type] && e !== this.player) this.drawNameTag(e, ip, e.customName); return r; };
+  Game.prototype.drawMob = function (e, ip, a, env, l) { const r = _dm.call(this, e, ip, a, env, l); if (!e.vm && e.customName && e.customNameVisible !== false && !FARM_SKIN[e.type] && e !== this.player) this.drawNameTag(e, ip, e.customName); return r; };
 })();
 
 // ---- leads and lead knots ---------------------------------------------------------------------------------------------------------------
@@ -24995,6 +25004,8 @@ const entityData = (g, e) => {
       Pos: p.pos.map((v, i) => i === 1 ? v + oy : v), Rotation: [p.yaw * 180 / Math.PI, -p.pitch * 180 / Math.PI],
       Motion: [...(p.vel || [0, 0, 0])], Air: p.air ?? 300, Fire: p.fire || 0, OnGround: !!p.onGround,
       Invulnerable: !!p.invulnerable, SelectedItemSlot: p.inv.sel, CustomName: p.customName || g.playerName || '玩家',
+      Invisible: !!p.invisible, NoGravity: !!p.noGravity, Silent: !!p.silent, Glowing: !!p.glowing,
+      CustomNameVisible: p.customNameVisible !== false,
       Inventory: sl.map((st, i) => st ? stackNBT(st, i) : null).filter(Boolean),
       equipment: eq, Tags: [...(p.tags || [])], Attributes: attrList(g, p),
     };
@@ -25002,20 +25013,23 @@ const entityData = (g, e) => {
     return o;
   }
   const o = {
-    id: 'minecraft:' + (e.type || 'entity'), CustomName: e.customName || e.type || 'entity', Health: e.health,
+    id: 'minecraft:' + (e.type || 'entity'), Health: e.health,
     Pos: e.pos.map((v, i) => i === 1 ? v + oy : v), Rotation: [(e.yaw || 0) * 180 / Math.PI, -(e.pitch || 0) * 180 / Math.PI],
     Motion: [...(e.vel || [0, 0, 0])], Air: e.air, Fire: e.fire || 0, OnGround: !!e.onGround,
     Invulnerable: !!e.invulnerable, NoAI: !!e.noAI, PersistenceRequired: !!e.persistent,
+    Invisible: !!e.invisible, NoGravity: !!e.noGravity, Silent: !!e.silent, Glowing: !!e.glowing,
+    CustomNameVisible: e.customNameVisible !== false,
     HandItems: [stackNBT(e.hand), stackNBT(e.offhand)],
     ArmorItems: [stackNBT((e.armorItems || [])[0]), stackNBT((e.armorItems || [])[1]), stackNBT((e.armorItems || [])[2]), stackNBT((e.armorItems || [])[3])],
     equipment: mobEquipment(e), Tags: [...(e.tags || [])], Attributes: attrList(g, e),
   };
+  if (e.customName !== undefined) o.CustomName = e.customName;
   if (e.uuid) o.UUID = e.uuid;
   return o;
 };
 const toNum = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 const dataEntityTop = (e, g, k) => {
-  if (['Health', 'CustomName', 'Pos', 'Rotation', 'Motion', 'Air', 'Fire', 'OnGround', 'Invulnerable', 'NoAI', 'PersistenceRequired', 'Tags', 'Attributes', 'HandItems', 'ArmorItems', 'equipment', 'Inventory', 'foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot'].includes(k)) return true;
+  if (['Health', 'CustomName', 'Pos', 'Rotation', 'Motion', 'Air', 'Fire', 'OnGround', 'Invulnerable', 'NoAI', 'PersistenceRequired', 'Invisible', 'NoGravity', 'Silent', 'Glowing', 'CustomNameVisible', 'Tags', 'Attributes', 'HandItems', 'ArmorItems', 'equipment', 'Inventory', 'foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot'].includes(k)) return true;
   return e === g.player && ['foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot', 'Inventory'].includes(k);
 };
 const applyEquipmentObj = (g, e, eq) => {
@@ -25041,8 +25055,13 @@ const applyEntity = (g, e, d, opts = {}) => {
   if (!d || typeof d !== 'object') return false;
   const oy = _wrldY(g);
   if (d.Health !== undefined && e.health !== undefined) e.health = Math.max(0, Math.min(e.maxHealth || 20, toNum(d.Health, e.health)));
-  if (d.CustomName !== undefined) e.customName = String(d.CustomName);
+  if (d.CustomName !== undefined) { e.customName = String(d.CustomName); if (d.CustomNameVisible === undefined) e.customNameVisible = true; }
+  if (d.CustomNameVisible !== undefined) e.customNameVisible = !!d.CustomNameVisible;
   if (d.Invulnerable !== undefined) e.invulnerable = !!d.Invulnerable;
+  if (d.Invisible !== undefined) e.invisible = !!d.Invisible;
+  if (d.NoGravity !== undefined) e.noGravity = !!d.NoGravity;
+  if (d.Silent !== undefined) e.silent = !!d.Silent;
+  if (d.Glowing !== undefined) e.glowing = !!d.Glowing;
   if (e !== g.player) {
     if (d.NoAI !== undefined) e.noAI = !!d.NoAI;
     if (d.PersistenceRequired !== undefined) e.persistent = !!d.PersistenceRequired;
@@ -25668,7 +25687,7 @@ CMD_RUN.fillbiome = function (ctx, a) {
   for (let x = Math.min(x1, x2); x <= Math.max(x1, x2); x++) for (let z = Math.min(z1, z2); z <= Math.max(z1, z2); z++) { const ch = w.getChunk(x >> 4, z >> 4); if (ch && ch.biome) ch.biome[(z & 15) * 16 + (x & 15)] = id; }
   ctx.say('已把区域生物群系设为 ' + biome); return;
 };
-CMD_RUN.place = function (ctx, a) { cmdFail('本版 /place 只支持结构方块放置；请用结构方块保存/加载，或 /setblock、/fill'); };
+CMD_RUN.place = function (ctx, a) { cmdFail('本版 /place 支持 /place structure 与 /place feature；请用对应子命令'); };
 
 // （命令补全规格已全部移入 commands.js，按原版 26.3 命令树实现；这里只保留执行器与 HUD）
 
@@ -28279,12 +28298,35 @@ const ShaderPacks = {
     for (let i = 5; i < FX_META.length; i++) if (FX_META[i]) out.push(Object.assign({ idx: i }, FX_META[i]));
     return out;
   },
+  // Iris / OptiFine shader packs keep their settings in properties files and plain GLSL. Browsers cannot compile
+  // the desktop GLSL pipeline, so the pack is analysed here (properties + GLSL feature markers) and mapped onto
+  // the built-in HDR pipeline: shadows, light shafts, water SSR, bloom, tone curve, DOF, chromatic aberration, ...
+  _props(text) {
+    const map = Object.create(null);
+    const clean = String(text || '').replace(/\\\r?\n/g, '');
+    for (const raw of clean.split(/\r?\n/)) {
+      const line = raw.trim(); if (!line || line[0] === '#') continue;
+      let i = line.indexOf('='); if (i < 0) i = line.indexOf(':');
+      if (i <= 0) continue;
+      const k = line.slice(0, i).trim(); if (!k) continue;
+      let v = line.slice(i + 1).trim();
+      if (v.indexOf('#') > 0) v = v.slice(0, v.indexOf('#')).trim(); // inline comment in some packs
+      (map[k] || (map[k] = [])).push(v);
+    }
+    return map;
+  },
+  _first(map, re) {
+    for (const k of Object.keys(map)) if (re.test(k)) {
+      for (const v of map[k]) if (String(v).trim() !== '') return String(v).trim();
+    }
+    return '';
+  },
   async looksLike(buf) {
     try {
       const z = RPack.zipOpen(buf);
       for (const en of z.entries) {
         const n = en.name;
-        if (/(^|\/)shaders\/.+\.(fsh|vsh)$/i.test(n) || /(^|\/)shaders\/(shaders\.properties|shader\.properties)$/i.test(n)) return true;
+        if (/(^|\/)shaders\/.+\.(fsh|vsh)$/i.test(n) || /(^|\/)shaders\/(shaders\.properties|shader\.properties|iris\.properties)$/i.test(n)) return true;
       }
     } catch (e) { }
     return false;
@@ -28299,40 +28341,159 @@ const ShaderPacks = {
     }
     if (!prefix && !entries.some((en) => /^shaders\//.test(en.name))) throw new Error('这个 ZIP 里没有找到 shaders 文件夹，确认是 Java 版光影包（Iris/OptiFine）');
     const inside = entries.filter((en) => en.name.indexOf(prefix + 'shaders/') === 0);
-    let fsh = 0, vsh = 0, shadow = false, composite = false, deferred = false, final = false, water = false, entities = false, bloom = false;
+    let fsh = 0, vsh = 0, shadowFile = false, composite = false, deferred = false, final = false, waterFile = false, entities = false;
     for (const en of inside) {
       const n = en.name.toLowerCase();
-      if (n.endsWith('.fsh')) { fsh++; if (/shadow|shadowcomp/.test(n)) shadow = true; if (/composite|deferred|final/.test(n)) composite = true; if (/deferred/.test(n)) deferred = true; if (/final\.fsh$/.test(n)) final = true; if (/water/.test(n)) water = true; if (/entities/.test(n)) entities = true; }
-      else if (n.endsWith('.vsh')) { vsh++; if (/shadow|shadowcomp/.test(n)) shadow = true; }
+      if (n.endsWith('.fsh')) { fsh++; if (/shadow|shadowcomp/.test(n)) shadowFile = true; if (/composite|deferred|final/.test(n)) composite = true; if (/deferred/.test(n)) deferred = true; if (/final\.fsh$/.test(n)) final = true; if (/water/.test(n)) waterFile = true; if (/entities/.test(n)) entities = true; }
+      else if (n.endsWith('.vsh')) { vsh++; if (/shadow|shadowcomp/.test(n)) shadowFile = true; if (/water/.test(n)) waterFile = true; }
     }
-    const propNames = [prefix + 'shaders/shaders.properties', prefix + 'shaders/shader.properties', prefix + 'shaders.properties'];
-    let props = '';
-    for (const pn of propNames) {
-      const en = z.byName[pn]; if (!en || en.usize > 512 * 1024) continue;
-      try { const b = await RPack.zipBytes(z, en); if (b) props += new TextDecoder().decode(b) + '\n'; } catch (e) { }
-    }
-    let shadowRes = 0;
-    const rm = props.match(/shadowMapResolution\s*[=:]\s*(\d+)/i) || props.match(/shadow\.resolution\s*[=:]\s*(\d+)/i);
-    if (rm) shadowRes = Math.max(0, parseInt(rm[1], 10) || 0);
-    const volumetric = /volumetric|godray|light.?shaft|volumetriclight/i.test(props);
-    bloom = /bloom/i.test(props);
-    const hasVol = volumetric || inside.some((en) => /volumetric|godray|lightshaft/i.test(en.name));
     if (!fsh && !vsh) throw new Error('这个光影包里没有 .fsh / .vsh 着色器文件，无法识别');
+
+    // ---- properties: shaders.properties / iris.properties / block.entity properties --------------------
+    const propNames = [prefix + 'shaders/shaders.properties', prefix + 'shaders/shader.properties', prefix + 'shaders/iris.properties',
+      prefix + 'shaders/block.properties', prefix + 'shaders/entity.properties', prefix + 'shaders.properties'];
+    let propsText = '';
+    let hasIrisProps = false;
+    for (const pn of propNames) {
+      const en = z.byName[pn]; if (!en || en.usize > 768 * 1024) continue;
+      if (/\/iris\.properties$/.test(pn)) hasIrisProps = true;
+      try { const b = await RPack.zipBytes(z, en); if (b) propsText += new TextDecoder().decode(b) + '\n'; } catch (e) { }
+    }
+    const pm = this._props(propsText);
+    const numProp = (re) => { const v = this._first(pm, re); const m = v.match(/-?\d+(?:\.\d+)?/); return m ? parseFloat(m[0]) : 0; };
+    const shadowRes = Math.max(0, Math.round(numProp(/^shadowMapResolution$/i) || numProp(/^shadow\.resolution$/i) || numProp(/^shadowMapResolution/i)));
+    const shadowDist = Math.max(0, Math.round(numProp(/^shadowDistance$/i) || numProp(/^shadow\.distance$/i)));
+    const filterSamples = Math.max(0, Math.round(numProp(/^shadowFilterSamples$/i) || numProp(/^shadowSamples$/i)));
+    const shadowNearest = /^true$/i.test(this._first(pm, /^shadowFilterNearest$/i));
+    const cloudsV = this._first(pm, /^clouds$/i).toLowerCase();
+    const cloudsOff = /^(off|false|0)$/.test(cloudsV) || /^false$/i.test(this._first(pm, /^renderClouds$/i));
+    const waveV = this._first(pm, /^(waving|wave|wind|windEffect)$/i).toLowerCase();
+    const waveOff = /^(off|false|0)$/.test(waveV);
+    const bloomOff = /^(off|false|0)$/.test(this._first(pm, /^(bloom|useBloom)$/i).toLowerCase());
+
+    // ---- GLSL feature markers (bounded sample of source files) -----------------------------------------
+    let glsl = '', readBytes = 0, readFiles = 0;
+    for (const en of inside) {
+      if (readFiles >= 120 || readBytes >= 2 * 1024 * 1024) break;
+      const n = en.name.toLowerCase();
+      if (!/\.(fsh|vsh|glsl|inc)$/.test(n)) continue;
+      if (!en.usize || en.usize > 512 * 1024) continue;
+      try {
+        const b = await RPack.zipBytes(z, en); if (!b) continue;
+        readBytes += b.length; readFiles++;
+        glsl += '\n' + new TextDecoder().decode(b);
+      } catch (e) { }
+    }
+    const names = inside.map((en) => en.name).join('\n');
+    const all = (propsText + '\n' + glsl + '\n' + names).toLowerCase();
+    const has = (re) => re.test(all);
+    const shadow = shadowFile || has(/shadowmap|shadow\.fsh|shadow\.vsh|shadowMapResolution/);
+    const volumetric = has(/volumetric|godray|god.?ray|light.?shaft|volumetriclight|volumetric_light/);
+    const water = waterFile || has(/water.*reflect|reflect.*water|screen.?space.?reflect|ssr_ref|reflections?_water/);
+    const f = {
+      shadow, volumetric, water,
+      bloom: !bloomOff && has(/\bbloom\b|bloomfactor|bloomstrength/),
+      ssao: has(/\bssao\b|ambient.?occlusion|\bgtao\b|\bhbao\b/),
+      taa: has(/\btaa\b|temporal.?aa|temporal.?anti|taau\b|reprojection/),
+      fxaa: has(/\bfxaa\b|fast.?approximate.?anti/),
+      dof: has(/\bdof\b|depth.?of.?field|bokeh/),
+      chroma: has(/chromatic|chroma.?aberration/),
+      vignette: has(/vignette/),
+      sharpen: has(/sharpen|unsharp|\bcas\b/),
+      aces: has(/\baces\b|aces.?tonemap|aces_fitted/),
+      reinhard: has(/\breinhard\b/),
+      lottes: has(/\blottes\b/),
+      uncharted: has(/uncharted/),
+      normalMap: has(/normal.?map|\bpbr\b|specular.?map|roughness.?map/),
+      waving: !waveOff && has(/waving|wind.?effect|vertex.?wind|\bshake/),
+      customSky: has(/custom.?sky|skybox|skytexture|aurora|rainbow/),
+      aurora: has(/aurora/),
+      rainbow: has(/rainbow/),
+      clouds: has(/\bclouds?\b|cloud_/),
+      coloredLight: has(/colored.?light|colored_light|light.?color/),
+      emissive: has(/emissive|glow/),
+      motionBlur: has(/motion.?blur|motionblur/),
+    };
+    const flavor = (hasIrisProps || has(/iris_|iris\.|irisproperties|#define\s+iris/)) ? 'iris'
+      : (has(/optifine|sunpathrotation|oldlighting|antialiasinglevel|shaders\.properties/) ? 'optifine' : 'generic');
+
+    // ---- profiles / option screens from shaders.properties ----------------------------------------------
+    const profileVals = new Set(), options = new Set();
+    for (const k of Object.keys(pm)) {
+      if (/^profile(\.|$)/.test(k) && !/^profile\.[^.]+\./.test(k)) for (const v of pm[k]) if (v) profileVals.add(v);
+      if (/^screen(\.|$)/.test(k)) {
+        for (const raw of pm[k]) {
+          const line = String(raw).replace(/\[[^\]]*\]/g, ' ');
+          for (const tok of line.split(/\s+/)) {
+            const t = tok.replace(/^[!*]+|[!*]+$/g, '');
+            if (!t || /^(profile|profile!|sliders|sliders!|empty|screen|options|alpha|version)$/i.test(t)) continue;
+            if (/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(t)) options.add(t.toLowerCase());
+          }
+        }
+      }
+    }
+    const slidersV = this._first(pm, /^sliders$/i);
+    if (slidersV) for (const tok of slidersV.split(/\s+/)) if (/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(tok)) options.add(tok.toLowerCase());
+    const optionCount = options.size;
+    const profileCount = profileVals.size;
+
+    // ---- map to the built-in HDR pipeline ---------------------------------------------------------------
     let level = 2;
     if (shadow && (composite || deferred || final || shadowRes > 0)) level = (shadowRes >= 1536 || deferred || final) ? 3 : 2;
     else if (shadow) level = 2;
     else if (deferred || final || composite) level = 2;
     else level = 1;
-    // （WebGL 管线用 2048 阴影贴图封顶，即使原包阴影分辨率更高也不直接套 4 档，避免手机/集显掉帧）
-    const cfg = fxPackCfg(level);
+    const base = fxPackCfg(level);
+    const cfg = Object.assign({}, base, { casc: base.casc ? base.casc.slice() : null });
+    // WebGL shadow map capped at 2048 to protect phones / integrated GPUs
+    if (cfg.shadow && shadowRes > 0) cfg.shadow = Math.max(512, Math.min(2048, Math.round(shadowRes / 512) * 512));
+    if (cfg.shadow && shadowDist > 0) {
+      const d = Math.max(64, Math.min(256, shadowDist));
+      cfg.casc = [Math.max(12, Math.round(d * 0.14)), Math.max(28, Math.round(d * 0.38)), d];
+    }
+    if (cfg.shadow) {
+      if (shadowNearest) cfg.taps = 1;
+      else if (filterSamples > 0) cfg.taps = Math.max(1, Math.min(8, filterSamples));
+    }
+    if (volumetric) cfg.vl = Math.max(6, cfg.vl || 0);
+    cfg.ssr = (water || f.water || cfg.ssr) ? 1 : 0;
+    cfg.clouds = cloudsOff ? 0 : (base.clouds === undefined ? 1 : base.clouds);
+    let bloomK = base.bloom === undefined ? 0.12 : base.bloom;
+    if (bloomOff) bloomK = 0; else if (f.bloom) bloomK = Math.max(0.12, Math.min(0.20, base.bloom || 0.12) + 0.02); else bloomK = Math.min(bloomK, 0.08);
+    cfg.bloom = bloomK;
+    let tone = 0, toneName = 'lottes';
+    if (f.aces || f.uncharted) { tone = 1; toneName = f.aces ? 'aces' : 'uncharted'; }
+    else if (f.reinhard) { tone = 2; toneName = 'reinhard'; }
+    else if (f.lottes) { tone = 0; toneName = 'lottes'; }
+    cfg.tone = tone;
+    cfg.sat = tone === 1 ? 1.03 : (tone === 2 ? 1.05 : 1.07);
+    cfg.contrast = tone === 1 ? 1.03 : 1.0;
+    cfg.vig = f.vignette ? 0.28 : 0.20;
+    cfg.chroma = f.chroma ? 0.75 : 0;
+    cfg.dof = f.dof ? 0.35 : 0;
+    cfg.sharp = f.sharpen ? 0.30 : (base.sharp === undefined ? 0.25 : base.sharp);
+    cfg.fxaa = f.fxaa || !f.taa ? 1 : (base.fxaa === undefined ? 1 : base.fxaa);
+    cfg.wave = waveOff ? 0 : 1;
+
+    const stats = {
+      files: inside.length, fsh, vsh, shadow, composite, deferred, final, water, entities,
+      bloom: f.bloom, volumetric, shadowRes, shadowDistance: shadowDist, ssr: !!cfg.ssr,
+      ssao: f.ssao, taa: f.taa, fxaa: f.fxaa, dof: f.dof, chroma: f.chroma, vignette: f.vignette,
+      sharpen: f.sharpen, normalMap: f.normalMap, waving: f.waving, customSky: f.customSky,
+      aurora: f.aurora, rainbow: f.rainbow, clouds: f.clouds, coloredLight: f.coloredLight,
+      emissive: f.emissive, motionBlur: f.motionBlur,
+      tone: toneName, options: optionCount, profiles: Math.max(1, profileCount),
+      flavor, kind: 'iris',
+    };
     const title = String(fallbackTitle || '光影包').replace(/\.zip$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || '光影包';
-    return { title, level, cfg, stats: { files: inside.length, fsh, vsh, shadow, composite, deferred, final, water, entities, bloom, volumetric: hasVol, shadowRes } };
+    return { title, level, cfg, stats, kind: 'iris', flavor };
   },
   async installZip(buf, fallbackTitle) {
     const parsed = await this.parseZip(buf, fallbackTitle);
     let idx = -1;
     for (let i = 5; i < FX_META.length; i++) if (FX_META[i] && String(FX_META[i].title).toLowerCase() === parsed.title.toLowerCase()) { idx = i; break; }
-    const meta = { id: 'sp_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1000), title: parsed.title, level: parsed.level, cfg: parsed.cfg, stats: parsed.stats, added: Date.now() };
+    const meta = { id: 'sp_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1000), title: parsed.title, level: parsed.level,
+      cfg: parsed.cfg, stats: parsed.stats, kind: parsed.kind || 'iris', flavor: parsed.flavor || 'iris', added: Date.now() };
     if (idx < 0) {
       idx = FX_NAMES.length;
       FX_NAMES.push(fxPackName(parsed.title)); FX_CFG.push(parsed.cfg); FX_META.push(meta);
@@ -28345,11 +28506,18 @@ const ShaderPacks = {
     const lv = ({ 1: '低', 2: '中', 3: '高', 4: '极限' })[meta && meta.level] || '高';
     const feat = [];
     if (s.shadow) feat.push('阴影' + (s.shadowRes ? ' ' + s.shadowRes : ''));
-    if (s.water) feat.push('水面反射');
     if (s.volumetric) feat.push('体积光');
-    if (s.deferred || s.composite) feat.push('后处理');
+    if (s.ssr || s.water) feat.push('水面反射');
     if (s.bloom) feat.push('泛光');
-    return '网页兼容档位：' + lv + '（' + (s.fsh + s.vsh) + ' 个着色器' + (feat.length ? '，识别到 ' + feat.join('、') : '') + '）';
+    if (s.tone && s.tone !== 'lottes') feat.push('色调 ' + s.tone.toUpperCase());
+    if (s.dof) feat.push('景深');
+    if (s.chroma) feat.push('色散');
+    if (s.ssao) feat.push('环境光遮蔽');
+    if (s.vignette) feat.push('暗角');
+    if (s.deferred || s.composite) feat.push('后处理');
+    const kind = meta && meta.kind === 'iris' ? 'Iris 光影包（网页兼容渲染）' : '网页兼容';
+    const extra = (s.options ? '，选项 ' + s.options + ' 项' : '') + (s.profiles > 1 ? ' / 配置 ' + s.profiles + ' 个' : '');
+    return kind + '：' + lv + ' 档（' + ((s.fsh || 0) + (s.vsh || 0)) + ' 个着色器' + (feat.length ? '，识别到 ' + feat.join('、') : '') + extra + '）';
   },
   select(idx, game) {
     const g = game || window.game;
@@ -28402,7 +28570,7 @@ class PacksScreen extends MenuScreen {
       for (const h of this.hits) h.type = catType;
       if (this.page > this.maxPage()) { this.page = this.maxPage(); }
       if (!r.hits.length) this.note = this.q ? '没搜到，换个关键词' : '榜单拉取失败，点「刷新」重试';
-      else if (catType === 'shader') this.note = '网页可导入光影包（网页兼容模式）：选版本下载并导入，或「从文件」导入 ZIP，再到 视频设置 → 光影 切换';
+      else if (catType === 'shader') this.note = 'Iris / OptiFine 光影包（网页兼容渲染）：选版本下载，或「从文件」导入 ZIP；到 视频设置 → 光影 切换';
       else if (catType === 'datapack') this.note = '数据包下载导入后自动启用，对所有存档生效';
       this.firstLoaded = true;
     } catch (e) { if (tok !== this._tok) return; this.hits = []; this.note = rpNetMsg(e, '连不上资源站，请检查网络后再试'); }
@@ -31823,11 +31991,107 @@ const DPStruct = {
   },
 };
 
+// ---- /place feature -----------------------------------------------------------------------------
+// A live world wrapper for Features.placeCF / placePF. The worldgen Region works on chunks that are still
+// in the feature stage; here the chunk is already final and only exists as World, so adapt the same small
+// Region interface (vanilla y coordinates; internal World y = y - world.minY) to the real world.
+const DP_BIOME_EN = {
+  '海洋': 'ocean', '沙滩': 'beach', '平原': 'plains', '森林': 'forest', '桦木森林': 'birch_forest',
+  '针叶林': 'taiga', '雪原': 'snowy_plains', '沙漠': 'desert', '山地': 'windswept_hills', '河流': 'river',
+  '雪山': 'snowy_peaks', '冻洋': 'frozen_ocean', '下界荒地': 'nether_wastes', '末地': 'the_end', '虚空': 'the_void',
+};
+function dpLiveRegion(g, world) {
+  const off = world.minY || 0, minY = off, maxY = off + HEIGHT;
+  let leaves = null;
+  try { leaves = Features.tagSet('leaves'); } catch (e) { leaves = new Set(); }
+  const matches = (type, id) => {
+    if (!id) return false;
+    const b = BLOCKS[id];
+    switch (type) {
+      case 'WORLD_SURFACE_WG': case 'WORLD_SURFACE': return true;
+      case 'OCEAN_FLOOR_WG': case 'OCEAN_FLOOR': return !!b && b.solid && !IS_FLUID[id];
+      case 'MOTION_BLOCKING': return !!b && (b.solid || IS_FLUID[id]);
+      case 'MOTION_BLOCKING_NO_LEAVES': return !!b && (b.solid || IS_FLUID[id]) && !leaves.has(id);
+    }
+    return true;
+  };
+  const R = {
+    w: world, minY, maxY, changed: 0,
+    id(x, y, z) { const iy = y - off; return iy < 0 || iy >= HEIGHT ? 0 : world.getBlock(x, iy, z); },
+    meta(x, y, z) { const iy = y - off; return iy < 0 || iy >= HEIGHT ? 0 : world.getMeta(x, iy, z); },
+    isAir(x, y, z) { return R.id(x, y, z) === 0; },
+    canWrite(x, y, z) { const iy = y - off; return iy >= 0 && iy < HEIGHT && !!world.getChunk(x >> 4, z >> 4); },
+    set(x, y, z, id, meta = 0) {
+      const iy = y - off;
+      if (iy < 0 || iy >= HEIGHT || !world.getChunk(x >> 4, z >> 4)) return false;
+      const ok = world.setBlock(x, iy, z, id, meta, 2);
+      if (ok) R.changed++;
+      return ok;
+    },
+    setState(x, y, z, s) { return s ? R.set(x, y, z, s[0], s[1]) : false; },
+    height(type, x, z) {
+      if (!world.getChunk(x >> 4, z >> 4)) return minY;
+      for (let iy = HEIGHT - 1; iy >= 0; iy--) if (matches(type, world.getBlock(x, iy, z))) return iy + off + 1;
+      return minY;
+    },
+  };
+  return R;
+}
+
 // /place structure <ns:路径> [x y z] [0|90|180|270]
+// /place feature <ns:路径> [x y z]（Iris 之外的原版 /place feature：调用内置地物系统）
 CMD_RUN.place = function (ctx, a) {
   const g = this, sub = String(a[0] || '').toLowerCase();
-  if (sub === 'feature' || sub === 'jigsaw') cmdFail('网页版不支持 feature / jigsaw 放置；结构请用 /place structure');
-  if (sub !== 'structure' && sub !== 'template') cmdFail('用法：/place structure <结构> [x y z] [旋转 0/90/180/270]');
+  if (sub === 'jigsaw') cmdFail('网页版暂不支持 /place jigsaw（模板池拼图结构）；可用 /place feature <地物> 或 /place structure <结构>');
+  if (sub === 'feature') {
+    if (typeof Features === 'undefined' || !self.WG_DATA) cmdFail('地物系统尚未加载，无法放置 feature');
+    const id = dpStrip(a[1] || '');
+    if (!id) cmdFail('缺少地物名，例如 /place feature oak 或 /place feature minecraft:amethyst_geode');
+    const rest = a.slice(2), w = g.world, off = w.minY || 0;
+    const p0 = rest.length >= 3 ? cmdBlockPos(ctx, rest[0], rest[1], rest[2]) : [Math.floor(ctx.pos[0]), Math.floor(ctx.pos[1]), Math.floor(ctx.pos[2])];
+    const pos = [Math.floor(p0[0]), Math.floor(p0[1]) + off, Math.floor(p0[2])];
+    const D = self.WG_DATA;
+    const isCF = D.configured_feature && D.configured_feature[id] !== undefined;
+    const isPF = D.placed_feature && D.placed_feature[id] !== undefined;
+    if (!isCF && !isPF) {
+      const keys = Object.keys(D.configured_feature || {}).slice(0, 12);
+      ctx.say('找不到地物「' + id + '」。可用的 configured_feature 示例：' + keys.join('、') + ' …', '#FF5555', true);
+      return;
+    }
+    // Features may reach into the 3x3 chunk neighbourhood (trees, lakes, ore veins); load it like block commands do.
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      try { cmdEnsureChunk(g, pos[0] + dx * 16, pos[2] + dz * 16); } catch (e) { }
+    }
+    const R = dpLiveRegion(g, w);
+    const seedStr = String(w.seedStr !== undefined ? w.seedStr : (w.seed !== undefined ? w.seed : '0'));
+    let seedBig = 0n; try { seedBig = BigInt(seedStr); } catch (e) { seedBig = 0n; }
+    const cctx = {
+      R, top: null, seed: seedStr,
+      biomeAt: (x, y, z) => {
+        try {
+          const c = w.getChunk(x >> 4, z >> 4);
+          if (c && c.biome) { const nm = BIOMES[c.biome[((z & 15) << 4) | (x & 15)]]; if (nm && DP_BIOME_EN[nm]) return DP_BIOME_EN[nm]; }
+        } catch (e) { }
+        return 'plains';
+      },
+      biomeHas: (p, top) => !!top,
+    };
+    const rand = new Features.WRand();
+    let placed = false, mode = '';
+    try {
+      rand.decorationSeed(seedBig, Math.floor(pos[0]), Math.floor(pos[2]));
+      if (isCF) { placed = Features.placeCF(cctx, id, rand, pos); mode = 'configured_feature'; }
+      else { placed = Features.placePF(cctx, id, rand, pos, id); mode = 'placed_feature'; }
+    } catch (e) {
+      ctx.say('放置地物失败：' + ((e && e.message) || e), '#FF5555', true);
+      return;
+    }
+    if (g.flushMesh) g.flushMesh();
+    if (R.changed > 0) ctx.say('已放置地物 ' + id + '（' + mode + '，于 ' + pos.join(', ') + '，变更 ' + R.changed + ' 格方块）', '#FFFFFF', true);
+    else ctx.say('地物 ' + id + ' 没有生成方块（位置不合适，或这个地物需要特定群系/高度/地面）', '#FFAA55', true);
+    return;
+  }
+  if (sub !== 'structure' && sub !== 'template') cmdFail('用法：/place structure <结构> [x y z] [旋转 0/90/180/270] 或 /place feature <地物> [x y z]');
   const id = dpStrip(a[1] || '');
   if (!id) cmdFail('缺少结构名，例如 /place structure test:小房子');
   const rest = a.slice(2);

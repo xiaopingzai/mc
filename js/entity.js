@@ -409,8 +409,8 @@ class Living extends Entity {
       this.move(v[0], v[1], v[2]);
       if (water) {
         v[0] *= drag; v[1] *= 0.8; v[2] *= drag;
-        if (!this.sprinting) v[1] = Math.abs(v[1] - 0.005) < 0.003 && v[1] <= 0 ? -0.003 : v[1] - 0.005;
-      } else { v[0] *= drag; v[1] *= drag; v[2] *= drag; v[1] -= 0.02; }
+        if (!this.noGravity && !this.sprinting) v[1] = Math.abs(v[1] - 0.005) < 0.003 && v[1] <= 0 ? -0.003 : v[1] - 0.005;
+      } else { v[0] *= drag; v[1] *= drag; v[2] *= drag; if (!this.noGravity) v[1] -= 0.02; }
       if (this.collidedH && jump) {
         const b = this.box();
         if (!this.collides([b[0] + v[0], b[1] + 0.6, b[2] + v[2], b[3] + v[0], b[4] + 0.6, b[5] + v[2]])) v[1] = 0.3;
@@ -435,6 +435,7 @@ class Living extends Entity {
     // levitation lifts; slow falling falls with an eighth of the gravity (effects.js)
     const lev = this.effects ? this.effectAmp('levitation') : -1, slowFx = this.effects && this.hasEffect('slow_falling');
     if (lev >= 0) { v[1] += (0.05 * (lev + 1) - v[1]) * 0.2; this.fallDist = 0; }
+    else if (this.noGravity) { v[1] *= 0.98; this.fallDist = 0; }
     else { v[1] -= slowFx && v[1] <= 0 ? 0.01 : 0.08; v[1] *= 0.98; }
     if (slowFx) this.fallDist = 0;
     if (this.slowFall && v[1] < -0.1) { v[1] = -0.1; this.fallDist = 0; }
@@ -786,7 +787,7 @@ class Mob extends Living {
     const r = super.hurt(a, src);
     if (r) {
       // (the blow that kills: the death sound, like vanilla - it was the hurt sound again)
-      Sound.mob(this.type, this.health <= 0 ? 'death' : 'hurt', this.pos);
+      if (!this.silent) Sound.mob(this.type, this.health <= 0 ? 'death' : 'hurt', this.pos);
       if (this.T.passive) this.panic = 100;
       if (src && src.attacker && !this.T.passive) this.target = src.attacker;
       if (this.type === 'spider' && src && src.attacker) this.target = src.attacker;
@@ -834,7 +835,7 @@ class Mob extends Living {
       if (sky >= 15 && g.weather < 0.5) this.fire = Math.max(this.fire, 160);
     }
     if (dP < 32 && Sound.warmMob) Sound.warmMob(this.type);
-    if (--this.idleSound < 0) { this.idleSound = 200 + Math.random() * 400; if (dP < 20) Sound.mob(this.type, 'idle', this.pos); }
+    if (--this.idleSound < 0) { this.idleSound = 200 + Math.random() * 400; if (dP < 20 && !this.silent) Sound.mob(this.type, 'idle', this.pos); }
     if (this.attackCd > 0) this.attackCd--;
     const playerOk = p.deathTime === 0 && !p.creative;
     if (T.hostile) {
