@@ -242,6 +242,7 @@ class VMob extends Mob {
     this.savePrev();
     this.baseTick();
     if (this.deathTick()) return;
+    if (this.noAI) { this.travel(0, 0, 0, false); this.animate(); return; }
     const g = this.game, p = g.player, c = this.ctl;
     if (this.despawn()) return;
     if (this.D.burns && this.burnsNow()) this.fire = Math.max(this.fire, 160);

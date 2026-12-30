@@ -151,6 +151,7 @@ function nameTagUse(e, p, held) {
 // (a fixed size over the head, like vanilla's). o: { color, max (distance), through: also seen through walls, faint
 // (vanilla's nameplate when not sneaking), faded: the dim, walls-hide-it plate of one sneaking }
 Game.prototype.drawNameTag = function (e, ip, name, o = {}) {
+  const rawName = name;
   const r = this.renderer, gl = r.gl;
   if (!this.player || e.distTo(this.player) > (o.max || 32)) return;
   // (a player's name prefix in front: the sign-in event's potato icon, cosmetics.js)
@@ -203,6 +204,14 @@ Game.prototype.drawNameTag = function (e, ip, name, o = {}) {
     if (cut()) { gl.colorMask(false, false, false, false); gl.depthMask(true); quad(nt.text); gl.colorMask(true, true, true, true); }
   }
   gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE);
+  // 计分板 below_name 显示：在名字下方另画一行红色分数
+  if (!o._below) {
+    const S = this.scoreboard, bo = S && S.display && S.display.below_name;
+    if (bo && S.objectives && S.objectives[bo]) {
+      const row = S.players && S.players[rawName];
+      if (row && row[bo] !== undefined) this.drawNameTag(e, ip, String(row[bo]), { color: '#FF5555', max: o.max || 32, h: o.h, dy: (o.dy || 0) - 0.32, _below: true });
+    }
+  }
 };
 (() => {
   // old-style mobs show their names too

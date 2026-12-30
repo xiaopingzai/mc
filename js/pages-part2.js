@@ -4860,6 +4860,7 @@ class Living extends Entity {
     if (this.dead || this.deathTime > 0) return false;
     // 开发者调试菜单的“无敌”：只对玩家自己生效，用来测试地形和结构，不会写进存档
     if (this === this.game.player && this.game.settings.devGod) return false;
+    if (this.invulnerable && !(source && source.bypass)) return false;
     if (this.fireproof && source && (source.type === 'fire' || source.type === 'lava')) return false;
     if (this.invuln > 10 && amount <= this.lastDamage) return false;
     const actual = this.invuln > 10 ? amount - this.lastDamage : amount;
@@ -5398,6 +5399,7 @@ class Mob extends Living {
     this.savePrev();
     this.baseTick();
     if (this.deathTick()) return;
+    if (this.noAI) { this.travel(0, 0, 0, false); this.animate(); return; }
     const g = this.game, p = g.player, T = this.T;
     let fwd = 0, jump = false, mod = 1;
     let lookAt = null;

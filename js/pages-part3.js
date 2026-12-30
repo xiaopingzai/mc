@@ -14616,6 +14616,7 @@ class VMob extends Mob {
     this.savePrev();
     this.baseTick();
     if (this.deathTick()) return;
+    if (this.noAI) { this.travel(0, 0, 0, false); this.animate(); return; }
     const g = this.game, p = g.player, c = this.ctl;
     if (this.despawn()) return;
     if (this.D.burns && this.burnsNow()) this.fire = Math.max(this.fire, 160);
@@ -19415,6 +19416,7 @@ function nameTagUse(e, p, held) {
 // (a fixed size over the head, like vanilla's). o: { color, max (distance), through: also seen through walls, faint
 // (vanilla's nameplate when not sneaking), faded: the dim, walls-hide-it plate of one sneaking }
 Game.prototype.drawNameTag = function (e, ip, name, o = {}) {
+  const rawName = name;
   const r = this.renderer, gl = r.gl;
   if (!this.player || e.distTo(this.player) > (o.max || 32)) return;
   // (a player's name prefix in front: the sign-in event's potato icon, cosmetics.js)
@@ -19467,6 +19469,14 @@ Game.prototype.drawNameTag = function (e, ip, name, o = {}) {
     if (cut()) { gl.colorMask(false, false, false, false); gl.depthMask(true); quad(nt.text); gl.colorMask(true, true, true, true); }
   }
   gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE);
+  // 计分板 below_name 显示：在名字下方另画一行红色分数
+  if (!o._below) {
+    const S = this.scoreboard, bo = S && S.display && S.display.below_name;
+    if (bo && S.objectives && S.objectives[bo]) {
+      const row = S.players && S.players[rawName];
+      if (row && row[bo] !== undefined) this.drawNameTag(e, ip, String(row[bo]), { color: '#FF5555', max: o.max || 32, h: o.h, dy: (o.dy || 0) - 0.32, _below: true });
+    }
+  }
 };
 (() => {
   // old-style mobs show their names too
@@ -24932,34 +24942,112 @@ const getPath = (root, path) => { let v = root; for (const k of pathParts(path))
 
 // ---- 实体/NBT 视图 ----
 const _wrldY = (g) => (g.world && g.world.minY) || 0;
+// 物品堆栈 ↔ NBT compound：保留附魔、自定义名、药水、生物蛋等附加字段，count 兼容大小写
+const stackNBT = (st, slot) => {
+  if (!st || ITEMS[st.id] === undefined) return null;
+  const o = { id: 'minecraft:' + ITEMS[st.id].key, count: st.count };
+  if (slot !== undefined) o.Slot = slot;
+  for (const k in st) {
+    if (k === 'id' || k === 'count' || k === 'Slot') continue;
+    try { o[k] = JSON.parse(JSON.stringify(st[k])); } catch (e) { }
+  }
+  return o;
+};
+const stackFromData = (it, old) => {
+  if (!it || typeof it !== 'object') return null;
+  const raw = String(it.id != null ? it.id : (it.Id != null ? it.Id : '')).replace(/^minecraft:/i, '').toLowerCase();
+  const id = ITEM_KEY[raw]; if (id === undefined) return null;
+  const cRaw = it.count != null ? it.count : (it.Count != null ? it.Count : 1);
+  const count = Math.max(1, Math.min(6400, Math.floor(Number(cRaw) || 1)));
+  const base = old && ITEMS[old.id] && ITEMS[old.id].key === raw ? Object.assign({}, old) : { id, count, dmg: 0 };
+  for (const k in it) {
+    if (k === 'id' || k === 'Id' || k === 'count' || k === 'Count' || k === 'Slot') continue;
+    try { base[k] = JSON.parse(JSON.stringify(it[k])); } catch (e) { }
+  }
+  base.id = id; base.count = count;
+  return base;
+};
+const attrList = (g, e) => {
+  const out = [];
+  if (e === g.player) { out.push({ Name: 'minecraft:max_health', Base: e.maxHealth || 20 }); return out; }
+  if (!e.T || typeof e.health !== 'number') return out;
+  out.push({ Name: 'minecraft:max_health', Base: e.maxHealth });
+  if (typeof e.T.speed === 'number') out.push({ Name: 'minecraft:movement_speed', Base: e.T.speed });
+  if (typeof e.T.attack === 'number') out.push({ Name: 'minecraft:attack_damage', Base: e.T.attack });
+  out.push({ Name: 'minecraft:armor', Base: e.T.armor || 0 });
+  return out;
+};
+const mobEquipment = (e) => {
+  const arm = e.armorItems || [];
+  return {
+    mainhand: stackNBT(e.hand), offhand: stackNBT(e.offhand),
+    head: stackNBT(arm[0]), chest: stackNBT(arm[1]), legs: stackNBT(arm[2]), feet: stackNBT(arm[3]),
+  };
+};
 const entityData = (g, e) => {
   const oy = _wrldY(g);
   if (e === g.player) {
-    const p = g.player;
-    return {
-      Health: p.health, foodLevel: p.food || 20, XpLevel: p.xpLevel || 0, XpProgress: p.xp || 0,
+    const p = g.player, sl = p.inv.slots;
+    const eq = { mainhand: stackNBT(sl[p.inv.sel]), offhand: stackNBT(sl[40]), head: stackNBT(sl[36]), chest: stackNBT(sl[37]), legs: stackNBT(sl[38]), feet: stackNBT(sl[39]) };
+    const o = {
+      id: 'minecraft:player',
+      Health: p.health, foodLevel: p.food ?? 20, foodSaturationLevel: p.saturation ?? 5, XpLevel: p.xpLevel || 0, XpProgress: p.xp || 0,
       Pos: p.pos.map((v, i) => i === 1 ? v + oy : v), Rotation: [p.yaw * 180 / Math.PI, -p.pitch * 180 / Math.PI],
       Motion: [...(p.vel || [0, 0, 0])], Air: p.air ?? 300, Fire: p.fire || 0, OnGround: !!p.onGround,
-      SelectedItemSlot: p.inv.sel, CustomName: p.customName || g.playerName || '玩家',
-      Inventory: p.inv.slots.map((st, i) => st ? { Slot: i, id: 'minecraft:' + ITEMS[st.id].key, Count: st.count } : null).filter(Boolean),
+      Invulnerable: !!p.invulnerable, SelectedItemSlot: p.inv.sel, CustomName: p.customName || g.playerName || '玩家',
+      Inventory: sl.map((st, i) => st ? stackNBT(st, i) : null).filter(Boolean),
+      equipment: eq, Tags: [...(p.tags || [])], Attributes: attrList(g, p),
     };
+    if (p.uuid) o.UUID = p.uuid;
+    return o;
   }
-  return {
-    CustomName: e.customName || e.type || 'entity', Health: e.health,
+  const o = {
+    id: 'minecraft:' + (e.type || 'entity'), CustomName: e.customName || e.type || 'entity', Health: e.health,
     Pos: e.pos.map((v, i) => i === 1 ? v + oy : v), Rotation: [(e.yaw || 0) * 180 / Math.PI, -(e.pitch || 0) * 180 / Math.PI],
-    Motion: [...(e.vel || [0, 0, 0])], Air: e.air, Fire: e.fire || 0, OnGround: !!e.onGround, UUID: e.uuid,
+    Motion: [...(e.vel || [0, 0, 0])], Air: e.air, Fire: e.fire || 0, OnGround: !!e.onGround,
+    Invulnerable: !!e.invulnerable, NoAI: !!e.noAI, PersistenceRequired: !!e.persistent,
+    HandItems: [stackNBT(e.hand), stackNBT(e.offhand)],
+    ArmorItems: [stackNBT((e.armorItems || [])[0]), stackNBT((e.armorItems || [])[1]), stackNBT((e.armorItems || [])[2]), stackNBT((e.armorItems || [])[3])],
+    equipment: mobEquipment(e), Tags: [...(e.tags || [])], Attributes: attrList(g, e),
   };
+  if (e.uuid) o.UUID = e.uuid;
+  return o;
 };
 const toNum = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 const dataEntityTop = (e, g, k) => {
-  if (['Health', 'CustomName', 'Pos', 'Rotation', 'Motion', 'Air', 'Fire', 'OnGround'].includes(k)) return true;
-  return e === g.player && ['foodLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot'].includes(k);
+  if (['Health', 'CustomName', 'Pos', 'Rotation', 'Motion', 'Air', 'Fire', 'OnGround', 'Invulnerable', 'NoAI', 'PersistenceRequired', 'Tags', 'Attributes', 'HandItems', 'ArmorItems', 'equipment', 'Inventory', 'foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot'].includes(k)) return true;
+  return e === g.player && ['foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot', 'Inventory'].includes(k);
 };
-const applyEntity = (g, e, d) => {
+const applyEquipmentObj = (g, e, eq) => {
+  if (!eq || typeof eq !== 'object') return;
+  const keys = ['mainhand', 'offhand', 'head', 'chest', 'legs', 'feet'];
+  if (e === g.player) {
+    const sl = e.inv.slots, slotOf = { mainhand: sl && e.inv.sel, offhand: 40, head: 36, chest: 37, legs: 38, feet: 39 };
+    for (const k of keys) {
+      if (!(k in eq)) continue;
+      const slot = slotOf[k]; if (slot === undefined || slot === null) continue;
+      if (eq[k] === null) sl[slot] = null;
+      else { const st = stackFromData(eq[k], sl[slot]); if (st) sl[slot] = st; }
+    }
+    return;
+  }
+  const arm = e.armorItems || (e.armorItems = [null, null, null, null]);
+  if ('mainhand' in eq) e.hand = eq.mainhand === null ? null : (stackFromData(eq.mainhand, e.hand) || e.hand);
+  if ('offhand' in eq) e.offhand = eq.offhand === null ? null : (stackFromData(eq.offhand, e.offhand) || e.offhand);
+  const ai = { head: 0, chest: 1, legs: 2, feet: 3 };
+  for (const k in ai) if (k in eq) { const i = ai[k]; if (eq[k] === null) arm[i] = null; else { const st = stackFromData(eq[k], arm[i]); if (st) arm[i] = st; } }
+};
+const applyEntity = (g, e, d, opts = {}) => {
   if (!d || typeof d !== 'object') return false;
   const oy = _wrldY(g);
   if (d.Health !== undefined && e.health !== undefined) e.health = Math.max(0, Math.min(e.maxHealth || 20, toNum(d.Health, e.health)));
   if (d.CustomName !== undefined) e.customName = String(d.CustomName);
+  if (d.Invulnerable !== undefined) e.invulnerable = !!d.Invulnerable;
+  if (e !== g.player) {
+    if (d.NoAI !== undefined) e.noAI = !!d.NoAI;
+    if (d.PersistenceRequired !== undefined) e.persistent = !!d.PersistenceRequired;
+  }
+  if (Array.isArray(d.Tags)) e.tags = new Set(d.Tags.map((x) => String(x)));
   if (Array.isArray(d.Pos)) {
     for (let i = 0; i < 3; i++) if (d.Pos[i] !== undefined) e.pos[i] = i === 1 ? toNum(d.Pos[i], e.pos[i] + oy) - oy : toNum(d.Pos[i], e.pos[i]);
     if (e.prev) for (let i = 0; i < 3; i++) e.prev[i] = e.pos[i];
@@ -24977,9 +25065,55 @@ const applyEntity = (g, e, d) => {
   if (d.OnGround !== undefined) e.onGround = !!d.OnGround;
   if (e === g.player) {
     if (d.foodLevel !== undefined) e.food = Math.max(0, Math.min(20, Math.trunc(toNum(d.foodLevel, e.food))));
+    if (d.foodSaturationLevel !== undefined) e.saturation = Math.max(0, toNum(d.foodSaturationLevel, e.saturation || 0));
     if (d.XpLevel !== undefined) e.xpLevel = Math.max(0, Math.trunc(toNum(d.XpLevel, e.xpLevel || 0)));
     if (d.XpProgress !== undefined) e.xp = Math.max(0, Math.min(1, toNum(d.XpProgress, e.xp || 0)));
     if (d.SelectedItemSlot !== undefined) e.inv.sel = Math.max(0, Math.min(8, Math.trunc(toNum(d.SelectedItemSlot, e.inv.sel))));
+    if (Array.isArray(d.Inventory)) {
+      const oldSlots = e.inv.slots, arr = new Array(41).fill(null), used = new Set();
+      for (let i = 0; i < d.Inventory.length; i++) {
+        const it = d.Inventory[i]; if (!it || typeof it !== 'object') continue;
+        let slot = Math.trunc(Number(it.Slot));
+        if (!Number.isFinite(slot) || slot < 0 || slot >= 41 || used.has(slot)) {
+          let dir = Math.trunc(Number(it.Slot));
+          if (!Number.isFinite(dir) || dir < 0 || dir >= 41) dir = 0;
+          while (dir < 41 && (used.has(dir) || arr[dir])) dir++;
+          if (dir >= 41) continue; slot = dir;
+        }
+        const st = stackFromData(it, oldSlots[slot] || null);
+        if (st) { arr[slot] = st; used.add(slot); }
+      }
+      e.inv.slots = arr;
+    }
+  } else if (Array.isArray(d.HandItems)) {
+    for (let i = 0; i < 2; i++) {
+      if (d.HandItems[i] === undefined) continue;
+      const cur = i === 0 ? e.hand : e.offhand;
+      const st = d.HandItems[i] === null ? null : stackFromData(d.HandItems[i], cur);
+      if (i === 0) e.hand = st; else e.offhand = st;
+    }
+  }
+  if (e !== g.player && Array.isArray(d.ArmorItems)) {
+    const arm = (e.armorItems || (e.armorItems = [null, null, null, null])).slice();
+    for (let i = 0; i < 4; i++) {
+      if (d.ArmorItems[i] === undefined) continue;
+      arm[i] = d.ArmorItems[i] === null ? null : (stackFromData(d.ArmorItems[i], arm[i] || null) || arm[i] || null);
+    }
+    e.armorItems = arm;
+  }
+  if (!opts.skipEquip && d.equipment && typeof d.equipment === 'object' && !Array.isArray(d.equipment)) applyEquipmentObj(g, e, d.equipment);
+  if (Array.isArray(d.Attributes)) {
+    for (const a of d.Attributes) {
+      if (!a || typeof a !== 'object') continue;
+      const nm = String(a.Name || '').replace(/^minecraft:/, ''), v = Number(a.Base);
+      if (!Number.isFinite(v)) continue;
+      if (nm === 'max_health') { e.maxHealth = Math.max(1, v); if (typeof e.health === 'number') e.health = Math.min(e.health, e.maxHealth); continue; }
+      if (e === g.player || !e.T) continue;
+      if (!e._ownT) { e.T = Object.assign({}, e.T); e._ownT = true; }
+      if (nm === 'movement_speed') e.T.speed = Math.max(0, v);
+      else if (nm === 'attack_damage') e.T.attack = Math.max(0, v);
+      else if (nm === 'armor') e.T.armor = Math.max(0, Math.min(30, v));
+    }
   }
   return true;
 };
@@ -25048,16 +25182,14 @@ CMD_RUN.scoreboard = function (ctx, a) {
   if (sub === 'objectives') {
     const act = a[1], name = objName(a[2]);
     if (act === 'add') { if (!name) cmdFail('用法：/scoreboard objectives add <名称> <准则>'); if (S.objectives[name]) cmdFail('计分项已存在'); S.objectives[name] = { criterion: a[3] || 'dummy', displayName: a.slice(4).join(' ') || name }; ctx.say('已添加计分项 ' + name); return; }
-    if (act === 'remove') { if (!S.objectives[name]) cmdFail('未知计分项'); delete S.objectives[name]; for (const p in S.players) delete S.players[p][name]; if (S.display.sidebar === name) delete S.display.sidebar; ctx.say('已移除计分项 ' + name); return; }
+    if (act === 'remove') { if (!S.objectives[name]) cmdFail('未知计分项'); delete S.objectives[name]; for (const p in S.players) delete S.players[p][name]; for (const ds of ['sidebar', 'list', 'below_name']) if (S.display[ds] === name) delete S.display[ds]; ctx.say('已移除计分项 ' + name); return; }
     if (act === 'list' || !act) { ctx.say(Object.keys(S.objectives).length ? '计分项：' + Object.keys(S.objectives).join(', ') : '没有计分项', '#FFFFFF', true); return; }
     if (act === 'setdisplay') {
       let slot = a[2]; if (slot === 'belowname') slot = 'below_name';
       if (!['sidebar', 'list', 'below_name'].includes(slot)) cmdFail('用法：/scoreboard objectives setdisplay sidebar|list|below_name [计分项]');
       const o = objName(a[3]); if (o && !S.objectives[o]) cmdFail('未知计分项');
       S.display[slot] = o || undefined;
-      // 只有侧边栏会画到屏幕上；另外两个位置网页版没有对应的地方，直说比假装成功好
-      if (o && slot !== 'sidebar') ctx.say(`已将 ${o} 设为 ${slot} 显示（当前版本只有侧边栏会显示出来）`);
-      else ctx.say(o ? `已将 ${o} 显示在 ${slot}` : `已清除 ${slot} 的显示`);
+      ctx.say(o ? `已将 ${o} 显示在 ${slot}` : `已清除 ${slot} 的显示`);
       return;
     }
     if (act === 'modify') {
@@ -25215,6 +25347,49 @@ CMD_RUN.data = function (ctx, a) {
     if (kind === 'storage') { const v = a[3] ? getPath(g.dataStorage && g.dataStorage[objName(a[2])] || {}, a.slice(3).join(' ')) : (g.dataStorage && g.dataStorage[objName(a[2])] || {}); ctx.say(fmtData(v), '#FFFFFF', true); return; }
     cmdFail('用法：/data get entity|block|storage …');
   }
+  if (act === 'remove') {
+    const kind = a[1];
+    if (kind === 'entity') {
+      if (!a[2] || !a[3]) cmdFail('用法：/data remove entity <目标> <路径>');
+      const e = cmdTargets(ctx, a[2])[0]; if (!e) cmdFail('未找到实体');
+      const path = a[3], parts = pathParts(path);
+      if (!parts.length || !dataEntityTop(e, g, parts[0])) cmdFail('暂不支持修改实体数据路径「' + path + '」');
+      const root = entityData(g, e);
+      let cp = parts, exactEquip = false;
+      if (parts[0] === 'equipment') {
+        if (parts.length < 2) { for (const k of ['mainhand', 'offhand', 'head', 'chest', 'legs', 'feet']) delete root.equipment[k]; applyEntity(g, e, root, { skipEquip: true }); ctx.say('已移除实体数据'); return; }
+        const ek = parts[1], EK = ['mainhand', 'offhand', 'head', 'chest', 'legs', 'feet'];
+        if (!EK.includes(ek)) cmdFail('未知的装备槽位：' + ek);
+        exactEquip = parts.length === 2;
+        if (e !== g.player) {
+          const mp = { mainhand: ['HandItems', 0], offhand: ['HandItems', 1], head: ['ArmorItems', 0], chest: ['ArmorItems', 1], legs: ['ArmorItems', 2], feet: ['ArmorItems', 3] }[ek];
+          cp = [mp[0], mp[1], ...parts.slice(2)];
+          if (!dataMutate(root, cp, exactEquip ? 'set' : 'remove', exactEquip ? null : undefined)) cmdFail('无法移除实体数据路径「' + path + '」');
+          applyEntity(g, e, root, { skipEquip: true }); ctx.say('已移除实体数据'); return;
+        }
+        const slot = { mainhand: e.inv.sel, offhand: 40, head: 36, chest: 37, legs: 38, feet: 39 }[ek];
+        const idx = root.Inventory.findIndex((it) => it && Math.trunc(+it.Slot) === slot);
+        if (idx < 0) cmdFail('该装备槽没有物品：' + path);
+        cp = ['Inventory', idx, ...parts.slice(2)];
+        if (!dataMutate(root, cp, exactEquip ? 'remove' : 'remove')) cmdFail('无法移除实体数据路径「' + path + '」');
+        applyEntity(g, e, root, { skipEquip: true }); ctx.say('已移除实体数据'); return;
+      }
+      if (!dataMutate(root, cp, 'remove')) cmdFail('无法移除实体数据路径「' + path + '」');
+      applyEntity(g, e, root, { skipEquip: true }); ctx.say('已移除实体数据'); return;
+    }
+    if (kind === 'block') {
+      if (a.length < 6) cmdFail('用法：/data remove block <x> <y> <z> <路径>');
+      const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]), be = blockEntityAt(x, y, z), view = blockDataView(be), parts = pathParts(a[5]);
+      if (!parts.length || !dataMutate(view, parts, 'remove')) cmdFail('无法移除方块数据路径「' + a[5] + '」');
+      blockDataApply(be, view, parts[0]); ctx.say('已移除方块数据'); return;
+    }
+    if (kind === 'storage') {
+      const id = objName(a[2]), store = g.dataStorage && g.dataStorage[id], parts = pathParts(a[3]);
+      if (!store || !parts.length || !dataMutate(store, parts, 'remove')) cmdFail('无法移除存储数据路径「' + (a[3] || '') + '」');
+      ctx.say('已移除存储数据'); return;
+    }
+    cmdFail('用法：/data remove entity|block|storage …');
+  }
   if (act === 'merge') {
     const kind = a[1], src = a[2], val = snbt(a.slice(kind === 'block' ? 5 : 3).join(' '));
     if (kind === 'entity') { const e = cmdTargets(ctx, src)[0]; if (!e) cmdFail('未找到实体'); applyEntity(g, e, val); ctx.say('已合并实体数据'); return; }
@@ -25241,9 +25416,50 @@ CMD_RUN.data = function (ctx, a) {
       const e = cmdTargets(ctx, src)[0]; if (!e) cmdFail('未找到实体');
       if (!dataEntityTop(e, g, parts[0])) cmdFail('暂不支持修改实体数据路径「' + path + '」');
       if (['Pos', 'Rotation', 'Motion'].includes(parts[0]) && parts.length === 2 && (typeof parts[1] !== 'number' || parts[1] < 0 || parts[1] > 2)) cmdFail('实体数据路径下标超出范围：' + path);
-      const root = entityData(g, e);
+      // 1.21.5+ 的 equipment.{mainhand,offhand,head,chest,legs,feet} 别名；映射到本版真实的物品栏 / 生物装备数组
+      if (parts[0] === 'equipment') {
+        if (parts.length === 1) {
+          if ((op === 'set' || op === 'merge') && val && typeof val === 'object' && !Array.isArray(val)) { applyEntity(g, e, { equipment: val }); ctx.say('已修改实体数据'); return; }
+          cmdFail('无法修改实体数据路径「' + path + '」');
+        }
+        const ek = parts[1], EK = ['mainhand', 'offhand', 'head', 'chest', 'legs', 'feet'];
+        if (!EK.includes(ek)) cmdFail('未知的装备槽位：' + ek + '（可用 mainhand/offhand/head/chest/legs/feet）');
+        if (e !== g.player) {
+          const mp = { mainhand: ['HandItems', 0], offhand: ['HandItems', 1], head: ['ArmorItems', 0], chest: ['ArmorItems', 1], legs: ['ArmorItems', 2], feet: ['ArmorItems', 3] }[ek];
+          const root = entityData(g, e);
+          if (!dataMutate(root, [mp[0], mp[1], ...parts.slice(2)], op, val, insIdx)) cmdFail('无法修改实体数据路径「' + path + '」');
+          applyEntity(g, e, root, { skipEquip: true });
+          ctx.say('已修改实体数据'); return;
+        }
+        const slot = { mainhand: e.inv.sel, offhand: 40, head: 36, chest: 37, legs: 38, feet: 39 }[ek];
+        const root = entityData(g, e);
+        let idx = root.Inventory.findIndex((it) => it && Math.trunc(+it.Slot) === slot);
+        if (idx < 0) {
+          if (parts.length === 2 && (op === 'set' || op === 'merge') && val && typeof val === 'object' && !Array.isArray(val)) {
+            const v = dataClone(val); if (v.Slot === undefined) v.Slot = slot;
+            root.Inventory.push(v);
+            applyEntity(g, e, root, { skipEquip: true });
+            ctx.say('已修改实体数据'); return;
+          }
+          cmdFail('该装备槽没有物品，无法修改路径「' + path + '」');
+        }
+        let vv = val;
+        if (parts.length === 2 && (op === 'set' || op === 'merge') && vv && typeof vv === 'object' && !Array.isArray(vv)) { vv = dataClone(vv); if (vv.Slot === undefined) vv.Slot = slot; }
+        if (!dataMutate(root, ['Inventory', idx, ...parts.slice(2)], op, vv, insIdx)) cmdFail('无法修改实体数据路径「' + path + '」');
+        applyEntity(g, e, root, { skipEquip: true });
+        ctx.say('已修改实体数据'); return;
+      }
+      const oldRoot = entityData(g, e), root = oldRoot;
+      const oldInvSlots = Array.isArray(oldRoot.Inventory) ? oldRoot.Inventory.map((it) => (it && it.Slot !== undefined ? it.Slot : undefined)) : [];
       if (!dataMutate(root, parts, op, val, insIdx)) cmdFail('无法修改实体数据路径「' + path + '」');
-      applyEntity(g, e, root);
+      // 直接改 Inventory 时，如果新值没写 Slot，沿用该位置原来的槽位号，避免物品跳格
+      if (parts[0] === 'Inventory' && Array.isArray(root.Inventory)) {
+        for (let i = 0; i < root.Inventory.length; i++) {
+          const it = root.Inventory[i];
+          if (it && typeof it === 'object' && it.Slot === undefined && oldInvSlots[i] !== undefined) it.Slot = oldInvSlots[i];
+        }
+      }
+      applyEntity(g, e, root, { skipEquip: true });
       ctx.say('已修改实体数据'); return;
     }
     if (kind === 'block') {
@@ -44924,9 +45140,15 @@ class ReconnectScreen extends MenuScreen {
  // ---- the player list (hold Tab; tap 玩家 on a phone): who is in the room, room owner, and their RTT ----
 Extras.drawPlayerList = function (ui) {
   const g = ui.game, n = g.net, H = g.p2pHost, G = g.p2pGuest;
-  if (ui.screen || !(Extras.tabHeld || Extras.tapListUntil > performance.now()) || (!n && !H && !G)) return;
-  let title = '在线玩家', rows = [];
-  if (H) {
+  const single = !n && !H && !G && g.state === 'play' && !!g.player;
+  if (ui.screen || !(Extras.tabHeld || Extras.tapListUntil > performance.now()) || (!n && !H && !G && !single)) return;
+  let title = '在线玩家', rows = [], listObj = null, listName = '';
+  if (single) {
+    const S = g.scoreboard || {};
+    rows = [{ name: g.playerName || '玩家', self: true, local: true, ping: null }];
+    title = '在线玩家（1）';
+    if (S.display && S.display.list && S.objectives && S.objectives[S.display.list]) { listObj = S.display.list; listName = S.objectives[listObj].displayName || listObj; }
+  } else if (H) {
     rows = H.roster().map((p) => ({ ...p, self: !!p.host }));
     title = `${H.title || '中继房间'}（${rows.length}/${H.max}）`;
   } else if (G) {
@@ -44948,22 +45170,25 @@ Extras.drawPlayerList = function (ui) {
   const c = ui.ctx, w = Math.min(230, ui.w - 12), rh = 12;
   const hl = (n && n.hud && n.hud.th ? String(n.hud.th).split('\n') : []).filter((l) => l.trim()).slice(0, 4);
   const fl = (n && n.hud && n.hud.tf ? String(n.hud.tf).split('\n') : []).filter((l) => l.trim()).slice(0, 4);
-  const hh = hl.length * 9, fh = fl.length * 9, h = rows.length * rh + 17 + hh + fh;
+  const lh = listName ? 9 : 0, hh = hl.length * 9, fh = fl.length * 9, h = rows.length * rh + 17 + hh + fh + lh;
   const extra = ui.touch && ui.touch.L && ui.touch.L.players ? 76 : 0;
   const x = Math.floor(ui.w / 2 - w / 2), y = (ui.touch && ui.touch.on() ? ui.touch.topInset() + extra : 0) + 18 + (n && n.hud && n.hud.b ? n.hud.b.length * 14 : 0);
   c.fillStyle = 'rgba(0,0,0,0.68)'; c.fillRect(x, y, w, h);
   c.strokeStyle = 'rgba(255,255,255,0.25)'; c.strokeRect(x + .5, y + .5, w - 1, h - 1);
   hl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 3 + i * 9, '#FFFFFF'); });
   Font.center(c, title, ui.w / 2, y + 3 + hh, '#FFFF55');
+  if (listName) Font.center(c, Font.fmtFit(listName, w - 4), ui.w / 2, y + 12 + hh, '#FFFF55');
   rows.slice(0, 12).forEach((p, i) => {
     const adn = !!(p.ad || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name)));
-    const yy = y + 15 + hh + i * rh, tag = (adn ? '（管理员）' : '（普通玩家）') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tcol = adn ? '#FFD24A' : '#FFFFFF';
-    if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 48), x + 4, yy, tcol);
-    else Font.draw(c, fitText((adn ? '★ ' : '') + p.name + tag, w - 48), x + 4, yy, tcol);
-    const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
-    Font.draw(c, txt, x + w - 4 - Font.width(txt), yy, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
+    const yy = y + 15 + hh + lh + i * rh, tag = (adn ? '（管理员）' : '（普通玩家）') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tcol = adn ? '#FFD24A' : '#FFFFFF';
+    const listScore = listObj && g.scoreboard && g.scoreboard.players && g.scoreboard.players[p.name] ? g.scoreboard.players[p.name][listObj] : undefined;
+    const rightW = listScore !== undefined ? 34 : 42;
+    if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 4 - rightW), x + 4, yy, tcol);
+    else Font.draw(c, fitText((adn ? '★ ' : '') + p.name + tag, w - 4 - rightW), x + 4, yy, tcol);
+    if (listScore !== undefined) { const st = String(listScore); Font.draw(c, st, x + w - 4 - Font.width(st), yy, '#FF5555'); }
+    else { const txt = p.local ? '本地' : (p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…'); Font.draw(c, txt, x + w - 4 - Font.width(txt), yy, p.local ? '#A0C8FF' : (typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80')); }
   });
-  fl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 15 + hh + rows.slice(0, 12).length * rh + i * 9, '#FFFFFF'); });
+  fl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 15 + hh + lh + rows.slice(0, 12).length * rh + i * 9, '#FFFFFF'); });
 };
 
 // ---- sorting an inventory (a button on the window; not on a server's windows) ----

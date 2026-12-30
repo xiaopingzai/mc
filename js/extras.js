@@ -373,9 +373,15 @@ class ReconnectScreen extends MenuScreen {
  // ---- the player list (hold Tab; tap 玩家 on a phone): who is in the room, room owner, and their RTT ----
 Extras.drawPlayerList = function (ui) {
   const g = ui.game, n = g.net, H = g.p2pHost, G = g.p2pGuest;
-  if (ui.screen || !(Extras.tabHeld || Extras.tapListUntil > performance.now()) || (!n && !H && !G)) return;
-  let title = '在线玩家', rows = [];
-  if (H) {
+  const single = !n && !H && !G && g.state === 'play' && !!g.player;
+  if (ui.screen || !(Extras.tabHeld || Extras.tapListUntil > performance.now()) || (!n && !H && !G && !single)) return;
+  let title = '在线玩家', rows = [], listObj = null, listName = '';
+  if (single) {
+    const S = g.scoreboard || {};
+    rows = [{ name: g.playerName || '玩家', self: true, local: true, ping: null }];
+    title = '在线玩家（1）';
+    if (S.display && S.display.list && S.objectives && S.objectives[S.display.list]) { listObj = S.display.list; listName = S.objectives[listObj].displayName || listObj; }
+  } else if (H) {
     rows = H.roster().map((p) => ({ ...p, self: !!p.host }));
     title = `${H.title || '中继房间'}（${rows.length}/${H.max}）`;
   } else if (G) {
@@ -397,22 +403,25 @@ Extras.drawPlayerList = function (ui) {
   const c = ui.ctx, w = Math.min(230, ui.w - 12), rh = 12;
   const hl = (n && n.hud && n.hud.th ? String(n.hud.th).split('\n') : []).filter((l) => l.trim()).slice(0, 4);
   const fl = (n && n.hud && n.hud.tf ? String(n.hud.tf).split('\n') : []).filter((l) => l.trim()).slice(0, 4);
-  const hh = hl.length * 9, fh = fl.length * 9, h = rows.length * rh + 17 + hh + fh;
+  const lh = listName ? 9 : 0, hh = hl.length * 9, fh = fl.length * 9, h = rows.length * rh + 17 + hh + fh + lh;
   const extra = ui.touch && ui.touch.L && ui.touch.L.players ? 76 : 0;
   const x = Math.floor(ui.w / 2 - w / 2), y = (ui.touch && ui.touch.on() ? ui.touch.topInset() + extra : 0) + 18 + (n && n.hud && n.hud.b ? n.hud.b.length * 14 : 0);
   c.fillStyle = 'rgba(0,0,0,0.68)'; c.fillRect(x, y, w, h);
   c.strokeStyle = 'rgba(255,255,255,0.25)'; c.strokeRect(x + .5, y + .5, w - 1, h - 1);
   hl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 3 + i * 9, '#FFFFFF'); });
   Font.center(c, title, ui.w / 2, y + 3 + hh, '#FFFF55');
+  if (listName) Font.center(c, Font.fmtFit(listName, w - 4), ui.w / 2, y + 12 + hh, '#FFFF55');
   rows.slice(0, 12).forEach((p, i) => {
     const adn = !!(p.ad || (typeof Account !== 'undefined' && Account.isAdminName && Account.isAdminName(p.name)));
-    const yy = y + 15 + hh + i * rh, tag = (adn ? '（管理员）' : '（普通玩家）') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tcol = adn ? '#FFD24A' : '#FFFFFF';
-    if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 48), x + 4, yy, tcol);
-    else Font.draw(c, fitText((adn ? '★ ' : '') + p.name + tag, w - 48), x + 4, yy, tcol);
-    const txt = p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…';
-    Font.draw(c, txt, x + w - 4 - Font.width(txt), yy, typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80');
+    const yy = y + 15 + hh + lh + i * rh, tag = (adn ? '（管理员）' : '（普通玩家）') + (p.host ? '（房主）' : '') + (p.self ? '（你）' : ''), tcol = adn ? '#FFD24A' : '#FFFFFF';
+    const listScore = listObj && g.scoreboard && g.scoreboard.players && g.scoreboard.players[p.name] ? g.scoreboard.players[p.name][listObj] : undefined;
+    const rightW = listScore !== undefined ? 34 : 42;
+    if (p.disp) Font.fmtDraw(c, Font.fmtFit(p.disp + tag, w - 4 - rightW), x + 4, yy, tcol);
+    else Font.draw(c, fitText((adn ? '★ ' : '') + p.name + tag, w - 4 - rightW), x + 4, yy, tcol);
+    if (listScore !== undefined) { const st = String(listScore); Font.draw(c, st, x + w - 4 - Font.width(st), yy, '#FF5555'); }
+    else { const txt = p.local ? '本地' : (p.host && p.ping === 0 ? '房主' : typeof p.ping === 'number' ? p.ping + 'ms' : '…'); Font.draw(c, txt, x + w - 4 - Font.width(txt), yy, p.local ? '#A0C8FF' : (typeof p.ping === 'number' && p.ping > 300 ? '#FF8080' : '#80FF80')); }
   });
-  fl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 15 + hh + rows.slice(0, 12).length * rh + i * 9, '#FFFFFF'); });
+  fl.forEach((l, i) => { const t = Font.fmtFit(l, w - 4); Font.fmtDraw(c, t, x + Math.floor((w - Font.fmtWidth(t)) / 2), y + 15 + hh + lh + rows.slice(0, 12).length * rh + i * 9, '#FFFFFF'); });
 };
 
 // ---- sorting an inventory (a button on the window; not on a server's windows) ----

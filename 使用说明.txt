@@ -1,29 +1,48 @@
-OpusMC 独立增量升级包（20261230d，只含本轮修改文件）
+OpusMC 独立增量升级包（20261230e，只含本轮修改文件）
 ================================================
-本包是独立增量升级包，只包含本轮 20261230d 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+本包是独立增量升级包，只包含本轮 20261230e 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
 安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
 本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
 
-本次更新（20261230d，补完遗留功能）：
-1. 选项界面的「联机…」按钮已启用：
-   以前选项菜单里的「联机…」是灰色不可点；现在与标题主菜单一致，点击后会先走登录门禁（未登录时进入登录页，登录后进入多人游戏/服务器列表）。
-2. 资源包支持 builtin/entity 特殊物品模型与显示变换：
-   以前资源包里把物品模型 parent 设为 builtin/entity（宝箱、末影箱、潜影盒、盾牌、旗帜、头颅、三叉戟等实体渲染物品）会提示“模型类材质包，但里面的方块名和游戏对不上”导致整个包导入失败。
-   现在可正常导入：读取资源包里的 display（gui 旋转/缩放/平移），叠加到对应特殊物品的图标渲染；创造物品栏等界面会按资源包设定改变大小和朝向，原版默认包保持原样。
-3. 光影包网页端导入与渲染（网页兼容模式）：
-   浏览器无法直接编译 Iris/OptiFine 的桌面 GLSL，因此改为解析光影包 ZIP 的 shaders/ 与 shaders.properties，识别阴影、水面反射、体积光、后处理、泛光、阴影分辨率等特征，映射到内置 HDR 光影管线档位（低/中/高/极限，高分辨率阴影封顶高，避免手机/集显掉帧）。
-   导入入口：选项 → 材质包（资源包）→ 光影包 → 从文件导入，或版本列表里的「下载并导入光影包」；导入后显示为「名称（网页兼容）」，可在 视频设置 → 光影 循环切换，并保存到浏览器本地，刷新后仍保留。
-4. 验证（真实 Chromium 用压缩后的 20261230d 分片实测，无 pageerror）：
-   - 选项界面「联机…」可点击，点击后进入登录页；
-   - 测试实体模型包导入后，宝箱图标从 50×54 变为 24×17、盾牌从 34×61 变为 13×30（按测试包 display.gui 的 0.30/0.32 缩放相对默认 0.625/0.65 生效），重载后仍保持，创造物品栏搜索“箱子”“盾牌”图标正常显示；
-   - 测试光影包（2048 阴影、体积光、泛光等 9 个着色器）识别为网页兼容「高」档，视频设置显示“测试光影包（网页兼容）”，进入超平坦世界 fxOk=true，光影开/关画面有可见差异，重载后光影选择仍保留。
+本次更新（20261230e，实体数据命令 / 计分板显示补完）：
+1. 实体 NBT 与 /data 数据命令补完：
+   以前 /data modify entity 只支持少数顶层字段，/data remove 完全没实现。本轮补齐：
+   - /data get entity 可读取完整实体数据：CustomName、Health、Pos、Rotation、Motion、Air、Fire、OnGround、Invulnerable、NoAI、PersistenceRequired、Tags、Attributes、HandItems、ArmorItems、equipment、UUID；
+     玩家另外提供 foodLevel、foodSaturationLevel、XpLevel、XpProgress、SelectedItemSlot 和稀疏的 Inventory 数组（含 Slot/id/count 等）。
+   - /data modify entity / data merge entity 支持上述路径；equipment.{mainhand,offhand,head,chest,legs,feet} 会自动映射到玩家背包槽位（主手=当前选中格、副手=40、头36/胸37/腿38/脚39）或生物的 HandItems/ArmorItems。
+   - Inventory、HandItems、ArmorItems 支持 set / merge / append / prepend / insert / remove；物品条目支持 id 与 count（或 Count），保留 dmg、ench、name、pot、mob 等附加字段。
+   - Attributes 可修改最大生命、移动速度、攻击力、护甲；生物首次修改会复制独立属性表，不再污染同类型生物。
+   - /data remove entity|block|storage <路径> 已实现：
+     `/data remove entity @e[type=zombie,limit=1] equipment.chest` 只清空胸甲槽，不会移除其它装备；
+     容器、storage 同样支持定点删除（数组下标会按原版行为移除并前移）。
+   - /execute if data entity ... 可直接判断 HandItems / ArmorItems / equipment 等新路径。
+   - 写入后的行为也同步生效：Invulnerable 实体免疫普通伤害、NoAI 实体停止移动与攻击、PersistenceRequired 阻止自然消失。
+
+2. 计分板 list（Tab 玩家列表）与 belowname（名牌下方分数）显示：
+   以前命令提示“当前版本只有侧边栏会显示”，现在：
+   - /scoreboard objectives setdisplay list <目标>：按住 Tab（手机点“玩家”）打开在线玩家列表时，在右侧显示该目标的红色分数；
+     单人游戏也会显示本地玩家行，列表上方显示目标显示名。
+   - /scoreboard objectives setdisplay belowname <目标>：实体/玩家头顶名牌下方显示红色分数。
+   - /scoreboard objectives remove 会同时清理 sidebar/list/belowname 三个显示槽位，不再残留失效显示。
+
+3. 字体图集修正：
+   修正内置字体中数字 7 的点阵，解决此前 7 在快捷栏数量、计分板分数等位置看起来像问号“?”的问题；其它字符不变。
+
+4. 验证（真实 Chromium 用压缩后的 20261230e 分片实测，33 项断言全部通过，无 pageerror）：
+   - 玩家装备：equipment.mainhand/head 写入、Inventory 数量修改、追加带 Slot 条目、原槽位保持、读取 equipment 正常；
+   - 生物 NBT：僵尸 HandItems/ArmorItems/equipment 写入、Tags 与 /tag 命令、CustomName、NoAI、PersistenceRequired、Invulnerable（实际受击不掉血）、Health/Attributes 修改、Rotation、/data merge entity、/execute if data；
+   - /data remove：移除僵尸胸甲槽其它装备保留；storage 定点移除字段保留同级字段；
+   - 计分板：玩家侧边栏/名牌下/ Tab 列表分数 7，僵尸名牌下方红色 42；Tab 列表右侧分数 7 清晰可读；
+   - 验收截图：20261230e_实体装备与分数名牌.png、20261230e_数据命令聊天输出.png、20261230e_Tab计分板列表.png。
 
 包内文件：
-- index.html（版本号 20261230d）
-- js/screens.js（选项界面联机按钮、视频设置光影按钮文案）
-- js/shaders.js（光影包注册表 FX_NAMES/FX_CFG/FX_META 与本地保存）
-- js/respack.js（ShaderPacks 解析/安装、材质包页面导入入口、builtin/entity 模型转换）
-- js/render.js（builtin/entity 物品图标按 display 变换渲染）
-- js/pages-part2.js、js/pages-part3.js（更新后的源码分片）
-- js/min/pages-part1…6-20261230d.js 与 .dat（压缩分片，共 6 组）
+- index.html（版本号 20261230e）
+- js/commands_extra.js（实体数据视图/写入、equipment 映射、/data remove、计分板 setdisplay 提示与清理）
+- js/entity.js（Invulnerable 受击豁免、NoAI 停止移动/攻击）
+- js/vmobs.js（虚拟生物 NoAI 分支）
+- js/mobitems.js（名牌下方 belowname 分数绘制）
+- js/extras.js（Tab 玩家列表单人显示与 list 分数绘制）
+- js/font.js（数字 7 字形修正）
+- js/pages-part1.js、js/pages-part2.js、js/pages-part3.js（更新后的源码分片）
+- js/min/pages-part1…6-20261230e.js 与 .dat（压缩分片，共 6 组）
 - 使用说明.txt（本说明）
