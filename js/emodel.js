@@ -161,6 +161,10 @@ Renderer.prototype.drawEM = function (m, tex, base, light, env, opts = {}) {
   const mat = this.mat(base); M4.scale(mat, -1, -1, 1); M4.translate(mat, 0, -1.501, 0);
   const cull = opts.cull !== false;
   if (cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
+  // 同尺寸叠加层（幼年羊羊毛模型和主模型一样大）：默认 LESS 深度测试会把羊毛层整片挡掉，
+  // 临时切到 LEQUAL 让后画的染色羊毛覆盖主模型的白色底图，画完立即恢复。
+  const leq = !!opts.lequal;
+  if (leq) gl.depthFunc(gl.LEQUAL);
   const att = [];
   let vao = null;
   const rec = (n, pm) => {
@@ -180,6 +184,7 @@ Renderer.prototype.drawEM = function (m, tex, base, light, env, opts = {}) {
     for (const k of n.kids) rec(k, mm);
   };
   rec(m.root, mat);
+  if (leq) gl.depthFunc(gl.LESS);
   gl.enable(gl.CULL_FACE);
   this.unit0(); // (texture unit 0 again, before what is attached draws: render.js entBegin)
   for (const [fn, mm] of att) fn(mm);

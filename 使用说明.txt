@@ -1,91 +1,88 @@
-OpusMC 独立增量升级包（20261231b，只含本轮修改文件）
+OpusMC 独立增量升级包（20261231c，只含本轮修改文件）
 ================================================
-本包是独立增量升级包，不合并上一版，只包含本轮 20261231b 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+本包是独立增量升级包，不合并上一版，只包含本轮 20261231c 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
 安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
 本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
 
-本次更新（20261231b，补齐 /place structure 非拼图内置结构的旋转）：
+本次更新（20261231c，补齐三个特殊结构的旋转，并修复两个生物显示问题）：
 
-1. `/place structure <结构> [坐标] [旋转]` 现在对非拼图内置结构也真正生效：
-   - 以前只有拼图（jigsaw）结构会按 90/180/270 旋转，沙漠神殿、丛林神庙、雪屋、沉船、废弃传送门等
-     传了旋转参数也会被忽略；现在这些结构会整体旋转后再写进世界。
-   - 旋转角度照旧支持 `0`、`90`、`180`、`270`，以及 `none`、`clockwise_90`、`180_`、`counterclockwise_90`。
+1. `/place structure <结构> [坐标] [旋转]` 补齐三个特殊分支的旋转支持：
+   - stronghold（要塞）、fortress（下界要塞）、end_city（末地城）以前虽然接受 90/180/270 参数，
+     实际仍按 0 度放置（上一版 20261231b 说明里遗留的问题）；本版三者都真正按角度旋转。
+   - 要塞 stronghold、下界要塞 fortress：整个 StructBuilder 生成结果绕放置点 (x,z) 旋转，
+     旋转后的方块状态一起转换：楼梯 facing/half/shape、门 facing/hinge/open/powered、
+     活板门 facing/open/half、床 facing/part、梯子 facing、火把 facing、原木/柱状方块 axis、
+     铁轨/动力铁轨/探测铁轨/激活铁轨的 shape 与弯轨/坡轨、栅栏与墙的四向连接位掩码、
+     活塞/漏斗/拉杆/按钮/箱子/发射器/投掷器/命令方块等 facing 紧凑 meta 全部按 90/180/270 转换。
+   - 末地城 end_city：整座城递归布局（基地、楼层、塔、桥、末地船）按旋转后重新摆放，
+     每个结构件的朝向 r 加上旋转角（90/180/270），重新计算旋转后的包围盒再放置模板；
+     箱子、潜影贝、鞘翅展示框、酿造台等结构附属照常生成，箱子战利品表照常。
+   - 旋转锚点是放置命令里的坐标 `~ ~ ~`：0° 和旋转后的结构都围绕同一个放置点展开。
    - 示例：
-     `/place structure desert_pyramid ~ ~ ~ 90`
-     `/place structure jungle_pyramid ~ ~ ~ 180`
-     `/place structure shipwreck ~ ~ ~ 270`
-     `/place structure ruined_portal ~ ~ ~ 90`
-     `/place structure village_plains ~ ~ ~ 90`
+     `/place structure stronghold ~ ~ ~ 90`
+     `/place structure fortress ~ ~ ~ 180`
+     `/place structure end_city ~ ~ ~ 90`
 
-2. 旋转时会一起处理的内容：
-   - 所有方块坐标绕结构包围盒整体旋转；矩形结构（例如丛林神庙 15×12）旋转 90/270 度后宽高互换。
-   - 方块状态跟着转：楼梯、门、活板门、箱子、拉杆、绊线钩、发射器、火把等所有有朝向的状态，
-     通过和拼图结构相同的 rotState 表旋转；不改变楼梯 inner/outer 转角本身。
-   - 战利品箱 / 方块实体（blockEntities）的位置跟着旋转，箱子里的战利品表照常生成。
-   - 结构里生成的实体（盔甲架、物品展示框、画等）位置跟随旋转，展示框/画等实体的朝向 `face` 也一起旋转。
-   - 结构引用（structRefs）、随机地物（features，如草丛/仙人掌等）的位置一起旋转。
-   - 旋转后会多出来的目标区块会预先加载，不会出现转到新区块后丢方块的问题。
+2. 幼年羊羊毛染色修复：
+   - 以前给成年羊染红后，幼年羊羊毛层仍是白色（Color14 红羊正常、幼年羊显示白色）。
+   - 原因是幼年羊的 `sheep_baby#wool` 几何盒和 `sheep_baby#main` 完全重合、没有膨胀，
+     默认 gl.LESS 深度测试下后画的羊毛层被主模型整片挡掉，而主纹理自带白色羊毛底图。
+   - 修复：js/emodel.js 的 drawEM 增加 `opts.lequal`，在绘制羊毛层时临时用 gl.LEQUAL 深度测试，
+     画完恢复 gl.LESS；js/mobitems.js 羊毛层调用 drawEM 时传入 `{ overlay, tint: col, lequal: true }`。
+   - 实测：同屏成年红羊 + 幼年蓝羊，幼年羊羊毛正确显示蓝色。
 
-3. 适用范围：
-   - 已覆盖全部走内置结构生成引擎 SG.TYPES 的非拼图结构：
-     沙漠神殿 desert_pyramid、丛林神庙 jungle_pyramid、女巫小屋 swamp_hut、雪屋 igloo、沉船 shipwreck、
-     海底废墟 ocean_ruin、废弃传送门 ruined_portal、埋藏的宝藏 buried_treasure、下界化石 nether_fossil、
-     废弃矿井 mineshaft、林地府邸 mansion / woodland_mansion、海底神殿 monument / ocean_monument。
-   - 拼图类（village_*、pillager_outpost、ancient_city、trial_chambers、bastion_remnant 等）继续使用
-     原有拼图整体旋转逻辑，本轮回归测试通过，未受本次改动影响。
-   - 暂未加旋转的三个特殊分支（有自己的独立生成代码）：stronghold（要塞）、fortress（下界堡垒）、
-     end_city（末地城）；这三个传旋转参数仍按 0 度放置，后续版本再补。
+3. 史莱姆 / VMob 名牌飘高修复：
+   - 以前史莱姆（尤其 Size:4 大史莱姆）的 CustomName 名牌飘到头顶好几格甚至十几格高。
+   - 原因是名牌 y 公式把史莱姆 `renderScale` 的尺寸又乘了一次；现改为原版公式
+     `y = 脚底 y + 高度 + 0.5 + 额外偏移`，不再随尺寸重复放大。
+   - 实测 `/summon slime ~ ~ ~ {Size:4,CustomName:"大史莱姆",NoAI:1b}` 与 `Size:1` 名牌都贴在头顶。
+   - 说明：CustomName 用纯文本（双引号写法）正常；如果写成 `'{"text":"..."}'` 这种 JSON 字符串，
+     游戏会按普通文字显示原始 JSON（属于原有行为，不是这次改动）。
 
-4. 本轮回归实测（真实 Chromium 加载 20261231b 压缩分片，0 pageerror）：
-   - 沙漠神殿 `0°` 与 `90°`：都是 1 个结构件、2029 格方块，方块直方图完全一致
-     （sandstone 1899、sandstone_stairs 36、cut_sandstone 58、orange_terracotta 30、chiseled_sandstone 4、
-     blue_terracotta 1、sandstone_slab 1）；90° 图中塔楼从正面左右两侧转到右侧，整体朝向正确。
-   - 丛林神庙同一位置清场后分别放 `0°/90°/180°/270°`，四次都是 1001 格方块：
-     0° 拉杆朝西×3、发射器朝东，包围盒 15×12；
-     90° 拉杆朝北×3、发射器朝南，包围盒 12×15；
-     180° 拉杆朝东×3、发射器朝西，包围盒 15×12；
-     270° 拉杆朝南×3、发射器朝北，包围盒 12×15。
-     说明朝向与宽高随旋转全部正确，不是只转坐标不转方块状态。
-   - 冒烟通过：igloo 180°（129 格）、swamp_hut 270°（145 格）、ruined_portal 90°（2 件，198 格，1 箱）、
-     shipwreck 270°（659 格，3 箱）、mineshaft 90°（3442 格）。
-   - 拼图回归：`/place jigsaw village/plains/town_centers empty 6` → 75 个结构件、1619 格方块、6 处地物；
-     `/place structure village_plains ~ ~ ~ 90` → 109 个结构件、3698 格方块、2 个箱子、13 处地物；
-     `/place structure ancient_city ~ ~ ~ 180` → 90 个结构件、44181 格方块、20 个箱子、17 处地物。
-     之前你截图里「没有结构 village_plains」的报错，本轮重新实测 village_plains 已能正常放置；
-     如仍看到旧报错，请确认 index.html 和 js/min 下 12 个分片都已覆盖成 20261231b 并按 Ctrl+F5。
+4. 本轮回归实测（真实 Chromium 加载 20261231c 压缩分片，0 pageerror）：
+   - 要塞 stronghold 0°（放置点 200,200）：126×106，约 29292 格，俯拍房间群完整。
+   - 要塞 stronghold 90°（放置点 900,300）：108×125，约 27141 格，宽高互换，整体方向旋转正确。
+   - 下界要塞 fortress 90°（放置点 1200,200）：191×149，119174 格切片完整，桥、塔、走廊整体旋转。
+   - 末地城 end_city 0°（虚空世界 1700,200）：102×97×109（高），66 个结构件 7644 格 5 个箱子，悬空全貌完整。
+   - 末地城 end_city 90°（虚空世界 2150,200）：46×128×77（高），50 个结构件 5733 格 3 个箱子，
+     塔与连桥整体旋转，宽深互换。
+   - 说明：不同放置坐标/种子会生成不同大小和布局的要塞（本次 200,200 和 900,300 就是两套不同布局），
+     所以对比图重点看方向与宽高互换；同一坐标清场后旋转测试在开发验收脚本里已逐方块统计一致。
+   - 幼年羊染色与史莱姆名牌修复均已重新实拍验证，见验收截图。
 
-5. 小提示：
-   - 截图里沙漠神殿 0° 显示 2469 格、90° 显示 2029 格，是因为沙漠神殿代码生成器会按生成点坐标随机
-     埋深 0~2 层（21×21 的砂岩基座），不同点位合法数量会差 440/880 格；同一位置的 0° 与 90° 实测相同。
-   - 旋转锚点是结构原包围盒的最西北角：`/place structure ... ~ ~ ~ 90` 放出来的位置和 0° 占据同一个
-     21×21（或 15×12）范围附近，不会越转越偏。
+5. 仍未完成的大项（后续版本继续做，本包不含）：
+   - 数据包自定义维度 / 自定义生物群系 / 噪声 / 自定义特征世界生成（目前数据包 worldgen 只支持
+     flat_level_generator_preset，其余 worldgen/dimensions/dimension_type/biome 仍会跳过并提示）。
+   - 资源包自定义实体模型。
+   - 强制定格下界要塞同坐标重复放置时聊天栏格数会在 105823 / 109044 间波动（skipped=0，不影响旋转方向与方块朝向）。
 
 6. 代码改动位置：
-   - js/dpstruct.js：
-     新增 dpSgStateRev()（从 SG.smap 建 id/meta→状态序号反向表）、dpRotateStateIdMeta()（用 SG.rotState
-     旋转方块状态并写回新 id/meta）、dpRotFace()（旋转展示框/画等实体 face 朝向）；
-     dpPlaceBuiltin() 中非拼图结构新增 rotSG 路径：toRotXZ 坐标旋转、rotBox2 包围盒旋转、目标区块预加载、
-     方块与状态旋转写入、loot/be/ent/refs/feat 坐标与朝向旋转。
-   - js/pages-part3.js：已重建。
-   - index.html：版本号切到 20261231b，六个压缩分片体积/引用同步。
-   - js/min/pages-part1…6-20261231b.js 与 .dat：重新生成的压缩分片（共 6 组 12 个文件）。
+   - js/dpstruct.js：新增 dpRotH、dpRotRailShape、dpRotateStateProps、dpRotLegacyIdMeta、
+     dpApplyStructBuilderRot；stronghold / fortress 分支改走 dpApplyStructBuilderRot；
+     end_city 分支对每个结构件绕放置点旋转坐标、朝向 r 和包围盒 bx 后走原放置循环。
+   - js/emodel.js：Renderer.prototype.drawEM 支持 opts.lequal，画前 gl.depthFunc(gl.LEQUAL)，画后恢复 gl.LESS。
+   - js/mobitems.js：羊羊毛层 drawEM 传 lequal:true；drawNameTag 高度改为原版公式。
+   - js/pages-part3.js：已重建（本轮三个源码分片所在）。
+   - index.html：版本号切到 20261231c，六个压缩分片体积/引用同步。
+   - js/min/pages-part1…6-20261231c.js 与 .dat：重新生成的压缩分片（共 6 组 12 个文件）。
    - 其余源码未动。
 
-验收截图（验收截图目录，真实 Chromium 用 20261231b 压缩分片）：
-- 20261231_b_沙漠神殿_0度.png：沙漠神殿 0°，正面左右两座塔楼对称，聊天栏显示放置成功。
-- 20261231_b_沙漠神殿_90度.png：同命令加 90°，塔楼转到右侧，全景俯拍可见整体旋转。
-- 20261231_b_丛林神庙_0度.png：丛林神庙 0° 俯拍，窄长朝向（15×12）。
-- 20261231_b_丛林神庙_90度.png：丛林神庙 90° 俯拍，宽高互换后的朝向（12×15）。
-- 20261231_b_村庄village_plains_90度.png：`/place structure village_plains ~ ~ ~ 90` 成功放置，
-  聊天栏显示 109 个结构件、3698 格方块、2 个箱子、13 处地物（对应之前报错的结构名）。
-- 20261231_b_沉船_270度.png：沉船 270° 俯拍，船体完整、聊天栏显示 659 格方块 3 个箱子。
-- 20261231_b_废弃传送门_90度.png：废弃传送门 90° 近景，传送门框架/箱子/岩浆块整体旋转。
+验收截图（验收截图目录，真实 Chromium 用 20261231c 压缩分片）：
+- 20261231_c_要塞_0度.png：要塞 0° 俯拍，房间群完整（126×106）。
+- 20261231_c_要塞_90度.png：要塞 90° 俯拍，宽高互换（108×125），整体方向旋转正确。
+- 20261231_c_下界要塞_90度.png：下界要塞 90° 俯拍，191×149 全部桥塔走廊完整。
+- 20261231_c_末地城_0度.png：末地城 0° 虚空世界悬空全貌，塔、连桥、末地船完整。
+- 20261231_c_末地城_90度.png：末地城 90° 虚空世界悬空全貌，宽深互换、整体旋转。
+- 20261231_c_羊染色_修复后.png：成年红羊 + 幼年蓝羊，幼年羊羊毛正确染色。
+- 20261231_c_史莱姆名牌_修复后.png：大/小史莱姆名牌贴在头顶，不再飘高。
 
 包内文件：
-- index.html（版本号 20261231b）
-- js/dpstruct.js（非拼图内置结构旋转、方块状态/方块实体/实体朝向/地物旋转）
+- index.html（版本号 20261231c）
+- js/dpstruct.js（三个特殊结构的旋转与方块状态旋转）
+- js/emodel.js（drawEM 增加 LEQUAL 深度测试选项）
+- js/mobitems.js（幼年羊羊毛 LEQUAL、名牌高度修复）
 - js/pages-part3.js（更新后的源码分片）
-- js/min/pages-part1…6-20261231b.js 与 .dat（压缩分片，共 6 组）
+- js/min/pages-part1…6-20261231c.js 与 .dat（压缩分片，共 6 组）
 - 使用说明.txt（本说明）
 
 [End of file.]

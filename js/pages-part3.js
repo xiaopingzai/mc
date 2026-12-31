@@ -14283,6 +14283,10 @@ Renderer.prototype.drawEM = function (m, tex, base, light, env, opts = {}) {
   const mat = this.mat(base); M4.scale(mat, -1, -1, 1); M4.translate(mat, 0, -1.501, 0);
   const cull = opts.cull !== false;
   if (cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
+  // 同尺寸叠加层（幼年羊羊毛模型和主模型一样大）：默认 LESS 深度测试会把羊毛层整片挡掉，
+  // 临时切到 LEQUAL 让后画的染色羊毛覆盖主模型的白色底图，画完立即恢复。
+  const leq = !!opts.lequal;
+  if (leq) gl.depthFunc(gl.LEQUAL);
   const att = [];
   let vao = null;
   const rec = (n, pm) => {
@@ -14302,6 +14306,7 @@ Renderer.prototype.drawEM = function (m, tex, base, light, env, opts = {}) {
     for (const k of n.kids) rec(k, mm);
   };
   rec(m.root, mat);
+  if (leq) gl.depthFunc(gl.LESS);
   gl.enable(gl.CULL_FACE);
   this.unit0(); // (texture unit 0 again, before what is attached draws: render.js entBegin)
   for (const [fn, mm] of att) fn(mm);
@@ -19329,7 +19334,7 @@ Game.prototype.drawFarmMob = function (e, ip, a, env, l) {
       EM.reset(wm); EM.copy(md, wm);
       let col = WOOL_RGB[e.woolColor] || [1, 1, 1];
       if (e.customName === 'jeb_') { const t = (e.age + a) / 25, i = Math.floor(t) % 16, f = t % 1, c0 = dyeRGB(DYES[i]), c1 = dyeRGB(DYES[(i + 1) % 16]); col = [lerp(c0[0], c1[0], f), lerp(c0[1], c1[1], f), lerp(c0[2], c1[2], f)]; }
-      r.drawEM(wm, r.etex('entity/sheep/sheep_wool' + (e.baby ? '_baby' : '')), m, lt, env, { overlay, tint: col });
+      r.drawEM(wm, r.etex('entity/sheep/sheep_wool' + (e.baby ? '_baby' : '')), m, lt, env, { overlay, tint: col, lequal: true });
     }
   }
   if (e.customName && e.customNameVisible !== false && this.drawNameTag) this.drawNameTag(e, ip, e.customName);
@@ -19447,7 +19452,9 @@ Game.prototype.drawNameTag = function (e, ip, name, o = {}) {
     if (r.nameTex.size > 200) { const k = r.nameTex.keys().next().value, old = r.nameTex.get(k); for (const t of [old.tex, old.faint, old.text]) gl.deleteTexture(t); r.nameTex.delete(k); }
   }
   const T2 = r.progTex, cam = r.camPos;
-  const y = ip[1] + (o.h ?? e.h * (e.renderScale ? e.renderScale(1) / (e.D && e.D.scale || 1) : 1)) + 0.5 + (o.dy || 0);
+  // 原版名牌高度就是碰撞箱高度 + 0.5（EntityRenderer.renderNameTag）；不能再乘 renderScale，
+  // 史莱姆/岩浆怪/硫磺块的 h 已经随 size 放大，再乘一次会飘到几格高处。
+  const y = ip[1] + (o.h ?? e.h) + 0.5 + (o.dy || 0);
   const dx = cam[0] - ip[0], dz = cam[2] - ip[2], yaw = Math.atan2(dx, dz), dy = cam[1] - y, pitch = Math.atan2(dy, Math.hypot(dx, dz));
   const s = 0.025, m = M4.create(); M4.translate(m, ip[0], y, ip[2]); M4.rotY(m, yaw); M4.rotX(m, -pitch); M4.rotX(m, Math.PI / 2); M4.scale(m, nt.w * s / 2, 1, nt.h * s / 2);
   gl.useProgram(T2.p);
@@ -32380,6 +32387,145 @@ function dpRotFace(face, rot) {
   for (let i = 0; i < rot; i++) f = CW[f];
   return f;
 }
+// ---- 用旧版 (id, meta) 表示的结构（要塞、下界要塞）的旋转 --------------------------------
+// 这些生成器不经过 SG.smap 状态表：方块朝向往 meta 里按本引擎的紧凑格式存（楼梯/门/告示牌等），
+// 带属性表的方块（b.states）则把属性字典整体旋转后再反查 meta。
+function dpRotH(dir, rot) {
+  const CW = { north: 'east', east: 'south', south: 'west', west: 'north' };
+  let d = dir;
+  for (let i = 0; i < rot; i++) d = CW[d] || d;
+  return d;
+}
+function dpRotRailShape(shape, rot) {
+  if (!shape || !rot) return shape;
+  if (shape === 'north_south' || shape === 'east_west') return rot === 2 ? shape : (shape === 'north_south' ? 'east_west' : 'north_south');
+  if (shape.startsWith('ascending_')) return 'ascending_' + dpRotH(shape.slice(10), rot);
+  const parts = shape.split('_');
+  if (parts.length !== 2) return shape;
+  const a = dpRotH(parts[0], rot), b = dpRotH(parts[1], rot);
+  const key = [a, b].sort((x, y) => ['north', 'east', 'south', 'west'].indexOf(x) - ['north', 'east', 'south', 'west'].indexOf(y)).join(',');
+  return { 'north,east': 'north_east', 'east,south': 'south_east', 'south,west': 'south_west', 'north,west': 'north_west', 'north,south': 'north_south', 'east,west': 'east_west' }[key] || shape;
+}
+function dpRotateStateProps(key, st, rot, b) {
+  let ch = false; const out = Object.assign({}, st);
+  if (out.facing !== undefined && /^(north|east|south|west)$/.test(out.facing)) { out.facing = dpRotH(out.facing, rot); ch = true; }
+  if (out.axis === 'x' || out.axis === 'z') { out.axis = (rot & 1) ? (out.axis === 'x' ? 'z' : 'x') : out.axis; ch = true; }
+  if (out.rotation !== undefined && /^\d+$/.test(out.rotation)) { out.rotation = String((+out.rotation + 4 * rot) & 15); ch = true; }
+  if (out.shape !== undefined && /rail$/i.test(key)) { out.shape = dpRotRailShape(out.shape, rot); ch = true; }
+  // 栅栏/墙/玻璃板等把四向连接存在属性表里：north/east/south/west 的值跟着整体转
+  if (out.north !== undefined && out.east !== undefined && out.south !== undefined && out.west !== undefined) {
+    const v = { north: out.north, east: out.east, south: out.south, west: out.west };
+    out.north = v[dpRotH('north', (4 - rot) & 3)]; out.east = v[dpRotH('east', (4 - rot) & 3)];
+    out.south = v[dpRotH('south', (4 - rot) & 3)]; out.west = v[dpRotH('west', (4 - rot) & 3)]; ch = true;
+  }
+  return ch ? out : st;
+}
+function dpRotLegacyIdMeta(id, meta, rot) {
+  if (!rot || !id) return [id, meta];
+  const b = BLOCKS[id];
+  if (!b) return [id, meta];
+  if (b.states && b.states.length) {
+    const st = b.states[meta] || b.states[0];
+    const np = dpRotateStateProps(b.key, st, rot, b);
+    if (np === st) return [id, meta];
+    const nm = b.states.findIndex((s) => { for (const k in np) if (s[k] !== np[k]) return false; return true; });
+    return [id, nm < 0 ? meta : nm];
+  }
+  if (b.stairs) {
+    const F4 = ['east', 'west', 'south', 'north'];
+    return [id, stairMeta(dpRotH(F4[meta & 3], rot), (meta & 4) ? 'top' : 'bottom', stairShapeOf(meta))];
+  }
+  if (b.door) {
+    const F4 = ['east', 'west', 'south', 'north'], i = F4.indexOf(dpRotH(F4[meta & 3], rot));
+    return [id, (meta & ~3) | (i < 0 ? meta & 3 : i)];
+  }
+  if (b.trapdoor) {
+    const A = ['north', 'south', 'west', 'east'], i = A.indexOf(dpRotH(A[meta & 3], rot));
+    return [id, (meta & ~3) | (i < 0 ? meta & 3 : i)];
+  }
+  if (b.bed) {
+    const A = ['north', 'east', 'south', 'west'], i = A.indexOf(dpRotH(A[meta & 3], rot));
+    return [id, (meta & ~3) | (i < 0 ? meta & 3 : i)];
+  }
+  if (b.ladder) {
+    const M = { east: 0, west: 1, south: 4, north: 5 }, N = { 0: 'east', 1: 'west', 4: 'south', 5: 'north' };
+    const d = N[meta]; return d ? [id, M[dpRotH(d, rot)]] : [id, meta];
+  }
+  if (b.key === 'torch') {
+    const M = { east: 0, west: 1, south: 4, north: 5 }, N = { 0: 'east', 1: 'west', 4: 'south', 5: 'north' };
+    if (!meta) return [id, meta];
+    const d = N[meta]; return d ? [id, M[dpRotH(d, rot)]] : [id, meta];
+  }
+  if (b.axis) {
+    if (rot & 1) { if (meta === 1) return [id, 2]; if (meta === 2) return [id, 1]; }
+    return [id, meta];
+  }
+  if (b.fence) {
+    // 连接位：1 西、2 东、4 北、8 南；旋转后旧西->北、旧北->东、旧东->南、旧南->西
+    let m = meta & 15, o = 0;
+    for (let i = 0; i < rot; i++) o = ((m & 1) ? 4 : 0) | ((m & 4) ? 2 : 0) | ((m & 2) ? 8 : 0) | ((m & 8) ? 1 : 0), m = o;
+    return [id, (meta & ~15) | m];
+  }
+  if (b.facing) {
+    // 紧凑 meta：0 西、1 东、4 北、5 南，高位保留箱子左右连接等标志
+    const M = { west: 0, east: 1, north: 4, south: 5 }, N = { 0: 'west', 1: 'east', 4: 'north', 5: 'south' };
+    const low = meta & 7, d = N[low];
+    if (d) return [id, (meta & ~7) | M[dpRotH(d, rot)]];
+  }
+  return [id, meta];
+}
+// 把 StructBuilder（要塞 / 下界要塞的生成结果）绕 (px,pz) 整体旋转后写入世界。
+async function dpApplyStructBuilderRot(g, S, px, pz, rot) {
+  const w = g.world, minY = w.minY || 0;
+  let placed = 0, skipped = 0, touchedChunks = 0;
+  const rotXZ = (x, z) => {
+    const dx = x - px, dz = z - pz;
+    if (rot === 1) return [px - dz, pz + dx];
+    if (rot === 2) return [px - dx, pz - dz];
+    if (rot === 3) return [px + dz, pz - dx];
+    return [x, z];
+  };
+  const out = new Map();
+  for (const [ck, arr] of S.buckets) {
+    const cx = Math.floor(ck / 65536) - 32768, cz = (ck % 65536) - 32768;
+    for (let i = 0; i < arr.length; i += 3) {
+      const idx = arr[i], id = arr[i + 1], m = arr[i + 2] | 0;
+      const [tx, tz] = rotXZ(cx * 16 + (idx & 15), cz * 16 + ((idx >> 4) & 15));
+      const ly = idx >> 8, tck = ckey(tx >> 4, tz >> 4);
+      let a = out.get(tck); if (!a) out.set(tck, a = []);
+      a.push(tx, tz, ly, id, m);
+    }
+  }
+  const hm = new Int16Array(256);
+  let done = 0;
+  for (const [tck, arr] of out) {
+    const cx = Math.floor(tck / 65536) - 32768, cz = (tck % 65536) - 32768;
+    // 每块区块“加载完立刻写入”，中间只分帧让出；不能先把所有区块加载完再写，
+    // 否则离玩家较远的区块会在分帧期间被卸载，导致角落整块缺失。
+    if (!cmdEnsureChunk(g, cx * 16 + 8, cz * 16 + 8)) { skipped++; continue; }
+    const ch = w.getChunk(cx, cz); if (!ch) { skipped++; continue; }
+    if (g.world !== w) throw new Error('世界已切换，放置已取消');
+    const bx = cx * 16, bz = cz * 16;
+    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+      const wx = bx + x, wz = bz + z;
+      hm[(z << 4) | x] = w.isLoaded(wx, wz) ? (w.surfaceY(wx, wz) + minY) : (minY + 64);
+    }
+    let touched = false;
+    for (let i = 0; i < arr.length; i += 5) {
+      const tx = arr[i], tz = arr[i + 1], ly = arr[i + 2], id = arr[i + 3], m = arr[i + 4];
+      if (id === 0 && (ly + minY) <= hm[((tz & 15) << 4) | (tx & 15)]) continue;
+      let rid = id, rm = m;
+      if (id) { const q = dpRotLegacyIdMeta(id, m, rot); rid = q[0]; rm = q[1]; }
+      if (w.setBlock(tx, ly, tz, rid, rm, 2)) { placed++; touched = true; }
+    }
+    if (touched) {
+      ch.modified = true; ch.lit = false; w.initLight(ch); ch.dirty = ALL_SECTIONS; touchedChunks++;
+    }
+    if ((++done % 8) === 0) await new Promise((r) => setTimeout(r, 0));
+  }
+  if (g.flushMesh) g.flushMesh();
+  return { builtin: true, name: '', pieces: 0, placed, cleared: 0, skipped, looted: 0, w: 0, h: 0, d: 0, touchedChunks };
+}
 
 async function dpApplyStructBuilder(g, S) {
   const w = g.world, minY = w.minY || 0;
@@ -32419,7 +32565,7 @@ async function dpPlaceBuiltin(g, name, def, pos, rot, opts) {
   if (type === 'stronghold') {
     const S = w.buildStronghold ? w.buildStronghold({ x: px, y: targetWorldY - 1, z: pz, key: 'cmd-sh:' + px + ',' + pz }) : null;
     if (!S) throw new Error('原版要塞生成失败');
-    const r = await dpApplyStructBuilder(g, S);
+    const r = await dpApplyStructBuilderRot(g, S, px, pz, rot);
     r.name = name;
     return r;
   }
@@ -32427,7 +32573,7 @@ async function dpPlaceBuiltin(g, name, def, pos, rot, opts) {
     // StructBuilder 的桶层号就是内部 y：主世界 minY=-64，要把世界 y 换成内部层号再交给生成器
     const S = w.buildFortress ? w.buildFortress({ x: px, y: targetWorldY - minY, z: pz, key: 'cmd-f:' + px + ',' + pz }) : null;
     if (!S) throw new Error('原版下界要塞生成失败');
-    const r = await dpApplyStructBuilder(g, S);
+    const r = await dpApplyStructBuilderRot(g, S, px, pz, rot);
     r.name = name;
     return r;
   }
@@ -32437,8 +32583,23 @@ async function dpPlaceBuiltin(g, name, def, pos, rot, opts) {
     // 这样箱子战利品、潜影贝、鞘翅展示框、酿造台都按自然生成同一套逻辑还原。
     if (!w.endCityPlan || !w.endCityPlace || !w.endCityTpl) throw new Error('末地城生成器尚未加载');
     try { if (w._ecPlans) w._ecPlans.delete(ckey(cx, cz)); } catch (e) { }
-    const pieces = w.endCityPlan(cx, cz, { x: px, y: py, z: pz });
-    if (!pieces || !pieces.length) throw new Error('末地城布局生成失败');
+    const pieces0 = w.endCityPlan(cx, cz, { x: px, y: py, z: pz });
+    if (!pieces0 || !pieces0.length) throw new Error('末地城布局生成失败');
+    // /place structure ... 90/180/270：整座城绕目标点 (px,pz) 旋转；每个结构件的朝向 r 加上
+    // 旋转角，再把它的原点绕目标点旋转、重新计算旋转后的包围盒，endCityPlace 会按新的 r 放置模板。
+    let pieces = pieces0;
+    if (rot) {
+      const deg = [0, 90, 180, 270][rot];
+      pieces = pieces0.map((p) => {
+        const dx = p.x - px, dz = p.z - pz;
+        let nx = px, nz = pz;
+        if (rot === 1) { nx = px - dz; nz = pz + dx; }
+        else if (rot === 2) { nx = px - dx; nz = pz - dz; }
+        else if (rot === 3) { nx = px + dz; nz = pz - dx; }
+        const nr = ((p.r + deg) % 360 + 360) % 360;
+        return Object.assign({}, p, { x: nx, z: nz, r: nr, bx: w.endCityBoxOf(p.n, nx, p.y, nz, nr) });
+      });
+    }
     let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
     for (const p of pieces) {
       const b = p.bx; if (!b) continue;

@@ -54,7 +54,7 @@ Game.prototype.drawFarmMob = function (e, ip, a, env, l) {
       EM.reset(wm); EM.copy(md, wm);
       let col = WOOL_RGB[e.woolColor] || [1, 1, 1];
       if (e.customName === 'jeb_') { const t = (e.age + a) / 25, i = Math.floor(t) % 16, f = t % 1, c0 = dyeRGB(DYES[i]), c1 = dyeRGB(DYES[(i + 1) % 16]); col = [lerp(c0[0], c1[0], f), lerp(c0[1], c1[1], f), lerp(c0[2], c1[2], f)]; }
-      r.drawEM(wm, r.etex('entity/sheep/sheep_wool' + (e.baby ? '_baby' : '')), m, lt, env, { overlay, tint: col });
+      r.drawEM(wm, r.etex('entity/sheep/sheep_wool' + (e.baby ? '_baby' : '')), m, lt, env, { overlay, tint: col, lequal: true });
     }
   }
   if (e.customName && e.customNameVisible !== false && this.drawNameTag) this.drawNameTag(e, ip, e.customName);
@@ -172,7 +172,9 @@ Game.prototype.drawNameTag = function (e, ip, name, o = {}) {
     if (r.nameTex.size > 200) { const k = r.nameTex.keys().next().value, old = r.nameTex.get(k); for (const t of [old.tex, old.faint, old.text]) gl.deleteTexture(t); r.nameTex.delete(k); }
   }
   const T2 = r.progTex, cam = r.camPos;
-  const y = ip[1] + (o.h ?? e.h * (e.renderScale ? e.renderScale(1) / (e.D && e.D.scale || 1) : 1)) + 0.5 + (o.dy || 0);
+  // 原版名牌高度就是碰撞箱高度 + 0.5（EntityRenderer.renderNameTag）；不能再乘 renderScale，
+  // 史莱姆/岩浆怪/硫磺块的 h 已经随 size 放大，再乘一次会飘到几格高处。
+  const y = ip[1] + (o.h ?? e.h) + 0.5 + (o.dy || 0);
   const dx = cam[0] - ip[0], dz = cam[2] - ip[2], yaw = Math.atan2(dx, dz), dy = cam[1] - y, pitch = Math.atan2(dy, Math.hypot(dx, dz));
   const s = 0.025, m = M4.create(); M4.translate(m, ip[0], y, ip[2]); M4.rotY(m, yaw); M4.rotX(m, -pitch); M4.rotX(m, Math.PI / 2); M4.scale(m, nt.w * s / 2, 1, nt.h * s / 2);
   gl.useProgram(T2.p);
