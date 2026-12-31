@@ -470,7 +470,9 @@ const CMD_RUN = {
   summon(ctx, a) {
     const t = stripNs(a[0]);
     if (!t) cmdFail('用法：/summon <实体> [x y z]');
-    const pos = a[1] !== undefined ? cmdPos(ctx, a[1], a[2], a[3], true) : (() => { const p = this.player, d = this.lookDir(); return [p.pos[0] + d[0] * 3, p.pos[1] + 0.5, p.pos[2] + d[2] * 3]; })();
+    // 原版允许省略坐标直接写 NBT：/summon sheep {NoAI:1b}
+    const hasPos = a[1] !== undefined && !String(a[1]).startsWith('{');
+    const pos = hasPos ? cmdPos(ctx, a[1], a[2], a[3], true) : (() => { const p = this.player, d = this.lookDir(); return [p.pos[0] + d[0] * 3, p.pos[1] + 0.5, p.pos[2] + d[2] * 3]; })();
     let e = null;
     if (t === 'tnt') e = new PrimedTNT(this, Math.floor(pos[0]), pos[1], Math.floor(pos[2]));
     else if (t === 'lightning_bolt') { this.strikeLightning(pos[0], pos[1], pos[2]); ctx.say('已召唤新的闪电'); return; }
@@ -478,10 +480,19 @@ const CMD_RUN = {
     else if (t === 'experience_orb' && typeof ExperienceOrb !== 'undefined') { this.dropXp(pos[0], pos[1], pos[2], 1); ctx.say('已召唤新的经验球'); return; }
     else if (MOB_TYPES[t]) { e = createMob(this, t, pos[0], pos[1], pos[2]); if (e) e.persistent = true; }
     if (!e) cmdFail('无法召唤实体：' + t);
-    const extra = a.slice(4).join(' ');
-    const nm = /CustomName:"([^"]*)"|CustomName:'([^']*)'/.exec(extra);
-    if (nm) e.customName = nm[1] || nm[2];
-    if (/NoAI:1b|NoAI:true/.test(extra)) e.noAI = true;
+    const extra = a.slice(hasPos ? 4 : 1).join(' ');
+    // 完整 SNBT 数据标签：与原版 /summon 一样支持 Health/Attributes/Age/ActiveEffects/VillagerData/装备/驯服等
+    let nbtApplied = false;
+    if (extra.trim().startsWith('{') && typeof globalThis.snbtParse === 'function' && typeof globalThis.dataEntityApply === 'function') {
+      let nd;
+      try { nd = globalThis.snbtParse(extra.trim()); } catch (err) { cmdFail('NBT 格式有误：' + (err.message || err)); }
+      if (nd && typeof nd === 'object') { globalThis.dataEntityApply(this, e, nd); nbtApplied = true; }
+    }
+    if (!nbtApplied) {
+      const nm = /CustomName:"([^"]*)"|CustomName:'([^']*)'/.exec(extra);
+      if (nm) e.customName = nm[1] || nm[2];
+      if (/NoAI:1b|NoAI:true/.test(extra)) e.noAI = true;
+    }
     // 26.4.1 玩家模型（Mannequin）的 NBT：pose / immovable / description / hide_description（也接受原版大写写法）
     if (typeof Mannequin !== 'undefined' && e instanceof Mannequin) {
       const pm = /[Pp]ose\s*:\s*"([a-z_]+)"/.exec(extra);

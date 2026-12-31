@@ -1,62 +1,75 @@
-OpusMC 独立增量升级包（20261230i，只含本轮修改文件）
+OpusMC 独立增量升级包（20261231a，只含本轮修改文件）
 ================================================
-本包是独立增量升级包，只包含本轮 20261230i 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+本包是独立增量升级包，只包含本轮 20261231a 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
 安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
 本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
 
-本次更新（20261230i，补齐 /place 命令的未完成部分）：
+本次更新（20261231a，补齐实体 NBT 与 /summon、/data 的未完成部分）：
 
-1. `/place structure end_city` 现在可以真正放置末地城：
-   - 以前输入会提示“网页版暂不支持用命令放置末地城”，现在复用自然生成时的完整末地城递归布局
-     （基地平台 → 多层房间 → 塔楼 → 连桥 → 末地船），直接铺到玩家脚下或指定坐标周围。
-   - 每个区块走同一套 endCityPlace + structureExtras 逻辑：紫珀块、末地石砖、末地烛、梯子、箱子战利品、
-     潜影贝、鞘翅展示框、酿造台等都会正常生成；实迷宫跨区块也能完整拼起来。
-   - 实测：超平坦创造世界无坐标输入 `/place structure end_city`，聊天栏输出
-     「已放置原版结构 end_city（79 个结构件，8592 格方块，5 个箱子）」，扫描到 purpur_block、purpur_pillar、
-     purpur_stairs、end_stone_bricks 等末地城方块和潜影贝实体，0 pageerror。
+1. `/summon` 现在会解析完整的 SNBT 数据标签：
+   - 以前只识别 CustomName 和 NoAI，其它 NBT 全部忽略；现在把 `{...}` 交给 SNBT 解析器，
+     再走和 `/data merge entity` 同一套实体数据应用逻辑，装备、生命值、属性、年龄、状态效果、
+     村民职业/等级、驯服/坐下/项圈/鞍、史莱姆尺寸等都会在召唤瞬间生效。
+   - 与 `/data get entity`、`/data merge entity`、`/data modify entity` 完全互通，可以召唤后再用命令查询或修改。
+   - 坐标可以省略直接写 NBT：`/summon sheep {NoAI:1b}`（默认生成在玩家视线前方 3 格）；
+     带坐标时照旧：`/summon sheep ~2 ~ ~ {NoAI:1b}`。
+   - NBT 写错时会提示「NBT 格式有误」，不再静默忽略。
 
-2. `/place jigsaw <模板池> <目标拼图名> <最大深度> <x y z>` 不再报“网页版暂不支持”：
-   - 支持直接指定模板池、起始拼图块名字和最大深度现拼一座结构；坐标可省略（默认放在玩家位置），
-     目标拼图名写 `empty` 表示直接把起始结构原点放在该坐标。
-   - 起始拼图块会精确对齐到给定位置（不贴地、不额外平移）；模板池不存在或起始拼图名字找不到时会给出明确提示和示例池名。
-   - 实测：`/place jigsaw village/plains/town_centers empty 6` 输出
-     「已放置拼图结构 village/plains/town_centers（86 个结构件，1622 格方块，9 处地物）」，
-     生成村庄道路、房屋、树木、村民和铁傀儡，小地图可见完整村庄。
+2. 实体 NBT 支持范围补齐（`/data get / merge / modify / remove` 与 `/execute store entity` 同步可用）：
+   - 通用：`FallDistance`、`PortalCooldown`；Living 实体新增 `HurtTime`、`DeathTime`、`AbsorptionAmount`；
+     玩家新增 `FallFlying`（滑翔）。
+   - 状态效果 `ActiveEffects`：可读取、合并、修改、追加、删除，`id` 写字符串（如 `"minecraft:speed"`、
+     `"glowing"`）或原版数字 `Id`（如 `Id:10b` 对应生命恢复）都可以；`amplifier`、`duration`、`ambient`、
+     `show_particles`、`show_icon` 均支持；写 `[]` 可清空全部效果。
+   - 生物年龄 `Age`：负数变成幼年（绝对值写入剩余成长时间），大于等于 0 恢复成年；同时改变碰撞箱。
+   - 羊：`Color`（0~15 羊毛颜色）、`Sheared`（已剪毛，沼泽骷髅的 Sheared 也支持）。
+   - 村民：`VillagerData:{type,profession,level}`，支持 `minecraft:` 命名空间也可以写短名；
+     修改职业/等级时会清空旧交易与经验，让村民按新职业重新生成。
+   - 可驯服生物（狼、鹦鹉、马、驴、骡、羊驼、行商羊驼、骷髅马、僵尸马、骆驼）：
+     `Tame`、`Owner`（可写玩家名/玩家/Player 或玩家 UUID）、`CollarColor`（数字 0~15 或颜色名）、`Saddled`。
+   - `Sitting`（狼、鹦鹉、猫等坐下状态）；史莱姆/岩浆怪 `Size`（1~126，同时调整碰撞箱与最大生命值）。
+   - 装备与属性：`HandItems`、`ArmorItems`、`Attributes`、`Health` 等继续可用；并修复了召唤时
+     先应用 Health 再应用 Attributes 导致 40 血上限的僵尸仍被截成 20 血的顺序问题，
+     现在 `/summon zombie ... {Attributes:[{Name:"minecraft:max_health",Base:40}],Health:30}` 最终是 30/40。
+   - `CustomName`、`NoAI` 保持原有行为；`ActiveEffects` 与 `AbsorptionAmount` 同时写入时不会互相覆盖。
 
-3. `/place structure` 的旋转参数（0/90/180/270，也支持 none/clockwise_90/180_/counterclockwise_90）：
-   - 以前解析了旋转值但没有真正旋转；现在对拼图结构（村庄、古城、试炼密室、古迹废墟、堡垒遗迹等）
-     绕起始包围盒中心整体旋转所有结构件、模板朝向和包围盒，街道走向、楼梯、箱子朝向都会跟着转。
-   - 实测：`/place structure village_plains ~ ~ ~ 90` 输出
-     「已放置原版结构 village_plains（115 个结构件，5303 格方块，3 个箱子，7 处地物）」。
+3. 修复 `/data get` 不写命令返回值 result：
+   - 以前 `/data get` 没有设置 `_cmdResult`，导致 `/execute store result ... run data get` 永远写入 0（或 1）；
+   - 现在取到数值路径时写入该整数值，非数值路径成功写入 1，失败照旧写入 0。
+   - 实测：`/execute store result entity @s ActiveEffects[0].duration int 1 run data get entity @s Air` 后
+     该效果 `duration` 变为 300；同样可以把 `PortalCooldown` 写成 300。
 
-4. 拼图结构里的地物（feature_pool_element）现在会实际生成：
-   - 以前 SG.place 只把 feature 坐标收集到 out.feat 计数，不放置；现在结构方块写完后逐个调用地物系统
-     （configured_feature / placed_feature）真正生成。
-   - 远古城市的幽匿斑块 sculk_patch_ancient_city、村庄的干草堆 pile_hay 等都会出现；成功提示新增“N 处地物”。
-   - 实测：`/place structure ancient_city` 输出
-     「已放置原版结构 ancient_city（100 个结构件，47411 格方块，27 个箱子，18 处地物）」，
-     扫描到 sculk、deepslate 等方块；`/place feature oak` 仍正常工作（变更 62 格方块，生成橡树）。
+4. 常用示例命令（均已实测）：
+   - `/summon sheep ~2 ~ ~ {Age:-12000,Color:14s,Sheared:1b,CustomName:"红毛小羊",NoAI:1b}`
+   - `/summon villager ~2 ~ ~ {VillagerData:{type:"minecraft:plains",profession:"minecraft:farmer",level:3},NoAI:1b}`
+   - `/summon wolf ~2 ~ ~ {Tame:1b,Owner:"玩家",Sitting:1b,CollarColor:4b,NoAI:1b}`
+   - `/summon slime ~2 ~ ~ {Size:4,NoAI:1b}`
+   - `/summon zombie ~2 ~ ~ {HandItems:[{id:"minecraft:diamond_sword",count:1},null],ArmorItems:[{id:"minecraft:iron_helmet",count:1},{id:"minecraft:iron_chestplate",count:1},{id:"minecraft:iron_leggings",count:1},{id:"minecraft:iron_boots",count:1}],Attributes:[{Name:"minecraft:max_health",Base:40}],Health:30,CustomName:"铁甲僵尸",NoAI:1b}`
+   - `/data merge entity @s {ActiveEffects:[{id:"minecraft:speed",amplifier:2b,duration:99999},{id:"minecraft:absorption",amplifier:2b,duration:99999}],AbsorptionAmount:12.0f}`
+   - `/data modify entity @e[type=slime,limit=1] Size set value 6`
+   - `/execute store result entity @s PortalCooldown int 1 run data get entity @s Air`
 
 5. 代码改动位置：
-   - js/dpstruct.js：新增末地城命令放置（临时区块缓冲 + structureExtras）；抽出 dpPlaceFeatureAt 供
-     /place feature 与结构地物共用；新增 /place jigsaw 参数解析与放置；dpPlaceBuiltin 支持外部传入 start
-     并跳过对齐；拼图结构旋转；成功提示补充地物数量。
-   - js/structgen.js：jigsaw 支持精确坐标 opts.at（不贴地不平移）；新增 SG.makeJigsawAt 按模板池/起始拼图名/深度现拼结构。
-   - 其余源码未动；压缩分片 20261230i 已重新生成，index.html 版本号切到 20261230i。
+   - js/commands_extra.js：实体 NBT 字段读写（ActiveEffects、Age、Color、Sheared、VillagerData、Tame、
+     Owner、CollarColor、Sitting、Saddled、Size、FallDistance、PortalCooldown、HurtTime、DeathTime、
+     AbsorptionAmount、FallFlying）；Health 延后到 Attributes 之后按新生命上限钳制；/data get 写入 result。
+   - js/cmdrun.js：/summon 解析完整 SNBT 数据标签、支持省略坐标直接写 NBT。
+   - 其余源码未动；js/pages-part3.js 已重建，压缩分片 20261231a 已重新生成，index.html 版本号切到 20261231a。
 
-验收截图（验收截图目录，真实 Chromium 用 20261230i 压缩分片）：
-- 20261231_i_endcity_view.png：聊天栏「已放置原版结构 end_city（79 个结构件，8592 格方块，5 个箱子）」+ 紫珀塔楼/连桥实景
-- 20261231_i_endcity_clean.png：末地城干净实景（无聊天栏）
-- 20261231_i_jigsaw_view.png：聊天栏「已放置拼图结构 village/plains/town_centers（86 个结构件，1622 格方块，9 处地物）」+ 村庄街景
-- 20261231_i_rot_view.png：聊天栏「已放置原版结构 village_plains（115 个结构件，5303 格方块，3 个箱子，7 处地物）」+ 旋转 90° 后的村庄街景
-- 20261231_i_rot_aerial.png：旋转后村庄高空俯视图
-- 20261231_i_ancient_view.png：聊天栏「已放置原版结构 ancient_city（100 个结构件，47411 格方块，27 个箱子，18 处地物）」+ 远古城市中央传送门框与幽匿斑块
-- 20261231_i_ancient_clean.png：远古城市干净实景
+验收截图（验收截图目录，真实 Chromium 用 20261231a 压缩分片，0 pageerror）：
+- 20261231_a_羊与村民总览.png：白羊、红毛羊、紫毛羊、幼年羊、已剪毛白羊与农民 Lv3 村民同框
+- 20261231_a_羊与村民数据.png：聊天栏依次输出 Age=-12000、Color=10、Sheared=true、VillagerData 完整 JSON
+- 20261231_a_驯服与尺寸总览.png：黄项圈并坐下的狼、Size 4 的大型史莱姆、铁甲僵尸、已驯服马
+- 20261231_a_驯服与尺寸数据.png：聊天栏输出 CollarColor=4、Sitting=true、Size=4、Health=30、Attributes[0].Base=40
+- 20261231_a_马与装备数据.png：聊天栏输出钻石剑、铁头盔、铁胸甲、马 Tame=1、Saddled=true
+- 20261231_a_玩家状态效果.png：生存 HUD 显示 6 颗黄色吸收心，聊天栏输出 speed 等级 2、absorption 与吸收值 12
 
 包内文件：
-- index.html（版本号 20261230i）
-- js/dpstruct.js（末地城命令放置、/place jigsaw、结构地物实际生成、拼图结构旋转）
-- js/structgen.js（jigsaw 精确坐标 opts.at、SG.makeJigsawAt）
-- js/pages-part3.js、js/pages-part4.js（更新后的源码分片）
-- js/min/pages-part1…6-20261230i.js 与 .dat（压缩分片，共 6 组）
+- index.html（版本号 20261231a）
+- js/commands_extra.js（实体 NBT 字段读写、ActiveEffects、Health 顺序修复、/data get result 修复）
+- js/cmdrun.js（/summon 完整 SNBT 与省略坐标）
+- js/pages-part3.js（更新后的源码分片）
+- js/min/pages-part1…6-20261231a.js 与 .dat（压缩分片，共 6 组）
 - 使用说明.txt（本说明）
+
+[End of file.]

@@ -23467,7 +23467,9 @@ const CMD_RUN = {
   summon(ctx, a) {
     const t = stripNs(a[0]);
     if (!t) cmdFail('用法：/summon <实体> [x y z]');
-    const pos = a[1] !== undefined ? cmdPos(ctx, a[1], a[2], a[3], true) : (() => { const p = this.player, d = this.lookDir(); return [p.pos[0] + d[0] * 3, p.pos[1] + 0.5, p.pos[2] + d[2] * 3]; })();
+    // 原版允许省略坐标直接写 NBT：/summon sheep {NoAI:1b}
+    const hasPos = a[1] !== undefined && !String(a[1]).startsWith('{');
+    const pos = hasPos ? cmdPos(ctx, a[1], a[2], a[3], true) : (() => { const p = this.player, d = this.lookDir(); return [p.pos[0] + d[0] * 3, p.pos[1] + 0.5, p.pos[2] + d[2] * 3]; })();
     let e = null;
     if (t === 'tnt') e = new PrimedTNT(this, Math.floor(pos[0]), pos[1], Math.floor(pos[2]));
     else if (t === 'lightning_bolt') { this.strikeLightning(pos[0], pos[1], pos[2]); ctx.say('已召唤新的闪电'); return; }
@@ -23475,10 +23477,19 @@ const CMD_RUN = {
     else if (t === 'experience_orb' && typeof ExperienceOrb !== 'undefined') { this.dropXp(pos[0], pos[1], pos[2], 1); ctx.say('已召唤新的经验球'); return; }
     else if (MOB_TYPES[t]) { e = createMob(this, t, pos[0], pos[1], pos[2]); if (e) e.persistent = true; }
     if (!e) cmdFail('无法召唤实体：' + t);
-    const extra = a.slice(4).join(' ');
-    const nm = /CustomName:"([^"]*)"|CustomName:'([^']*)'/.exec(extra);
-    if (nm) e.customName = nm[1] || nm[2];
-    if (/NoAI:1b|NoAI:true/.test(extra)) e.noAI = true;
+    const extra = a.slice(hasPos ? 4 : 1).join(' ');
+    // 完整 SNBT 数据标签：与原版 /summon 一样支持 Health/Attributes/Age/ActiveEffects/VillagerData/装备/驯服等
+    let nbtApplied = false;
+    if (extra.trim().startsWith('{') && typeof globalThis.snbtParse === 'function' && typeof globalThis.dataEntityApply === 'function') {
+      let nd;
+      try { nd = globalThis.snbtParse(extra.trim()); } catch (err) { cmdFail('NBT 格式有误：' + (err.message || err)); }
+      if (nd && typeof nd === 'object') { globalThis.dataEntityApply(this, e, nd); nbtApplied = true; }
+    }
+    if (!nbtApplied) {
+      const nm = /CustomName:"([^"]*)"|CustomName:'([^']*)'/.exec(extra);
+      if (nm) e.customName = nm[1] || nm[2];
+      if (/NoAI:1b|NoAI:true/.test(extra)) e.noAI = true;
+    }
     // 26.4.1 玩家模型（Mannequin）的 NBT：pose / immovable / description / hide_description（也接受原版大写写法）
     if (typeof Mannequin !== 'undefined' && e instanceof Mannequin) {
       const pm = /[Pp]ose\s*:\s*"([a-z_]+)"/.exec(extra);
@@ -24994,6 +25005,23 @@ const mobEquipment = (e) => {
     head: stackNBT(arm[0]), chest: stackNBT(arm[1]), legs: stackNBT(arm[2]), feet: stackNBT(arm[3]),
   };
 };
+// ---- 实体 NBT 扩展：原版常见字段（幼体、状态效果、村民数据、驯服/坐姿、剪毛/毛色、史莱姆尺寸等） ----
+const NBT_DYE = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
+const NBT_EFFECT_IDS = [null, 'speed', 'slowness', 'haste', 'mining_fatigue', 'strength', 'instant_health', 'instant_damage', 'jump_boost', 'nausea', 'regeneration', 'resistance', 'fire_resistance', 'water_breathing', 'invisibility', 'blindness', 'night_vision', 'hunger', 'weakness', 'poison', 'wither', 'health_boost', 'absorption', 'saturation', 'glowing', 'levitation', 'luck', 'unluck', 'slow_falling', 'conduit_power', 'dolphins_grace', 'bad_omen', 'hero_of_the_village', 'darkness', 'trial_omen', 'raid_omen', 'wind_charged', 'weaving', 'oozing', 'infested', 'breath_of_the_nautilus'];
+const NBT_TAMEABLE = ['wolf', 'parrot', 'horse', 'donkey', 'mule', 'llama', 'trader_llama', 'skeleton_horse', 'zombie_horse', 'camel'];
+const nbtEffects = (e) => {
+  const out = [];
+  if (e.effects && e.effects.size) for (const [k, fx] of e.effects) out.push({ id: 'minecraft:' + k, amplifier: fx.amp | 0, duration: Math.trunc(fx.dur ?? 200), ambient: fx.ambient ? 1 : 0, show_particles: 1, show_icon: 1 });
+  return out;
+};
+const nbtEffectKey = (it) => {
+  if (!it || typeof it !== 'object') return null;
+  let id = it.id !== undefined ? it.id : (it.Id !== undefined ? it.Id : null);
+  if (typeof id === 'number') id = NBT_EFFECT_IDS[id] || null;
+  else if (id != null) id = String(id).replace(/^minecraft:/i, '').toLowerCase();
+  if (!id || (typeof EFFECTS !== 'undefined' && !EFFECTS[id])) return null;
+  return id;
+};
 const entityData = (g, e) => {
   const oy = _wrldY(g);
   if (e === g.player) {
@@ -25009,8 +25037,12 @@ const entityData = (g, e) => {
       CustomNameVisible: p.customNameVisible !== false,
       Inventory: sl.map((st, i) => st ? stackNBT(st, i) : null).filter(Boolean),
       equipment: eq, Tags: [...(p.tags || [])], Attributes: attrList(g, p),
+      FallDistance: p.fallDist || 0, PortalCooldown: p.portalCooldown || 0,
+      HurtTime: p.hurtTime || 0, DeathTime: p.deathTime || 0, AbsorptionAmount: p.absorption || 0,
+      FallFlying: !!p.gliding,
     };
     if (p.uuid) o.UUID = p.uuid;
+    if (p.effects && p.effects.size) o.ActiveEffects = nbtEffects(p);
     return o;
   }
   const o = {
@@ -25023,15 +25055,32 @@ const entityData = (g, e) => {
     HandItems: [stackNBT(e.hand), stackNBT(e.offhand)],
     ArmorItems: [stackNBT((e.armorItems || [])[0]), stackNBT((e.armorItems || [])[1]), stackNBT((e.armorItems || [])[2]), stackNBT((e.armorItems || [])[3])],
     equipment: mobEquipment(e), Tags: [...(e.tags || [])], Attributes: attrList(g, e),
+    FallDistance: e.fallDist || 0, PortalCooldown: e.portalCooldown || 0,
   };
+  if (typeof e.health === 'number') { o.HurtTime = e.hurtTime || 0; o.DeathTime = e.deathTime || 0; o.AbsorptionAmount = e.absorption || 0; }
+  if (typeof e.makeBaby === 'function') o.Age = e.baby ? -Math.max(1, Math.ceil(e.growT || 6000)) : 0;
+  if (e.type === 'sheep' || e.type === 'bogged') o.Sheared = !!e.sheared;
+  if (e.type === 'sheep') o.Color = (e.woolColor | 0) & 15;
+  if (e.profession !== undefined || e.vtype !== undefined) o.VillagerData = { type: 'minecraft:' + (e.vtype || 'plains'), profession: 'minecraft:' + (e.profession || 'none'), level: Math.max(1, Math.min(5, e.vlevel || 1)) };
+  if (NBT_TAMEABLE.includes(e.type)) {
+    o.Tame = (e.tame || e.owner) ? 1 : 0;
+    if (e.owner) o.Owner = (g.player && e.owner === g.player && (g.player.uuid || g.playerName)) || 'minecraft:player';
+    if (e.collar !== undefined) { const ci = NBT_DYE.indexOf(String(e.collar).replace(/^minecraft:/, '')); if (ci >= 0) o.CollarColor = ci; }
+    if (e.saddled !== undefined) o.Saddled = !!e.saddled;
+  }
+  if (e.sitting !== undefined) o.Sitting = !!e.sitting;
+  else if (typeof e.sit === 'boolean') o.Sitting = e.sit;
+  if (typeof e.setSize === 'function' && typeof e.size === 'number') o.Size = e.size | 0;
   if (e.customName !== undefined) o.CustomName = e.customName;
   if (e.uuid) o.UUID = e.uuid;
+  if (e.effects && e.effects.size) o.ActiveEffects = nbtEffects(e);
   return o;
 };
 const toNum = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 const dataEntityTop = (e, g, k) => {
-  if (['Health', 'CustomName', 'Pos', 'Rotation', 'Motion', 'Air', 'Fire', 'OnGround', 'Invulnerable', 'NoAI', 'PersistenceRequired', 'Invisible', 'NoGravity', 'Silent', 'Glowing', 'CustomNameVisible', 'Tags', 'Attributes', 'HandItems', 'ArmorItems', 'equipment', 'Inventory', 'foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot'].includes(k)) return true;
-  return e === g.player && ['foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot', 'Inventory'].includes(k);
+  if (['Health', 'CustomName', 'Pos', 'Rotation', 'Motion', 'Air', 'Fire', 'OnGround', 'Invulnerable', 'NoAI', 'PersistenceRequired', 'Invisible', 'NoGravity', 'Silent', 'Glowing', 'CustomNameVisible', 'Tags', 'Attributes', 'HandItems', 'ArmorItems', 'equipment', 'Inventory', 'foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot',
+    'FallDistance', 'PortalCooldown', 'HurtTime', 'DeathTime', 'AbsorptionAmount', 'ActiveEffects', 'Age', 'Sheared', 'Color', 'VillagerData', 'Tame', 'Sitting', 'Saddled', 'Owner', 'CollarColor', 'Size', 'FallFlying'].includes(k)) return true;
+  return e === g.player && ['foodLevel', 'foodSaturationLevel', 'XpLevel', 'XpProgress', 'SelectedItemSlot', 'Inventory', 'FallFlying'].includes(k);
 };
 const applyEquipmentObj = (g, e, eq) => {
   if (!eq || typeof eq !== 'object') return;
@@ -25055,7 +25104,7 @@ const applyEquipmentObj = (g, e, eq) => {
 const applyEntity = (g, e, d, opts = {}) => {
   if (!d || typeof d !== 'object') return false;
   const oy = _wrldY(g);
-  if (d.Health !== undefined && e.health !== undefined) e.health = Math.max(0, Math.min(e.maxHealth || 20, toNum(d.Health, e.health)));
+  const wantHealth = (d.Health !== undefined && e.health !== undefined) ? toNum(d.Health, e.health) : undefined;
   if (d.CustomName !== undefined) { e.customName = String(d.CustomName); if (d.CustomNameVisible === undefined) e.customNameVisible = true; }
   if (d.CustomNameVisible !== undefined) e.customNameVisible = !!d.CustomNameVisible;
   if (d.Invulnerable !== undefined) e.invulnerable = !!d.Invulnerable;
@@ -25083,7 +25132,76 @@ const applyEntity = (g, e, d, opts = {}) => {
   if (d.Air !== undefined && 'air' in e) e.air = Math.max(0, Math.trunc(toNum(d.Air, e.air || 0)));
   if (d.Fire !== undefined) e.fire = Math.max(0, Math.trunc(toNum(d.Fire, e.fire || 0)));
   if (d.OnGround !== undefined) e.onGround = !!d.OnGround;
+  if (d.FallDistance !== undefined) e.fallDist = Math.max(0, toNum(d.FallDistance, e.fallDist || 0));
+  if (d.PortalCooldown !== undefined) e.portalCooldown = Math.max(0, Math.trunc(toNum(d.PortalCooldown, 0)));
+  if (typeof e.health === 'number') {
+    if (d.HurtTime !== undefined) e.hurtTime = Math.max(0, Math.trunc(toNum(d.HurtTime, e.hurtTime || 0)));
+    if (d.DeathTime !== undefined) e.deathTime = Math.max(0, Math.trunc(toNum(d.DeathTime, e.deathTime || 0)));
+  }
+  if (Array.isArray(d.ActiveEffects)) {
+    if (typeof e.clearEffects === 'function') e.clearEffects();
+    for (const it of d.ActiveEffects) {
+      const k = nbtEffectKey(it); if (!k) continue;
+      const amp = Math.max(0, Math.min(255, Math.trunc(toNum(it.amplifier !== undefined ? it.amplifier : (it.Amplifier !== undefined ? it.Amplifier : it.amp), 0))));
+      const durRaw = it.duration !== undefined ? it.duration : (it.Duration !== undefined ? it.Duration : 200);
+      const dur = Math.trunc(toNum(durRaw, 200));
+      e.addEffect(k, amp, dur === 0 ? 1 : dur, !!toNum(it.ambient !== undefined ? it.ambient : it.Ambient, 0));
+    }
+  }
+  if (d.AbsorptionAmount !== undefined && 'health' in e) e.absorption = Math.max(0, toNum(d.AbsorptionAmount, e.absorption || 0));
+  if (typeof e.makeBaby === 'function' && d.Age !== undefined) {
+    const age = Math.trunc(toNum(d.Age, 0));
+    if (age < 0) {
+      if (!e.baby) e.makeBaby();
+      e.baby = true; e.growT = Math.max(1, -age);
+    } else if (e.baby) {
+      if (typeof e.grownUp === 'function') e.grownUp();
+      else { e.baby = false; e.w = e.T.w; e.h = e.T.h; e.growT = 0; }
+    }
+  }
+  if ((e.type === 'sheep' || e.type === 'bogged') && d.Sheared !== undefined) e.sheared = !!d.Sheared;
+  if (e.type === 'sheep' && d.Color !== undefined) e.woolColor = Math.max(0, Math.min(15, Math.trunc(toNum(d.Color, e.woolColor || 0))));
+  if (d.VillagerData && typeof d.VillagerData === 'object' && e.profession !== undefined) {
+    let ch = false;
+    if (d.VillagerData.profession !== undefined) { const pr = objName(d.VillagerData.profession); if (pr && pr !== e.profession) { e.profession = pr; ch = true; } }
+    if (d.VillagerData.type !== undefined) { const vt = objName(d.VillagerData.type); if (vt && vt !== e.vtype) { e.vtype = vt; ch = true; } }
+    if (d.VillagerData.level !== undefined) { const lv = Math.max(1, Math.min(5, Math.trunc(toNum(d.VillagerData.level, e.vlevel || 1)))); if (lv !== e.vlevel) { e.vlevel = lv; ch = true; } }
+    if (ch) { e.trades = null; if (e.vxp !== undefined) e.vxp = 0; }
+  }
+  if (NBT_TAMEABLE.includes(e.type)) {
+    if (d.Tame !== undefined) {
+      const tv = !!d.Tame;
+      if ('tame' in e) e.tame = tv;
+      if (e.owner !== undefined) { if (!tv) { e.owner = null; e.sitting = false; } else if (!e.owner) { e.owner = g.player; e.sitting = !!e.sitting; } }
+      if (tv) e.persistent = true;
+    }
+    if (d.Owner !== undefined) {
+      const ov = d.Owner;
+      if (ov === null || ov === '' || ov === 0) e.owner = null;
+      else {
+        const idStr = Array.isArray(ov) ? '' : String(ov).replace(/^minecraft:/, '');
+        const p = g.player;
+        if (idStr === '' || (p && (idStr === p.uuid || idStr === g.playerName || idStr === 'player' || idStr === 'Player' || idStr === p.name))) { e.owner = p; e.persistent = true; }
+      }
+    }
+    if (d.CollarColor !== undefined && e.collar !== undefined) {
+      let cv = d.CollarColor;
+      if (typeof cv === 'number') cv = NBT_DYE[Math.max(0, Math.min(15, Math.trunc(cv)))];
+      else cv = String(cv).replace(/^minecraft:/, '').toLowerCase();
+      if (NBT_DYE.includes(cv)) e.collar = cv;
+    }
+    if (d.Saddled !== undefined && e.saddled !== undefined) e.saddled = !!d.Saddled;
+  }
+  if (d.Sitting !== undefined) {
+    if (e.sitting !== undefined) e.sitting = !!d.Sitting;
+    if (typeof e.sit === 'boolean') e.sit = !!d.Sitting;
+  }
+  if (d.Size !== undefined && typeof e.setSize === 'function') {
+    const sz = Math.max(1, Math.min(126, Math.trunc(toNum(d.Size, e.size || 1))));
+    e.setSize(sz);
+  }
   if (e === g.player) {
+    if (d.FallFlying !== undefined) e.gliding = !!d.FallFlying;
     if (d.foodLevel !== undefined) e.food = Math.max(0, Math.min(20, Math.trunc(toNum(d.foodLevel, e.food))));
     if (d.foodSaturationLevel !== undefined) e.saturation = Math.max(0, toNum(d.foodSaturationLevel, e.saturation || 0));
     if (d.XpLevel !== undefined) e.xpLevel = Math.max(0, Math.trunc(toNum(d.XpLevel, e.xpLevel || 0)));
@@ -25135,6 +25253,8 @@ const applyEntity = (g, e, d, opts = {}) => {
       else if (nm === 'armor') e.T.armor = Math.max(0, Math.min(30, v));
     }
   }
+  // 原版 /summon 同一份 NBT 里同时写 Attributes 和 Health 时，先按新上限算好最大生命再套 Health
+  if (wantHealth !== undefined && e.health !== undefined) e.health = Math.max(0, Math.min(e.maxHealth || 20, wantHealth));
   return true;
 };
 // 数据路径通用读取/修改：实体、方块实体、storage 共用；op = set / merge / append / prepend / insert / remove
@@ -25185,6 +25305,7 @@ const dataEntitySetPath = (g, e, path, val) => {
 globalThis.dataEntityView = entityData;
 globalThis.dataEntityApply = applyEntity;
 globalThis.dataEntitySetPath = dataEntitySetPath;
+globalThis.snbtParse = snbt;
 const slotIndex = (p, name) => {
   const n = String(name || '').toLowerCase();
   if (n.startsWith('hotbar.')) return +n.slice(7);
@@ -25448,9 +25569,11 @@ CMD_RUN.data = function (ctx, a) {
   };
   if (act === 'get') {
     const kind = a[1], src = a[2], path = a.slice(3).join(' ');
-    if (kind === 'entity') { const e = cmdTargets(ctx, src)[0]; if (!e) cmdFail('未找到实体'); const d = entityData(g, e), v = path ? getPath(d, path) : d; ctx.say(fmtData(v), '#FFFFFF', true); return; }
-    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); let be = g.blockEntities && g.blockEntities.get(x + ',' + y + ',' + z); if (!be) { const bid = g.world ? g.world.getBlock(x, y, z) : 0; be = { id: BLOCKS[bid] ? BLOCKS[bid].key : 'air', meta: g.world ? g.world.getMeta(x, y, z) : 0 }; } const view = blockDataView(be); const v = a[5] ? getPath(view, a.slice(5).join(' ')) : view; ctx.say(fmtData(v), '#FFFFFF', true); return; }
-    if (kind === 'storage') { const v = a[3] ? getPath(g.dataStorage && g.dataStorage[objName(a[2])] || {}, a.slice(3).join(' ')) : (g.dataStorage && g.dataStorage[objName(a[2])] || {}); ctx.say(fmtData(v), '#FFFFFF', true); return; }
+    // /data get 的 result：数字路径给数值（向下取整），其它成功为 1；/execute store result … run data get 依赖它
+    const setRes = (v) => { g._cmdResult = (typeof v === 'number' && Number.isFinite(v)) ? Math.floor(v) : 1; };
+    if (kind === 'entity') { const e = cmdTargets(ctx, src)[0]; if (!e) cmdFail('未找到实体'); const d = entityData(g, e), v = path ? getPath(d, path) : d; setRes(v); ctx.say(fmtData(v), '#FFFFFF', true); return; }
+    if (kind === 'block') { const [x, y, z] = cmdBlockPos(ctx, a[2], a[3], a[4]); let be = g.blockEntities && g.blockEntities.get(x + ',' + y + ',' + z); if (!be) { const bid = g.world ? g.world.getBlock(x, y, z) : 0; be = { id: BLOCKS[bid] ? BLOCKS[bid].key : 'air', meta: g.world ? g.world.getMeta(x, y, z) : 0 }; } const view = blockDataView(be); const v = a[5] ? getPath(view, a.slice(5).join(' ')) : view; setRes(v); ctx.say(fmtData(v), '#FFFFFF', true); return; }
+    if (kind === 'storage') { const v = a[3] ? getPath(g.dataStorage && g.dataStorage[objName(a[2])] || {}, a.slice(3).join(' ')) : (g.dataStorage && g.dataStorage[objName(a[2])] || {}); setRes(v); ctx.say(fmtData(v), '#FFFFFF', true); return; }
     cmdFail('用法：/data get entity|block|storage …');
   }
   if (act === 'remove') {
