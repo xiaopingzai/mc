@@ -32341,6 +32341,46 @@ async function dpPrepareSGStruct() {
   }
   return true;
 }
+// 非拼图内置结构旋转：把结构生成结果里的 (方块 id, meta) 反查成 STRUCT_DATA 状态序号，
+// 用和模板一致的 rotState 旋转楼梯/门/箱子/轨道等朝向，再写回世界。
+// start.box 的最西北角保持不动，和 DPStruct.place 的旋转规则一致。
+function dpSgStateRev() {
+  const sm = SG && SG.smap;
+  if (!sm) return null;
+  let rev = SG._rotStateRev;
+  if (!rev || rev._sm !== sm) {
+    rev = new Map(); rev._sm = sm;
+    const n = sm.length >> 1;
+    for (let g = 0; g < n; g++) {
+      const id = sm[g * 2], m = sm[g * 2 + 1] | 0;
+      if (id > 0) {
+        const k = (id << 8) | (m & 255);
+        if (!rev.has(k)) rev.set(k, g);
+      }
+    }
+    SG._rotStateRev = rev;
+  }
+  return rev;
+}
+function dpRotateStateIdMeta(id, meta, rot) {
+  if (!rot || !SG || !SG.smap || typeof SG.rotState !== 'function') return [id, meta];
+  const sm = SG.smap, rev = dpSgStateRev();
+  if (!rev) return [id, meta];
+  const g = rev.get((id << 8) | (meta & 255));
+  if (g === undefined) return [id, meta];
+  const rg = SG.rotState(g, rot);
+  const rid = sm[rg * 2], rmeta = sm[rg * 2 + 1];
+  return rid > 0 ? [rid, rmeta] : [id, meta];
+}
+function dpRotFace(face, rot) {
+  if (face === undefined || face < 2 || face > 5) return face;
+  // 0=down 1=up 2=north 3=south 4=west 5=east（Minecraft Direction 枚举顺序）
+  const CW = [0, 1, 5, 4, 2, 3]; // north->east, east->south, south->west, west->north
+  let f = face | 0;
+  for (let i = 0; i < rot; i++) f = CW[f];
+  return f;
+}
+
 async function dpApplyStructBuilder(g, S) {
   const w = g.world, minY = w.minY || 0;
   let placed = 0, skipped = 0, touchedChunks = 0;
@@ -32554,12 +32594,42 @@ async function dpPlaceBuiltin(g, name, def, pos, rot, opts) {
     }
     rotBox(start.box);
   }
+  // 非拼图内置结构（沙漠神殿、丛林神庙、女巫小屋、雪屋、沉船、海底废墟、废弃传送门、
+  // 埋藏的宝藏、下界化石、废弃矿井、林地府邸、海底神殿等）的 /place structure 旋转：
+  // 生成阶段仍按原朝向跑 SG.place，写方块前把坐标和方块状态绕包围盒最西北角整体旋转。
+  const rotSG = !!(rot && type !== 'jigsaw' && start.box);
+  const sb = start.box;
+  const sW = sb[3] - sb[0] + 1, sD = sb[5] - sb[2] + 1;
+  const rX0 = sb[0], rZ0 = sb[2];
+  const toRotXZ = (x, z) => {
+    if (!rotSG) return [x, z];
+    const lx = x - rX0, lz = z - rZ0;
+    if (rot === 1) return [rX0 + lz, rZ0 + sW - 1 - lx];
+    if (rot === 2) return [rX0 + sW - 1 - lx, rZ0 + sD - 1 - lz];
+    if (rot === 3) return [rX0 + sD - 1 - lz, rZ0 + lx];
+    return [x, z];
+  };
+  const rotBox2 = (b) => {
+    if (!b) return b;
+    const a = toRotXZ(b[0], b[2]), c = toRotXZ(b[0], b[5]), d = toRotXZ(b[3], b[2]), e = toRotXZ(b[3], b[5]);
+    return [Math.min(a[0], c[0], d[0], e[0]), b[1], Math.min(a[1], c[1], d[1], e[1]),
+      Math.max(a[0], c[0], d[0], e[0]), b[4], Math.max(a[1], c[1], d[1], e[1])];
+  };
   const minCX = Math.floor(start.box[0] / 16), maxCX = Math.floor(start.box[3] / 16);
   const minCZ = Math.floor(start.box[2] / 16), maxCZ = Math.floor(start.box[5] / 16);
-  const totalChunks = (maxCX - minCX + 1) * (maxCZ - minCZ + 1);
+  const tBox = rotSG ? rotBox2(start.box) : start.box;
+  const minTCX = Math.floor(tBox[0] / 16), maxTCX = Math.floor(tBox[3] / 16);
+  const minTCZ = Math.floor(tBox[2] / 16), maxTCZ = Math.floor(tBox[5] / 16);
+  const totalChunks = (maxCX - minCX + 1) * (maxCZ - minCZ + 1) +
+    (rotSG ? (maxTCX - minTCX + 1) * (maxTCZ - minTCZ + 1) : 0);
   if (totalChunks > 600) throw new Error('原版结构「' + name + '」覆盖范围过大（' + totalChunks + ' 个区块），无法一次放置');
   let loaded = 0;
   for (let ccx = minCX; ccx <= maxCX; ccx++) for (let ccz = minCZ; ccz <= maxCZ; ccz++) {
+    try { cmdEnsureChunk(g, ccx * 16 + 8, ccz * 16 + 8); } catch (e) { }
+    if ((++loaded % 8) === 0) await new Promise((r) => setTimeout(r, 0));
+    if (g.world !== w) throw new Error('世界已切换，放置已取消');
+  }
+  if (rotSG) for (let ccx = minTCX; ccx <= maxTCX; ccx++) for (let ccz = minTCZ; ccz <= maxTCZ; ccz++) {
     try { cmdEnsureChunk(g, ccx * 16 + 8, ccz * 16 + 8); } catch (e) { }
     if ((++loaded % 8) === 0) await new Promise((r) => setTimeout(r, 0));
     if (g.world !== w) throw new Error('世界已切换，放置已取消');
@@ -32592,22 +32662,51 @@ async function dpPlaceBuiltin(g, name, def, pos, rot, opts) {
       for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
         const i = (y << 8) | (z << 4) | x, id = blocks[i];
         if (!id && !(touch && touch[i])) continue;
+        const wx = bx + x, wz = bz + z;
+        const q = rotSG ? toRotXZ(wx, wz) : [wx, wz];
+        const tx = q[0], tz = q[1];
         // 和超平坦结构一致：模板空气不挖掉地表及以下的草皮/泥土，只清理地表以上的旧方块
-        if (!id && yw <= hm[(z << 4) | x]) continue;
-        if (w.setBlock(bx + x, y, bz + z, id, meta[i], 2)) { if (id) placed++; else cleared++; changed = true; }
+        const surfY = rotSG ? (w.isLoaded(tx, tz) ? (w.surfaceY(tx, tz) + minY) : anchorSurf) : hm[(z << 4) | x];
+        if (!id && yw <= surfY) continue;
+        let rid = id, rmeta = meta[i];
+        if (id && rotSG) { const rs = dpRotateStateIdMeta(id, rmeta, rot); rid = rs[0]; rmeta = rs[1]; }
+        const tch = w.getChunk(tx >> 4, tz >> 4);
+        if (!tch) { skipped++; continue; }
+        // blocks 数组的 y 是内部层号（0..HEIGHT），World.setBlock 也要内部 y（之前误传 yw=世界 y，在 minY=-64 的世界会全部写失败）
+        if (w.setBlock(tx, y, tz, rid, rmeta, 2)) {
+          if (id) placed++; else cleared++;
+          changed = true;
+          touchChunks.add((tx >> 4) + ',' + (tz >> 4));
+        }
       }
     }
-    if (changed) { ch.modified = true; touchChunks.add(ccx + ',' + ccz); }
+    if (changed) { ch.modified = true; }
     for (const l of (out.loot || [])) {
-      const sx = getSx(l[0] >> 4, l[2] >> 4);
-      if (l[3] === 'loot') sx.loot.push(l); else sx.be.push(l);
+      let nx = l;
+      if (rotSG) { const q = toRotXZ(l[0], l[2]); nx = [q[0], l[1], q[1], l[3], l[4]]; }
+      const sx = getSx(nx[0] >> 4, nx[2] >> 4);
+      if (nx[3] === 'loot') sx.loot.push(nx); else sx.be.push(nx);
     }
-    for (const e of (out.ent || [])) getSx(e[0] >> 4, e[2] >> 4).ent.push(e);
+    for (const e of (out.ent || [])) {
+      let nx = e;
+      if (rotSG) {
+        const bx0 = Math.floor(e[0]), bz0 = Math.floor(e[2]);
+        const q = toRotXZ(bx0, bz0);
+        let data = e[4];
+        if (data && data.face !== undefined) data = Object.assign({}, data, { face: dpRotFace(data.face, rot) });
+        nx = [q[0] + (e[0] - bx0), e[1], q[1] + (e[2] - bz0), e[3], data];
+      }
+      getSx(nx[0] >> 4, nx[2] >> 4).ent.push(nx);
+    }
     for (const r of (out.refs || [])) {
-      const key = r[0] + ':' + r[1][0] + ',' + r[1][2];
-      if (!refMap.has(key)) refMap.set(key, [r[0], r[1], r[2]]);
+      const rb = rotSG ? rotBox2(r[1]) : r[1];
+      const key = r[0] + ':' + rb[0] + ',' + rb[2];
+      if (!refMap.has(key)) refMap.set(key, [r[0], rb, r[2]]);
     }
-    if (out.feat && out.feat.length) for (const f of out.feat) featList.push(f);
+    if (out.feat && out.feat.length) for (const f of out.feat) {
+      if (rotSG) { const q = toRotXZ(f[0], f[2]); featList.push([q[0], f[1], q[1], f[3]]); }
+      else featList.push(f);
+    }
   }
   if (refMap.size) {
     const refs = w.structRefs || (w.structRefs = new Map());

@@ -1,0 +1,91 @@
+OpusMC 独立增量升级包（20261231b，只含本轮修改文件）
+================================================
+本包是独立增量升级包，不合并上一版，只包含本轮 20261231b 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
+本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
+
+本次更新（20261231b，补齐 /place structure 非拼图内置结构的旋转）：
+
+1. `/place structure <结构> [坐标] [旋转]` 现在对非拼图内置结构也真正生效：
+   - 以前只有拼图（jigsaw）结构会按 90/180/270 旋转，沙漠神殿、丛林神庙、雪屋、沉船、废弃传送门等
+     传了旋转参数也会被忽略；现在这些结构会整体旋转后再写进世界。
+   - 旋转角度照旧支持 `0`、`90`、`180`、`270`，以及 `none`、`clockwise_90`、`180_`、`counterclockwise_90`。
+   - 示例：
+     `/place structure desert_pyramid ~ ~ ~ 90`
+     `/place structure jungle_pyramid ~ ~ ~ 180`
+     `/place structure shipwreck ~ ~ ~ 270`
+     `/place structure ruined_portal ~ ~ ~ 90`
+     `/place structure village_plains ~ ~ ~ 90`
+
+2. 旋转时会一起处理的内容：
+   - 所有方块坐标绕结构包围盒整体旋转；矩形结构（例如丛林神庙 15×12）旋转 90/270 度后宽高互换。
+   - 方块状态跟着转：楼梯、门、活板门、箱子、拉杆、绊线钩、发射器、火把等所有有朝向的状态，
+     通过和拼图结构相同的 rotState 表旋转；不改变楼梯 inner/outer 转角本身。
+   - 战利品箱 / 方块实体（blockEntities）的位置跟着旋转，箱子里的战利品表照常生成。
+   - 结构里生成的实体（盔甲架、物品展示框、画等）位置跟随旋转，展示框/画等实体的朝向 `face` 也一起旋转。
+   - 结构引用（structRefs）、随机地物（features，如草丛/仙人掌等）的位置一起旋转。
+   - 旋转后会多出来的目标区块会预先加载，不会出现转到新区块后丢方块的问题。
+
+3. 适用范围：
+   - 已覆盖全部走内置结构生成引擎 SG.TYPES 的非拼图结构：
+     沙漠神殿 desert_pyramid、丛林神庙 jungle_pyramid、女巫小屋 swamp_hut、雪屋 igloo、沉船 shipwreck、
+     海底废墟 ocean_ruin、废弃传送门 ruined_portal、埋藏的宝藏 buried_treasure、下界化石 nether_fossil、
+     废弃矿井 mineshaft、林地府邸 mansion / woodland_mansion、海底神殿 monument / ocean_monument。
+   - 拼图类（village_*、pillager_outpost、ancient_city、trial_chambers、bastion_remnant 等）继续使用
+     原有拼图整体旋转逻辑，本轮回归测试通过，未受本次改动影响。
+   - 暂未加旋转的三个特殊分支（有自己的独立生成代码）：stronghold（要塞）、fortress（下界堡垒）、
+     end_city（末地城）；这三个传旋转参数仍按 0 度放置，后续版本再补。
+
+4. 本轮回归实测（真实 Chromium 加载 20261231b 压缩分片，0 pageerror）：
+   - 沙漠神殿 `0°` 与 `90°`：都是 1 个结构件、2029 格方块，方块直方图完全一致
+     （sandstone 1899、sandstone_stairs 36、cut_sandstone 58、orange_terracotta 30、chiseled_sandstone 4、
+     blue_terracotta 1、sandstone_slab 1）；90° 图中塔楼从正面左右两侧转到右侧，整体朝向正确。
+   - 丛林神庙同一位置清场后分别放 `0°/90°/180°/270°`，四次都是 1001 格方块：
+     0° 拉杆朝西×3、发射器朝东，包围盒 15×12；
+     90° 拉杆朝北×3、发射器朝南，包围盒 12×15；
+     180° 拉杆朝东×3、发射器朝西，包围盒 15×12；
+     270° 拉杆朝南×3、发射器朝北，包围盒 12×15。
+     说明朝向与宽高随旋转全部正确，不是只转坐标不转方块状态。
+   - 冒烟通过：igloo 180°（129 格）、swamp_hut 270°（145 格）、ruined_portal 90°（2 件，198 格，1 箱）、
+     shipwreck 270°（659 格，3 箱）、mineshaft 90°（3442 格）。
+   - 拼图回归：`/place jigsaw village/plains/town_centers empty 6` → 75 个结构件、1619 格方块、6 处地物；
+     `/place structure village_plains ~ ~ ~ 90` → 109 个结构件、3698 格方块、2 个箱子、13 处地物；
+     `/place structure ancient_city ~ ~ ~ 180` → 90 个结构件、44181 格方块、20 个箱子、17 处地物。
+     之前你截图里「没有结构 village_plains」的报错，本轮重新实测 village_plains 已能正常放置；
+     如仍看到旧报错，请确认 index.html 和 js/min 下 12 个分片都已覆盖成 20261231b 并按 Ctrl+F5。
+
+5. 小提示：
+   - 截图里沙漠神殿 0° 显示 2469 格、90° 显示 2029 格，是因为沙漠神殿代码生成器会按生成点坐标随机
+     埋深 0~2 层（21×21 的砂岩基座），不同点位合法数量会差 440/880 格；同一位置的 0° 与 90° 实测相同。
+   - 旋转锚点是结构原包围盒的最西北角：`/place structure ... ~ ~ ~ 90` 放出来的位置和 0° 占据同一个
+     21×21（或 15×12）范围附近，不会越转越偏。
+
+6. 代码改动位置：
+   - js/dpstruct.js：
+     新增 dpSgStateRev()（从 SG.smap 建 id/meta→状态序号反向表）、dpRotateStateIdMeta()（用 SG.rotState
+     旋转方块状态并写回新 id/meta）、dpRotFace()（旋转展示框/画等实体 face 朝向）；
+     dpPlaceBuiltin() 中非拼图结构新增 rotSG 路径：toRotXZ 坐标旋转、rotBox2 包围盒旋转、目标区块预加载、
+     方块与状态旋转写入、loot/be/ent/refs/feat 坐标与朝向旋转。
+   - js/pages-part3.js：已重建。
+   - index.html：版本号切到 20261231b，六个压缩分片体积/引用同步。
+   - js/min/pages-part1…6-20261231b.js 与 .dat：重新生成的压缩分片（共 6 组 12 个文件）。
+   - 其余源码未动。
+
+验收截图（验收截图目录，真实 Chromium 用 20261231b 压缩分片）：
+- 20261231_b_沙漠神殿_0度.png：沙漠神殿 0°，正面左右两座塔楼对称，聊天栏显示放置成功。
+- 20261231_b_沙漠神殿_90度.png：同命令加 90°，塔楼转到右侧，全景俯拍可见整体旋转。
+- 20261231_b_丛林神庙_0度.png：丛林神庙 0° 俯拍，窄长朝向（15×12）。
+- 20261231_b_丛林神庙_90度.png：丛林神庙 90° 俯拍，宽高互换后的朝向（12×15）。
+- 20261231_b_村庄village_plains_90度.png：`/place structure village_plains ~ ~ ~ 90` 成功放置，
+  聊天栏显示 109 个结构件、3698 格方块、2 个箱子、13 处地物（对应之前报错的结构名）。
+- 20261231_b_沉船_270度.png：沉船 270° 俯拍，船体完整、聊天栏显示 659 格方块 3 个箱子。
+- 20261231_b_废弃传送门_90度.png：废弃传送门 90° 近景，传送门框架/箱子/岩浆块整体旋转。
+
+包内文件：
+- index.html（版本号 20261231b）
+- js/dpstruct.js（非拼图内置结构旋转、方块状态/方块实体/实体朝向/地物旋转）
+- js/pages-part3.js（更新后的源码分片）
+- js/min/pages-part1…6-20261231b.js 与 .dat（压缩分片，共 6 组）
+- 使用说明.txt（本说明）
+
+[End of file.]

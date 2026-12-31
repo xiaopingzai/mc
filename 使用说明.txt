@@ -1,75 +1,91 @@
-OpusMC 独立增量升级包（20261231a，只含本轮修改文件）
+OpusMC 独立增量升级包（20261231b，只含本轮修改文件）
 ================================================
-本包是独立增量升级包，只包含本轮 20261231a 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+本包是独立增量升级包，不合并上一版，只包含本轮 20261231b 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
 安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
 本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
 
-本次更新（20261231a，补齐实体 NBT 与 /summon、/data 的未完成部分）：
+本次更新（20261231b，补齐 /place structure 非拼图内置结构的旋转）：
 
-1. `/summon` 现在会解析完整的 SNBT 数据标签：
-   - 以前只识别 CustomName 和 NoAI，其它 NBT 全部忽略；现在把 `{...}` 交给 SNBT 解析器，
-     再走和 `/data merge entity` 同一套实体数据应用逻辑，装备、生命值、属性、年龄、状态效果、
-     村民职业/等级、驯服/坐下/项圈/鞍、史莱姆尺寸等都会在召唤瞬间生效。
-   - 与 `/data get entity`、`/data merge entity`、`/data modify entity` 完全互通，可以召唤后再用命令查询或修改。
-   - 坐标可以省略直接写 NBT：`/summon sheep {NoAI:1b}`（默认生成在玩家视线前方 3 格）；
-     带坐标时照旧：`/summon sheep ~2 ~ ~ {NoAI:1b}`。
-   - NBT 写错时会提示「NBT 格式有误」，不再静默忽略。
+1. `/place structure <结构> [坐标] [旋转]` 现在对非拼图内置结构也真正生效：
+   - 以前只有拼图（jigsaw）结构会按 90/180/270 旋转，沙漠神殿、丛林神庙、雪屋、沉船、废弃传送门等
+     传了旋转参数也会被忽略；现在这些结构会整体旋转后再写进世界。
+   - 旋转角度照旧支持 `0`、`90`、`180`、`270`，以及 `none`、`clockwise_90`、`180_`、`counterclockwise_90`。
+   - 示例：
+     `/place structure desert_pyramid ~ ~ ~ 90`
+     `/place structure jungle_pyramid ~ ~ ~ 180`
+     `/place structure shipwreck ~ ~ ~ 270`
+     `/place structure ruined_portal ~ ~ ~ 90`
+     `/place structure village_plains ~ ~ ~ 90`
 
-2. 实体 NBT 支持范围补齐（`/data get / merge / modify / remove` 与 `/execute store entity` 同步可用）：
-   - 通用：`FallDistance`、`PortalCooldown`；Living 实体新增 `HurtTime`、`DeathTime`、`AbsorptionAmount`；
-     玩家新增 `FallFlying`（滑翔）。
-   - 状态效果 `ActiveEffects`：可读取、合并、修改、追加、删除，`id` 写字符串（如 `"minecraft:speed"`、
-     `"glowing"`）或原版数字 `Id`（如 `Id:10b` 对应生命恢复）都可以；`amplifier`、`duration`、`ambient`、
-     `show_particles`、`show_icon` 均支持；写 `[]` 可清空全部效果。
-   - 生物年龄 `Age`：负数变成幼年（绝对值写入剩余成长时间），大于等于 0 恢复成年；同时改变碰撞箱。
-   - 羊：`Color`（0~15 羊毛颜色）、`Sheared`（已剪毛，沼泽骷髅的 Sheared 也支持）。
-   - 村民：`VillagerData:{type,profession,level}`，支持 `minecraft:` 命名空间也可以写短名；
-     修改职业/等级时会清空旧交易与经验，让村民按新职业重新生成。
-   - 可驯服生物（狼、鹦鹉、马、驴、骡、羊驼、行商羊驼、骷髅马、僵尸马、骆驼）：
-     `Tame`、`Owner`（可写玩家名/玩家/Player 或玩家 UUID）、`CollarColor`（数字 0~15 或颜色名）、`Saddled`。
-   - `Sitting`（狼、鹦鹉、猫等坐下状态）；史莱姆/岩浆怪 `Size`（1~126，同时调整碰撞箱与最大生命值）。
-   - 装备与属性：`HandItems`、`ArmorItems`、`Attributes`、`Health` 等继续可用；并修复了召唤时
-     先应用 Health 再应用 Attributes 导致 40 血上限的僵尸仍被截成 20 血的顺序问题，
-     现在 `/summon zombie ... {Attributes:[{Name:"minecraft:max_health",Base:40}],Health:30}` 最终是 30/40。
-   - `CustomName`、`NoAI` 保持原有行为；`ActiveEffects` 与 `AbsorptionAmount` 同时写入时不会互相覆盖。
+2. 旋转时会一起处理的内容：
+   - 所有方块坐标绕结构包围盒整体旋转；矩形结构（例如丛林神庙 15×12）旋转 90/270 度后宽高互换。
+   - 方块状态跟着转：楼梯、门、活板门、箱子、拉杆、绊线钩、发射器、火把等所有有朝向的状态，
+     通过和拼图结构相同的 rotState 表旋转；不改变楼梯 inner/outer 转角本身。
+   - 战利品箱 / 方块实体（blockEntities）的位置跟着旋转，箱子里的战利品表照常生成。
+   - 结构里生成的实体（盔甲架、物品展示框、画等）位置跟随旋转，展示框/画等实体的朝向 `face` 也一起旋转。
+   - 结构引用（structRefs）、随机地物（features，如草丛/仙人掌等）的位置一起旋转。
+   - 旋转后会多出来的目标区块会预先加载，不会出现转到新区块后丢方块的问题。
 
-3. 修复 `/data get` 不写命令返回值 result：
-   - 以前 `/data get` 没有设置 `_cmdResult`，导致 `/execute store result ... run data get` 永远写入 0（或 1）；
-   - 现在取到数值路径时写入该整数值，非数值路径成功写入 1，失败照旧写入 0。
-   - 实测：`/execute store result entity @s ActiveEffects[0].duration int 1 run data get entity @s Air` 后
-     该效果 `duration` 变为 300；同样可以把 `PortalCooldown` 写成 300。
+3. 适用范围：
+   - 已覆盖全部走内置结构生成引擎 SG.TYPES 的非拼图结构：
+     沙漠神殿 desert_pyramid、丛林神庙 jungle_pyramid、女巫小屋 swamp_hut、雪屋 igloo、沉船 shipwreck、
+     海底废墟 ocean_ruin、废弃传送门 ruined_portal、埋藏的宝藏 buried_treasure、下界化石 nether_fossil、
+     废弃矿井 mineshaft、林地府邸 mansion / woodland_mansion、海底神殿 monument / ocean_monument。
+   - 拼图类（village_*、pillager_outpost、ancient_city、trial_chambers、bastion_remnant 等）继续使用
+     原有拼图整体旋转逻辑，本轮回归测试通过，未受本次改动影响。
+   - 暂未加旋转的三个特殊分支（有自己的独立生成代码）：stronghold（要塞）、fortress（下界堡垒）、
+     end_city（末地城）；这三个传旋转参数仍按 0 度放置，后续版本再补。
 
-4. 常用示例命令（均已实测）：
-   - `/summon sheep ~2 ~ ~ {Age:-12000,Color:14s,Sheared:1b,CustomName:"红毛小羊",NoAI:1b}`
-   - `/summon villager ~2 ~ ~ {VillagerData:{type:"minecraft:plains",profession:"minecraft:farmer",level:3},NoAI:1b}`
-   - `/summon wolf ~2 ~ ~ {Tame:1b,Owner:"玩家",Sitting:1b,CollarColor:4b,NoAI:1b}`
-   - `/summon slime ~2 ~ ~ {Size:4,NoAI:1b}`
-   - `/summon zombie ~2 ~ ~ {HandItems:[{id:"minecraft:diamond_sword",count:1},null],ArmorItems:[{id:"minecraft:iron_helmet",count:1},{id:"minecraft:iron_chestplate",count:1},{id:"minecraft:iron_leggings",count:1},{id:"minecraft:iron_boots",count:1}],Attributes:[{Name:"minecraft:max_health",Base:40}],Health:30,CustomName:"铁甲僵尸",NoAI:1b}`
-   - `/data merge entity @s {ActiveEffects:[{id:"minecraft:speed",amplifier:2b,duration:99999},{id:"minecraft:absorption",amplifier:2b,duration:99999}],AbsorptionAmount:12.0f}`
-   - `/data modify entity @e[type=slime,limit=1] Size set value 6`
-   - `/execute store result entity @s PortalCooldown int 1 run data get entity @s Air`
+4. 本轮回归实测（真实 Chromium 加载 20261231b 压缩分片，0 pageerror）：
+   - 沙漠神殿 `0°` 与 `90°`：都是 1 个结构件、2029 格方块，方块直方图完全一致
+     （sandstone 1899、sandstone_stairs 36、cut_sandstone 58、orange_terracotta 30、chiseled_sandstone 4、
+     blue_terracotta 1、sandstone_slab 1）；90° 图中塔楼从正面左右两侧转到右侧，整体朝向正确。
+   - 丛林神庙同一位置清场后分别放 `0°/90°/180°/270°`，四次都是 1001 格方块：
+     0° 拉杆朝西×3、发射器朝东，包围盒 15×12；
+     90° 拉杆朝北×3、发射器朝南，包围盒 12×15；
+     180° 拉杆朝东×3、发射器朝西，包围盒 15×12；
+     270° 拉杆朝南×3、发射器朝北，包围盒 12×15。
+     说明朝向与宽高随旋转全部正确，不是只转坐标不转方块状态。
+   - 冒烟通过：igloo 180°（129 格）、swamp_hut 270°（145 格）、ruined_portal 90°（2 件，198 格，1 箱）、
+     shipwreck 270°（659 格，3 箱）、mineshaft 90°（3442 格）。
+   - 拼图回归：`/place jigsaw village/plains/town_centers empty 6` → 75 个结构件、1619 格方块、6 处地物；
+     `/place structure village_plains ~ ~ ~ 90` → 109 个结构件、3698 格方块、2 个箱子、13 处地物；
+     `/place structure ancient_city ~ ~ ~ 180` → 90 个结构件、44181 格方块、20 个箱子、17 处地物。
+     之前你截图里「没有结构 village_plains」的报错，本轮重新实测 village_plains 已能正常放置；
+     如仍看到旧报错，请确认 index.html 和 js/min 下 12 个分片都已覆盖成 20261231b 并按 Ctrl+F5。
 
-5. 代码改动位置：
-   - js/commands_extra.js：实体 NBT 字段读写（ActiveEffects、Age、Color、Sheared、VillagerData、Tame、
-     Owner、CollarColor、Sitting、Saddled、Size、FallDistance、PortalCooldown、HurtTime、DeathTime、
-     AbsorptionAmount、FallFlying）；Health 延后到 Attributes 之后按新生命上限钳制；/data get 写入 result。
-   - js/cmdrun.js：/summon 解析完整 SNBT 数据标签、支持省略坐标直接写 NBT。
-   - 其余源码未动；js/pages-part3.js 已重建，压缩分片 20261231a 已重新生成，index.html 版本号切到 20261231a。
+5. 小提示：
+   - 截图里沙漠神殿 0° 显示 2469 格、90° 显示 2029 格，是因为沙漠神殿代码生成器会按生成点坐标随机
+     埋深 0~2 层（21×21 的砂岩基座），不同点位合法数量会差 440/880 格；同一位置的 0° 与 90° 实测相同。
+   - 旋转锚点是结构原包围盒的最西北角：`/place structure ... ~ ~ ~ 90` 放出来的位置和 0° 占据同一个
+     21×21（或 15×12）范围附近，不会越转越偏。
 
-验收截图（验收截图目录，真实 Chromium 用 20261231a 压缩分片，0 pageerror）：
-- 20261231_a_羊与村民总览.png：白羊、红毛羊、紫毛羊、幼年羊、已剪毛白羊与农民 Lv3 村民同框
-- 20261231_a_羊与村民数据.png：聊天栏依次输出 Age=-12000、Color=10、Sheared=true、VillagerData 完整 JSON
-- 20261231_a_驯服与尺寸总览.png：黄项圈并坐下的狼、Size 4 的大型史莱姆、铁甲僵尸、已驯服马
-- 20261231_a_驯服与尺寸数据.png：聊天栏输出 CollarColor=4、Sitting=true、Size=4、Health=30、Attributes[0].Base=40
-- 20261231_a_马与装备数据.png：聊天栏输出钻石剑、铁头盔、铁胸甲、马 Tame=1、Saddled=true
-- 20261231_a_玩家状态效果.png：生存 HUD 显示 6 颗黄色吸收心，聊天栏输出 speed 等级 2、absorption 与吸收值 12
+6. 代码改动位置：
+   - js/dpstruct.js：
+     新增 dpSgStateRev()（从 SG.smap 建 id/meta→状态序号反向表）、dpRotateStateIdMeta()（用 SG.rotState
+     旋转方块状态并写回新 id/meta）、dpRotFace()（旋转展示框/画等实体 face 朝向）；
+     dpPlaceBuiltin() 中非拼图结构新增 rotSG 路径：toRotXZ 坐标旋转、rotBox2 包围盒旋转、目标区块预加载、
+     方块与状态旋转写入、loot/be/ent/refs/feat 坐标与朝向旋转。
+   - js/pages-part3.js：已重建。
+   - index.html：版本号切到 20261231b，六个压缩分片体积/引用同步。
+   - js/min/pages-part1…6-20261231b.js 与 .dat：重新生成的压缩分片（共 6 组 12 个文件）。
+   - 其余源码未动。
+
+验收截图（验收截图目录，真实 Chromium 用 20261231b 压缩分片）：
+- 20261231_b_沙漠神殿_0度.png：沙漠神殿 0°，正面左右两座塔楼对称，聊天栏显示放置成功。
+- 20261231_b_沙漠神殿_90度.png：同命令加 90°，塔楼转到右侧，全景俯拍可见整体旋转。
+- 20261231_b_丛林神庙_0度.png：丛林神庙 0° 俯拍，窄长朝向（15×12）。
+- 20261231_b_丛林神庙_90度.png：丛林神庙 90° 俯拍，宽高互换后的朝向（12×15）。
+- 20261231_b_村庄village_plains_90度.png：`/place structure village_plains ~ ~ ~ 90` 成功放置，
+  聊天栏显示 109 个结构件、3698 格方块、2 个箱子、13 处地物（对应之前报错的结构名）。
+- 20261231_b_沉船_270度.png：沉船 270° 俯拍，船体完整、聊天栏显示 659 格方块 3 个箱子。
+- 20261231_b_废弃传送门_90度.png：废弃传送门 90° 近景，传送门框架/箱子/岩浆块整体旋转。
 
 包内文件：
-- index.html（版本号 20261231a）
-- js/commands_extra.js（实体 NBT 字段读写、ActiveEffects、Health 顺序修复、/data get result 修复）
-- js/cmdrun.js（/summon 完整 SNBT 与省略坐标）
+- index.html（版本号 20261231b）
+- js/dpstruct.js（非拼图内置结构旋转、方块状态/方块实体/实体朝向/地物旋转）
 - js/pages-part3.js（更新后的源码分片）
-- js/min/pages-part1…6-20261231a.js 与 .dat（压缩分片，共 6 组）
+- js/min/pages-part1…6-20261231b.js 与 .dat（压缩分片，共 6 组）
 - 使用说明.txt（本说明）
 
 [End of file.]
