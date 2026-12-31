@@ -15,6 +15,7 @@ const CMD_STRUCTS = ['abandoned_camp', 'ancient_city', 'bastion_remnant', 'burie
   'village_desert', 'village_plains', 'village_savanna', 'village_snowy', 'village_taiga'];
 const CMD_PLAYERS = (g) => ['@s', '@p', '@a', ...(g && g.net ? [...g.net.players.values()].filter(Boolean).map((p) => p.name || p) : [])];
 const CMD_DIMS = ['overworld', 'the_nether', 'the_end'];
+const CMD_ALL_DIMS = () => CMD_DIMS.concat(typeof DataPacks !== 'undefined' && DataPacks.dimensions ? Object.keys(DataPacks.dimensions) : []);
 const CMD_TEMPLATE_IDS = [
   "abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_1","abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_2","abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_3","abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_4","abandoned_camp/camp/birch_forest/campsite_birch_forest_1","abandoned_camp/camp/birch_forest/campsite_birch_forest_2","abandoned_camp/camp/birch_forest/campsite_birch_forest_3","abandoned_camp/camp/birch_forest/campsite_birch_forest_4","abandoned_camp/camp/cherry_grove/campsite_cherry_grove_1","abandoned_camp/camp/cherry_grove/campsite_cherry_grove_2","abandoned_camp/camp/cherry_grove/campsite_cherry_grove_3","abandoned_camp/camp/cherry_grove/campsite_cherry_grove_4",
   "abandoned_camp/camp/dappled_forest/campsite_dappled_forest_1","abandoned_camp/camp/dappled_forest/campsite_dappled_forest_2","abandoned_camp/camp/dappled_forest/campsite_dappled_forest_3","abandoned_camp/camp/dappled_forest/campsite_dappled_forest_4","abandoned_camp/camp/default/campsite_default_barrel_1","abandoned_camp/camp/default/campsite_default_barrel_10","abandoned_camp/camp/default/campsite_default_barrel_11","abandoned_camp/camp/default/campsite_default_barrel_12","abandoned_camp/camp/default/campsite_default_barrel_13","abandoned_camp/camp/default/campsite_default_barrel_14","abandoned_camp/camp/default/campsite_default_barrel_15","abandoned_camp/camp/default/campsite_default_barrel_2",
@@ -849,7 +850,7 @@ const localSpecs = [
   ['publish', '/publish [允许作弊] [端口]', '对局域网开放世界', [['false', 'true'], NONE]],
   ['unpublish', '/unpublish', '停止局域网分享', []],
   // project-specific extras (not vanilla command names)
-  ['tpdim', '/tpdim <维度>', '直接前往某个维度', [RES(['overworld', 'nether', 'end'])]],
+  ['tpdim', '/tpdim <维度>', '直接前往某个维度（也可填数据包自定义维度，如 opusmc:aurora_hall）', [(g, a) => ({ res: ['overworld', 'nether', 'end'].concat(typeof DataPacks !== 'undefined' && DataPacks.dimensions ? Object.keys(DataPacks.dimensions) : []) })]],
   ['save', '/save', '立即保存世界', []],
 ];
 
@@ -1249,7 +1250,7 @@ function executeSuggest(g, ctx, depth) {
   const objectives = () => (g && g.scoreboard && g.scoreboard.objectives ? Object.keys(g.scoreboard.objectives) : []);
   const bossbars = () => (g && g.bossBars ? Object.keys(g.bossBars) : []);
   const functionIds = () => (typeof DataPacks !== 'undefined' && DataPacks.names ? DataPacks.names() : []);
-  const dims = () => ['minecraft:overworld', 'minecraft:the_end', 'minecraft:the_nether'];
+  const dims = () => ['minecraft:overworld', 'minecraft:the_end', 'minecraft:the_nether'].concat(typeof DataPacks !== 'undefined' && DataPacks.dimensions ? Object.keys(DataPacks.dimensions) : []);
   const entitySug = () => entityArgSuggest(g, ctx, usage);
 
   const DIMS = { kind: 'dead' };
@@ -2188,7 +2189,7 @@ function cloneSuggest(g, ctx) {
   if (idx === 0) return coordWithLiterals(g, ctx, 'pos', 0, ['from']);
   let base = 0;
   if (a[0] === 'from') {
-    if (idx === 1) return ctxRes(g, ctx, CMD_DIMS);
+    if (idx === 1) return ctxRes(g, ctx, CMD_ALL_DIMS());
     base = 2;
   }
   if (idx >= base && idx <= base + 2) return coordResult(g, 'pos', ctx, base);       // begin
@@ -2196,7 +2197,7 @@ function cloneSuggest(g, ctx) {
   const toIdx = base + 6;
   let destStart;
   if (a[toIdx] === 'to') {
-    if (idx === toIdx + 1) return ctxRes(g, ctx, CMD_DIMS);
+    if (idx === toIdx + 1) return ctxRes(g, ctx, CMD_ALL_DIMS());
     destStart = toIdx + 2;
     if (idx >= destStart && idx <= destStart + 2) return coordResult(g, 'pos', ctx, destStart);
   } else {

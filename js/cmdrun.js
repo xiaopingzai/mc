@@ -421,19 +421,32 @@ const CMD_RUN = {
     ctx.say(cap === 0 ? `已清除 ${cmdName(this, p)} 的 ${n} 个物品` : `已从 ${cmdName(this, p)} 移除 ${n} 个物品`);
   },
   tpdim(ctx, a) {
-    const d = { overworld: 'overworld', nether: 'nether', the_nether: 'nether', end: 'end', the_end: 'end' }[String(a[0] || '').replace(/^minecraft:/, '')];
-    if (!d) cmdFail('用法：/tpdim overworld|nether|end');
+    const d = exeDimLookup(a[0]);
+    if (!d) cmdFail('用法：/tpdim <维度>（overworld / nether / end，或数据包自定义维度如 opusmc:aurora_hall）');
     if (d === this.dim) { ctx.say('已经在这个维度里了', '#AAAAAA', true); return; }
     // 联机房间：全员同行 —— 客人请房主统一切，房主带着所有朋友一起过去
     if (this.p2pGuest) {
       const G = this.p2pGuest;
       if (G.state !== 'joined') cmdFail('还没有连上房间');
       const now = performance.now();
-      if (now - (G.lastDimReq || 0) > 2500) { G.lastDimReq = now; G.send({ t: 'dimreq', target: d }); ctx.say('已请房主切换到' + ({ overworld: '主世界', nether: '下界', end: '末地' }[d]), '#AAAAAA'); }
+      if (now - (G.lastDimReq || 0) > 2500) { G.lastDimReq = now; G.send({ t: 'dimreq', target: d }); ctx.say('已请房主切换到' + ((typeof DIM_CN !== 'undefined' && DIM_CN[d]) || d), '#AAAAAA'); }
       else ctx.say('正在切换维度，请稍候…', '#AAAAAA', true);
       return;
     }
     if (this.state !== 'play') cmdFail('正在切换维度，请稍候再试');
+    // 数据包自定义维度：直接切换，flat 维度把玩家放到地表上
+    if (d !== 'overworld' && d !== 'nether' && d !== 'end') {
+      const name = (typeof DIM_CN !== 'undefined' && DIM_CN[d]) || d;
+      ctx.say('正在进入' + name + '…', '#AAAAAA');
+      const p = this.player;
+      const place = () => {
+        const w = this.world;
+        if (w && w.flat) { p.pos[1] = w.flatTopY() + (w.minY || 0) + 1; p.prev = [...p.pos]; p.vel = [0, 0, 0]; p.fallDist = 0; }
+        else if (w) { const sy = w.surfaceY(Math.floor(p.pos[0]), Math.floor(p.pos[2])); if (sy > 0) { p.pos[1] = sy + 1; p.prev = [...p.pos]; p.vel = [0, 0, 0]; p.fallDist = 0; } }
+      };
+      this.changeDimension(d, [p.pos[0], p.pos[1], p.pos[2]], place);
+      return;
+    }
     if (d === 'end') { ctx.say('正在进入末地…', '#AAAAAA'); this.enterEndPortal(); return; }
     if (this.dim === 'end') { ctx.say('正在返回主世界…', '#AAAAAA'); this.leaveEnd(); return; }
     if (d === 'nether' || this.dim === 'nether') { ctx.say(d === 'nether' ? '正在进入下界…' : '正在返回主世界…', '#AAAAAA'); this.useNetherPortal(); return; }
@@ -760,6 +773,19 @@ const CMD_RUN = {
 };
 // ---- /execute 用到的原版辅助（26.4.1 ExecuteCommand）：数据路径、方块谓词、生物群系、高度图、物品/槽位、谓词、函数、秒表 ----
 const EXE_DIMS = { overworld: 'overworld', the_nether: 'nether', nether: 'nether', the_end: 'end', end: 'end' };
+// 维度名解析：原版三种 + 已启用数据包里的自定义维度（命名空间:名字）
+function exeDimLookup(raw) {
+  const s = String(raw == null ? '' : raw).trim().toLowerCase();
+  if (!s) return null;
+  const k = s.replace(/^minecraft:/, '');
+  if (EXE_DIMS[k]) return EXE_DIMS[k];
+  if (typeof DataPacks !== 'undefined' && DataPacks.dimensions) {
+    const dims = DataPacks.dimensions;
+    if (dims[s]) return s;
+    if (dims['minecraft:' + k]) return 'minecraft:' + k;
+  }
+  return null;
+}
 const EXE_HEIGHT_KINDS = ['motion_blocking', 'motion_blocking_no_leaves', 'ocean_floor', 'world_surface'];
 const EXE_STORE_TYPES = ['byte', 'short', 'int', 'long', 'float', 'double'];
 const EXE_RELATIONS = ['attacker', 'controller', 'leasher', 'origin', 'owner', 'passengers', 'target', 'vehicle'];
@@ -1093,7 +1119,7 @@ function exeLocCheck(g, c, pred) {
     const name = exeBiomeName(g, Math.floor(c.pos[0]), Math.floor(c.pos[2]));
     if (![].concat(pred.biomes).some((b) => exeBiomeMatchName(name, b))) return false;
   }
-  if (pred.dimension !== undefined) { const d = EXE_DIMS[stripNs(pred.dimension)]; if (d && d !== g.dim) return false; }
+  if (pred.dimension !== undefined) { const d = exeDimLookup(pred.dimension); if (d && d !== g.dim) return false; }
   return true;
 }
 function exeEntityProps(g, c, a) {
@@ -1373,11 +1399,11 @@ CMD_RUN.execute = function (ctx, a) {
         i = j0 + 3;
       }
     } else if (w === 'in') {
-      const d = EXE_DIMS[exeObjName(a[i + 1])];
-      if (!d) cmdFail('/execute in 需要维度名：overworld / the_nether / the_end');
+      const d = exeDimLookup(a[i + 1]);
+      if (!d) cmdFail('/execute in 需要维度名：overworld / the_nether / the_end，或数据包自定义维度如 opusmc:aurora_hall');
       if (!g.dimData || !g.dimData[d]) {
         // 这个维度的世界数据还没载入过：先异步载入，载入好了按同样的参数重跑整条 /execute
-        const cn = ({ overworld: '主世界', nether: '下界', end: '末地' }[d]);
+        const cn = ((typeof DIM_CN !== 'undefined' && DIM_CN[d]) || ({ overworld: '主世界', nether: '下界', end: '末地' }[d]) || d);
         if ((g._exeInLoading || {})[d]) cmdFail('正在载入' + cn + '，请稍候再试');
         (g._exeInLoading || (g._exeInLoading = {}))[d] = true;
         const requote = (t) => /\s/.test(t) ? '"' + String(t).replace(/"/g, '\\"') + '"' : t;
@@ -1472,8 +1498,8 @@ CMD_RUN.execute = function (ctx, a) {
         const xs = [a[i], a[i + 1], a[i + 2]]; i += 3;
         list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); const ok = g.world.isLoaded(p[0], p[2]) && p[1] >= 0 && p[1] < HEIGHT; return neg ? !ok : ok; });
       } else if (kind === 'dimension') {
-        const d = EXE_DIMS[exeObjName(a[i + 2])];
-        if (!d) cmdFail('/execute ' + w + ' dimension 需要维度名：overworld / the_nether / the_end');
+        const d = exeDimLookup(a[i + 2]);
+        if (!d) cmdFail('/execute ' + w + ' dimension 需要维度名：overworld / the_nether / the_end，或数据包自定义维度如 opusmc:aurora_hall');
         i += 3;
         const ok = d === g.dim;
         if (neg ? ok : !ok) list = [];

@@ -11160,7 +11160,7 @@ class Game {
     if (!(this.world && this.world.debugWorld)) this.guard('random ticks', () => this.world.randomTick(Math.floor(p.pos[0]), Math.floor(p.pos[2]), this.rng || (this.rng = RNG(12345))));
     this.guard('furnaces', () => this.tickFurnaces());
     if (this.ui.screen && this.ui.screen.stillValid) this.guard('screen', () => this.ui.screen.stillValid());
-    if (this.tickCount % 20 === 0 && !(this.world && this.world.debugWorld)) this.guard('spawning', () => { if (this.dim === 'overworld') this.spawnMobs(); else this.spawnMobsDim(); });
+    if (this.tickCount % 20 === 0 && !(this.world && this.world.debugWorld)) this.guard('spawning', () => { const eff = this.world && this.world.dimType && this.world.dimType.effects; if (this.dim === 'overworld' || eff === 'overworld') this.spawnMobs(); else this.spawnMobsDim(); });
     if (this.tutorial >= 0) {
       this.tutStat.moved += Math.hypot(p.pos[0] - p.prev[0], p.pos[2] - p.prev[2]);
       if (this.ui.screen instanceof ContainerScreen) this.tutStat.inv = true;
@@ -11382,7 +11382,7 @@ class Game {
   }
 
   // ---- time ---------------------------------------------------------------------------
-  dayTime() { return ((this.worldTime % 24000) + 24000) % 24000; }
+  dayTime() { const dt = this.world && this.world.dimType; if (dt && dt.fixedTime != null) return dt.fixedTime; return ((this.worldTime % 24000) + 24000) % 24000; }
   celestial() {
     const f0 = this.dayTime() / 24000 - 0.25;
     const f = f0 - Math.floor(f0);
@@ -12756,7 +12756,7 @@ class Game {
         w.setMeta(x, base, z, bm); w.setMeta(x, base + 1, z, bm | 8);
         Sound.door([x, y, z], !!(bm & 4)); p.swing(); this.flushMesh(); return;
       }
-      if (b.bed) { if (this.dim !== 'overworld') this.bedExplode(x, y, z); else this.trySleep(x, y, z); p.swing(); return; }
+      if (b.bed) { const bedOk = this.dim === 'overworld' || !!(this.world.dimType && this.world.dimType.bedWorks); if (!bedOk) this.bedExplode(x, y, z); else this.trySleep(x, y, z); p.swing(); return; }
       if (b.onUse === 'cushion') { this.sitCushion(x, y, z, b.id); p.swing(); return; }
       if (t.id === 176) { this.teleportEgg(x, y, z); p.swing(); return; }
       if (b.trapdoor) { w.setMeta(x, y, z, w.getMeta(x, y, z) ^ 4); Sound.door([x, y, z], true); p.swing(); this.flushMesh(); return; }
@@ -13312,7 +13312,8 @@ class Game {
     this.curFov = fov;
     const env = this.env(a);
     env.nightVision = nightVisionScale(p);
-    r.updateLightmap(env, this.dim);
+    const lmEff = this.world && this.world.dimType && this.world.dimType.effects;
+    r.updateLightmap(env, lmEff === 'the_nether' ? 'nether' : lmEff === 'the_end' ? 'end' : lmEff === 'overworld' ? 'overworld' : this.dim);
     // camera transform extras: hurt tilt, bobbing, shake, third person
     let camPos = eye;
     if (this.state === 'play' && this.perspective > 0) {

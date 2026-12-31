@@ -4472,6 +4472,7 @@ const CMD_STRUCTS = ['abandoned_camp', 'ancient_city', 'bastion_remnant', 'burie
   'village_desert', 'village_plains', 'village_savanna', 'village_snowy', 'village_taiga'];
 const CMD_PLAYERS = (g) => ['@s', '@p', '@a', ...(g && g.net ? [...g.net.players.values()].filter(Boolean).map((p) => p.name || p) : [])];
 const CMD_DIMS = ['overworld', 'the_nether', 'the_end'];
+const CMD_ALL_DIMS = () => CMD_DIMS.concat(typeof DataPacks !== 'undefined' && DataPacks.dimensions ? Object.keys(DataPacks.dimensions) : []);
 const CMD_TEMPLATE_IDS = [
   "abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_1","abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_2","abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_3","abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_4","abandoned_camp/camp/birch_forest/campsite_birch_forest_1","abandoned_camp/camp/birch_forest/campsite_birch_forest_2","abandoned_camp/camp/birch_forest/campsite_birch_forest_3","abandoned_camp/camp/birch_forest/campsite_birch_forest_4","abandoned_camp/camp/cherry_grove/campsite_cherry_grove_1","abandoned_camp/camp/cherry_grove/campsite_cherry_grove_2","abandoned_camp/camp/cherry_grove/campsite_cherry_grove_3","abandoned_camp/camp/cherry_grove/campsite_cherry_grove_4",
   "abandoned_camp/camp/dappled_forest/campsite_dappled_forest_1","abandoned_camp/camp/dappled_forest/campsite_dappled_forest_2","abandoned_camp/camp/dappled_forest/campsite_dappled_forest_3","abandoned_camp/camp/dappled_forest/campsite_dappled_forest_4","abandoned_camp/camp/default/campsite_default_barrel_1","abandoned_camp/camp/default/campsite_default_barrel_10","abandoned_camp/camp/default/campsite_default_barrel_11","abandoned_camp/camp/default/campsite_default_barrel_12","abandoned_camp/camp/default/campsite_default_barrel_13","abandoned_camp/camp/default/campsite_default_barrel_14","abandoned_camp/camp/default/campsite_default_barrel_15","abandoned_camp/camp/default/campsite_default_barrel_2",
@@ -5306,7 +5307,7 @@ const localSpecs = [
   ['publish', '/publish [允许作弊] [端口]', '对局域网开放世界', [['false', 'true'], NONE]],
   ['unpublish', '/unpublish', '停止局域网分享', []],
   // project-specific extras (not vanilla command names)
-  ['tpdim', '/tpdim <维度>', '直接前往某个维度', [RES(['overworld', 'nether', 'end'])]],
+  ['tpdim', '/tpdim <维度>', '直接前往某个维度（也可填数据包自定义维度，如 opusmc:aurora_hall）', [(g, a) => ({ res: ['overworld', 'nether', 'end'].concat(typeof DataPacks !== 'undefined' && DataPacks.dimensions ? Object.keys(DataPacks.dimensions) : []) })]],
   ['save', '/save', '立即保存世界', []],
 ];
 
@@ -5706,7 +5707,7 @@ function executeSuggest(g, ctx, depth) {
   const objectives = () => (g && g.scoreboard && g.scoreboard.objectives ? Object.keys(g.scoreboard.objectives) : []);
   const bossbars = () => (g && g.bossBars ? Object.keys(g.bossBars) : []);
   const functionIds = () => (typeof DataPacks !== 'undefined' && DataPacks.names ? DataPacks.names() : []);
-  const dims = () => ['minecraft:overworld', 'minecraft:the_end', 'minecraft:the_nether'];
+  const dims = () => ['minecraft:overworld', 'minecraft:the_end', 'minecraft:the_nether'].concat(typeof DataPacks !== 'undefined' && DataPacks.dimensions ? Object.keys(DataPacks.dimensions) : []);
   const entitySug = () => entityArgSuggest(g, ctx, usage);
 
   const DIMS = { kind: 'dead' };
@@ -6645,7 +6646,7 @@ function cloneSuggest(g, ctx) {
   if (idx === 0) return coordWithLiterals(g, ctx, 'pos', 0, ['from']);
   let base = 0;
   if (a[0] === 'from') {
-    if (idx === 1) return ctxRes(g, ctx, CMD_DIMS);
+    if (idx === 1) return ctxRes(g, ctx, CMD_ALL_DIMS());
     base = 2;
   }
   if (idx >= base && idx <= base + 2) return coordResult(g, 'pos', ctx, base);       // begin
@@ -6653,7 +6654,7 @@ function cloneSuggest(g, ctx) {
   const toIdx = base + 6;
   let destStart;
   if (a[toIdx] === 'to') {
-    if (idx === toIdx + 1) return ctxRes(g, ctx, CMD_DIMS);
+    if (idx === toIdx + 1) return ctxRes(g, ctx, CMD_ALL_DIMS());
     destStart = toIdx + 2;
     if (idx >= destStart && idx <= destStart + 2) return coordResult(g, 'pos', ctx, destStart);
   } else {
@@ -7491,13 +7492,19 @@ Game.prototype.makeWorld = function (dim) {
   w.listener = this;
   // 世界预设（原版 WorldPresets）：normal / flat / flat_all_dimensions / large_biomes / amplified /
   // single_biome_surface / debug_all_block_states，逐维度落到生成器上
-  const m = this.worldMeta || {};
-  const wt = m.worldType || (m.flat ? 'flat' : 'normal');
+  const base = this.worldMeta || {};
+  const cd = typeof DataPacks !== 'undefined' && DataPacks.dimensions ? DataPacks.dimensions[dim] : null;
+  const m = cd ? Object.assign({}, base, { customDimension: cd }) : base;
+  const wt = cd ? (cd.gen === 'flat' ? 'flat' : (cd.preset || 'normal')) : (base.worldType || (base.flat ? 'flat' : 'normal'));
+  if (cd) {
+    w.dimType = Object.assign({}, cd.typeDef || dpVanillaDimType('minecraft:overworld') || {});
+    w.hasSky = w.dimType.hasSkylight !== false;
+  }
   w.applyPreset(wt, m);
   // 新版超平坦底层对齐 1.18：内部 0 对应世界 -64，地表仍在世界 60；旧存档没有 flatBottom，保持原样
   if (w.flat && dim === 'overworld' && m.flatBottom === -64) w.minY = -64;
   w.experiments = m.experiments || {};
-  w.structures = !this.worldMeta || this.worldMeta.structures !== false;
+  w.structures = cd ? (cd.gen === 'noise' ? (!base || base.structures !== false) : !!cd.structures) : (!this.worldMeta || this.worldMeta.structures !== false);
   return w;
 };
 Game.prototype.dimStoreId = function (dim) { return dim === 'overworld' ? this.worldMeta.id : this.worldMeta.id + '~' + dim; };
@@ -7551,7 +7558,8 @@ Game.prototype.stashDim = function () {
 Game.prototype.changeDimension = async function (target, pos, place) {
   if (this.state !== 'play') return;
   this.state = 'switching';
-  const ls = new LoadingScreen(this, target === 'nether' ? '正在进入下界…' : target === 'end' ? '正在进入末地…' : '正在返回主世界…');
+  const cn = (typeof DIM_CN !== 'undefined' && DIM_CN[target]) || ({ nether: '下界', end: '末地', overworld: '主世界' }[target]) || target;
+  const ls = new LoadingScreen(this, target === 'overworld' ? '正在返回主世界…' : '正在进入' + cn + '…');
   ls.keepPointer = true;
   this.ui.open(ls);
   this.stashDim();
@@ -7632,7 +7640,10 @@ Game.prototype.restoreMob = function (m) {
 
 // ---- environment per dimension ----------------------------------------------------------------
 Game.prototype.dimEnv = function (env) {
-  if (this.dim === 'nether') {
+  // 数据包自定义维度用 dimension_type 的 effects 决定天空/雾/光照风格（原版：主世界 / 下界 / 末地）
+  const dt = this.world && this.world.dimType;
+  const eff = (dt && dt.effects) || (this.dim === 'nether' ? 'the_nether' : this.dim === 'end' ? 'the_end' : 'overworld');
+  if (eff === 'the_nether') {
     // vanilla nether wastes fog #330808; the nether is "foggy": 5% .. 50% of the view distance.
     // Gen-2 Nethers take the fog colour of the surrounding biomes (blended over nearby quarts like vanilla)
     let fog = [51 / 255, 8 / 255, 8 / 255];
@@ -7651,12 +7662,13 @@ Game.prototype.dimEnv = function (env) {
     }
     return Object.assign(env, { day: 0, fogColor: fog, skyColor: fog, starBright: 0, sunAlpha: 0, rain: 0, fogNear: R * 0.05, fogFar: Math.min(R, 192) * 0.5, ambient: [0.55, 0.42, 0.38], nightTint: [1, 1, 1], cloudColor: [0, 0, 0], sky: 'none' });
   }
-  if (this.dim === 'end') {
+  if (eff === 'the_end') {
     // vanilla end fog: #A080A0 x 0.15, normal terrain fog band
     const fog = [160 / 255 * 0.15, 128 / 255 * 0.15, 160 / 255 * 0.15], R = this.renderer.renderDist * 16;
     return Object.assign(env, { day: 0, fogColor: fog, skyColor: fog, starBright: 0, sunAlpha: 0, rain: 0, fogNear: R - clamp(R / 10, 4, 64), fogFar: R, ambient: [0.36, 0.33, 0.4], nightTint: [1, 1, 1], cloudColor: [0, 0, 0], sky: 'end' });
   }
-  env.ambient = [0.03 + 0.11 * this.renderer.gamma, 0.03 + 0.11 * this.renderer.gamma, 0.03 + 0.11 * this.renderer.gamma];
+  const al = dt ? (dt.ambientLight || 0) : 0;
+  env.ambient = [0.03 + 0.11 * this.renderer.gamma + al, 0.03 + 0.11 * this.renderer.gamma + al, 0.03 + 0.11 * this.renderer.gamma + al];
   env.sky = 'overworld';
   return env;
 };
@@ -8147,9 +8159,10 @@ Game.prototype.tickSpawners = function () {
 Game.prototype.spawnMobsDim = function () {
   const p = this.player, w = this.world;
   if (this.difficulty === 0) return;
+  const eff = (w.dimType && w.dimType.effects) || (this.dim === 'end' ? 'the_end' : this.dim === 'nether' ? 'the_nether' : 'overworld');
   if (this.dim === 'nether' && w.gen2 && this.spawnNetherV) return this.spawnNetherV();
   const hostiles = this.entities.filter(e => e instanceof Mob && e.T.hostile).length;
-  if (this.dim === 'end') {
+  if (eff === 'the_end') {
     if (hostiles >= 24) return;
     // 原版末地外岛会持续在实心末地石表面刷末影人：多试几个落点（含玩家附近 6~48 格），
     // 避开紫颂树/建筑顶和虚空，保证小岛上也能正常刷出，而不是落在海量虚空采样里被直接丢弃。
@@ -8172,7 +8185,7 @@ Game.prototype.spawnMobsDim = function () {
     }
     return;
   }
-  if (this.dim !== 'nether' || hostiles >= 24) return;
+  if (eff !== 'the_nether' || hostiles >= 24) return;
   for (let attempt = 0; attempt < 2; attempt++) {
     const a = Math.random() * Math.PI * 2, d = 20 + Math.random() * 40;
     const x = Math.floor(p.pos[0] + Math.sin(a) * d), z = Math.floor(p.pos[2] + Math.cos(a) * d);
@@ -23440,19 +23453,32 @@ const CMD_RUN = {
     ctx.say(cap === 0 ? `已清除 ${cmdName(this, p)} 的 ${n} 个物品` : `已从 ${cmdName(this, p)} 移除 ${n} 个物品`);
   },
   tpdim(ctx, a) {
-    const d = { overworld: 'overworld', nether: 'nether', the_nether: 'nether', end: 'end', the_end: 'end' }[String(a[0] || '').replace(/^minecraft:/, '')];
-    if (!d) cmdFail('用法：/tpdim overworld|nether|end');
+    const d = exeDimLookup(a[0]);
+    if (!d) cmdFail('用法：/tpdim <维度>（overworld / nether / end，或数据包自定义维度如 opusmc:aurora_hall）');
     if (d === this.dim) { ctx.say('已经在这个维度里了', '#AAAAAA', true); return; }
     // 联机房间：全员同行 —— 客人请房主统一切，房主带着所有朋友一起过去
     if (this.p2pGuest) {
       const G = this.p2pGuest;
       if (G.state !== 'joined') cmdFail('还没有连上房间');
       const now = performance.now();
-      if (now - (G.lastDimReq || 0) > 2500) { G.lastDimReq = now; G.send({ t: 'dimreq', target: d }); ctx.say('已请房主切换到' + ({ overworld: '主世界', nether: '下界', end: '末地' }[d]), '#AAAAAA'); }
+      if (now - (G.lastDimReq || 0) > 2500) { G.lastDimReq = now; G.send({ t: 'dimreq', target: d }); ctx.say('已请房主切换到' + ((typeof DIM_CN !== 'undefined' && DIM_CN[d]) || d), '#AAAAAA'); }
       else ctx.say('正在切换维度，请稍候…', '#AAAAAA', true);
       return;
     }
     if (this.state !== 'play') cmdFail('正在切换维度，请稍候再试');
+    // 数据包自定义维度：直接切换，flat 维度把玩家放到地表上
+    if (d !== 'overworld' && d !== 'nether' && d !== 'end') {
+      const name = (typeof DIM_CN !== 'undefined' && DIM_CN[d]) || d;
+      ctx.say('正在进入' + name + '…', '#AAAAAA');
+      const p = this.player;
+      const place = () => {
+        const w = this.world;
+        if (w && w.flat) { p.pos[1] = w.flatTopY() + (w.minY || 0) + 1; p.prev = [...p.pos]; p.vel = [0, 0, 0]; p.fallDist = 0; }
+        else if (w) { const sy = w.surfaceY(Math.floor(p.pos[0]), Math.floor(p.pos[2])); if (sy > 0) { p.pos[1] = sy + 1; p.prev = [...p.pos]; p.vel = [0, 0, 0]; p.fallDist = 0; } }
+      };
+      this.changeDimension(d, [p.pos[0], p.pos[1], p.pos[2]], place);
+      return;
+    }
     if (d === 'end') { ctx.say('正在进入末地…', '#AAAAAA'); this.enterEndPortal(); return; }
     if (this.dim === 'end') { ctx.say('正在返回主世界…', '#AAAAAA'); this.leaveEnd(); return; }
     if (d === 'nether' || this.dim === 'nether') { ctx.say(d === 'nether' ? '正在进入下界…' : '正在返回主世界…', '#AAAAAA'); this.useNetherPortal(); return; }
@@ -23779,6 +23805,19 @@ const CMD_RUN = {
 };
 // ---- /execute 用到的原版辅助（26.4.1 ExecuteCommand）：数据路径、方块谓词、生物群系、高度图、物品/槽位、谓词、函数、秒表 ----
 const EXE_DIMS = { overworld: 'overworld', the_nether: 'nether', nether: 'nether', the_end: 'end', end: 'end' };
+// 维度名解析：原版三种 + 已启用数据包里的自定义维度（命名空间:名字）
+function exeDimLookup(raw) {
+  const s = String(raw == null ? '' : raw).trim().toLowerCase();
+  if (!s) return null;
+  const k = s.replace(/^minecraft:/, '');
+  if (EXE_DIMS[k]) return EXE_DIMS[k];
+  if (typeof DataPacks !== 'undefined' && DataPacks.dimensions) {
+    const dims = DataPacks.dimensions;
+    if (dims[s]) return s;
+    if (dims['minecraft:' + k]) return 'minecraft:' + k;
+  }
+  return null;
+}
 const EXE_HEIGHT_KINDS = ['motion_blocking', 'motion_blocking_no_leaves', 'ocean_floor', 'world_surface'];
 const EXE_STORE_TYPES = ['byte', 'short', 'int', 'long', 'float', 'double'];
 const EXE_RELATIONS = ['attacker', 'controller', 'leasher', 'origin', 'owner', 'passengers', 'target', 'vehicle'];
@@ -24112,7 +24151,7 @@ function exeLocCheck(g, c, pred) {
     const name = exeBiomeName(g, Math.floor(c.pos[0]), Math.floor(c.pos[2]));
     if (![].concat(pred.biomes).some((b) => exeBiomeMatchName(name, b))) return false;
   }
-  if (pred.dimension !== undefined) { const d = EXE_DIMS[stripNs(pred.dimension)]; if (d && d !== g.dim) return false; }
+  if (pred.dimension !== undefined) { const d = exeDimLookup(pred.dimension); if (d && d !== g.dim) return false; }
   return true;
 }
 function exeEntityProps(g, c, a) {
@@ -24392,11 +24431,11 @@ CMD_RUN.execute = function (ctx, a) {
         i = j0 + 3;
       }
     } else if (w === 'in') {
-      const d = EXE_DIMS[exeObjName(a[i + 1])];
-      if (!d) cmdFail('/execute in 需要维度名：overworld / the_nether / the_end');
+      const d = exeDimLookup(a[i + 1]);
+      if (!d) cmdFail('/execute in 需要维度名：overworld / the_nether / the_end，或数据包自定义维度如 opusmc:aurora_hall');
       if (!g.dimData || !g.dimData[d]) {
         // 这个维度的世界数据还没载入过：先异步载入，载入好了按同样的参数重跑整条 /execute
-        const cn = ({ overworld: '主世界', nether: '下界', end: '末地' }[d]);
+        const cn = ((typeof DIM_CN !== 'undefined' && DIM_CN[d]) || ({ overworld: '主世界', nether: '下界', end: '末地' }[d]) || d);
         if ((g._exeInLoading || {})[d]) cmdFail('正在载入' + cn + '，请稍候再试');
         (g._exeInLoading || (g._exeInLoading = {}))[d] = true;
         const requote = (t) => /\s/.test(t) ? '"' + String(t).replace(/"/g, '\\"') + '"' : t;
@@ -24491,8 +24530,8 @@ CMD_RUN.execute = function (ctx, a) {
         const xs = [a[i], a[i + 1], a[i + 2]]; i += 3;
         list = list.filter((c) => { const p = cmdBlockPos(bctx(c), xs[0], xs[1], xs[2]); const ok = g.world.isLoaded(p[0], p[2]) && p[1] >= 0 && p[1] < HEIGHT; return neg ? !ok : ok; });
       } else if (kind === 'dimension') {
-        const d = EXE_DIMS[exeObjName(a[i + 2])];
-        if (!d) cmdFail('/execute ' + w + ' dimension 需要维度名：overworld / the_nether / the_end');
+        const d = exeDimLookup(a[i + 2]);
+        if (!d) cmdFail('/execute ' + w + ' dimension 需要维度名：overworld / the_nether / the_end，或数据包自定义维度如 opusmc:aurora_hall');
         i += 3;
         const ok = d === g.dim;
         if (neg ? ok : !ok) list = [];
@@ -29718,8 +29757,11 @@ const Tr = {
 //   data/<ns>/enchantment/*.json   自定义附魔：/enchant 可用，damage 效果参与近战伤害
 //   data/<ns>/damage_type/*.json   伤害类型：/damage 的自定义类型，带自己的死亡提示
 //   data/<ns>/worldgen/flat_level_generator_preset/*.json  超平坦预设：创建世界 → 超平坦自定义里可选
-//   data/<ns>/worldgen/biome/*.json  自定义生物群系：颜色（天空/雾/水/草/树叶）与温度，可用于超平坦与超平坦预设
-// 其它世界生成（自定义维度、噪声设置、自定义特征）仍不支持：网页版的生成器不认这些设置。
+//   data/<ns>/worldgen/biome/*.json  自定义生物群系：颜色（天空/雾/水/草/树叶）与温度，可用于超平坦、超平坦预设与自定义维度
+//   data/<ns>/dimension/*.json       自定义维度：flat 生成器（任意层/群系）或主世界类 noise（overworld / large_biomes / amplified）
+//   data/<ns>/dimension_type/*.json  维度类型：effects（主世界 / 下界 / 末地天空与雾）、fixed_time、ambient_light 等
+//    用 /tpdim <命名空间:名字> 或 /execute in <命名空间:名字> run tp @s ~ ~ ~ 进入；主世界世界创建时不会自动加载自定义维度
+// 其它世界生成（自定义噪声设置、自定义特征）仍不支持。
 // 包存在 localStorage（配方/函数/战利品表/进度/谓词/注册表），结构二进制存在 IndexedDB（localStorage 放不下）。
 // 对所有存档生效。
 // ---------------------------------------------------------------------------
@@ -29940,7 +29982,66 @@ function dpFlatPreset(obj, key) {
   if (!layers.length) return null;
   const biome = flatBiomeId(s.biome || 'plains');
   return { key, name: dpText(obj.display, key.split(':').pop()), layers, biome,
-    opts: { lakes: !!(s.lakes || s.lava_lakes === undefined && s.lakes), lavaLakes: !!(s.lavaLakes || s.lava_lakes), vegetation: s.vegetation !== false, dungeons: !!s.dungeons, bonus: !!(s.bonus || s.bonus_chest) } };
+    opts: { lakes: !!(s.lakes || s.lava_lakes === undefined && s.lakes), lavaLakes: !!(s.lavaLakes || s.lava_lakes), vegetation: s.features !== undefined ? !!s.features : s.vegetation !== false, dungeons: !!s.dungeons, bonus: !!(s.bonus || s.bonus_chest) } };
+}
+
+// ---- 数据包自定义维度（data/<ns>/dimension/*.json + dimension_type/*.json） ----
+// 生成的方块地形只支持两类：minecraft:flat（与原版超平坦设置相同），以及主世界类的 minecraft:noise
+// （settings 只能引用原版的 overworld / large_biomes / amplified；自定义 noise_settings 不支持）。
+function dpNormId(v) {
+  const s = String(v == null ? '' : v).trim().toLowerCase();
+  return s ? (s.indexOf(':') > 0 ? s : 'minecraft:' + s) : '';
+}
+// 原版内置维度类型（effects 决定天空/雾/光照风格）
+function dpVanillaDimType(id) {
+  const k = dpNormId(id);
+  if (k !== 'minecraft:overworld' && k !== 'minecraft:the_nether' && k !== 'minecraft:the_end') return null;
+  const nether = k === 'minecraft:the_nether', end = k === 'minecraft:the_end';
+  return { key: k, name: nether ? '下界' : end ? '末地' : '主世界', effects: nether ? 'the_nether' : end ? 'the_end' : 'overworld',
+    natural: k === 'minecraft:overworld', ambientLight: nether ? 0.1 : 0, fixedTime: nether ? 18000 : end ? 6000 : null,
+    hasSkylight: k === 'minecraft:overworld', bedWorks: k === 'minecraft:overworld', coordinateScale: nether ? 8 : 1 };
+}
+function dpDimensionType(obj, key) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const effRaw = dpStrip(String(obj.effects || 'overworld')).toLowerCase();
+  const effects = effRaw === 'the_nether' ? 'the_nether' : effRaw === 'the_end' ? 'the_end' : 'overworld';
+  const num = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+  return {
+    key, name: dpText(obj.display || obj.name, key.split(':').pop()),
+    effects, natural: obj.natural !== false,
+    ambientLight: Math.max(0, Math.min(1, num(obj.ambient_light, 0))),
+    fixedTime: obj.fixed_time != null && Number.isFinite(Number(obj.fixed_time)) ? (((Math.trunc(Number(obj.fixed_time)) % 24000) + 24000) % 24000) : null,
+    hasSkylight: obj.has_skylight !== false,
+    bedWorks: effects === 'overworld' && obj.bed_works !== false,
+    coordinateScale: num(obj.coordinate_scale, 1) || 1,
+  };
+}
+// 返回 { error } 表示不支持的原因（调用方计入 unsupported）
+function dpDimension(obj, key) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { error: 'JSON 不是对象' };
+  const gen = obj.generator && typeof obj.generator === 'object' ? obj.generator : {};
+  const gt = dpStrip(String(gen.type || 'minecraft:noise')).toLowerCase();
+  const base = { key, name: dpText(obj.display, key.split(':').pop()), type: dpNormId(obj.type) || 'minecraft:overworld' };
+  if (gt === 'flat') {
+    const s = gen.settings && typeof gen.settings === 'object' ? gen.settings : {};
+    // 原版 FlatLevelGeneratorSettings 的层与群系（若 settings 直接是层对象也认）
+    const pr = dpFlatPreset({ settings: Object.assign({ biome: 'minecraft:plains' }, s) }, key);
+    if (!pr) return { error: '没有可用的层' };
+    const layers = (s.layers || []).filter((l) => l && BID[dpStrip(typeof l.block === 'string' ? l.block : '')] !== undefined);
+    // structure_overrides：空数组或没写 = 不生成结构；写了内容才启用超平坦结构（本引擎只有村庄/前哨站/要塞）
+    const structures = Array.isArray(s.structure_overrides) && s.structure_overrides.length > 0;
+    return Object.assign(base, { gen: 'flat', layers: pr.layers, biome: pr.biome, opts: pr.opts, structures });
+  }
+  if (gt === 'noise') {
+    const settings = dpStrip(String(gen.settings || '')).toLowerCase();
+    const preset = { overworld: 'normal', large_biomes: 'large_biomes', amplified: 'amplified' }[settings];
+    if (!preset) return { error: '噪声设置 ' + (gen.settings || '（没写）') + ' 不支持（只支持 minecraft:overworld / large_biomes / amplified）' };
+    const bs = gen.biome_source && typeof gen.biome_source === 'object' ? gen.biome_source : {};
+    let biome = null;
+    if (dpStrip(String(bs.type || '')) === 'fixed' && typeof bs.biome === 'string') biome = dpNormId(bs.biome);
+    return Object.assign(base, { gen: 'noise', preset, biome, structures: false });
+  }
+  return { error: '生成器 ' + (gen.type || '（没写）') + ' 不支持（只支持 minecraft:flat 与主世界类 minecraft:noise）' };
 }
 
 // ---- zip：读出所有 json / mcfunction 的文本（中央目录，deflate 用浏览器的 DecompressionStream，老设备退回纯 JS 解压）
@@ -30048,7 +30149,7 @@ const DataPacks = {
       const j = raw ? JSON.parse(raw) : null;
       this.packs = j && Array.isArray(j.packs) ? j.packs : [];
     } catch (e) { this.packs = []; }
-    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.blockTags) p.blockTags = {}; if (!p.raw) p.raw = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.itemMods) p.itemMods = {}; if (!p.enchants) p.enchants = {}; if (!p.damageTypes) p.damageTypes = {}; if (!p.flatPresets) p.flatPresets = {}; if (!p.biomes) p.biomes = {}; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
+    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.blockTags) p.blockTags = {}; if (!p.raw) p.raw = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.itemMods) p.itemMods = {}; if (!p.enchants) p.enchants = {}; if (!p.damageTypes) p.damageTypes = {}; if (!p.flatPresets) p.flatPresets = {}; if (!p.biomes) p.biomes = {}; if (!p.dimensions) p.dimensions = {}; if (!p.dimTypes) p.dimTypes = {}; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
     return this.packs.length;
   },
   save() {
@@ -30064,8 +30165,8 @@ const DataPacks = {
   async addZip(buf, filename) {
     const files = await dpUnzip(buf);
     const name = String(filename || '数据包').replace(/\.zip$/i, '').slice(0, 60);
-    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [], itemMods: {}, enchants: {}, damageTypes: {}, flatPresets: {}, biomes: {},
-      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, itemModifiers: 0, enchantments: 0, damageTypes: 0, worldPresets: 0, biomes: 0, skipped: 0, unsupported: {} } };
+    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [], itemMods: {}, enchants: {}, damageTypes: {}, flatPresets: {}, biomes: {}, dimensions: {}, dimTypes: {},
+      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, itemModifiers: 0, enchantments: 0, damageTypes: 0, worldPresets: 0, biomes: 0, dimensions: 0, dimensionTypes: 0, skipped: 0, unsupported: {} } };
     const bad = (k) => { pack.stats.unsupported[k] = (pack.stats.unsupported[k] || 0) + 1; };
     const bins = []
     for (const [path, ent] of files) {
@@ -30085,6 +30186,8 @@ const DataPacks = {
       const dmg = rest.match(/^damage_types?\/(.+)\.json$/i);
       const flat = rest.match(/^worldgen\/flat_level_generator_presets?\/(.+)\.json$/i);
       const cbiome = rest.match(/^worldgen\/biome\/(.+)\.json$/i);
+      const cdim = rest.match(/^dimensions?\/(.+)\.json$/i);
+      const cdimType = rest.match(/^dimension_types?\/(.+)\.json$/i);
       const text = ent && ent.text;
       if (recipe) {
         let obj = null;
@@ -30171,6 +30274,18 @@ const DataPacks = {
         const cb = dpCustomBiome(obj, ns + ':' + cbiome[1]);
         if (cb) { pack.biomes[cb.key] = cb; pack.stats.biomes = (pack.stats.biomes || 0) + 1; pack.raw['data/' + ns + '/worldgen/biome/' + cbiome[1] + '.json'] = text; }
         else { pack.stats.skipped++; bad('自定义群系（JSON 不是对象）'); }
+      } else if (cdimType) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const dt = dpDimensionType(obj, ns + ':' + cdimType[1]);
+        if (dt) { pack.dimTypes[dt.key] = dt; pack.stats.dimensionTypes++; pack.raw['data/' + ns + '/dimension_type/' + cdimType[1] + '.json'] = text; }
+        else { pack.stats.skipped++; bad('维度类型（JSON 不是对象）'); }
+      } else if (cdim) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const cd = dpDimension(obj, ns + ':' + cdim[1]);
+        if (cd && !cd.error) { pack.dimensions[cd.key] = cd; pack.stats.dimensions++; pack.raw['data/' + ns + '/dimension/' + cdim[1] + '.json'] = text; }
+        else { pack.stats.skipped++; bad('自定义维度（' + ((cd && cd.error) || '认不出') + '）'); }
       } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
         bad(rest.split('/')[0]);
       }
@@ -30259,14 +30374,16 @@ const DataPacks = {
     this.blockTags = {};
     for (const p of this.enabled()) for (const t in p.blockTags) this.blockTags[t] = p.blockTags[t].slice();
     if (typeof self !== 'undefined') self.__chainTagDirty = true;
-    // 注册表：物品修改器 / 自定义附魔 / 伤害类型 / 超平坦预设 / 自定义群系
-    this.itemModifiers = {}; this.enchants = {}; this.damageTypes = {}; this.flatPresets = {}; this.customBiomes = {};
+    // 注册表：物品修改器 / 自定义附魔 / 伤害类型 / 超平坦预设 / 自定义群系 / 自定义维度与维度类型
+    this.itemModifiers = {}; this.enchants = {}; this.damageTypes = {}; this.flatPresets = {}; this.customBiomes = {}; this.dimensions = {}; this.dimTypes = {};
     for (const p of this.enabled()) {
       Object.assign(this.itemModifiers, p.itemMods || {});
       Object.assign(this.enchants, p.enchants || {});
       Object.assign(this.damageTypes, p.damageTypes || {});
       Object.assign(this.flatPresets, p.flatPresets || {});
       for (const k in (p.biomes || {})) this.customBiomes[k] = p.biomes[k];
+      Object.assign(this.dimTypes, p.dimTypes || {});
+      for (const k in (p.dimensions || {})) this.dimensions[k] = Object.assign({}, p.dimensions[k]);
     }
     // 自定义群系分到固定的运行期群系 ID（160 起，最多 64 个）：超平坦区块用它存进 biome 数组，
     // 水色 / 温度查全局 BIOME_WATER、BIOME_TEMP，F3 群系名查 BIOMES。
@@ -30281,6 +30398,22 @@ const DataPacks = {
         if (typeof BIOME_TEMP !== 'undefined') BIOME_TEMP[id] = b.temp;
       }
     }
+    // 自定义维度：解析它的维度类型（自定义 dimension_type 或原版三种），并把中文名挂到维度显示表
+    for (const k in this.dimensions) {
+      const d = this.dimensions[k];
+      d.typeDef = this.dimTypes[d.type] || dpVanillaDimType(d.type) || dpVanillaDimType('minecraft:overworld');
+      // flat 维度的群系：数据包自定义群系原样保留；原版的 minecraft:xxx 转成本引擎超平坦群系
+      if (d.gen === 'flat' && d.biome && !this.customBiomes[d.biome]) d.biome = flatBiomeId(dpStrip(d.biome));
+    }
+    if (typeof DIM_CN !== 'undefined') {
+      for (const k of this._dimCnKeys || []) { delete DIM_CN[k]; if (typeof SM_DIM_CN !== 'undefined') delete SM_DIM_CN[k]; if (typeof XW_DIM_CN !== 'undefined') delete XW_DIM_CN[k]; }
+      this._dimCnKeys = [];
+      for (const k in this.dimensions) {
+        const d = this.dimensions[k], nm = d.name || (d.typeDef && d.typeDef.name) || k;
+        DIM_CN[k] = nm; if (typeof SM_DIM_CN !== 'undefined') SM_DIM_CN[k] = nm; if (typeof XW_DIM_CN !== 'undefined') XW_DIM_CN[k] = nm;
+        this._dimCnKeys.push(k);
+      }
+    }
     this.installEnchants();
     // 战利品表 / 进度 / 谓词：由各自的模块按启用包重建（停用的包立刻失效）
     try { if (typeof DPStruct !== 'undefined') DPStruct.warm(this); } catch (e) { /* dpstruct.js not loaded yet */ }
@@ -30288,7 +30421,7 @@ const DataPacks = {
     try { if (typeof DPAdv !== 'undefined') DPAdv.apply(this); } catch (e) { if (!e || !/before initialization/.test(String(e.message))) console.warn('[数据包] 进度', e); }
     const sum = (k) => this.enabled().reduce((n, p) => n + ((p.stats && p.stats[k]) || 0), 0);
     return { recipes: sum('recipes'), functions: sum('functions'), structures: sum('structures'), loot: sum('loot'), advancements: sum('advancements'), predicates: sum('predicates'),
-      itemModifiers: sum('itemModifiers'), enchantments: sum('enchantments'), damageTypes: sum('damageTypes'), worldPresets: sum('worldPresets'), biomes: sum('biomes') };
+      itemModifiers: sum('itemModifiers'), enchantments: sum('enchantments'), damageTypes: sum('damageTypes'), worldPresets: sum('worldPresets'), biomes: sum('biomes'), dimensions: sum('dimensions'), dimensionTypes: sum('dimensionTypes') };
   },
 
   // 把启用的自定义附魔挂进 ENCH（/enchant、铁砧、提示框都走这一张表）
@@ -30447,7 +30580,7 @@ class DataPacksScreen extends MenuScreen {
       this.busy = '';
       this.say('已导入「' + pack.name + '」：配方 ' + st.recipes + '、函数 ' + st.functions + '、物品标签 ' + st.tags + '、方块标签 ' + (st.blockTags || 0) +
         (st.itemModifiers ? '、物品修改器 ' + st.itemModifiers : '') + (st.enchantments ? '、附魔 ' + st.enchantments : '') +
-        (st.damageTypes ? '、伤害类型 ' + st.damageTypes : '') + (st.worldPresets ? '、超平坦预设 ' + st.worldPresets : '') + (st.biomes ? '、自定义群系 ' + st.biomes : '') +
+        (st.damageTypes ? '、伤害类型 ' + st.damageTypes : '') + (st.worldPresets ? '、超平坦预设 ' + st.worldPresets : '') + (st.biomes ? '、自定义群系 ' + st.biomes : '') + (st.dimensions ? '、自定义维度 ' + st.dimensions : '') +
         (st.skipped ? '，跳过 ' + st.skipped + ' 条认不出的' : '') + (skip ? '；不支持的内容：' + skip : ''));
       this.game.ui.message('已导入数据包「' + pack.name + '」', '#55FF55');
     } catch (e) {
@@ -30473,10 +30606,16 @@ class DataPacksScreen extends MenuScreen {
         attributes: { 'minecraft:visual/sky_color': '#5b2a86', 'minecraft:visual/fog_color': '#b06cff', 'minecraft:visual/water_fog_color': '#0b3f7a' } });
       add('data/opusmc/worldgen/flat_level_generator_preset/aurora_flat.json', { display: '极光草甸（示例）',
         settings: { biome: 'opusmc:aurora_glow', layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:dirt', height: 2 }, { block: 'minecraft:grass_block', height: 1 }] } });
+      add('data/opusmc/dimension_type/aurora_type.json', { display: '极光维度', effects: 'minecraft:overworld', ambient_light: 0.04, fixed_time: 6000, has_skylight: true, natural: true, bed_works: true });
+      add('data/opusmc/dimension/aurora_hall.json', { display: '极光大厅', type: 'opusmc:aurora_type',
+        generator: { type: 'minecraft:flat', settings: { biome: 'opusmc:aurora_glow', lakes: false, features: false, layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:dirt', height: 2 }, { block: 'minecraft:grass_block', height: 1 }] } } });
+      add('data/opusmc/dimension_type/ember_type.json', { display: '余烬维度', effects: 'minecraft:the_nether', ambient_light: 0.1, fixed_time: 18000, has_skylight: false, natural: false });
+      add('data/opusmc/dimension/ember_hall.json', { display: '余烬大厅', type: 'opusmc:ember_type',
+        generator: { type: 'minecraft:flat', settings: { biome: 'minecraft:nether_wastes', features: false, layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:netherrack', height: 3 }] } } });
       const zip = dpZip(files);
       const pack = await DataPacks.addZip(zip.buffer, '示例数据包');
       this.busy = '';
-      this.say('已生成「' + pack.name + '」：试试 9 个煤炭合成钻石、/function opusmc:hello、/loot give @p loot opusmc:gift；创建超平坦世界时群系选「极光草甸」或预设选「极光草甸（示例）」');
+      this.say('已生成「' + pack.name + '」：试试 9 个煤炭合成钻石、/function opusmc:hello、/loot give @p loot opusmc:gift；创建超平坦世界时群系选「极光草甸」，或用 /tpdim opusmc:aurora_hall、/tpdim opusmc:ember_hall 进入两个自定义维度');
       this.game.ui.message('示例数据包已导入，进度里能看到「示例包已生效」', '#55FF55');
     } catch (e) {
       this.busy = '';
@@ -30486,8 +30625,8 @@ class DataPacksScreen extends MenuScreen {
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, W = this.listW, x0 = this.listX, nar = this.narrowUI, compact = this.compactUI;
     this.rows = []; this.del = [];
-    const tipTxt = compact ? '支持：配方、函数、标签、结构、战利品表、进度、谓词、超平坦预设、自定义群系；点包名看内容'
-      : '支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词、超平坦预设、自定义群系（超平坦可用）；点包名看内容、导出 zip';
+    const tipTxt = compact ? '支持：配方、函数、标签、结构、战利品表、进度、谓词、超平坦预设、自定义群系、自定义维度；点包名看内容'
+      : '支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词、超平坦预设、自定义群系、自定义维度（flat / 主世界类噪声）；点包名看内容、导出 zip';
     let head = [];
     if (this.busy) head = [[this.busy, '#FFFF55']];
     else if (this.note) head = (typeof fbWrap === 'function' ? fbWrap(this.note, W - 4, 2) : [this.note]).slice(0, 2).map((t) => [t, this.noteColor]);
@@ -30501,7 +30640,7 @@ class DataPacksScreen extends MenuScreen {
     if (!DataPacks.packs.length) {
       Font.center(c, '还没有数据包', cx, this.listTop + 18, '#A0A0A0');
       Font.center(c, fitText('点「导入 zip…」选一个原版或社区数据包', W), cx, this.listTop + 32, '#707070');
-      Font.center(c, fitText('世界生成支持超平坦预设与自定义群系，维度/噪声/特征不支持', W), cx, this.listTop + 46, '#606060');
+      Font.center(c, fitText('世界生成支持超平坦预设、自定义群系与自定义维度（flat / 主世界类噪声），维度的自定义噪声设置与特征不支持', W), cx, this.listTop + 46, '#606060');
     } else {
       let y = this.listTop;
       const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);
@@ -30517,7 +30656,7 @@ class DataPacksScreen extends MenuScreen {
         Font.draw(c, fitText(p.name, W - 56), x0 + 22, y + l0, on ? '#FFFFFF' : '#A0A0A0');
         const st = p.stats || {};
         const bits = [];
-        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设'], ['biomes', '自定义群系']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '预设'], ['biomes', '群系'], ['dimensions', '维度']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
         if (st.skipped) bits.push('跳过 ' + st.skipped);
         Font.draw(c, fitText(bits.length ? bits.join(' · ') : '没有可用的内容', W - 36), x0 + 22, y + l1, '#808080');
         const uns = Object.keys(st.unsupported || {});
@@ -30693,7 +30832,7 @@ class PackDetailScreen extends MenuScreen {
     const c = ui.ctx, cx = ui.w / 2, W = Math.min(440, ui.w - 24), x0 = Math.round((ui.w - W) / 2);
     const st = this.pack.stats || {};
     const bits = [];
-    for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+    for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设'], ['biomes', '自定义群系'], ['dimensions', '维度']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
     Font.center(c, fitText(bits.join(' · ') || '这个包没有导入到内容', W - 4), cx, 26, '#A0A0A0');
     let y = this.listTop;
     const maxScroll = Math.max(0, this.list.length - this.visible);
@@ -32165,7 +32304,7 @@ DataPacks.boot();
         const st = pack.stats || {};
         this.busy = '';
         this.say('已保存并启用「' + DEV.name + '」：配方 ' + (st.recipes || 0) + '、方块标签 ' + (st.blockTags || 0) + '、函数 ' + (st.functions || 0) +
-          '、物品修改器 ' + (st.itemModifiers || 0) + '、附魔 ' + (st.enchantments || 0) + '、伤害类型 ' + (st.damageTypes || 0) + '、超平坦预设 ' + (st.worldPresets || 0) + '、自定义群系 ' + (st.biomes || 0));
+          '、物品修改器 ' + (st.itemModifiers || 0) + '、附魔 ' + (st.enchantments || 0) + '、伤害类型 ' + (st.damageTypes || 0) + '、超平坦预设 ' + (st.worldPresets || 0) + '、自定义群系 ' + (st.biomes || 0) + '、自定义维度 ' + (st.dimensions || 0));
         this.game.ui.message('数据包「' + DEV.name + '」已生效', '#55FF55');
       } catch (e) {
         this.busy = '';

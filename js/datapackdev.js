@@ -1442,7 +1442,7 @@
         const st = pack.stats || {};
         this.busy = '';
         this.say('已保存并启用「' + DEV.name + '」：配方 ' + (st.recipes || 0) + '、方块标签 ' + (st.blockTags || 0) + '、函数 ' + (st.functions || 0) +
-          '、物品修改器 ' + (st.itemModifiers || 0) + '、附魔 ' + (st.enchantments || 0) + '、伤害类型 ' + (st.damageTypes || 0) + '、超平坦预设 ' + (st.worldPresets || 0) + '、自定义群系 ' + (st.biomes || 0));
+          '、物品修改器 ' + (st.itemModifiers || 0) + '、附魔 ' + (st.enchantments || 0) + '、伤害类型 ' + (st.damageTypes || 0) + '、超平坦预设 ' + (st.worldPresets || 0) + '、自定义群系 ' + (st.biomes || 0) + '、自定义维度 ' + (st.dimensions || 0));
         this.game.ui.message('数据包「' + DEV.name + '」已生效', '#55FF55');
       } catch (e) {
         this.busy = '';

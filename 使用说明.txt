@@ -1,91 +1,140 @@
-OpusMC 独立增量升级包（20261231d，只含本轮修改文件）
+OpusMC 独立增量升级包（20261231e，只含本轮修改文件）
 ================================================
-本包是独立增量升级包，不合并上一版，只包含本轮 20261231d 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+本包是独立增量升级包，不合并上一版，只包含本轮 20261231e 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
 安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
 本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
 
-本次更新（20261231d，数据包自定义生物群系：支持原版群系 JSON 的颜色与温度，超平坦/超平坦预设可用）：
+本次更新（20261231e，数据包自定义维度：data/<ns>/dimension 与 dimension_type 世界生成）：
+上一版 20261231d 的支持说明里“维度/噪声/特征不支持”，本轮把“自定义维度”做完了：
 
-1. 数据包现在支持 `data/<命名空间>/worldgen/biome/<名字>.json`（自定义生物群系）：
-   - 以前这类文件会被算作“世界生成不支持”直接跳掉；现在会正常解析并计入数据包统计“自定义群系 N”。
-   - 支持原版两种颜色写法：旧版 `effects`（`sky_color`、`fog_color`、`water_color`、
-     `water_fog_color`、`grass_color`、`foliage_color`、`grass_color_modifier`）和 26.x 的
-     `attributes`（`minecraft:visual/sky_color`、`fog_color`、`water_fog_color`、`water_color`、
-     `grass_color`、`foliage_color` 等）；颜色支持 `#RRGGBB` 字符串或 `[r,g,b]`。
-   - 支持 `temperature`（温度，-2~2）与 `downfall`（湿度，0~1）：没有显式草/树叶颜色时，
-     按原版 GrassColor/FoliageColor 颜色表用温度湿度算出草色和树叶色；`dark_forest`、`swamp` 颜色修正也支持。
-   - 网页版额外支持一个可选字段 `display`（字符串），作为游戏里显示的群系名字；不写就用路径名
-     （下划线换空格）。例：`"display": "极光草甸"`。
-   - 实测生效的所有位置：
-     * 草方块、草、蕨、树叶等群系着色（草色、树叶色）；
-     * 天空颜色、雾颜色、水下雾颜色；
-     * 水体和雨/水粒子使用自定义 `water_color`；
-     * F3 调试界面“生物群系：极光草甸”显示自定义群系名；
-     * 小地图水体颜色也跟随自定义群系水色。
+1. 数据包现在支持 `data/<命名空间>/dimension/<名字>.json`（自定义维度）：
+   - 以前这类文件会被算作“世界生成不支持”直接跳掉；现在会正常解析，计入数据包统计“维度 N”
+     （列表行显示为“维度 N”，打开数据包详情能看到“维度 N · 维度类型 N”）。
+   - 支持 `type` 引用一个 `dimension_type`（可以用原版 `minecraft:overworld` / `the_nether` / `the_end`，
+     也可以引用同包里的 `data/<ns>/dimension_type/*.json`），或者直接内联写 dimension_type 字段。
+   - 支持两种生成器：
+     * `minecraft:flat` 超平坦：任意层数与方块（`layers: [{block, height}]`）、群系（`biome`）、
+       `lakes`（湖）、`features`（植被/地物）；群系可以选数据包自定义群系（如 `opusmc:aurora_glow`）。
+     * `minecraft:noise` 噪声地形：`settings` 支持原版 `minecraft:overworld` / `large_biomes` /
+       `amplified` 三种设置（其他噪声设置（如 `minecraft:the_nether`、`minecraft:the_end` 或自定义 `noise_settings`）
+       暂不支持，会明确报错并计入“不支持”）；`biome_source` 支持 `minecraft:fixed`
+       固定群系（可选数据包自定义群系）。
+   - 网页版额外支持可选的 `display`（字符串），作为该维度在游戏里显示的中文名；不写就用原名。
+   - 一个数据包可以注册多个自定义维度，没有数量上限（受数据包导入文件数限制）。
 
-2. 在哪里选自定义群系：
-   - 创建世界 → 超平坦 → 自定义超平坦世界 → 点“生物群系”按钮循环切换：
-     内置 9 种（平原/森林/桦木森林/针叶林/雪原/沙漠/山地/海洋/虚空）后面会多出已启用数据包里的自定义群系。
-   - 超平坦预设 `data/<ns>/worldgen/flat_level_generator_preset/*.json` 的 `settings.biome`
-     可以直接填 `命名空间:群系名`（例如 `opusmc:aurora_glow`，也支持 `minecraft:` 命名空间下的自定义群系），
-     以前不认识的群系一律回退成平原，现在会保留自定义群系。
-   - 一个数据包最多注册 64 个自定义群系（运行期群系 ID 160~223），超出的会忽略。
-   - 注意：自定义群系目前用于**超平坦世界与超平坦预设**；普通地形世界（gen2 68 群系生成器）仍然不读数据包群系。
+2. 数据包现在支持 `data/<命名空间>/dimension_type/<名字>.json`（维度类型）：
+   - `effects`：`minecraft:overworld` / `the_nether` / `the_end`（也兼容不带 `minecraft:` 前缀），
+     决定天空/雾/光照表、刷怪、天空光模式这些环境（`the_nether`/`the_end` 以外一律按 `overworld` 处理）。
+   - `fixed_time`：固定时间（0~24000，例 6000 固定正午、18000 固定午夜），不写就正常昼夜循环。
+   - `ambient_light`：环境光（0~1），叠加到主世界类环境亮度上（例 0.04）。
+   - `has_skylight`：是否有天空光（默认 true）。写成 false 时该维度没有天空光，环境亮度按地形光走。
+   - `natural`、`bed_works`、`coordinate_scale`、`display`（中文显示名）都会解析；其中 `display`、`bed_works` 生效，
+     `natural` 与 `coordinate_scale` 目前仅记录在维度定义里（暂无对应玩法）；`bed_works` 只在 `overworld` 类维度里有效，
+     写成 false 或维度是 `the_nether`/`the_end` 类时不能睡觉。
+   - 实测主世界类自定义维度：天空光 15、环境天空色/雾色跟随群系 JSON（如极光草甸的紫色天空），
+     下界类自定义维度：无天空光、红雾、下界岩和岩浆正常显示。
 
-3. 导入示例与开发工具：
-   - 数据包界面“示例包”现在多带两个文件：
-     `data/opusmc/worldgen/biome/aurora_glow.json`（极光草甸：紫色天空/雾、青色草、亮蓝水）
-     `data/opusmc/worldgen/flat_level_generator_preset/aurora_flat.json`（引用极光草甸的 3 层超平坦预设）
-     导入示例包后，创建超平坦世界时“生物群系”里就能选到“极光草甸”，或预设直接选“极光草甸（示例）”。
-   - 数据包界面“开发数据包”→ 更多注册表 → 新增第 5 张卡片“+ 自定义群系”：
-     可视化改群系 ID/显示名、温度/湿度、天空/雾/水/水下雾/草/树叶 6 个颜色（点按钮输入 #RRGGBB），
-     保存后回上一页“保存并启用”即生效，也能随开发器导出 zip；可以再做一个引用它的超平坦预设。
-   - 数据包界面顶部说明与统计行已更新：新导入的包会显示“自定义群系 1”，提示改为
-     “支持超平坦预设与自定义群系，维度/噪声/特征不支持”。
+3. 在游戏里怎么进入自定义维度：
+   - `/tpdim <维度>`：原版 `overworld`/`nether`/`end` 和所有已启用数据包里的自定义维度都可以直接进；
+     例如 `/tpdim opusmc:aurora_hall`、`/tpdim test:hill_dim`（也兼容 `minecraft:` 前缀）。
+     tab 补全现在会列出数据包里的自定义维度；`/dimension` 是 `/tpdim` 的别名。
+   - 进入自定义超平坦维度后会自动落到地表（基岩+层上方），进入噪声维度会自动落到 `surfaceY(x,z)+1` 的地表，
+     不会卡在地下或掉进虚空。
+   - `/execute in <维度> run ...`：支持自定义维度；例如 `/execute in test:aurora_hall run tp @s 5 6 5`
+     会把执行者切到该维度并在那里执行；`/execute if dimension <维度>` /
+     `/execute unless dimension <维度>` 也能判断自定义维度。
+   - 切维度时加载界面会显示该维度的中文名（如“正在进入 极光大厅…”）。
+   - 自定义维度里的床：`overworld` 类维度且维度类型 `bed_works` 不为 false 时可以睡；下界/末地类维度不能睡。
+   - 自定义维度里按 `effects` 刷怪：`overworld` 类维度刷主世界怪，`the_nether` / `the_end` 类维度刷对应下界/末地怪。
 
-4. 本轮回归实测（真实 Chromium 加载 20261231d 压缩分片，0 pageerror）：
-   - 导入极光群系测试包：`biomes=1`、`worldPresets=1`、`skipped=0`、`unsupported={}`；
-     `DataPacks.customBiomes['opusmc:aurora_glow']` 为天空 [91,42,134]、雾 [176,108,255]、
-     水 [39,184,255]、草 [82,232,180]、树叶 [125,255,208]，运行期群系 ID 160。
-   - 用该群系创建超平坦世界：区块 biome=160，`BIOMES[160]='极光草甸'`，`BIOME_WATER[160]=[39,184,255]`，
-     生成区块草色 `[82,232,180]`；环境天空色 [0.357,0.165,0.525]、雾色 [0.562,0.324,0.818]；
-     实拍全景：紫色天空、青色草/树叶、自定义亮蓝水面，F3 显示“生物群系：极光草甸”。
-   - 数据包界面显示“极光群系测试包，超平坦预设 1 · 自定义群系 1”；
-     超平坦自定义界面“生物群系：极光草甸”可循环选到自定义群系。
-   - 示例包实测：`biomes=1`，自动生成 `opusmc:aurora_glow` 与 `opusmc:aurora_flat` 预设。
-   - 数据包开发器实测：注册表 5 张卡片自适应桌面/矮屏；打开“+ 自定义群系”编辑页，
-     填 `aurora_glow`/`极光草甸` 保存并启用后 `customBiomes=['mypack:aurora_glow']`、`presets=['mypack:aurora_flat']`，
-     保存统计显示“自定义群系 1”。
-   - 说明：上一版遗留的“强制定格下界要塞同坐标重复放置格数波动”已复核：相同种子、相同放置坐标/高度时
-     生成结果逐桶哈希一致（800784 格哈希 1207218086）；之前 105823/109044 的差异是验收脚本里玩家从 y=30 下落，
-     两次 `/place structure fortress ~ ~ ~` 锚点高度不同造成的，不是生成器随机性 bug。
+4. 导入示例与开发工具：
+   - 数据包界面“示例包”现在多带 4 个文件（共 9 个示例文件）：
+     `data/opusmc/dimension_type/aurora_type.json`（极光维度：overworld、fixed_time 6000、ambient_light 0.04）
+     `data/opusmc/dimension/aurora_hall.json`（极光大厅：超平坦 基岩1/泥土2/草1，群系极光草甸，无湖无植被）
+     `data/opusmc/dimension_type/ember_type.json`（余烬维度：the_nether、fixed_time 18000、无天空光、不能睡）
+     `data/opusmc/dimension/ember_hall.json`（余烬大厅：超平坦 基岩1/下界岩3，群系下界荒地）
+     示例包提示文字改为引导：创建超平坦世界时群系选“极光草甸”，或用
+     `/tpdim opusmc:aurora_hall`、`/tpdim opusmc:ember_hall` 进入两个自定义维度。
+   - 数据包界面顶部支持说明已更新：加入“自定义维度（flat / 主世界类噪声）”。
+   - 数据包开发器统计区新增“维度 N”，注册表仍只有此前的配方/函数/标签/战利品/进度/超平坦预设/自定义群系等卡片；
+     自定义维度目前通过导入 zip 或“示例包”生成，开发器里还没有可视化维度编辑器（后续可补）。
+   - 常见 JSON 写法（可直接照抄放进数据包 zip）：
+     data/test/dimension_type/aurora_type.json
+       {"display":"极光维度","effects":"minecraft:overworld","ambient_light":0.05,
+        "fixed_time":6000,"has_skylight":true,"natural":true,"bed_works":true}
+     data/test/dimension/aurora_hall.json
+       {"display":"极光大厅","type":"test:aurora_type",
+        "generator":{"type":"minecraft:flat","settings":{"biome":"test:aurora",
+          "lakes":false,"features":false,"layers":[
+            {"block":"minecraft:bedrock","height":1},
+            {"block":"minecraft:dirt","height":2},
+            {"block":"minecraft:grass_block","height":1}]}}}
+     data/test/dimension/hill_dim.json
+       {"display":"极光山地","type":"test:aurora_type",
+        "generator":{"type":"minecraft:noise","settings":"minecraft:overworld",
+          "biome_source":{"type":"minecraft:fixed","biome":"test:aurora"}}}
+     注意：flat 的群系可以直接用 `minecraft:plains` 这类原版群系，也可以在包里放
+     `data/<ns>/worldgen/biome/<名字>.json` 自定义群系（20261231d 已支持），两者能配合使用。
 
-5. 仍未完成的大项（后续版本继续做，本包不含）：
-   - 数据包自定义维度 / dimension_type / 噪声设置 / 自定义特征（configured_feature、placed_feature）世界生成；
-   - 普通非超平坦地形使用数据包自定义群系（gen2 68 群系生成器）；
-   - 资源包自定义实体模型（OptiFine CEM .jem 等）。
+5. 本轮回归实测（真实 Chromium 加载 20261231e 压缩分片，0 pageerror）：
+   - 导入自定义维度测试包（1 群系、2 维度类型、3 维度、1 个不支持噪声设置）：
+     统计 `{biomes:1, dimensions:3, dimensionTypes:2, skipped:1, unsupported:{"自定义维度（噪声设置 test:nope 不支持（只支持 minecraft:overworld / large_biomes / amplified））":1}}`；
+     `DIM_CN['test:aurora_hall']='极光大厅'`，命令补全 `CMD_ALL_DIMS()` 含 `test:aurora_hall / test:ember_hall / test:hill_dim`。
+   - `/tpdim test:aurora_hall`：维度切换到 `test:aurora_hall`，`flat=true`，落点 `[0.5,4,0.5]`；
+     0 基岩 / 1~2 泥土 / 3 草方块 / 4 空气；天空光 15；`dimType={effects:'overworld',fixedTime:6000,ambientLight:0.05,hasSkylight:true,bedWorks:true}`；
+     `game.dayTime()=6000`（时间固定 12:00）；环境天空 `[0.357,0.165,0.525]`、雾 `[0.562,0.324,0.818]`；
+     天空模式 overworld；F3 显示“生物群系：极光草甸”“维度：极光大厅”。
+   - `/tpdim test:ember_hall`：`effects=the_nether`，`flat=true`，顶层下界岩（id 119），
+     天空模式 none，环境天空/雾 `[0.2,0.031,0.031]`，环境光 `[0.55,0.42,0.38]`，中文名“余烬大厅”。
+   - `/tpdim test:hill_dim`（噪声固定自定义群系）：`flat=false`，`fixedBiome=160`，`flatBiomeDef='test:aurora'`，
+     `surfaceY(0,0)=57`，落点 `[0.5,58,0.5]`，紫色天空，时间固定 6000。
+   - `/execute in test:aurora_hall run tp @s 5 6 5` 成功切到 `test:aurora_hall`，落点 `[5.5,4,5.5]`；
+     `/execute if dimension test:aurora_hall run say 维度匹配成功` 输出 `[玩家] 维度匹配成功`；
+     `/tpdim overworld` 可正常返回主世界。
+   - 示例包实测：统计为 `recipes1 functions1 blockTags1 loot1 advancements1 worldPresets1 biomes1 dimensions2 dimensionTypes2 skipped0`；
+     维度键 `opusmc:aurora_hall`、`opusmc:ember_hall`；`emberEff='the_nether'`；
+     `auroraBiome='opusmc:aurora_glow'`；`auroraFlat={lakes:false,lavaLakes:false,vegetation:false,dungeons:false,bonus:false}`；
+     示例包提示已列出 `/tpdim opusmc:aurora_hall`、`/tpdim opusmc:ember_hall`。
+   - 说明：修过两个坑——自定义维度若没设 `world.hasSky`（初版漏写）会导致天空光 0、画面全黑，已按
+     `dimType.hasSkylight !== false` 赋值；噪声维度 `/tpdim` 会把玩家放到 `surfaceY+1` 地表而不是 y=0。
 
-6. 代码改动位置：
-   - js/datapack.js：新增 dpBiomeColor / dpCustomBiome / dpBiomeTint / dpBiomeColors；解析 worldgen/biome/*.json；
-     flatBiomeId 保留自定义命名空间群系；DataPacks.apply 注册 customBiomes 并分配运行期 ID 160~223、
-     写入 BIOMES / BIOME_WATER / BIOME_TEMP；统计/提示/示例包更新。
-   - js/screens.js：新增 flatBiomeChoices / flatBiomeChoiceName；超平坦自定义界面的群系按钮循环加入自定义群系，
-     预设应用时保留自定义群系。
-   - js/world.js：World.flatBiomeDef；applyPreset 解析自定义群系；generateFlat 用自定义群系 ID 与草/树叶颜色。
-   - js/game.js：环境天空色、雾色、水下雾色支持 world.flatBiomeDef（天空/雾取群系 JSON，水下雾取 water_fog_color）。
-   - js/datapackdev.js：新增 BiomeDevScreen 自定义群系编辑器、biomeJson 导出、开发器统计与注册表第 5 张卡片；
-     超平坦预设编辑器可选自定义群系并正确导出 `ns:群系`；注册表卡片三行自适应矮屏。
+6. 仍未完成的大项（后续版本继续做，本包不含）：
+   - 数据包自定义噪声设置 `worldgen/noise_settings/*.json`（目前只认原版 overworld / large_biomes / amplified）；
+   - 数据包自定义特征/结构生成（`configured_feature`、`placed_feature`、`structure`、`template_pool` 等）；
+   - 普通非超平坦地形使用数据包自定义群系（gen2 68 群系生成器仍不读数据包群系）；
+   - 自定义维度专用传送门连接、联机/P2P 房间进入自定义维度（未验证）；
+   - 数据包开发器里的自定义维度可视化编辑器（目前只能 zip/JSON 导入或示例包）；
+   - 资源包自定义实体模型（OptiFine CEM 等）。
+
+7. 代码改动位置：
+   - js/datapack.js：新增 dpNormId / dpVanillaDimType / dpDimensionType / dpDimension；
+     addZip 识别 data/<ns>/dimension/*.json 与 dimension_type/*.json 并写 pack.dimensions / pack.dimTypes /
+     stats.dimensions / stats.dimensionTypes；apply() 合并出 DataPacks.dimensions / dimTypes、解析 typeDef、
+     flat 维度群系转内置或自定义群系、写入 DIM_CN / SM_DIM_CN / XW_DIM_CN；summary() 增加 dimensions/dimensionTypes；
+     dpFlatPreset 优先按原版 features 开关判断植被；数据包界面支持说明/统计/无包提示/示例包（+4 文件）更新。
+   - js/world.js：World.applyPreset 末尾新增 customDimension 覆盖块（flat 设 flatLayers/flatBiome/flatBiomeDef/
+     flatStructures/flatOpts；noise 按 preset 设 amplified/biomeScale、固定群系写 fixedBiome/flatBiomeDef）。
+   - js/dims.js：makeWorld 优先按 DataPacks.dimensions[dim] 构造 m.customDimension、设置 w.dimType、
+     按 hasSkylight 设 w.hasSky；changeDimension 的 LoadingScreen 文案用 DIM_CN 支持自定义维度名；
+     dimEnv 按 dimType.effects 选环境并叠加 ambientLight；spawnMobsDim 按 effects 选刷怪分支。
+   - js/game.js：dayTime() 支持 dimType.fixedTime；render 光照表按 dimType.effects 映射；
+     床在 dim==='overworld' 或 dimType.bedWorks 时可用；tick 刷怪对 overworld 类自定义维度调用 spawnMobs()。
+   - js/cmdrun.js：新增 exeDimLookup（原版三种 + 数据包自定义维度，兼容 minecraft: 前缀）；
+     /tpdim 自定义分支与 place 落点（flat 顶面 / noise surfaceY+1）；
+     /execute in、/execute if|unless dimension、谓词 dimension 全部改用 exeDimLookup；报错/加载文案支持中文名。
+   - js/commands.js：新增 CMD_ALL_DIMS()，/execute 的维度补全、cloneSuggest 维度补全、/tpdim 参数补全动态包含自定义维度；
+     tpdim 描述更新。
+   - js/datapackdev.js：开发器统计行新增“自定义维度 N”（列表统计显示“维度 N”）。
    - js/pages-part1.js / pages-part2.js / pages-part3.js：已重建（本轮源码分片所在）。
-   - index.html：版本号切到 20261231d，六个压缩分片体积/引用同步。
-   - js/min/pages-part1…6-20261231d.js 与 .dat：重新生成的压缩分片（共 6 组 12 个文件）。
+   - index.html：版本号切到 20261231e，六个压缩分片体积/引用同步。
+   - js/min/pages-part1…6-20261231e.js 与 .dat：重新生成的压缩分片（共 6 组 12 个文件）。
    - 其余源码未动。
 
-验收截图（验收截图目录，真实 Chromium 用 20261231d 压缩分片）：
-   - 20261231_d_数据包_自定义群系.png：数据包界面显示“超平坦预设 1 · 自定义群系 1”与新的支持说明。
-   - 20261231_d_超平坦界面_选自定义群系.png：自定义超平坦世界界面，“生物群系：极光草甸”。
-   - 20261231_d_自定义群系_极光草甸全景.png：紫色天空 + 青色草/树叶 + 自定义亮蓝水面全景。
-   - 20261231_d_自定义群系_水面.png：自定义水色水面近景。
-   - 20261231_d_自定义群系_F3群系名.png：F3 显示“生物群系：极光草甸”。
-   - 20261231_d_开发器_注册表加自定义群系.png：开发器“更多注册表”第 5 张卡片“+ 自定义群系”。
-   - 20261231_d_开发器_自定义群系编辑.png：自定义群系编辑器（ID、名字、温度湿度、6 种颜色）。
-   - 20261231_d_手机_开发器注册表.png、20261231_d_手机_群系编辑.png：手机竖屏布局检查。
+验收截图（验收截图目录，真实 Chromium 用 20261231e 压缩分片）：
+   - 20261231_e_数据包界面_自定义维度.png：示例数据包，统计行显示“预设 1 · 群系 1 · 维度 2”。
+   - 20261231_e_极光大厅_水景.png：自定义维度“极光大厅”实景（紫色天空、青色草地、自定义亮蓝水池）。
+   - 20261231_e_极光大厅_F3维度.png：F3 显示“维度：极光大厅”“生物群系：极光草甸”“时间：第 1 天 12:00”。
+   - 20261231_e_余烬大厅_红雾岩浆.png：自定义维度“余烬大厅”实景（暗红雾、下界岩、岩浆池、萤石柱）。
+   - 20261231_e_极光山地_noise维度.png：噪声生成器 + 固定自定义群系的“极光山地”俯瞰（紫色天空、山地与海）。
+
+[End of file.]

@@ -5635,6 +5635,36 @@ class World {
     this.amplified = wt === 'amplified';
     this.biomeScale = wt === 'large_biomes' ? 8 : 1; // 这里的群系由地形高度决定，倍率取 8 才有原版 4 倍的体感
     this.fixedBiome = wt === 'single_biome' ? (SINGLE[m.biome] != null ? SINGLE[m.biome] : BI.PLAINS) : null;
+    // 数据包自定义维度：flat 生成器（层/群系/结构开关按维度 JSON）或主世界类 noise（overworld / large_biomes / amplified）
+    const cd = m.customDimension && m.customDimension.gen ? m.customDimension : null;
+    if (cd) {
+      this.customDim = cd;
+      if (cd.gen === 'flat') {
+        this.voidWorld = false; this.flatAll = false; this.flat = true;
+        this.flatLayers = cd.layers || null;
+        this.flatBiome = cd.biome || 'plains';
+        this.flatBiomeDef = null;
+        if (String(this.flatBiome).indexOf(':') > 0 && typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
+          const cb = DataPacks.customBiomes[this.flatBiome];
+          if (cb && cb.id != null) this.flatBiomeDef = cb;
+        }
+        this.flatStructures = !!cd.structures; this.flatOpts = cd.opts || null;
+        this.debugWorld = false; this.amplified = false; this.biomeScale = 1; this.fixedBiome = null;
+      } else {
+        this.flat = false; this.flatAll = false; this.voidWorld = false; this.flatLayers = null; this.flatStructures = false; this.flatOpts = null;
+        this.debugWorld = false; this.amplified = cd.preset === 'amplified'; this.biomeScale = cd.preset === 'large_biomes' ? 8 : 1;
+        this.fixedBiome = null; this.flatBiomeDef = null; this.flatBiome = 'plains';
+        if (cd.biome) {
+          const cb = (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) ? DataPacks.customBiomes[cd.biome] : null;
+          if (cb && cb.id != null) { this.fixedBiome = cb.id; this.flatBiomeDef = cb; this.flatBiome = cb.key || cd.biome; }
+          else {
+            const key = flatBiomeId(cd.biome);
+            const S = { plains: BI.PLAINS, forest: BI.FOREST, desert: BI.DESERT, taiga: BI.TAIGA, snowy: BI.SNOWY, birch: BI.BIRCH, mountain: BI.MOUNTAIN, ocean: BI.OCEAN, void: BI.VOID, the_void: BI.VOID };
+            if (S[key] != null) this.fixedBiome = S[key];
+          }
+        }
+      }
+    }
     return this;
   }
   // 原版 DebugLevelGenerator 的全部方块状态（每种状态只出现一次）：空气打头，之后按方块表顺序，

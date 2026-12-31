@@ -16,13 +16,19 @@ Game.prototype.makeWorld = function (dim) {
   w.listener = this;
   // 世界预设（原版 WorldPresets）：normal / flat / flat_all_dimensions / large_biomes / amplified /
   // single_biome_surface / debug_all_block_states，逐维度落到生成器上
-  const m = this.worldMeta || {};
-  const wt = m.worldType || (m.flat ? 'flat' : 'normal');
+  const base = this.worldMeta || {};
+  const cd = typeof DataPacks !== 'undefined' && DataPacks.dimensions ? DataPacks.dimensions[dim] : null;
+  const m = cd ? Object.assign({}, base, { customDimension: cd }) : base;
+  const wt = cd ? (cd.gen === 'flat' ? 'flat' : (cd.preset || 'normal')) : (base.worldType || (base.flat ? 'flat' : 'normal'));
+  if (cd) {
+    w.dimType = Object.assign({}, cd.typeDef || dpVanillaDimType('minecraft:overworld') || {});
+    w.hasSky = w.dimType.hasSkylight !== false;
+  }
   w.applyPreset(wt, m);
   // 新版超平坦底层对齐 1.18：内部 0 对应世界 -64，地表仍在世界 60；旧存档没有 flatBottom，保持原样
   if (w.flat && dim === 'overworld' && m.flatBottom === -64) w.minY = -64;
   w.experiments = m.experiments || {};
-  w.structures = !this.worldMeta || this.worldMeta.structures !== false;
+  w.structures = cd ? (cd.gen === 'noise' ? (!base || base.structures !== false) : !!cd.structures) : (!this.worldMeta || this.worldMeta.structures !== false);
   return w;
 };
 Game.prototype.dimStoreId = function (dim) { return dim === 'overworld' ? this.worldMeta.id : this.worldMeta.id + '~' + dim; };
@@ -76,7 +82,8 @@ Game.prototype.stashDim = function () {
 Game.prototype.changeDimension = async function (target, pos, place) {
   if (this.state !== 'play') return;
   this.state = 'switching';
-  const ls = new LoadingScreen(this, target === 'nether' ? '正在进入下界…' : target === 'end' ? '正在进入末地…' : '正在返回主世界…');
+  const cn = (typeof DIM_CN !== 'undefined' && DIM_CN[target]) || ({ nether: '下界', end: '末地', overworld: '主世界' }[target]) || target;
+  const ls = new LoadingScreen(this, target === 'overworld' ? '正在返回主世界…' : '正在进入' + cn + '…');
   ls.keepPointer = true;
   this.ui.open(ls);
   this.stashDim();
@@ -157,7 +164,10 @@ Game.prototype.restoreMob = function (m) {
 
 // ---- environment per dimension ----------------------------------------------------------------
 Game.prototype.dimEnv = function (env) {
-  if (this.dim === 'nether') {
+  // 数据包自定义维度用 dimension_type 的 effects 决定天空/雾/光照风格（原版：主世界 / 下界 / 末地）
+  const dt = this.world && this.world.dimType;
+  const eff = (dt && dt.effects) || (this.dim === 'nether' ? 'the_nether' : this.dim === 'end' ? 'the_end' : 'overworld');
+  if (eff === 'the_nether') {
     // vanilla nether wastes fog #330808; the nether is "foggy": 5% .. 50% of the view distance.
     // Gen-2 Nethers take the fog colour of the surrounding biomes (blended over nearby quarts like vanilla)
     let fog = [51 / 255, 8 / 255, 8 / 255];
@@ -176,12 +186,13 @@ Game.prototype.dimEnv = function (env) {
     }
     return Object.assign(env, { day: 0, fogColor: fog, skyColor: fog, starBright: 0, sunAlpha: 0, rain: 0, fogNear: R * 0.05, fogFar: Math.min(R, 192) * 0.5, ambient: [0.55, 0.42, 0.38], nightTint: [1, 1, 1], cloudColor: [0, 0, 0], sky: 'none' });
   }
-  if (this.dim === 'end') {
+  if (eff === 'the_end') {
     // vanilla end fog: #A080A0 x 0.15, normal terrain fog band
     const fog = [160 / 255 * 0.15, 128 / 255 * 0.15, 160 / 255 * 0.15], R = this.renderer.renderDist * 16;
     return Object.assign(env, { day: 0, fogColor: fog, skyColor: fog, starBright: 0, sunAlpha: 0, rain: 0, fogNear: R - clamp(R / 10, 4, 64), fogFar: R, ambient: [0.36, 0.33, 0.4], nightTint: [1, 1, 1], cloudColor: [0, 0, 0], sky: 'end' });
   }
-  env.ambient = [0.03 + 0.11 * this.renderer.gamma, 0.03 + 0.11 * this.renderer.gamma, 0.03 + 0.11 * this.renderer.gamma];
+  const al = dt ? (dt.ambientLight || 0) : 0;
+  env.ambient = [0.03 + 0.11 * this.renderer.gamma + al, 0.03 + 0.11 * this.renderer.gamma + al, 0.03 + 0.11 * this.renderer.gamma + al];
   env.sky = 'overworld';
   return env;
 };
@@ -672,9 +683,10 @@ Game.prototype.tickSpawners = function () {
 Game.prototype.spawnMobsDim = function () {
   const p = this.player, w = this.world;
   if (this.difficulty === 0) return;
+  const eff = (w.dimType && w.dimType.effects) || (this.dim === 'end' ? 'the_end' : this.dim === 'nether' ? 'the_nether' : 'overworld');
   if (this.dim === 'nether' && w.gen2 && this.spawnNetherV) return this.spawnNetherV();
   const hostiles = this.entities.filter(e => e instanceof Mob && e.T.hostile).length;
-  if (this.dim === 'end') {
+  if (eff === 'the_end') {
     if (hostiles >= 24) return;
     // 原版末地外岛会持续在实心末地石表面刷末影人：多试几个落点（含玩家附近 6~48 格），
     // 避开紫颂树/建筑顶和虚空，保证小岛上也能正常刷出，而不是落在海量虚空采样里被直接丢弃。
@@ -697,7 +709,7 @@ Game.prototype.spawnMobsDim = function () {
     }
     return;
   }
-  if (this.dim !== 'nether' || hostiles >= 24) return;
+  if (eff !== 'the_nether' || hostiles >= 24) return;
   for (let attempt = 0; attempt < 2; attempt++) {
     const a = Math.random() * Math.PI * 2, d = 20 + Math.random() * 40;
     const x = Math.floor(p.pos[0] + Math.sin(a) * d), z = Math.floor(p.pos[2] + Math.cos(a) * d);
