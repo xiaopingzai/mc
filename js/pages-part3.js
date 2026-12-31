@@ -30869,7 +30869,7 @@ DataPacks.boot();
 (function () {
   if (typeof DataPacks === 'undefined' || typeof MenuScreen !== 'function' || typeof ITEMS === 'undefined' || typeof Font === 'undefined' || !Font.draw) return;
 
-  const DEV = self.DataPackDev = self.DataPackDev || { name: '我的数据包', ns: 'mypack', recipes: [], tags: [], fns: [], itemMods: [], enchants: [], damageTypes: [], flatPresets: [], biomes: [] };
+  const DEV = self.DataPackDev = self.DataPackDev || { name: '我的数据包', ns: 'mypack', recipes: [], tags: [], fns: [], itemMods: [], enchants: [], damageTypes: [], flatPresets: [], biomes: [], dimensions: [] };
   if (!DEV.recipes) DEV.recipes = [];
   if (!DEV.tags) DEV.tags = [];
   if (!DEV.fns) DEV.fns = [];
@@ -30878,6 +30878,7 @@ DataPacks.boot();
   if (!DEV.damageTypes) DEV.damageTypes = [];
   if (!DEV.flatPresets) DEV.flatPresets = [];
   if (!DEV.biomes) DEV.biomes = [];
+  if (!DEV.dimensions) DEV.dimensions = [];
 
   const itKey = (id) => (ITEMS[id] && ITEMS[id].key) || null;
   const itId = (key) => (typeof ITEM_KEY !== 'undefined' && ITEM_KEY[key] !== undefined ? ITEM_KEY[key] : null);
@@ -30975,6 +30976,48 @@ DataPacks.boot();
       has_precipitation: false, effects, attributes };
   }
 
+  // ---- 自定义维度（开发器编辑 -> 导出 dimension_type + dimension JSON，走正常导入链路） ----
+  const DIM_EFFECTS = [['overworld', '主世界'], ['the_nether', '下界'], ['the_end', '末地']];
+  const DIM_PRESETS = [['overworld', '标准主世界'], ['large_biomes', '大群系'], ['amplified', '放大化']];
+  const DIM_TIMES = [[null, '跟随昼夜'], [6000, '固定正午 6000'], [18000, '固定午夜 18000'], [1000, '固定清晨 1000'], [13000, '固定黄昏 13000']];
+  const DIM_AMB = [0, 0.04, 0.1, 0.25];
+  function dimEffName(e) { const f = DIM_EFFECTS.find((x) => x[0] === (e || 'overworld')); return f ? f[1] : '主世界'; }
+  function dimPresetName(p) { const f = DIM_PRESETS.find((x) => x[0] === (p || 'overworld')); return f ? f[1] : '标准主世界'; }
+  function dimTimeName(t) { const f = DIM_TIMES.find((x) => x[0] === (t == null ? null : Number(t))); return f ? f[1] : ('固定 ' + t); }
+  function dimBiomeList() {
+    const out = [], seen = new Set();
+    const push = (k, l) => { k = String(k || ''); if (!k) return; if (k.indexOf(':') < 0) k = 'minecraft:' + k; if (seen.has(k)) return; seen.add(k); out.push([k, l || k]); };
+    for (const [k, l] of (typeof FLAT_BIOME_LIST !== 'undefined' ? FLAT_BIOME_LIST : [['plains', '平原']])) push(k, l);
+    try { const cb = (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) || {}; for (const k in cb) push(k, cb[k].name || k); } catch (e) { }
+    for (const b of (DEV.biomes || [])) if (b && b.name) push((DEV.ns || 'mypack') + ':' + b.name, b.cn || b.name);
+    return out;
+  }
+  function dimBiomeName(k) { const f = dimBiomeList().find((x) => x[0] === k); return f ? f[1] : (k || '平原'); }
+  function dimBiomeKey(k) { k = String(k || 'plains'); return k.indexOf(':') >= 0 ? k : 'minecraft:' + k; }
+  function dimensionTypeJson(d, ns) {
+    if (!d || !d.name) return null;
+    const out = { display: (d.cn || d.name) + '维度类型', effects: 'minecraft:' + (d.effects || 'overworld'),
+      ambient_light: Math.max(0, Math.min(1, Number(d.ambient) || 0)), has_skylight: d.skylight !== false,
+      natural: d.natural !== false, bed_works: d.bedWorks !== false };
+    if (d.fixedTime != null) out.fixed_time = Math.max(0, Math.min(23999, Math.trunc(Number(d.fixedTime)) || 0));
+    return out;
+  }
+  function dimensionJson(d, ns) {
+    if (!d || !d.name) return null;
+    const base = { display: d.cn || d.name, type: (ns || 'mypack') + ':' + d.name + '_type' };
+    if (d.gen === 'noise') {
+      const g = { type: 'minecraft:noise', settings: 'minecraft:' + (d.preset || 'overworld') };
+      if (d.noiseBiome) g.biome_source = { type: 'minecraft:fixed', biome: dimBiomeKey(d.noiseBiome) };
+      base.generator = g;
+    } else {
+      const layers = (d.layers || []).map((l) => ({ block: 'minecraft:' + ((BLOCKS[l.id] && BLOCKS[l.id].key) || 'stone'), height: Math.max(1, Math.min(64, l.n | 0 || 1)) }));
+      if (!layers.length) layers.push({ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:dirt', height: 2 }, { block: 'minecraft:grass_block', height: 1 });
+      base.generator = { type: 'minecraft:flat', settings: { biome: dimBiomeKey(d.biome || 'plains'), layers,
+        features: !!(d.opts && d.opts.vegetation), lakes: !!(d.opts && d.opts.lakes), lava_lakes: !!(d.opts && d.opts.lavaLakes) } };
+    }
+    return base;
+  }
+
   function packFiles() {
     const files = [], enc = new TextEncoder();
     const add = (name, obj) => files.push({ name, data: enc.encode(typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2)) });
@@ -30989,6 +31032,10 @@ DataPacks.boot();
     for (const d of DEV.damageTypes) { const j = dmgJson(d); if (j) add('data/' + ns + '/damage_type/' + d.name + '.json', j); }
     for (const f of DEV.flatPresets) { const j = flatJson(f); if (j) add('data/' + ns + '/worldgen/flat_level_generator_preset/' + f.name + '.json', j); }
     for (const b of DEV.biomes) { const j = biomeJson(b); if (j) add('data/' + ns + '/worldgen/biome/' + b.name + '.json', j); }
+    for (const d of DEV.dimensions) {
+      const tj = dimensionTypeJson(d, ns); if (tj) add('data/' + ns + '/dimension_type/' + d.name + '_type.json', tj);
+      const dj = dimensionJson(d, ns); if (dj) add('data/' + ns + '/dimension/' + d.name + '.json', dj);
+    }
     return files;
   }
 
@@ -32174,6 +32221,170 @@ DataPacks.boot();
     }
   }
 
+  // ---- 自定义维度（维度类型 + flat / 主世界噪声生成器；保存后导出 dimension_type + dimension JSON） ----
+  class DimensionDevScreen extends MenuScreen {
+    constructor(game, back, d) {
+      super(game, '自定义维度');
+      this.backScreen = back; this.d = d;
+      if (d.effects == null) d.effects = 'overworld';
+      if (d.fixedTime === undefined) d.fixedTime = null;
+      if (d.ambient == null) d.ambient = d.effects === 'the_nether' ? 0.1 : 0;
+      if (d.skylight == null) d.skylight = d.effects === 'overworld';
+      if (d.natural == null) d.natural = d.effects === 'overworld';
+      if (d.bedWorks == null) d.bedWorks = d.effects === 'overworld';
+      if (d.gen == null) d.gen = 'flat';
+      if (!d.layers || !d.layers.length) d.layers = JSON.parse(JSON.stringify(FLAT_DEFAULT()));
+      if (!d.biome) d.biome = 'minecraft:plains';
+      if (!d.opts) d.opts = { vegetation: true, lakes: false, lavaLakes: false };
+      if (d.opts.vegetation == null) d.opts.vegetation = true;
+      if (!d.preset) d.preset = 'overworld';
+      if (d.noiseBiome == null) d.noiseBiome = '';
+      this.layers = d.layers;
+      this.pauses = game.state === 'play'; this.titleY = 10;
+      this.note = ''; this.noteColor = '#A0A0A0';
+      this.layout();
+    }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
+    onEsc() { this.back(); }
+    editId() { this.game.ui.open(new DevTextScreen(this.game, this, '维度 ID（英文）', this.d.name || '', (v) => { this.d.name = devId(v, this.d.name || 'my_dim'); this.layout(); })); }
+    editCn() { this.game.ui.open(new DevTextScreen(this.game, this, '进入该维度时的显示名', this.d.cn || '', (v) => { this.d.cn = v; this.layout(); })); }
+    cycleEffects() {
+      const i = DIM_EFFECTS.findIndex((x) => x[0] === this.d.effects);
+      this.d.effects = DIM_EFFECTS[(i + 1) % DIM_EFFECTS.length][0];
+      const ov = this.d.effects === 'overworld';
+      this.d.skylight = ov; this.d.natural = ov; this.d.bedWorks = ov;
+      this.d.ambient = this.d.effects === 'the_nether' ? 0.1 : 0;
+      this.layout();
+    }
+    cycleTime() { const i = DIM_TIMES.findIndex((x) => x[0] === (this.d.fixedTime == null ? null : Number(this.d.fixedTime))); this.d.fixedTime = DIM_TIMES[(i + 1) % DIM_TIMES.length][0]; this.layout(); }
+    cycleAmbient() { const cur = Number(this.d.ambient) || 0; let i = DIM_AMB.indexOf(cur); this.d.ambient = DIM_AMB[(i + 1) % DIM_AMB.length]; this.layout(); }
+    cyclePreset() { const i = DIM_PRESETS.findIndex((x) => x[0] === this.d.preset); this.d.preset = DIM_PRESETS[(i + 1) % DIM_PRESETS.length][0]; this.layout(); }
+    cycleBiome(which) {
+      const list = dimBiomeList(), cur = which === 'noise' ? this.d.noiseBiome : this.d.biome;
+      const i = list.findIndex((x) => x[0] === cur);
+      if (which === 'noise') {
+        if (!cur) this.d.noiseBiome = list.length ? list[0][0] : '';
+        else if (i < 0 || i >= list.length - 1) this.d.noiseBiome = '';
+        else this.d.noiseBiome = list[i + 1][0];
+      } else this.d.biome = list.length ? list[(i + 1) % list.length][0] : 'minecraft:plains';
+      this.layout();
+    }
+    layout() {
+      const u = this.game.ui, nar = u.w < 320, vsh = u.h < 190, gap = 4;
+      this.narrow = nar; this.small = vsh;
+      const W = [{ x: 8, y: 8, w: 42, h: 16, label: '返回', onClick: () => this.back() }];
+      const addGrid = (startY, cols, items, rowH) => {
+        const colW = Math.floor((u.w - 16 - (cols - 1) * gap) / cols);
+        items.forEach((it, i) => {
+          if (!it) return;
+          W.push({ x: 8 + (i % cols) * (colW + gap), y: startY + Math.floor(i / cols) * rowH, w: colW, h: rowH - 2, label: it[0], onClick: it[1], enabled: it[2] === undefined ? true : it[2] });
+        });
+      };
+      const ctl1 = [
+        [() => '环境：' + dimEffName(this.d.effects), () => this.cycleEffects()],
+        [() => '时间：' + dimTimeName(this.d.fixedTime), () => this.cycleTime()],
+        [() => '环境光：' + (Number(this.d.ambient) || 0), () => this.cycleAmbient()],
+        [() => '天空光：' + (this.d.skylight ? '开' : '关'), () => { this.d.skylight = !this.d.skylight; this.layout(); }],
+      ];
+      const ctl2 = [
+        [() => '自然生成：' + (this.d.natural ? '开' : '关'), () => { this.d.natural = !this.d.natural; this.layout(); }],
+        [() => '床可睡：' + (this.d.bedWorks ? '开' : '关'), () => { this.d.bedWorks = !this.d.bedWorks; this.layout(); }],
+      ];
+      const genCtl = [];
+      if (this.d.gen === 'noise') {
+        ctl2.push([() => '噪声：' + dimPresetName(this.d.preset), () => this.cyclePreset()]);
+        ctl2.push([() => '固定群系：' + (this.d.noiseBiome ? dimBiomeName(this.d.noiseBiome) : '默认'), () => this.cycleBiome('noise')]);
+      } else {
+        ctl2.push([() => '水湖：' + (this.d.opts.lakes ? '开' : '关'), () => { this.d.opts.lakes = !this.d.opts.lakes; this.layout(); }]);
+        ctl2.push([() => '岩浆湖：' + (this.d.opts.lavaLakes ? '开' : '关'), () => { this.d.opts.lavaLakes = !this.d.opts.lavaLakes; this.layout(); }]);
+        genCtl.push([() => '群系：' + dimBiomeName(this.d.biome), () => this.cycleBiome('flat')]);
+        genCtl.push([() => '植被：' + (this.d.opts.vegetation ? '开' : '关'), () => { this.d.opts.vegetation = !this.d.opts.vegetation; this.layout(); }]);
+        genCtl.push([() => '加一层', () => { if (this.d.layers.length < 8) { this.d.layers.push({ id: (typeof BID !== 'undefined' && BID.stone != null) ? BID.stone : 1, n: 1 }); this.layout(); } }, this.d.layers.length < 8]);
+      }
+      if (nar) {
+        W.push({ x: 8, y: 26, w: u.w - 16, h: 15, label: () => 'ID：' + (this.d.name || '（点这里改）'), onClick: () => this.editId() });
+        W.push({ x: 8, y: 43, w: u.w - 16, h: 15, label: () => '名字：' + (this.d.cn || '（点这里改）'), onClick: () => this.editCn() });
+        W.push({ x: 8, y: 60, w: u.w - 16, h: 15, label: () => '生成器：' + (this.d.gen === 'noise' ? '噪声地形' : '超平坦') + '（点切换）', onClick: () => { this.d.gen = this.d.gen === 'noise' ? 'flat' : 'noise'; this.layout(); } });
+        const gs = 80, step = 18;
+        addGrid(gs, 2, ctl1, step); addGrid(gs + step * 2, 2, ctl2, step);
+        if (genCtl.length) addGrid(gs + step * 4, 2, genCtl, step);
+        this.layTop = gs + step * (genCtl.length ? 4 + Math.ceil(genCtl.length / 2) : 4) + 2;
+      } else {
+        const tw = u.w - 54 - 8 - gap * 2;
+        const wId = Math.floor(tw * 0.38), wCn = Math.floor(tw * 0.34), wGen = tw - wId - wCn;
+        W.push({ x: 54, y: 8, w: wId, h: 16, label: () => 'ID：' + (this.d.name || '（点这里改）'), onClick: () => this.editId() });
+        W.push({ x: 54 + wId + gap, y: 8, w: wCn, h: 16, label: () => '名字：' + (this.d.cn || '（点这里改）'), onClick: () => this.editCn() });
+        W.push({ x: 54 + wId + wCn + gap * 2, y: 8, w: wGen, h: 16, label: () => '生成器：' + (this.d.gen === 'noise' ? '噪声' : '超平坦'), onClick: () => { this.d.gen = this.d.gen === 'noise' ? 'flat' : 'noise'; this.layout(); } });
+        const gy = vsh ? 26 : 28, step = vsh ? 18 : 20;
+        addGrid(gy, 4, ctl1, step); addGrid(gy + step, 4, ctl2, step);
+        if (genCtl.length) addGrid(gy + step * 2, 4, genCtl, step);
+        this.layTop = gy + step * (genCtl.length ? 3 : 2) + 4;
+      }
+      const by = u.h - (vsh ? 24 : 30), bw = Math.min(84, Math.floor((u.w - 16 - gap) / 2)), bx0 = Math.round((u.w - (bw * 2 + gap)) / 2);
+      W.push({ x: bx0, y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() });
+      W.push({ x: bx0 + bw + gap, y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() });
+      this.by = by;
+      const lw = Math.floor((u.w - 16 - gap) / 2), rows = Math.ceil(this.d.layers.length / 2);
+      this.lw = lw; this.rowRects = []; this.layerHits = [];
+      const avail = by - 14 - this.layTop;
+      this.rowH = Math.max(12, Math.min(17, Math.floor(avail / Math.max(1, Math.min(4, rows)))));
+      for (let i = 0; i < this.d.layers.length; i++) {
+        const col = i % 2, row = Math.floor(i / 2), x = 8 + col * (lw + gap), y = this.layTop + row * this.rowH;
+        this.rowRects.push({ x, y, w: lw, h: this.rowH - 3 });
+        this.layerHits.push({ i, kind: 'dec', x, y: y - 2, w: 15, h: this.rowH - 2 });
+        this.layerHits.push({ i, kind: 'inc', x: x + lw - 15, y: y - 2, w: 15, h: this.rowH - 2 });
+        this.layerHits.push({ i, kind: 'pick', x: x + 15, y: y - 2, w: lw - 30, h: this.rowH - 2 });
+      }
+      this.widgets = W;
+    }
+    save() {
+      if (!this.d.name) this.d.name = uniqueName(DEV.dimensions, 'my_dim');
+      if (!this.d.cn) this.d.cn = this.d.name;
+      if (!DEV.dimensions.includes(this.d)) DEV.dimensions.push(this.d);
+      this.note = '已记下：保存并启用后，用 /tpdim ' + (DEV.ns || 'mypack') + ':' + this.d.name + ' 进入'; this.noteColor = '#55FF55';
+      Sound.click(); this.layout();
+    }
+    remove() { const i = DEV.dimensions.indexOf(this.d); if (i >= 0) DEV.dimensions.splice(i, 1); this.back(); }
+    drawExtra(ui) {
+      const c = ui.ctx, u = ui, nar = !!this.narrow, cx = u.w / 2;
+      if (this.d.gen === 'flat') {
+        for (let i = 0; i < this.d.layers.length; i++) {
+          const l = this.d.layers[i], r = this.rowRects[i]; if (!r) continue;
+          c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(r.x, r.y, r.w, r.h);
+          TX(c, '-', r.x + 4, r.y + 1, '#FFFFFF'); TX(c, '+', r.x + r.w - 10, r.y + 1, '#FFFFFF');
+          let tx = r.x + 16, tw = r.w - 32;
+          const it = (typeof blockItemId === 'function') ? blockItemId(l.id) : null;
+          if (it && !nar) { try { ui.drawItem({ id: it, count: 1 }, r.x + 15, r.y - 1); } catch (e) { } tx += 16; tw -= 16; }
+          TX(c, fitText((i + 1) + '. ' + ((BLOCKS[l.id] && BLOCKS[l.id].cn) || ('方块 ' + l.id)) + ' × ' + l.n, tw), tx, r.y + 1, '#FFFFFF');
+        }
+        if (!this.d.layers.length) TX(c, '还没有层，点“加一层”', 8, this.layTop, '#808080');
+      } else {
+        const y = this.layTop + 2;
+        TX(c, fitText('噪声地形（主世界类 minecraft:noise）', u.w - 16), 8, y, '#FFFFFF');
+        TX(c, fitText('噪声设置：' + dimPresetName(this.d.preset), u.w - 16), 8, y + 12, '#A0A0A0');
+        TX(c, fitText('固定群系：' + (this.d.noiseBiome ? dimBiomeName(this.d.noiseBiome) : '默认（不固定，按种子随机）'), u.w - 16), 8, y + 24, '#A0A0A0');
+        TX(c, fitText('导出时会写 dimension_type 与 dimension 两个 JSON', u.w - 16), 8, y + 36, '#808080');
+      }
+      const note = this.note || '保存后回上一页点“保存并启用”，再用 /tpdim 命名空间:ID 进入';
+      TC(c, fitText(note, u.w - 16), cx, this.by - 12, this.note ? this.noteColor : '#909090');
+    }
+    mouseDown(ui, mx, my, button) {
+      if (super.mouseDown(ui, mx, my, button)) return true;
+      if (button !== 0) return false;
+      if (this.d.gen !== 'flat') return false;
+      for (const h of this.layerHits) {
+        if (mx >= h.x && mx < h.x + h.w && my >= h.y && my < h.y + h.h) {
+          const l = this.d.layers[h.i]; Sound.click();
+          if (h.kind === 'dec') { l.n--; if (l.n <= 0 && this.d.layers.length > 1) this.d.layers.splice(h.i, 1); else if (l.n < 1) l.n = 1; }
+          else if (h.kind === 'inc') l.n = Math.min(64, l.n + 1);
+          else { this.game.ui.open(new BlockPickerScreen(this.game, this, h.i)); return true; }
+          this.layout(); return true;
+        }
+      }
+      return false;
+    }
+  }
+
   // ---- 注册表总入口 ----
   class RegistryHubScreen extends MenuScreen {
     constructor(game, back) {
@@ -32199,7 +32410,8 @@ DataPacks.boot();
         { x: cx + gap / 2, y: y0, w: cw, h: ch, kind: 'ench' },
         { x: cx - cw - gap / 2, y: y0 + ch + vgap, w: cw, h: ch, kind: 'dmg' },
         { x: cx + gap / 2, y: y0 + ch + vgap, w: cw, h: ch, kind: 'flat' },
-        { x: cx - cw - gap / 2, y: y0 + (ch + vgap) * 2, w: cw * 2 + gap, h: ch, kind: 'biome' },
+        { x: cx - cw - gap / 2, y: y0 + (ch + vgap) * 2, w: cw, h: ch, kind: 'biome' },
+        { x: cx + gap / 2, y: y0 + (ch + vgap) * 2, w: cw, h: ch, kind: 'dim' },
       ];
       this.widgets = [{ x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() }];
     }
@@ -32208,13 +32420,13 @@ DataPacks.boot();
       for (const cd of this.cards) {
         c.fillStyle = ui.hit(cd) ? '#2f4a2f' : '#222222'; c.fillRect(cd.x, cd.y, cd.w, cd.h);
         c.strokeStyle = ui.hit(cd) ? '#7fdc7f' : '#7a7a7a'; c.strokeRect(cd.x + 0.5, cd.y + 0.5, cd.w - 1, cd.h - 1);
-        const t = cd.kind === 'imod' ? '+ 物品修改器' : cd.kind === 'ench' ? '+ 自定义附魔' : cd.kind === 'dmg' ? '+ 伤害类型' : cd.kind === 'flat' ? '+ 超平坦预设' : '+ 自定义群系';
-        const s2 = cd.kind === 'imod' ? '改数量、耐久、名字' : cd.kind === 'ench' ? '加伤、减伤或击退' : cd.kind === 'dmg' ? '自己的死亡提示' : cd.kind === 'flat' ? '创建世界时可选' : '天空 / 雾 / 水 / 草颜色';
+        const t = cd.kind === 'imod' ? '+ 物品修改器' : cd.kind === 'ench' ? '+ 自定义附魔' : cd.kind === 'dmg' ? '+ 伤害类型' : cd.kind === 'flat' ? '+ 超平坦预设' : cd.kind === 'dim' ? '+ 自定义维度' : '+ 自定义群系';
+        const s2 = cd.kind === 'imod' ? '改数量、耐久、名字' : cd.kind === 'ench' ? '加伤、减伤或击退' : cd.kind === 'dmg' ? '自己的死亡提示' : cd.kind === 'flat' ? '创建世界时可选' : cd.kind === 'dim' ? 'Flat / 噪声地形' : '天空 / 雾 / 水 / 草颜色';
         const short = this.small || (this.hubCardH || 56) < 52;
         const ty = short ? 6 : 10, sy = short ? 20 : 30, cy = short ? 32 : 42;
-        TC(c, t, cd.x + cd.w / 2, cd.y + ty, '#FFFFFF');
-        TC(c, s2, cd.x + cd.w / 2, cd.y + sy, '#A0A0A0');
-        TC(c, '已有 ' + (cd.kind === 'imod' ? DEV.itemMods.length : cd.kind === 'ench' ? DEV.enchants.length : cd.kind === 'dmg' ? DEV.damageTypes.length : cd.kind === 'flat' ? DEV.flatPresets.length : DEV.biomes.length) + ' 个', cd.x + cd.w / 2, cd.y + cy, '#808080');
+        TC(c, fitText(t, cd.w - 4), cd.x + cd.w / 2, cd.y + ty, '#FFFFFF');
+        TC(c, fitText(s2, cd.w - 4), cd.x + cd.w / 2, cd.y + sy, '#A0A0A0');
+        TC(c, '已有 ' + (cd.kind === 'imod' ? DEV.itemMods.length : cd.kind === 'ench' ? DEV.enchants.length : cd.kind === 'dmg' ? DEV.damageTypes.length : cd.kind === 'flat' ? DEV.flatPresets.length : cd.kind === 'dim' ? DEV.dimensions.length : DEV.biomes.length) + ' 个', cd.x + cd.w / 2, cd.y + cy, '#808080');
       }
       TC(c, fitText('做好后回上一页点“保存并启用”，再导出 zip 可以备份或分享', u.w - 16), u.w / 2, this.small ? u.h - 22 : u.h - 40, '#A0A0A0');
     }
@@ -32228,6 +32440,7 @@ DataPacks.boot();
         else if (cd.kind === 'ench') this.game.ui.open(new EnchantDevScreen(this.game, this, { name: '', cn: '', max: 3, base: 1, per: 0.5 }));
         else if (cd.kind === 'dmg') this.game.ui.open(new DamageTypeDevScreen(this.game, this, { name: '', msg: '', exh: 0.1 }));
         else if (cd.kind === 'flat') this.game.ui.open(new FlatPresetDevScreen(this.game, this, { name: '', cn: '' }));
+        else if (cd.kind === 'dim') this.game.ui.open(new DimensionDevScreen(this.game, this, { name: '', cn: '', effects: 'overworld', gen: 'flat' }));
         else this.game.ui.open(new BiomeDevScreen(this.game, this, { name: '', cn: '', temp: 0.5, down: 0.5 }));
         return true;
       }
@@ -32327,7 +32540,7 @@ DataPacks.boot();
         this.say('导出失败：' + (e && e.message ? e.message : e), true);
       }
     }
-    removeAt(kind, i) { const list = kind === 'recipe' ? DEV.recipes : kind === 'tag' ? DEV.tags : kind === 'imod' ? DEV.itemMods : kind === 'ench' ? DEV.enchants : kind === 'dmg' ? DEV.damageTypes : kind === 'flat' ? DEV.flatPresets : kind === 'biome' ? DEV.biomes : DEV.fns; list.splice(i, 1); Sound.click(); this.layout(); }
+    removeAt(kind, i) { const list = kind === 'recipe' ? DEV.recipes : kind === 'tag' ? DEV.tags : kind === 'imod' ? DEV.itemMods : kind === 'ench' ? DEV.enchants : kind === 'dmg' ? DEV.damageTypes : kind === 'flat' ? DEV.flatPresets : kind === 'biome' ? DEV.biomes : kind === 'dim' ? DEV.dimensions : DEV.fns; list.splice(i, 1); Sound.click(); this.layout(); }
     editAt(kind, i) {
       if (kind === 'recipe') this.game.ui.open(new RecipeDevScreen(this.game, this, DEV.recipes[i]));
       else if (kind === 'tag') this.game.ui.open(new TagDevScreen(this.game, this, DEV.tags[i]));
@@ -32336,6 +32549,7 @@ DataPacks.boot();
       else if (kind === 'dmg') this.game.ui.open(new DamageTypeDevScreen(this.game, this, DEV.damageTypes[i]));
       else if (kind === 'flat') this.game.ui.open(new FlatPresetDevScreen(this.game, this, DEV.flatPresets[i]));
       else if (kind === 'biome') this.game.ui.open(new BiomeDevScreen(this.game, this, DEV.biomes[i]));
+      else if (kind === 'dim') this.game.ui.open(new DimensionDevScreen(this.game, this, DEV.dimensions[i]));
       else this.game.ui.open(new FnDevScreen(this.game, this, DEV.fns[i]));
     }
     rows() {
@@ -32348,6 +32562,7 @@ DataPacks.boot();
       DEV.damageTypes.forEach((d, i) => out.push({ kind: 'dmg', i, text: '伤害类型：' + (d.name || '（没名字）') + ' · ' + (d.msg || '') }));
       DEV.flatPresets.forEach((f, i) => out.push({ kind: 'flat', i, text: '超平坦预设：' + (f.cn || f.name || '（没名字）') + ' · ' + (f.layers || []).length + ' 层' }));
       DEV.biomes.forEach((b, i) => out.push({ kind: 'biome', i, text: '自定义群系：' + (b.cn || b.name || '（没名字）') + ' · 天空 ' + (b.sky || '') + ' · 草 ' + (b.grass || '') }));
+      DEV.dimensions.forEach((d, i) => out.push({ kind: 'dim', i, text: '自定义维度：' + (d.cn || d.name || '（没名字）') + ' · ' + (d.gen === 'noise' ? '噪声地形' : '超平坦') + ' · ' + dimEffName(d.effects) + ' · ' + dimTimeName(d.fixedTime) }));
       return out;
     }
     drawExtra(ui) {
@@ -32366,13 +32581,13 @@ DataPacks.boot();
         if (nar) {
           const lo = cd.h < 28;
           TC(c, fitText(t, cd.w - 6), cd.x + cd.w / 2, cd.y + (lo ? 3 : 6), '#FFFFFF');
-          const s2 = cd.kind === 'recipe' ? '点格子选材料' : cd.kind === 'tag' ? '给方块分个组' : cd.kind === 'fn' ? '拼几条命令' : '物品/附魔/伤害';
+          const s2 = cd.kind === 'recipe' ? '点格子选材料' : cd.kind === 'tag' ? '给方块分个组' : cd.kind === 'fn' ? '拼几条命令' : '物品/附魔/维度';
           TC(c, fitText(s2, cd.w - 6), cd.x + cd.w / 2, cd.y + (lo ? 13 : 17), '#A0A0A0');
           continue;
         }
         TC(c, t, cd.x + cd.w / 2, cd.y + 10, '#FFFFFF');
-        const s2 = cd.kind === 'recipe' ? '点格子选材料' : cd.kind === 'tag' ? '给方块分个组' : cd.kind === 'fn' ? '拼几条命令' : '物品/附魔/伤害';
-        const s3 = cd.kind === 'recipe' ? '做出新合成' : cd.kind === 'tag' ? '连锁挖掘能用' : cd.kind === 'fn' ? '一键全执行' : '超平坦预设';
+        const s2 = cd.kind === 'recipe' ? '点格子选材料' : cd.kind === 'tag' ? '给方块分个组' : cd.kind === 'fn' ? '拼几条命令' : '物品/附魔/维度';
+        const s3 = cd.kind === 'recipe' ? '做出新合成' : cd.kind === 'tag' ? '连锁挖掘能用' : cd.kind === 'fn' ? '一键全执行' : '超平坦预设/维度';
         TC(c, s2, cd.x + cd.w / 2, cd.y + 23, '#A0A0A0');
         TC(c, s3, cd.x + cd.w / 2, cd.y + 33, '#A0A0A0');
       }
@@ -32447,6 +32662,7 @@ DataPacks.boot();
   self.EnchantDevScreen = EnchantDevScreen;
   self.DamageTypeDevScreen = DamageTypeDevScreen;
   self.FlatPresetDevScreen = FlatPresetDevScreen;
+  self.DimensionDevScreen = DimensionDevScreen;
   self.DataPackDevTables = { COMMON, TAG_BLOCKS, FN_SNIPPETS };
 })();
 
