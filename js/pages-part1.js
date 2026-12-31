@@ -3748,7 +3748,7 @@ class World {
     this.grassMap = null; this.foliageMap = null;
     // 世界预设 / 超平坦 / 实验性（vanilla WorldPresets + FlatLevelGeneratorSettings）
     this.worldType = 'normal'; this.biomeScale = 1; this.amplified = false; this.fixedBiome = null;
-    this.flatLayers = null; this.flatBiome = 'plains'; this.flatStructures = true; this.flatLakes = false;
+    this.flatLayers = null; this.flatBiome = 'plains'; this.flatBiomeDef = null; this.flatStructures = true; this.flatLakes = false;
     this.flatAll = false; this.debugWorld = false;
     // 维度最低点：主世界 1.18+ 为 -64，下界/末地为 0。旧代码只在主世界设置，
     // flat_all 切到下界/末地时 minY 为 undefined，F3 与传送坐标会出现 NaN。
@@ -4265,11 +4265,19 @@ class World {
     }
     const topY = fy - 1;
     const FLAT_BIOMES = { plains: BI.PLAINS, forest: BI.FOREST, desert: BI.DESERT, taiga: BI.TAIGA, snowy: BI.SNOWY, birch: BI.BIRCH, mountain: BI.MOUNTAIN, ocean: BI.OCEAN, void: BI.VOID, the_void: BI.VOID };
-    const biomeId = FLAT_BIOMES[this.flatBiome] != null ? FLAT_BIOMES[this.flatBiome] : BI.PLAINS;
+    const cdef = this.flatBiomeDef;
+    const biomeId = cdef ? cdef.id : (FLAT_BIOMES[this.flatBiome] != null ? FLAT_BIOMES[this.flatBiome] : BI.PLAINS);
+    // 数据包自定义群系：按它的温度 / 湿度 / 显式颜色算草和树叶的群系色
+    let gcol = null, fcol = null;
+    if (cdef && typeof dpBiomeColors === 'function') { const cc = dpBiomeColors(cdef, this.grassMap, this.foliageMap); gcol = cc.grass; fcol = cc.foliage; }
     for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
-      ch.biome[z * 16 + x] = biomeId;
-      this.tintFor(this.grassMap, 0.3, 0.2, ch.grass, (z * 16 + x) * 3);
-      this.tintFor(this.foliageMap, 0.3, 0.2, ch.foliage, (z * 16 + x) * 3);
+      const ci = z * 16 + x, o = ci * 3;
+      ch.biome[ci] = biomeId;
+      if (gcol) { ch.grass[o] = gcol[0]; ch.grass[o + 1] = gcol[1]; ch.grass[o + 2] = gcol[2]; ch.foliage[o] = fcol[0]; ch.foliage[o + 1] = fcol[1]; ch.foliage[o + 2] = fcol[2]; }
+      else {
+        this.tintFor(this.grassMap, 0.3, 0.2, ch.grass, o);
+        this.tintFor(this.foliageMap, 0.3, 0.2, ch.foliage, o);
+      }
     }
     let total = 0;
     for (const L of LAY) total += (L.n | 0);
@@ -5613,6 +5621,11 @@ class World {
     // 避免把主世界的草方块层原样铺到下界/末地。
     this.flatLayers = this.voidWorld || (wt === 'flat_all' && this.dim !== 'overworld') ? [] : (m.flatLayers || null);
     this.flatBiome = this.voidWorld ? 'void' : (m.flatBiome || 'plains');
+    this.flatBiomeDef = null;
+    if (!this.voidWorld && this.flatBiome && String(this.flatBiome).indexOf(':') > 0 && typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
+      const cb = DataPacks.customBiomes[this.flatBiome];
+      if (cb && cb.id != null) this.flatBiomeDef = cb;
+    }
     this.flatStructures = this.voidWorld ? false : (m.structures !== false);
     this.flatOpts = m.flatOpts || null;
     // 全维度超平坦的末地没有中央岛和黑曜石柱，清掉普通末地初始化留下的 10 根柱，

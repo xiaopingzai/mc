@@ -13177,10 +13177,14 @@ class Game {
     // 26.x biomes carry their sky (and sometimes fog) colour as attributes
     const vb = p && this.world && this.world.gen2 ? this.vbiomeAt(Math.floor(p.pos[0]), Math.floor(p.pos[2])) : null;
     if (vb && vb.sky) sky = vb.sky.map(v => v / 255 * br);
+    // 超平坦选中的数据包自定义群系：天空 / 雾 / 水下雾颜色也按群系 JSON 走（gen1 没有 vbiome 表）
+    const fb = (!vb && p && this.world && this.world.flatBiomeDef) || null;
+    if (fb && fb.sky) sky = [fb.sky[0] / 255 * br, fb.sky[1] / 255 * br, fb.sky[2] / 255 * br];
     if (rain > 0) { const g = (sky[0] * 0.3 + sky[1] * 0.59 + sky[2] * 0.11) * 0.6, k = 1 - rain * 0.75; sky = sky.map(v => v * k + g * (1 - k)); }
     // fog: biome fog colour (#C0D8FF) by the same day factor
     let fog = [192 / 255 * (br * 0.94 + 0.06), 216 / 255 * (br * 0.94 + 0.06), 1 * (br * 0.91 + 0.09)];
     if (vb && vb.fog) fog = [vb.fog[0] / 255 * (br * 0.94 + 0.06), vb.fog[1] / 255 * (br * 0.94 + 0.06), vb.fog[2] / 255 * (br * 0.91 + 0.09)];
+    else if (fb && fb.fog) fog = [fb.fog[0] / 255 * (br * 0.94 + 0.06), fb.fog[1] / 255 * (br * 0.94 + 0.06), fb.fog[2] / 255 * (br * 0.91 + 0.09)];
     // sunrise / sunset colour (vanilla getSunriseColor)
     let sunset = [0, 0, 0, 0];
     if (c >= -0.4 && c <= 0.4) {
@@ -13206,7 +13210,7 @@ class Game {
     if (this.headInWater) {
       const wl = Math.max(0.12, br * ((this.world.getLight(Math.floor(p.pos[0]), Math.floor(p.pos[1] + 1.6), Math.floor(p.pos[2])) >> 4) / 15));
       // vanilla water fog colour: the biome's minecraft:visual/water_fog_color, default #050533
-      const wf = (vb && vb.waterFog) || [5, 5, 51];
+      const wf = (vb && vb.waterFog) || (fb && fb.waterFog) || [5, 5, 51];
       fog = [wf[0] / 255 * wl, wf[1] / 255 * wl, wf[2] / 255 * wl]; fogNear = -8; fogFar = 96 * clamp(this.waterVision || 0.25, 0.25, 1);
     } else if (this.headInLava) { fog = [0.6, 0.1, 0]; fogNear = 0.25; fogFar = 1; }
     else if (this.headInPowder) { fog = [0.623, 0.734, 0.785]; fogNear = 0; fogFar = 2; } // (vanilla FogType.POWDER_SNOW)

@@ -571,6 +571,19 @@ const WORLD_TYPE_LIST = [
 ];
 const FLAT_BLOCK_LIST = ['bedrock', 'stone', 'dirt', 'grass_block', 'sand', 'sandstone', 'gravel', 'end_stone', 'obsidian', 'netherrack', 'basalt', 'water', 'lava', 'air'];
 const FLAT_BIOME_LIST = [['plains', '平原'], ['forest', '森林'], ['birch', '桦木森林'], ['taiga', '针叶林'], ['snowy', '雪原'], ['desert', '沙漠'], ['mountain', '山地'], ['ocean', '海洋'], ['void', '虚空']];
+// 超平坦可选群系：内置 9 种 + 已启用数据包里的自定义群系（全局设置里注册在 DataPacks.customBiomes）
+function flatBiomeChoices() {
+  const out = FLAT_BIOME_LIST.slice();
+  try {
+    const cb = (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) || {};
+    for (const k in cb) out.push([k, cb[k].name || k]);
+  } catch (e) { }
+  return out;
+}
+function flatBiomeChoiceName(key) {
+  const f = flatBiomeChoices().find((x) => x[0] === key);
+  return f ? f[1] : key;
+}
 // 原版 1.21.2 起的三个实验性内容（顺序与游戏内一致）
 const EXPERIMENT_LIST = [
   { key: 'minecart_improvements', label: '矿车改进', desc: '最高速度由 minecartMaxSpeed 控制（默认 8 格/秒，最大 1000）' },
@@ -1085,11 +1098,13 @@ class FlatCustomizeScreen extends MenuScreen {
         this.presetIdx = presets.indexOf(q);
         this.layers = (q.layers || []).map((l) => ({ id: l.id, n: l.n }));
         this.biome = (typeof flatBiomeId === 'function') ? flatBiomeId(q.biome) : ((typeof FLAT_BIOME_LIST !== 'undefined' && FLAT_BIOME_LIST.some((x) => x[0] === q.biome)) ? q.biome : 'plains');
+        if (!flatBiomeChoices().some((x) => x[0] === this.biome)) this.biome = 'plains';
         if (q.opts) this.parent.flatOpts = Object.assign({}, this.parent.flatOpts || {}, q.opts);
         this.layout();
       } });
-    const bi = FLAT_BIOME_LIST.findIndex(b => b[0] === this.biome), bc = FLAT_BIOME_LIST[bi < 0 ? 0 : bi];
-    W.push({ x: nar ? bx : cx + 56, y: nar ? bioY : by, w: nar ? bw : 92, h: ctrlH, label: '生物群系：' + bc[1], onClick: () => { this.biome = FLAT_BIOME_LIST[(bi + 1) % FLAT_BIOME_LIST.length][0]; this.layout(); } });
+    const bioList = flatBiomeChoices();
+    const bi = bioList.findIndex(b => b[0] === this.biome), bc = bioList[bi < 0 ? 0 : bi];
+    W.push({ x: nar ? bx : cx + 56, y: nar ? bioY : by, w: nar ? bw : 92, h: ctrlH, label: '生物群系：' + bc[1], tip: bc[0].indexOf(':') > 0 ? ['来自数据包的自定义群系', '自定义天空 / 雾 / 水 / 草颜色'] : ['点一下换下一个群系'], onClick: () => { this.biome = bioList[(bi + 1) % bioList.length][0]; this.layout(); } });
     const oy = optY, o = this.parent.flatOpts || (this.parent.flatOpts = {});
     const bw2 = nar ? hw : 150, bx2 = nar ? bx + hw + 4 : cx + 4;
     W.push({ x: nar ? bx : cx - 154, y: oy, w: bw2, h: ctrlH, label: () => '湖泊：' + (o.lakes ? '开' : '关'), tip: ['在平地上挖出小水塘'], onClick: () => { o.lakes = !o.lakes; this.layout(); } });

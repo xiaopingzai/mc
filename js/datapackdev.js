@@ -7,7 +7,7 @@
 (function () {
   if (typeof DataPacks === 'undefined' || typeof MenuScreen !== 'function' || typeof ITEMS === 'undefined' || typeof Font === 'undefined' || !Font.draw) return;
 
-  const DEV = self.DataPackDev = self.DataPackDev || { name: '我的数据包', ns: 'mypack', recipes: [], tags: [], fns: [], itemMods: [], enchants: [], damageTypes: [], flatPresets: [] };
+  const DEV = self.DataPackDev = self.DataPackDev || { name: '我的数据包', ns: 'mypack', recipes: [], tags: [], fns: [], itemMods: [], enchants: [], damageTypes: [], flatPresets: [], biomes: [] };
   if (!DEV.recipes) DEV.recipes = [];
   if (!DEV.tags) DEV.tags = [];
   if (!DEV.fns) DEV.fns = [];
@@ -15,6 +15,7 @@
   if (!DEV.enchants) DEV.enchants = [];
   if (!DEV.damageTypes) DEV.damageTypes = [];
   if (!DEV.flatPresets) DEV.flatPresets = [];
+  if (!DEV.biomes) DEV.biomes = [];
 
   const itKey = (id) => (ITEMS[id] && ITEMS[id].key) || null;
   const itId = (key) => (typeof ITEM_KEY !== 'undefined' && ITEM_KEY[key] !== undefined ? ITEM_KEY[key] : null);
@@ -93,10 +94,23 @@
     const blockKey = (id) => (BLOCKS[id] && BLOCKS[id].key) || 'stone';
     return { display: { text: f.cn || f.name }, settings: {
       layers: (f.layers || []).map((l) => ({ block: 'minecraft:' + blockKey(l.id), height: Math.max(1, Math.min(64, l.n | 0 || 1)) })),
-      biome: 'minecraft:' + (f.biome || 'plains'), features: false, lakes: !!(f.opts && f.opts.lakes),
+      biome: (f.biome && String(f.biome).indexOf(':') > 0) ? String(f.biome) : 'minecraft:' + (f.biome || 'plains'), features: false, lakes: !!(f.opts && f.opts.lakes),
       lava_lakes: !!(f.opts && f.opts.lavaLakes), vegetation: !(f.opts && f.opts.vegetation === false),
       dungeons: !!(f.opts && f.opts.dungeons), bonus_chest: !!(f.opts && f.opts.bonus),
     } };
+  }
+
+  function biomeJson(b) {
+    if (!b || !b.name) return null;
+    const effects = {}, attributes = {};
+    if (b.water) effects.water_color = b.water;
+    if (b.grass) effects.grass_color = b.grass;
+    if (b.foliage) effects.foliage_color = b.foliage;
+    if (b.sky) attributes['minecraft:visual/sky_color'] = b.sky;
+    if (b.fog) attributes['minecraft:visual/fog_color'] = b.fog;
+    if (b.waterFog) attributes['minecraft:visual/water_fog_color'] = b.waterFog;
+    return { display: b.cn || b.name, temperature: Math.max(-2, Math.min(2, Number(b.temp) || 0)), downfall: Math.max(0, Math.min(1, Number(b.down) || 0)),
+      has_precipitation: false, effects, attributes };
   }
 
   function packFiles() {
@@ -112,6 +126,7 @@
     for (const e of DEV.enchants) { const j = enchJson(e); if (j) add('data/' + ns + '/enchantment/' + e.name + '.json', j); }
     for (const d of DEV.damageTypes) { const j = dmgJson(d); if (j) add('data/' + ns + '/damage_type/' + d.name + '.json', j); }
     for (const f of DEV.flatPresets) { const j = flatJson(f); if (j) add('data/' + ns + '/worldgen/flat_level_generator_preset/' + f.name + '.json', j); }
+    for (const b of DEV.biomes) { const j = biomeJson(b); if (j) add('data/' + ns + '/worldgen/biome/' + b.name + '.json', j); }
     return files;
   }
 
@@ -1176,7 +1191,7 @@
           TX(c, (i + 1) + '. ' + ((BLOCKS[l.id] && BLOCKS[l.id].cn) || ('方块 ' + l.id)) + ' × ' + l.n, cx - 120, y, '#FFFFFF');
         }
       }
-      const bcn = (typeof FLAT_BIOME_LIST !== 'undefined' && FLAT_BIOME_LIST.find((x) => x[0] === bk)) ? FLAT_BIOME_LIST.find((x) => x[0] === bk)[1] : this.f.biome;
+      const bcn = (typeof flatBiomeChoiceName === 'function') ? flatBiomeChoiceName(bk) : ((typeof FLAT_BIOME_LIST !== 'undefined' && FLAT_BIOME_LIST.find((x) => x[0] === bk)) ? FLAT_BIOME_LIST.find((x) => x[0] === bk)[1] : this.f.biome);
       if (this.small) {
         const ty = this.biomeRect ? this.biomeRect.y + 2 : 131;
         TC(c, fitText('当前生物群系：' + bcn + '（点按钮切换）', u.w - 16), cx, ty, '#FFFFFF');
@@ -1199,18 +1214,101 @@
         }
       }
       const bk = (typeof flatBiomeId === 'function') ? flatBiomeId(this.f.biome) : this.f.biome;
-      const bi = (typeof FLAT_BIOME_LIST !== 'undefined') ? FLAT_BIOME_LIST.findIndex((x) => x[0] === bk) : -1;
+      const bioList = (typeof flatBiomeChoices === 'function') ? flatBiomeChoices() : (typeof FLAT_BIOME_LIST !== 'undefined' ? FLAT_BIOME_LIST : []);
+      const bi = bioList.findIndex((x) => x[0] === bk);
       const by = this.top + this.f.layers.length * this.rowH;
       const br = this.small && this.biomeRect ? this.biomeRect : { x: ui.w / 2 - 90, y: by, w: 180, h: 16 };
       if (mx >= br.x && mx < br.x + br.w && my >= br.y && my < br.y + br.h) {
-        if (typeof FLAT_BIOME_LIST !== 'undefined' && FLAT_BIOME_LIST.length) {
-          const nk = FLAT_BIOME_LIST[(bi + 1) % FLAT_BIOME_LIST.length][0];
+        if (bioList.length) {
+          const nk = bioList[(bi + 1) % bioList.length][0];
           this.f.biome = (typeof flatBiomeVanilla === 'function') ? flatBiomeVanilla(nk) : nk;
           this.layout();
         }
         return true;
       }
       return false;
+    }
+  }
+
+  // ---- 自定义群系（天空 / 雾 / 水 / 草 / 树叶颜色；超平坦和超平坦预设里可选） ----
+  const BIOME_COLORS = [
+    ['sky', '天空', '#78a7ff'], ['fog', '雾', '#c0d8ff'], ['water', '水', '#3f76e4'],
+    ['waterFog', '水下雾', '#050533'], ['grass', '草', '#7cbd6b'], ['foliage', '树叶', '#59ae30']
+  ];
+  class BiomeDevScreen extends MenuScreen {
+    constructor(game, back, b) {
+      super(game, '自定义群系');
+      this.backScreen = back; this.b = b;
+      if (b.temp == null) b.temp = 0.5;
+      if (b.down == null) b.down = 0.5;
+      for (const [k, , d] of BIOME_COLORS) if (!b[k]) b[k] = d;
+      this.pauses = game.state === 'play'; this.titleY = 10;
+      this.note = ''; this.noteColor = '#A0A0A0';
+      this.layout();
+    }
+    back() { this.game.ui.hideInput(); this.game.ui.open(this.backScreen); }
+    onEsc() { this.back(); }
+    editId() { this.game.ui.open(new DevTextScreen(this.game, this, '群系 ID（英文）', this.b.name || '', (v) => { this.b.name = devId(v, this.b.name || 'my_biome'); this.layout(); })); }
+    editCn() { this.game.ui.open(new DevTextScreen(this.game, this, '游戏里显示的名字', this.b.cn || '', (v) => { this.b.cn = v; this.layout(); })); }
+    editColor(k, label) {
+      const cur = this.b[k] || '';
+      this.game.ui.open(new DevTextScreen(this.game, this, label + '颜色（#RRGGBB）', cur, (v) => {
+        const m = String(v || '').trim().match(/^#?([0-9a-fA-F]{6})$/);
+        if (m) this.b[k] = '#' + m[1].toLowerCase();
+        this.layout();
+      }));
+    }
+    layout() {
+      const u = this.game.ui, cx = u.w / 2, nar = u.w < 320;
+      this.narrow = nar; this.small = u.h < 235 || nar;
+      const by = u.h - (nar ? 24 : 32), gap = 4, bw = Math.min(78, Math.floor((u.w - 16 - gap * 3) / 4));
+      const bx0 = Math.round((u.w - (bw * 4 + gap * 3)) / 2);
+      const W = [{ x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() }];
+      if (nar) {
+        W.push({ x: 8, y: 30, w: u.w - 16, h: 16, label: () => 'ID：' + (this.b.name || '（点这里改）'), onClick: () => this.editId() });
+        W.push({ x: 8, y: 48, w: u.w - 16, h: 16, label: () => '名字：' + (this.b.cn || '（点这里改）'), onClick: () => this.editCn() });
+        const hw = Math.floor((u.w - 20) / 2);
+        W.push({ x: 8, y: 66, w: hw, h: 15, label: () => '温度：' + this.b.temp, tip: ['越高草色越暖'], onClick: () => { this.b.temp = ((Number(this.b.temp) || 0) + 0.5) % 2.5; this.layout(); } });
+        W.push({ x: 12 + hw, y: 66, w: hw, h: 15, label: () => '湿度：' + this.b.down, tip: ['影响默认草/树叶色'], onClick: () => { this.b.down = ((Number(this.b.down) || 0) + 0.25) % 1.25; this.layout(); } });
+        BIOME_COLORS.forEach(([k, lbl, d], i) => {
+          const x = 8 + (i % 2) * (hw + 4), y = 86 + Math.floor(i / 2) * 18;
+          W.push({ x, y, w: hw, h: 15, swatch: this.b[k] || d, label: lbl + ' ' + (this.b[k] || d), onClick: () => this.editColor(k, lbl) });
+        });
+        W.push({ x: bx0, y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() });
+        W.push({ x: bx0 + bw + gap, y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() });
+        this.widgets = W; return;
+      }
+      const top = Math.max(84, Math.floor(u.h * 0.22));
+      W.push({ x: 20, y: 32, w: Math.min(280, u.w - 40), h: 16, label: () => 'ID：' + (this.b.name || '（点这里改）'), onClick: () => this.editId() });
+      W.push({ x: 20, y: 50, w: Math.min(280, u.w - 40), h: 16, label: () => '名字：' + (this.b.cn || '（点这里改）'), onClick: () => this.editCn() });
+      const mw = 132, mx0 = Math.round(cx - mw - gap / 2);
+      W.push({ x: mx0, y: top, w: mw, h: 16, label: () => '温度：' + this.b.temp, tip: ['点一下 +0.5；越高草/树叶默认越暖'], onClick: () => { this.b.temp = ((Number(this.b.temp) || 0) + 0.5) % 2.5; this.layout(); } });
+      W.push({ x: Math.round(cx + gap / 2), y: top, w: mw, h: 16, label: () => '湿度：' + this.b.down, tip: ['点一下 +0.25；影响默认草/树叶色'], onClick: () => { this.b.down = ((Number(this.b.down) || 0) + 0.25) % 1.25; this.layout(); } });
+      BIOME_COLORS.forEach(([k, lbl, d], i) => {
+        const x = mx0 + (i % 2) * (mw + gap), y = top + 22 + Math.floor(i / 2) * 21;
+        W.push({ x, y, w: mw, h: 16, swatch: this.b[k] || d, label: lbl + ' ' + (this.b[k] || d), onClick: () => this.editColor(k, lbl) });
+      });
+      W.push({ x: bx0, y: by, w: bw, h: 18, gold: true, label: '保存', onClick: () => this.save() });
+      W.push({ x: bx0 + bw + gap, y: by, w: bw, h: 18, label: '删除', onClick: () => this.remove() });
+      this.widgets = W;
+    }
+    save() {
+      if (!this.b.name) this.b.name = uniqueName(DEV.biomes, 'my_biome');
+      if (!this.b.cn) this.b.cn = this.b.name;
+      if (!DEV.biomes.includes(this.b)) DEV.biomes.push(this.b);
+      this.note = '已记下：创建世界 → 超平坦自定义 → 生物群系 里选「' + this.b.cn + '」；也可以做进超平坦预设'; this.noteColor = '#55FF55';
+      Sound.click(); this.layout();
+    }
+    remove() { const i = DEV.biomes.indexOf(this.b); if (i >= 0) DEV.biomes.splice(i, 1); this.back(); }
+    drawExtra(ui) {
+      const c = ui.ctx, u = ui, nar = !!this.narrow;
+      for (const wd of this.widgets || []) if (wd.swatch) {
+        const m = String(wd.swatch).match(/^#?([0-9a-fA-F]{6})$/); if (!m) continue;
+        c.fillStyle = '#' + m[1]; c.fillRect(wd.x + 2, wd.y + 2, Math.min(14, wd.w - 4), wd.h - 4);
+        c.strokeStyle = 'rgba(0,0,0,0.5)'; c.strokeRect(wd.x + 2.5, wd.y + 2.5, Math.min(14, wd.w - 4) - 1, wd.h - 5);
+      }
+      const note = this.note || '颜色支持 #RRGGBB；保存后回上一页点“保存并启用”才生效';
+      TC(c, fitText(note, u.w - 16), u.w / 2, nar ? u.h - 22 : u.h - 46, this.note ? this.noteColor : '#909090');
     }
   }
 
@@ -1226,12 +1324,20 @@
     layout() {
       const u = this.game.ui, cx = u.w / 2, cw = Math.min(190, (u.w - 50) / 2), gap = 10;
       const small = u.h < 215; this.small = small;
-      const ch = small ? 46 : 56, vgap = small ? 6 : 12, y0 = small ? 42 : 64;
+      let ch = small ? 46 : 56, vgap = small ? 6 : 12;
+      const y0 = small ? 42 : 64, footY = small ? u.h - 22 : u.h - 40;
+      // 注册表现在有 3 行（第 5 个“自定义群系”占整行），矮屏/手机自动压矮卡片避免盖住底部提示
+      if (y0 + (ch + vgap) * 3 > footY - 4) {
+        vgap = Math.min(vgap, 5);
+        ch = Math.max(34, Math.floor((footY - 4 - y0 - vgap * 2) / 3));
+      }
+      this.hubCardH = ch;
       this.cards = [
         { x: cx - cw - gap / 2, y: y0, w: cw, h: ch, kind: 'imod' },
         { x: cx + gap / 2, y: y0, w: cw, h: ch, kind: 'ench' },
         { x: cx - cw - gap / 2, y: y0 + ch + vgap, w: cw, h: ch, kind: 'dmg' },
         { x: cx + gap / 2, y: y0 + ch + vgap, w: cw, h: ch, kind: 'flat' },
+        { x: cx - cw - gap / 2, y: y0 + (ch + vgap) * 2, w: cw * 2 + gap, h: ch, kind: 'biome' },
       ];
       this.widgets = [{ x: 8, y: 8, w: 50, h: 16, label: '返回', onClick: () => this.back() }];
     }
@@ -1240,12 +1346,13 @@
       for (const cd of this.cards) {
         c.fillStyle = ui.hit(cd) ? '#2f4a2f' : '#222222'; c.fillRect(cd.x, cd.y, cd.w, cd.h);
         c.strokeStyle = ui.hit(cd) ? '#7fdc7f' : '#7a7a7a'; c.strokeRect(cd.x + 0.5, cd.y + 0.5, cd.w - 1, cd.h - 1);
-        const t = cd.kind === 'imod' ? '+ 物品修改器' : cd.kind === 'ench' ? '+ 自定义附魔' : cd.kind === 'dmg' ? '+ 伤害类型' : '+ 超平坦预设';
-        const s2 = cd.kind === 'imod' ? '改数量、耐久、名字' : cd.kind === 'ench' ? '加伤、减伤或击退' : cd.kind === 'dmg' ? '自己的死亡提示' : '创建世界时可选';
-        const ty = this.small ? 6 : 10, sy = this.small ? 20 : 30, cy = this.small ? 32 : 42;
+        const t = cd.kind === 'imod' ? '+ 物品修改器' : cd.kind === 'ench' ? '+ 自定义附魔' : cd.kind === 'dmg' ? '+ 伤害类型' : cd.kind === 'flat' ? '+ 超平坦预设' : '+ 自定义群系';
+        const s2 = cd.kind === 'imod' ? '改数量、耐久、名字' : cd.kind === 'ench' ? '加伤、减伤或击退' : cd.kind === 'dmg' ? '自己的死亡提示' : cd.kind === 'flat' ? '创建世界时可选' : '天空 / 雾 / 水 / 草颜色';
+        const short = this.small || (this.hubCardH || 56) < 52;
+        const ty = short ? 6 : 10, sy = short ? 20 : 30, cy = short ? 32 : 42;
         TC(c, t, cd.x + cd.w / 2, cd.y + ty, '#FFFFFF');
         TC(c, s2, cd.x + cd.w / 2, cd.y + sy, '#A0A0A0');
-        TC(c, '已有 ' + (cd.kind === 'imod' ? DEV.itemMods.length : cd.kind === 'ench' ? DEV.enchants.length : cd.kind === 'dmg' ? DEV.damageTypes.length : DEV.flatPresets.length) + ' 个', cd.x + cd.w / 2, cd.y + cy, '#808080');
+        TC(c, '已有 ' + (cd.kind === 'imod' ? DEV.itemMods.length : cd.kind === 'ench' ? DEV.enchants.length : cd.kind === 'dmg' ? DEV.damageTypes.length : cd.kind === 'flat' ? DEV.flatPresets.length : DEV.biomes.length) + ' 个', cd.x + cd.w / 2, cd.y + cy, '#808080');
       }
       TC(c, fitText('做好后回上一页点“保存并启用”，再导出 zip 可以备份或分享', u.w - 16), u.w / 2, this.small ? u.h - 22 : u.h - 40, '#A0A0A0');
     }
@@ -1258,7 +1365,8 @@
         if (cd.kind === 'imod') this.game.ui.open(new ItemModDevScreen(this.game, this, { name: '', op: 'count', value: 8, text: '' }));
         else if (cd.kind === 'ench') this.game.ui.open(new EnchantDevScreen(this.game, this, { name: '', cn: '', max: 3, base: 1, per: 0.5 }));
         else if (cd.kind === 'dmg') this.game.ui.open(new DamageTypeDevScreen(this.game, this, { name: '', msg: '', exh: 0.1 }));
-        else this.game.ui.open(new FlatPresetDevScreen(this.game, this, { name: '', cn: '' }));
+        else if (cd.kind === 'flat') this.game.ui.open(new FlatPresetDevScreen(this.game, this, { name: '', cn: '' }));
+        else this.game.ui.open(new BiomeDevScreen(this.game, this, { name: '', cn: '', temp: 0.5, down: 0.5 }));
         return true;
       }
       return false;
@@ -1334,7 +1442,7 @@
         const st = pack.stats || {};
         this.busy = '';
         this.say('已保存并启用「' + DEV.name + '」：配方 ' + (st.recipes || 0) + '、方块标签 ' + (st.blockTags || 0) + '、函数 ' + (st.functions || 0) +
-          '、物品修改器 ' + (st.itemModifiers || 0) + '、附魔 ' + (st.enchantments || 0) + '、伤害类型 ' + (st.damageTypes || 0) + '、超平坦预设 ' + (st.worldPresets || 0));
+          '、物品修改器 ' + (st.itemModifiers || 0) + '、附魔 ' + (st.enchantments || 0) + '、伤害类型 ' + (st.damageTypes || 0) + '、超平坦预设 ' + (st.worldPresets || 0) + '、自定义群系 ' + (st.biomes || 0));
         this.game.ui.message('数据包「' + DEV.name + '」已生效', '#55FF55');
       } catch (e) {
         this.busy = '';
@@ -1357,7 +1465,7 @@
         this.say('导出失败：' + (e && e.message ? e.message : e), true);
       }
     }
-    removeAt(kind, i) { const list = kind === 'recipe' ? DEV.recipes : kind === 'tag' ? DEV.tags : kind === 'imod' ? DEV.itemMods : kind === 'ench' ? DEV.enchants : kind === 'dmg' ? DEV.damageTypes : kind === 'flat' ? DEV.flatPresets : DEV.fns; list.splice(i, 1); Sound.click(); this.layout(); }
+    removeAt(kind, i) { const list = kind === 'recipe' ? DEV.recipes : kind === 'tag' ? DEV.tags : kind === 'imod' ? DEV.itemMods : kind === 'ench' ? DEV.enchants : kind === 'dmg' ? DEV.damageTypes : kind === 'flat' ? DEV.flatPresets : kind === 'biome' ? DEV.biomes : DEV.fns; list.splice(i, 1); Sound.click(); this.layout(); }
     editAt(kind, i) {
       if (kind === 'recipe') this.game.ui.open(new RecipeDevScreen(this.game, this, DEV.recipes[i]));
       else if (kind === 'tag') this.game.ui.open(new TagDevScreen(this.game, this, DEV.tags[i]));
@@ -1365,6 +1473,7 @@
       else if (kind === 'ench') this.game.ui.open(new EnchantDevScreen(this.game, this, DEV.enchants[i]));
       else if (kind === 'dmg') this.game.ui.open(new DamageTypeDevScreen(this.game, this, DEV.damageTypes[i]));
       else if (kind === 'flat') this.game.ui.open(new FlatPresetDevScreen(this.game, this, DEV.flatPresets[i]));
+      else if (kind === 'biome') this.game.ui.open(new BiomeDevScreen(this.game, this, DEV.biomes[i]));
       else this.game.ui.open(new FnDevScreen(this.game, this, DEV.fns[i]));
     }
     rows() {
@@ -1376,6 +1485,7 @@
       DEV.enchants.forEach((e, i) => out.push({ kind: 'ench', i, text: '附魔：' + (e.name || '（没名字）') + ' · ' + (e.effect === 'protection' ? '减伤' : e.effect === 'knockback' ? '击退' : '加伤') + ' · 最高 ' + e.max + ' 级 · 每级 +' + Number(e.per || 0).toFixed(1) }));
       DEV.damageTypes.forEach((d, i) => out.push({ kind: 'dmg', i, text: '伤害类型：' + (d.name || '（没名字）') + ' · ' + (d.msg || '') }));
       DEV.flatPresets.forEach((f, i) => out.push({ kind: 'flat', i, text: '超平坦预设：' + (f.cn || f.name || '（没名字）') + ' · ' + (f.layers || []).length + ' 层' }));
+      DEV.biomes.forEach((b, i) => out.push({ kind: 'biome', i, text: '自定义群系：' + (b.cn || b.name || '（没名字）') + ' · 天空 ' + (b.sky || '') + ' · 草 ' + (b.grass || '') }));
       return out;
     }
     drawExtra(ui) {

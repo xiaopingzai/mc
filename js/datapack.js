@@ -14,7 +14,8 @@
 //   data/<ns>/enchantment/*.json   自定义附魔：/enchant 可用，damage 效果参与近战伤害
 //   data/<ns>/damage_type/*.json   伤害类型：/damage 的自定义类型，带自己的死亡提示
 //   data/<ns>/worldgen/flat_level_generator_preset/*.json  超平坦预设：创建世界 → 超平坦自定义里可选
-// 其它世界生成（维度、生物群系、噪声、自定义特征）仍不支持：网页版的生成器不认这些设置。
+//   data/<ns>/worldgen/biome/*.json  自定义生物群系：颜色（天空/雾/水/草/树叶）与温度，可用于超平坦与超平坦预设
+// 其它世界生成（自定义维度、噪声设置、自定义特征）仍不支持：网页版的生成器不认这些设置。
 // 包存在 localStorage（配方/函数/战利品表/进度/谓词/注册表），结构二进制存在 IndexedDB（localStorage 放不下）。
 // 对所有存档生效。
 // ---------------------------------------------------------------------------
@@ -138,7 +139,8 @@ function dpApplyItemModifier(mods, stack) {
 // 超平坦预设：原版 worldgen/flat_level_generator_preset 的 settings.layers
 // 原版群系名 → 本引擎超平坦可选的 8 种群系
 function flatBiomeId(name) {
-  const n = dpStrip(String(name || 'plains')).toLowerCase();
+  const raw = String(name == null ? 'plains' : name).trim().toLowerCase();
+  const n = dpStrip(raw);
   const map = {
     plains: 'plains', sunflower_plains: 'plains', meadow: 'plains',
     forest: 'forest', flower_forest: 'forest', dark_forest: 'forest', swamp: 'forest', mangrove_swamp: 'forest',
@@ -150,12 +152,72 @@ function flatBiomeId(name) {
     ocean: 'ocean', deep_ocean: 'ocean', warm_ocean: 'ocean', lukewarm_ocean: 'ocean', cold_ocean: 'ocean', deep_cold_ocean: 'ocean', deep_frozen_ocean: 'ocean', river: 'ocean', beach: 'ocean',
     the_void: 'void', void: 'void'
   };
-  return map[n] || (['plains','forest','birch','taiga','snowy','desert','mountain','ocean','void'].includes(n) ? n : 'plains');
+  if (map[n]) return map[n];
+  // 数据包里的自定义群系（ns:name，包括 minecraft: 命名空间里的自定义群系）原样保留，交给超平坦世界按自定义群系处理；找不到时世界会回退成平原
+  if (raw.indexOf(':') > 0) return raw;
+  return ['plains','forest','birch','taiga','snowy','desert','mountain','ocean','void'].includes(n) ? n : 'plains';
 }
 
 // 本引擎的 8 种超平坦群系 → 原版群系 ID（导出数据包给 Java 用时必须是原版 ID）
 function flatBiomeVanilla(name) {
+  if (name && String(name).indexOf(':') > 0 && String(name).indexOf('minecraft:') !== 0) return String(name);
   return ({ plains: 'plains', forest: 'forest', birch: 'birch_forest', taiga: 'taiga', snowy: 'snowy_plains', desert: 'desert', mountain: 'windswept_hills', ocean: 'ocean', void: 'the_void', the_void: 'the_void' })[name] || name || 'plains';
+}
+
+// ---- 数据包自定义生物群系（worldgen/biome/*.json） ----
+// 原版用 effects / attributes 描述颜色；这里读出颜色与温度，超平坦世界和超平坦预设都能选它。
+function dpBiomeColor(v) {
+  if (v == null) return null;
+  if (Array.isArray(v) && v.length >= 3) return [clampByte(v[0]), clampByte(v[1]), clampByte(v[2])];
+  const s = String(v).trim();
+  const m = s.match(/^#?([0-9a-f]{6})$/i);
+  if (m) { const n = parseInt(m[1], 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  return null;
+}
+function clampByte(v) { v = Number(v) || 0; return Math.max(0, Math.min(255, Math.round(v))); }
+function dpCustomBiome(obj, key) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const e = obj.effects || {}, at = obj.attributes || {};
+  const vis = (k) => (at['minecraft:visual/' + k] != null ? at['minecraft:visual/' + k] : e[k]);
+  const temp = Number.isFinite(Number(obj.temperature)) ? Math.max(-2, Math.min(2, Number(obj.temperature))) : 0.8;
+  const down = Number.isFinite(Number(obj.downfall)) ? Math.max(0, Math.min(1, Number(obj.downfall))) : 0.4;
+  const path = key.slice(key.indexOf(':') + 1).split('/').pop();
+  const name = dpText(obj.display || obj.name, path.replace(/_/g, ' '));
+  const modifier = dpText(e.grass_color_modifier || vis('grass_color_modifier') || '', '');
+  return {
+    key, name: name || path,
+    temp, down, precip: obj.has_precipitation !== false,
+    sky: dpBiomeColor(vis('sky_color')), fog: dpBiomeColor(vis('fog_color')),
+    waterFog: dpBiomeColor(vis('water_fog_color')),
+    water: dpBiomeColor(vis('water_color')) || dpBiomeColor(e.water_color),
+    grass: dpBiomeColor(e.grass_color || vis('grass_color')),
+    foliage: dpBiomeColor(e.foliage_color || vis('foliage_color')),
+    dryFoliage: dpBiomeColor(e.dry_foliage_color || vis('dry_foliage_color')),
+    modifier: modifier || '',
+  };
+}
+// 按原版 GrassColor / FoliageColor 方式从群系温度、湿度和颜色表算草/树叶颜色；显式颜色优先
+function dpBiomeTint(map, temp, down, override, modifier) {
+  if (override) {
+    let c = override.slice();
+    if (modifier === 'dark_forest') { const v = ((((c[0] << 16) | (c[1] << 8) | c[2]) & 0xFEFEFE) + 0x28340A) >> 1; c = [(v >> 16) & 255, (v >> 8) & 255, v & 255]; }
+    return c;
+  }
+  if (map && modifier !== 'swamp') {
+    const T = Math.max(0, Math.min(1, temp)), D = Math.max(0, Math.min(1, down)) * T;
+    const k = ((((1 - D) * 255) | 0) * 256 + (((1 - T) * 255) | 0)) * 4;
+    let c = [map[k], map[k + 1], map[k + 2]];
+    if (modifier === 'dark_forest') { const v = ((((c[0] << 16) | (c[1] << 8) | c[2]) & 0xFEFEFE) + 0x28340A) >> 1; c = [(v >> 16) & 255, (v >> 8) & 255, v & 255]; }
+    return c;
+  }
+  if (modifier === 'swamp') return [106, 112, 57];
+  return [124, 189, 107];
+}
+function dpBiomeColors(def, grassMap, foliageMap) {
+  return {
+    grass: dpBiomeTint(grassMap, def.temp, def.down, def.grass, def.modifier),
+    foliage: dpBiomeTint(foliageMap, def.temp, def.down, def.foliage, def.modifier),
+  };
 }
 
 function dpFlatPreset(obj, key) {
@@ -282,7 +344,7 @@ const DataPacks = {
       const j = raw ? JSON.parse(raw) : null;
       this.packs = j && Array.isArray(j.packs) ? j.packs : [];
     } catch (e) { this.packs = []; }
-    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.blockTags) p.blockTags = {}; if (!p.raw) p.raw = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.itemMods) p.itemMods = {}; if (!p.enchants) p.enchants = {}; if (!p.damageTypes) p.damageTypes = {}; if (!p.flatPresets) p.flatPresets = {}; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
+    for (const p of this.packs) { if (!p.fns) p.fns = {}; if (!p.items) p.items = []; if (!p.tags) p.tags = {}; if (!p.loot) p.loot = {}; if (!p.blockTags) p.blockTags = {}; if (!p.raw) p.raw = {}; if (!p.pred) p.pred = {}; if (!p.adv) p.adv = {}; if (!p.structIds) p.structIds = []; if (!p.itemMods) p.itemMods = {}; if (!p.enchants) p.enchants = {}; if (!p.damageTypes) p.damageTypes = {}; if (!p.flatPresets) p.flatPresets = {}; if (!p.biomes) p.biomes = {}; if (!p.stats) p.stats = { recipes: 0, functions: 0, tags: 0, skipped: 0, unsupported: {} }; }
     return this.packs.length;
   },
   save() {
@@ -298,8 +360,8 @@ const DataPacks = {
   async addZip(buf, filename) {
     const files = await dpUnzip(buf);
     const name = String(filename || '数据包').replace(/\.zip$/i, '').slice(0, 60);
-    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [], itemMods: {}, enchants: {}, damageTypes: {}, flatPresets: {},
-      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, itemModifiers: 0, enchantments: 0, damageTypes: 0, worldPresets: 0, skipped: 0, unsupported: {} } };
+    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [], itemMods: {}, enchants: {}, damageTypes: {}, flatPresets: {}, biomes: {},
+      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, itemModifiers: 0, enchantments: 0, damageTypes: 0, worldPresets: 0, biomes: 0, skipped: 0, unsupported: {} } };
     const bad = (k) => { pack.stats.unsupported[k] = (pack.stats.unsupported[k] || 0) + 1; };
     const bins = []
     for (const [path, ent] of files) {
@@ -318,6 +380,7 @@ const DataPacks = {
       const ench = rest.match(/^enchantments?\/(.+)\.json$/i);
       const dmg = rest.match(/^damage_types?\/(.+)\.json$/i);
       const flat = rest.match(/^worldgen\/flat_level_generator_presets?\/(.+)\.json$/i);
+      const cbiome = rest.match(/^worldgen\/biome\/(.+)\.json$/i);
       const text = ent && ent.text;
       if (recipe) {
         let obj = null;
@@ -398,6 +461,12 @@ const DataPacks = {
         const pr = dpFlatPreset(obj, ns + ':' + flat[1]);
         if (pr) { pack.flatPresets[pr.key] = pr; pack.stats.worldPresets++; pack.raw['data/' + ns + '/worldgen/flat_level_generator_preset/' + flat[1] + '.json'] = text; }
         else { pack.stats.skipped++; bad('超平坦预设（没有可用的层）'); }
+      } else if (cbiome) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const cb = dpCustomBiome(obj, ns + ':' + cbiome[1]);
+        if (cb) { pack.biomes[cb.key] = cb; pack.stats.biomes = (pack.stats.biomes || 0) + 1; pack.raw['data/' + ns + '/worldgen/biome/' + cbiome[1] + '.json'] = text; }
+        else { pack.stats.skipped++; bad('自定义群系（JSON 不是对象）'); }
       } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
         bad(rest.split('/')[0]);
       }
@@ -486,13 +555,27 @@ const DataPacks = {
     this.blockTags = {};
     for (const p of this.enabled()) for (const t in p.blockTags) this.blockTags[t] = p.blockTags[t].slice();
     if (typeof self !== 'undefined') self.__chainTagDirty = true;
-    // 注册表：物品修改器 / 自定义附魔 / 伤害类型 / 超平坦预设
-    this.itemModifiers = {}; this.enchants = {}; this.damageTypes = {}; this.flatPresets = {};
+    // 注册表：物品修改器 / 自定义附魔 / 伤害类型 / 超平坦预设 / 自定义群系
+    this.itemModifiers = {}; this.enchants = {}; this.damageTypes = {}; this.flatPresets = {}; this.customBiomes = {};
     for (const p of this.enabled()) {
       Object.assign(this.itemModifiers, p.itemMods || {});
       Object.assign(this.enchants, p.enchants || {});
       Object.assign(this.damageTypes, p.damageTypes || {});
       Object.assign(this.flatPresets, p.flatPresets || {});
+      for (const k in (p.biomes || {})) this.customBiomes[k] = p.biomes[k];
+    }
+    // 自定义群系分到固定的运行期群系 ID（160 起，最多 64 个）：超平坦区块用它存进 biome 数组，
+    // 水色 / 温度查全局 BIOME_WATER、BIOME_TEMP，F3 群系名查 BIOMES。
+    this._cbIds = 0;
+    if (typeof BIOMES !== 'undefined') {
+      for (const k in this.customBiomes) {
+        const id = 160 + this._cbIds++;
+        if (id > 223) { delete this.customBiomes[k].id; break; }
+        const b = this.customBiomes[k]; b.id = id;
+        BIOMES[id] = b.name;
+        if (typeof BIOME_WATER !== 'undefined') BIOME_WATER[id] = (b.water || BIOME_WATER_DEFAULT).slice();
+        if (typeof BIOME_TEMP !== 'undefined') BIOME_TEMP[id] = b.temp;
+      }
     }
     this.installEnchants();
     // 战利品表 / 进度 / 谓词：由各自的模块按启用包重建（停用的包立刻失效）
@@ -501,7 +584,7 @@ const DataPacks = {
     try { if (typeof DPAdv !== 'undefined') DPAdv.apply(this); } catch (e) { if (!e || !/before initialization/.test(String(e.message))) console.warn('[数据包] 进度', e); }
     const sum = (k) => this.enabled().reduce((n, p) => n + ((p.stats && p.stats[k]) || 0), 0);
     return { recipes: sum('recipes'), functions: sum('functions'), structures: sum('structures'), loot: sum('loot'), advancements: sum('advancements'), predicates: sum('predicates'),
-      itemModifiers: sum('itemModifiers'), enchantments: sum('enchantments'), damageTypes: sum('damageTypes'), worldPresets: sum('worldPresets') };
+      itemModifiers: sum('itemModifiers'), enchantments: sum('enchantments'), damageTypes: sum('damageTypes'), worldPresets: sum('worldPresets'), biomes: sum('biomes') };
   },
 
   // 把启用的自定义附魔挂进 ENCH（/enchant、铁砧、提示框都走这一张表）
@@ -660,7 +743,7 @@ class DataPacksScreen extends MenuScreen {
       this.busy = '';
       this.say('已导入「' + pack.name + '」：配方 ' + st.recipes + '、函数 ' + st.functions + '、物品标签 ' + st.tags + '、方块标签 ' + (st.blockTags || 0) +
         (st.itemModifiers ? '、物品修改器 ' + st.itemModifiers : '') + (st.enchantments ? '、附魔 ' + st.enchantments : '') +
-        (st.damageTypes ? '、伤害类型 ' + st.damageTypes : '') + (st.worldPresets ? '、超平坦预设 ' + st.worldPresets : '') +
+        (st.damageTypes ? '、伤害类型 ' + st.damageTypes : '') + (st.worldPresets ? '、超平坦预设 ' + st.worldPresets : '') + (st.biomes ? '、自定义群系 ' + st.biomes : '') +
         (st.skipped ? '，跳过 ' + st.skipped + ' 条认不出的' : '') + (skip ? '；不支持的内容：' + skip : ''));
       this.game.ui.message('已导入数据包「' + pack.name + '」', '#55FF55');
     } catch (e) {
@@ -681,10 +764,15 @@ class DataPacksScreen extends MenuScreen {
       add('data/opusmc/tags/block/good_logs.json', { values: ['minecraft:oak_log', 'minecraft:spruce_log', 'minecraft:birch_log', 'minecraft:jungle_log', 'minecraft:acacia_log', 'minecraft:dark_oak_log', 'minecraft:mangrove_log', 'minecraft:cherry_log'] });
       add('data/opusmc/loot_table/gift.json', { type: 'minecraft:chest', pools: [{ rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:diamond', functions: [{ function: 'minecraft:set_count', count: { min: 1, max: 3 } }] }, { type: 'minecraft:item', name: 'minecraft:bread', weight: 2, functions: [{ function: 'minecraft:set_count', count: 5 }] }] }] });
       add('data/opusmc/advancement/root.json', { display: { icon: { id: 'minecraft:command_block' }, title: '示例包已生效', description: '看到这条说明数据包导入成功', frame: 'task' }, criteria: { tick: { trigger: 'minecraft:tick' } } });
+      add('data/opusmc/worldgen/biome/aurora_glow.json', { display: '极光草甸', temperature: 0.5, downfall: 0.5, has_precipitation: false,
+        effects: { grass_color: '#52e8b4', foliage_color: '#7dffd0', water_color: '#27b8ff' },
+        attributes: { 'minecraft:visual/sky_color': '#5b2a86', 'minecraft:visual/fog_color': '#b06cff', 'minecraft:visual/water_fog_color': '#0b3f7a' } });
+      add('data/opusmc/worldgen/flat_level_generator_preset/aurora_flat.json', { display: '极光草甸（示例）',
+        settings: { biome: 'opusmc:aurora_glow', layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:dirt', height: 2 }, { block: 'minecraft:grass_block', height: 1 }] } });
       const zip = dpZip(files);
       const pack = await DataPacks.addZip(zip.buffer, '示例数据包');
       this.busy = '';
-      this.say('已生成「' + pack.name + '」：试试 9 个煤炭合成钻石、/function opusmc:hello、/loot give @p loot opusmc:gift');
+      this.say('已生成「' + pack.name + '」：试试 9 个煤炭合成钻石、/function opusmc:hello、/loot give @p loot opusmc:gift；创建超平坦世界时群系选「极光草甸」或预设选「极光草甸（示例）」');
       this.game.ui.message('示例数据包已导入，进度里能看到「示例包已生效」', '#55FF55');
     } catch (e) {
       this.busy = '';
@@ -694,8 +782,8 @@ class DataPacksScreen extends MenuScreen {
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, W = this.listW, x0 = this.listX, nar = this.narrowUI, compact = this.compactUI;
     this.rows = []; this.del = [];
-    const tipTxt = compact ? '支持：配方、函数、标签、结构、战利品表、进度、谓词；点包名看内容、导出 zip'
-      : '支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词；点包名看内容、导出 zip';
+    const tipTxt = compact ? '支持：配方、函数、标签、结构、战利品表、进度、谓词、超平坦预设、自定义群系；点包名看内容'
+      : '支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词、超平坦预设、自定义群系（超平坦可用）；点包名看内容、导出 zip';
     let head = [];
     if (this.busy) head = [[this.busy, '#FFFF55']];
     else if (this.note) head = (typeof fbWrap === 'function' ? fbWrap(this.note, W - 4, 2) : [this.note]).slice(0, 2).map((t) => [t, this.noteColor]);
@@ -709,7 +797,7 @@ class DataPacksScreen extends MenuScreen {
     if (!DataPacks.packs.length) {
       Font.center(c, '还没有数据包', cx, this.listTop + 18, '#A0A0A0');
       Font.center(c, fitText('点「导入 zip…」选一个原版或社区数据包', W), cx, this.listTop + 32, '#707070');
-      Font.center(c, fitText('世界生成（维度 / 生物群系 / 噪声）不支持', W), cx, this.listTop + 46, '#606060');
+      Font.center(c, fitText('世界生成支持超平坦预设与自定义群系，维度/噪声/特征不支持', W), cx, this.listTop + 46, '#606060');
     } else {
       let y = this.listTop;
       const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);
@@ -725,7 +813,7 @@ class DataPacksScreen extends MenuScreen {
         Font.draw(c, fitText(p.name, W - 56), x0 + 22, y + l0, on ? '#FFFFFF' : '#A0A0A0');
         const st = p.stats || {};
         const bits = [];
-        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设'], ['biomes', '自定义群系']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
         if (st.skipped) bits.push('跳过 ' + st.skipped);
         Font.draw(c, fitText(bits.length ? bits.join(' · ') : '没有可用的内容', W - 36), x0 + 22, y + l1, '#808080');
         const uns = Object.keys(st.unsupported || {});

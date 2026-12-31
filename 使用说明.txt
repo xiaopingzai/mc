@@ -1,88 +1,91 @@
-OpusMC 独立增量升级包（20261231c，只含本轮修改文件）
+OpusMC 独立增量升级包（20261231d，只含本轮修改文件）
 ================================================
-本包是独立增量升级包，不合并上一版，只包含本轮 20261231c 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
+本包是独立增量升级包，不合并上一版，只包含本轮 20261231d 修改的文件；在已经装过旧版本的网站目录上按原目录结构覆盖即可。
 安装方法：先备份原网站目录，把压缩包按原目录结构解压覆盖到网站根目录，刷新页面；浏览器有缓存时按 Ctrl+F5 强制刷新。
 本包不包含 OpusBridge 服务器插件、api/、netlify/；它们本轮没有变化，保留原目录文件即可。
 
-本次更新（20261231c，补齐三个特殊结构的旋转，并修复两个生物显示问题）：
+本次更新（20261231d，数据包自定义生物群系：支持原版群系 JSON 的颜色与温度，超平坦/超平坦预设可用）：
 
-1. `/place structure <结构> [坐标] [旋转]` 补齐三个特殊分支的旋转支持：
-   - stronghold（要塞）、fortress（下界要塞）、end_city（末地城）以前虽然接受 90/180/270 参数，
-     实际仍按 0 度放置（上一版 20261231b 说明里遗留的问题）；本版三者都真正按角度旋转。
-   - 要塞 stronghold、下界要塞 fortress：整个 StructBuilder 生成结果绕放置点 (x,z) 旋转，
-     旋转后的方块状态一起转换：楼梯 facing/half/shape、门 facing/hinge/open/powered、
-     活板门 facing/open/half、床 facing/part、梯子 facing、火把 facing、原木/柱状方块 axis、
-     铁轨/动力铁轨/探测铁轨/激活铁轨的 shape 与弯轨/坡轨、栅栏与墙的四向连接位掩码、
-     活塞/漏斗/拉杆/按钮/箱子/发射器/投掷器/命令方块等 facing 紧凑 meta 全部按 90/180/270 转换。
-   - 末地城 end_city：整座城递归布局（基地、楼层、塔、桥、末地船）按旋转后重新摆放，
-     每个结构件的朝向 r 加上旋转角（90/180/270），重新计算旋转后的包围盒再放置模板；
-     箱子、潜影贝、鞘翅展示框、酿造台等结构附属照常生成，箱子战利品表照常。
-   - 旋转锚点是放置命令里的坐标 `~ ~ ~`：0° 和旋转后的结构都围绕同一个放置点展开。
-   - 示例：
-     `/place structure stronghold ~ ~ ~ 90`
-     `/place structure fortress ~ ~ ~ 180`
-     `/place structure end_city ~ ~ ~ 90`
+1. 数据包现在支持 `data/<命名空间>/worldgen/biome/<名字>.json`（自定义生物群系）：
+   - 以前这类文件会被算作“世界生成不支持”直接跳掉；现在会正常解析并计入数据包统计“自定义群系 N”。
+   - 支持原版两种颜色写法：旧版 `effects`（`sky_color`、`fog_color`、`water_color`、
+     `water_fog_color`、`grass_color`、`foliage_color`、`grass_color_modifier`）和 26.x 的
+     `attributes`（`minecraft:visual/sky_color`、`fog_color`、`water_fog_color`、`water_color`、
+     `grass_color`、`foliage_color` 等）；颜色支持 `#RRGGBB` 字符串或 `[r,g,b]`。
+   - 支持 `temperature`（温度，-2~2）与 `downfall`（湿度，0~1）：没有显式草/树叶颜色时，
+     按原版 GrassColor/FoliageColor 颜色表用温度湿度算出草色和树叶色；`dark_forest`、`swamp` 颜色修正也支持。
+   - 网页版额外支持一个可选字段 `display`（字符串），作为游戏里显示的群系名字；不写就用路径名
+     （下划线换空格）。例：`"display": "极光草甸"`。
+   - 实测生效的所有位置：
+     * 草方块、草、蕨、树叶等群系着色（草色、树叶色）；
+     * 天空颜色、雾颜色、水下雾颜色；
+     * 水体和雨/水粒子使用自定义 `water_color`；
+     * F3 调试界面“生物群系：极光草甸”显示自定义群系名；
+     * 小地图水体颜色也跟随自定义群系水色。
 
-2. 幼年羊羊毛染色修复：
-   - 以前给成年羊染红后，幼年羊羊毛层仍是白色（Color14 红羊正常、幼年羊显示白色）。
-   - 原因是幼年羊的 `sheep_baby#wool` 几何盒和 `sheep_baby#main` 完全重合、没有膨胀，
-     默认 gl.LESS 深度测试下后画的羊毛层被主模型整片挡掉，而主纹理自带白色羊毛底图。
-   - 修复：js/emodel.js 的 drawEM 增加 `opts.lequal`，在绘制羊毛层时临时用 gl.LEQUAL 深度测试，
-     画完恢复 gl.LESS；js/mobitems.js 羊毛层调用 drawEM 时传入 `{ overlay, tint: col, lequal: true }`。
-   - 实测：同屏成年红羊 + 幼年蓝羊，幼年羊羊毛正确显示蓝色。
+2. 在哪里选自定义群系：
+   - 创建世界 → 超平坦 → 自定义超平坦世界 → 点“生物群系”按钮循环切换：
+     内置 9 种（平原/森林/桦木森林/针叶林/雪原/沙漠/山地/海洋/虚空）后面会多出已启用数据包里的自定义群系。
+   - 超平坦预设 `data/<ns>/worldgen/flat_level_generator_preset/*.json` 的 `settings.biome`
+     可以直接填 `命名空间:群系名`（例如 `opusmc:aurora_glow`，也支持 `minecraft:` 命名空间下的自定义群系），
+     以前不认识的群系一律回退成平原，现在会保留自定义群系。
+   - 一个数据包最多注册 64 个自定义群系（运行期群系 ID 160~223），超出的会忽略。
+   - 注意：自定义群系目前用于**超平坦世界与超平坦预设**；普通地形世界（gen2 68 群系生成器）仍然不读数据包群系。
 
-3. 史莱姆 / VMob 名牌飘高修复：
-   - 以前史莱姆（尤其 Size:4 大史莱姆）的 CustomName 名牌飘到头顶好几格甚至十几格高。
-   - 原因是名牌 y 公式把史莱姆 `renderScale` 的尺寸又乘了一次；现改为原版公式
-     `y = 脚底 y + 高度 + 0.5 + 额外偏移`，不再随尺寸重复放大。
-   - 实测 `/summon slime ~ ~ ~ {Size:4,CustomName:"大史莱姆",NoAI:1b}` 与 `Size:1` 名牌都贴在头顶。
-   - 说明：CustomName 用纯文本（双引号写法）正常；如果写成 `'{"text":"..."}'` 这种 JSON 字符串，
-     游戏会按普通文字显示原始 JSON（属于原有行为，不是这次改动）。
+3. 导入示例与开发工具：
+   - 数据包界面“示例包”现在多带两个文件：
+     `data/opusmc/worldgen/biome/aurora_glow.json`（极光草甸：紫色天空/雾、青色草、亮蓝水）
+     `data/opusmc/worldgen/flat_level_generator_preset/aurora_flat.json`（引用极光草甸的 3 层超平坦预设）
+     导入示例包后，创建超平坦世界时“生物群系”里就能选到“极光草甸”，或预设直接选“极光草甸（示例）”。
+   - 数据包界面“开发数据包”→ 更多注册表 → 新增第 5 张卡片“+ 自定义群系”：
+     可视化改群系 ID/显示名、温度/湿度、天空/雾/水/水下雾/草/树叶 6 个颜色（点按钮输入 #RRGGBB），
+     保存后回上一页“保存并启用”即生效，也能随开发器导出 zip；可以再做一个引用它的超平坦预设。
+   - 数据包界面顶部说明与统计行已更新：新导入的包会显示“自定义群系 1”，提示改为
+     “支持超平坦预设与自定义群系，维度/噪声/特征不支持”。
 
-4. 本轮回归实测（真实 Chromium 加载 20261231c 压缩分片，0 pageerror）：
-   - 要塞 stronghold 0°（放置点 200,200）：126×106，约 29292 格，俯拍房间群完整。
-   - 要塞 stronghold 90°（放置点 900,300）：108×125，约 27141 格，宽高互换，整体方向旋转正确。
-   - 下界要塞 fortress 90°（放置点 1200,200）：191×149，119174 格切片完整，桥、塔、走廊整体旋转。
-   - 末地城 end_city 0°（虚空世界 1700,200）：102×97×109（高），66 个结构件 7644 格 5 个箱子，悬空全貌完整。
-   - 末地城 end_city 90°（虚空世界 2150,200）：46×128×77（高），50 个结构件 5733 格 3 个箱子，
-     塔与连桥整体旋转，宽深互换。
-   - 说明：不同放置坐标/种子会生成不同大小和布局的要塞（本次 200,200 和 900,300 就是两套不同布局），
-     所以对比图重点看方向与宽高互换；同一坐标清场后旋转测试在开发验收脚本里已逐方块统计一致。
-   - 幼年羊染色与史莱姆名牌修复均已重新实拍验证，见验收截图。
+4. 本轮回归实测（真实 Chromium 加载 20261231d 压缩分片，0 pageerror）：
+   - 导入极光群系测试包：`biomes=1`、`worldPresets=1`、`skipped=0`、`unsupported={}`；
+     `DataPacks.customBiomes['opusmc:aurora_glow']` 为天空 [91,42,134]、雾 [176,108,255]、
+     水 [39,184,255]、草 [82,232,180]、树叶 [125,255,208]，运行期群系 ID 160。
+   - 用该群系创建超平坦世界：区块 biome=160，`BIOMES[160]='极光草甸'`，`BIOME_WATER[160]=[39,184,255]`，
+     生成区块草色 `[82,232,180]`；环境天空色 [0.357,0.165,0.525]、雾色 [0.562,0.324,0.818]；
+     实拍全景：紫色天空、青色草/树叶、自定义亮蓝水面，F3 显示“生物群系：极光草甸”。
+   - 数据包界面显示“极光群系测试包，超平坦预设 1 · 自定义群系 1”；
+     超平坦自定义界面“生物群系：极光草甸”可循环选到自定义群系。
+   - 示例包实测：`biomes=1`，自动生成 `opusmc:aurora_glow` 与 `opusmc:aurora_flat` 预设。
+   - 数据包开发器实测：注册表 5 张卡片自适应桌面/矮屏；打开“+ 自定义群系”编辑页，
+     填 `aurora_glow`/`极光草甸` 保存并启用后 `customBiomes=['mypack:aurora_glow']`、`presets=['mypack:aurora_flat']`，
+     保存统计显示“自定义群系 1”。
+   - 说明：上一版遗留的“强制定格下界要塞同坐标重复放置格数波动”已复核：相同种子、相同放置坐标/高度时
+     生成结果逐桶哈希一致（800784 格哈希 1207218086）；之前 105823/109044 的差异是验收脚本里玩家从 y=30 下落，
+     两次 `/place structure fortress ~ ~ ~` 锚点高度不同造成的，不是生成器随机性 bug。
 
 5. 仍未完成的大项（后续版本继续做，本包不含）：
-   - 数据包自定义维度 / 自定义生物群系 / 噪声 / 自定义特征世界生成（目前数据包 worldgen 只支持
-     flat_level_generator_preset，其余 worldgen/dimensions/dimension_type/biome 仍会跳过并提示）。
-   - 资源包自定义实体模型。
-   - 强制定格下界要塞同坐标重复放置时聊天栏格数会在 105823 / 109044 间波动（skipped=0，不影响旋转方向与方块朝向）。
+   - 数据包自定义维度 / dimension_type / 噪声设置 / 自定义特征（configured_feature、placed_feature）世界生成；
+   - 普通非超平坦地形使用数据包自定义群系（gen2 68 群系生成器）；
+   - 资源包自定义实体模型（OptiFine CEM .jem 等）。
 
 6. 代码改动位置：
-   - js/dpstruct.js：新增 dpRotH、dpRotRailShape、dpRotateStateProps、dpRotLegacyIdMeta、
-     dpApplyStructBuilderRot；stronghold / fortress 分支改走 dpApplyStructBuilderRot；
-     end_city 分支对每个结构件绕放置点旋转坐标、朝向 r 和包围盒 bx 后走原放置循环。
-   - js/emodel.js：Renderer.prototype.drawEM 支持 opts.lequal，画前 gl.depthFunc(gl.LEQUAL)，画后恢复 gl.LESS。
-   - js/mobitems.js：羊羊毛层 drawEM 传 lequal:true；drawNameTag 高度改为原版公式。
-   - js/pages-part3.js：已重建（本轮三个源码分片所在）。
-   - index.html：版本号切到 20261231c，六个压缩分片体积/引用同步。
-   - js/min/pages-part1…6-20261231c.js 与 .dat：重新生成的压缩分片（共 6 组 12 个文件）。
+   - js/datapack.js：新增 dpBiomeColor / dpCustomBiome / dpBiomeTint / dpBiomeColors；解析 worldgen/biome/*.json；
+     flatBiomeId 保留自定义命名空间群系；DataPacks.apply 注册 customBiomes 并分配运行期 ID 160~223、
+     写入 BIOMES / BIOME_WATER / BIOME_TEMP；统计/提示/示例包更新。
+   - js/screens.js：新增 flatBiomeChoices / flatBiomeChoiceName；超平坦自定义界面的群系按钮循环加入自定义群系，
+     预设应用时保留自定义群系。
+   - js/world.js：World.flatBiomeDef；applyPreset 解析自定义群系；generateFlat 用自定义群系 ID 与草/树叶颜色。
+   - js/game.js：环境天空色、雾色、水下雾色支持 world.flatBiomeDef（天空/雾取群系 JSON，水下雾取 water_fog_color）。
+   - js/datapackdev.js：新增 BiomeDevScreen 自定义群系编辑器、biomeJson 导出、开发器统计与注册表第 5 张卡片；
+     超平坦预设编辑器可选自定义群系并正确导出 `ns:群系`；注册表卡片三行自适应矮屏。
+   - js/pages-part1.js / pages-part2.js / pages-part3.js：已重建（本轮源码分片所在）。
+   - index.html：版本号切到 20261231d，六个压缩分片体积/引用同步。
+   - js/min/pages-part1…6-20261231d.js 与 .dat：重新生成的压缩分片（共 6 组 12 个文件）。
    - 其余源码未动。
 
-验收截图（验收截图目录，真实 Chromium 用 20261231c 压缩分片）：
-- 20261231_c_要塞_0度.png：要塞 0° 俯拍，房间群完整（126×106）。
-- 20261231_c_要塞_90度.png：要塞 90° 俯拍，宽高互换（108×125），整体方向旋转正确。
-- 20261231_c_下界要塞_90度.png：下界要塞 90° 俯拍，191×149 全部桥塔走廊完整。
-- 20261231_c_末地城_0度.png：末地城 0° 虚空世界悬空全貌，塔、连桥、末地船完整。
-- 20261231_c_末地城_90度.png：末地城 90° 虚空世界悬空全貌，宽深互换、整体旋转。
-- 20261231_c_羊染色_修复后.png：成年红羊 + 幼年蓝羊，幼年羊羊毛正确染色。
-- 20261231_c_史莱姆名牌_修复后.png：大/小史莱姆名牌贴在头顶，不再飘高。
-
-包内文件：
-- index.html（版本号 20261231c）
-- js/dpstruct.js（三个特殊结构的旋转与方块状态旋转）
-- js/emodel.js（drawEM 增加 LEQUAL 深度测试选项）
-- js/mobitems.js（幼年羊羊毛 LEQUAL、名牌高度修复）
-- js/pages-part3.js（更新后的源码分片）
-- js/min/pages-part1…6-20261231c.js 与 .dat（压缩分片，共 6 组）
-- 使用说明.txt（本说明）
-
-[End of file.]
+验收截图（验收截图目录，真实 Chromium 用 20261231d 压缩分片）：
+   - 20261231_d_数据包_自定义群系.png：数据包界面显示“超平坦预设 1 · 自定义群系 1”与新的支持说明。
+   - 20261231_d_超平坦界面_选自定义群系.png：自定义超平坦世界界面，“生物群系：极光草甸”。
+   - 20261231_d_自定义群系_极光草甸全景.png：紫色天空 + 青色草/树叶 + 自定义亮蓝水面全景。
+   - 20261231_d_自定义群系_水面.png：自定义水色水面近景。
+   - 20261231_d_自定义群系_F3群系名.png：F3 显示“生物群系：极光草甸”。
+   - 20261231_d_开发器_注册表加自定义群系.png：开发器“更多注册表”第 5 张卡片“+ 自定义群系”。
+   - 20261231_d_开发器_自定义群系编辑.png：自定义群系编辑器（ID、名字、温度湿度、6 种颜色）。
+   - 20261231_d_手机_开发器注册表.png、20261231_d_手机_群系编辑.png：手机竖屏布局检查。
