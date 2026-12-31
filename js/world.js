@@ -998,6 +998,49 @@ class World {
         put(dx0 + 1, y1, dz0 - 1, TOR);
       }
     }
+    // 数据包自定义群系 features：超平坦世界（含 flat 自定义维度）按 placed_feature 生成
+    // 支持 configured_feature: minecraft:ore（矿脉）/ minecraft:simple_block（单方块）
+    // 支持 placement: count / in_square / height_range（absolute、above_bottom、below_top）/ heightmap / random_offset
+    const fdef = this.flatBiomeDef;
+    const pfKeys = fdef && Array.isArray(fdef.features) ? fdef.features : null;
+    if (pfKeys && pfKeys.length && typeof DataPacks !== 'undefined' && DataPacks.placedFeatures && DataPacks.configuredFeatures) {
+      const baseY = this.minY || 0;
+      const specY = (sp) => sp.k === 'abs' ? Math.round(sp.v - baseY) : sp.k === 'bottom' ? Math.round(sp.v) : HEIGHT - 1 - Math.round(sp.v);
+      for (const fk of pfKeys) {
+        const pf = DataPacks.placedFeatures[fk]; if (!pf) continue;
+        const cf = DataPacks.configuredFeatures[pf.feature]; if (!cf) continue;
+        const r = RNG(hashStr(this.seed + ':ft:' + fk + ':' + x0 + ':' + z0));
+        const cmin = pf.count ? pf.count.min : 1, cmax = pf.count ? pf.count.max : 1;
+        const cnt = cmin + (cmax > cmin ? r.int(cmax - cmin + 1) : 0);
+        for (let n = 0; n < cnt; n++) {
+          let lx = r.int(16), lz = r.int(16), y = G + 1;
+          if (!pf.heightmap && pf.minSpec && pf.maxSpec) {
+            const a = specY(pf.minSpec), b = specY(pf.maxSpec), lo = Math.min(a, b), hi = Math.max(a, b);
+            y = lo + (hi > lo ? r.int(hi - lo + 1) : 0);
+          }
+          if (pf.offset) {
+            const sp = pf.offset.xz, sy = pf.offset.y;
+            if (sp) { lx += r.int(sp * 2 + 1) - sp; lz += r.int(sp * 2 + 1) - sp; }
+            if (sy) y += r.int(sy * 2 + 1) - sy;
+          }
+          if (lx < 0 || lx > 15 || lz < 0 || lz > 15) continue;
+          if (cf.kind === 'simple_block') {
+            if (y >= 1 && y < HEIGHT && get(x0 + lx, y, z0 + lz) === 0) put(x0 + lx, y, z0 + lz, cf.id);
+          } else if (cf.kind === 'ore') {
+            // 矿脉随机游走：只替换匹配的目标方块，且不跨出当前区块（避免被邻区块切一半）
+            let cx = lx, cy = y, cz = lz;
+            for (let s = 0; s < cf.size; s++) {
+              if (cx >= 0 && cx < 16 && cz >= 0 && cz < 16 && cy >= 1 && cy < HEIGHT) {
+                const cur = get(x0 + cx, cy, z0 + cz);
+                for (const tg of cf.targets) if (tg.ids.indexOf(cur) >= 0) { put(x0 + cx, cy, z0 + cz, tg.id); break; }
+              }
+              const d = r.int(6);
+              if (d === 0) cx++; else if (d === 1) cx--; else if (d === 2) cy++; else if (d === 3) cy--; else if (d === 4) cz++; else cz--;
+            }
+          }
+        }
+      }
+    }
     // 奖励箱：出生点（0,0）旁边放一个
     if (O.bonus && ch.cx === 0 && ch.cz === 0) {
       if (get(3, G + 1, 0) === 0) {

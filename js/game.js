@@ -920,7 +920,7 @@ class Game {
     if (!(this.world && this.world.debugWorld)) this.guard('random ticks', () => this.world.randomTick(Math.floor(p.pos[0]), Math.floor(p.pos[2]), this.rng || (this.rng = RNG(12345))));
     this.guard('furnaces', () => this.tickFurnaces());
     if (this.ui.screen && this.ui.screen.stillValid) this.guard('screen', () => this.ui.screen.stillValid());
-    if (this.tickCount % 20 === 0 && !(this.world && this.world.debugWorld)) this.guard('spawning', () => { const eff = this.world && this.world.dimType && this.world.dimType.effects; if (this.dim === 'overworld' || eff === 'overworld') this.spawnMobs(); else this.spawnMobsDim(); });
+    if (this.tickCount % 20 === 0 && !(this.world && this.world.debugWorld) && !(this.world && this.world.dimType && this.world.dimType.natural === false)) this.guard('spawning', () => { const eff = this.world && this.world.dimType && this.world.dimType.effects; if (this.dim === 'overworld' || eff === 'overworld') this.spawnMobs(); else this.spawnMobsDim(); });
     if (this.tutorial >= 0) {
       this.tutStat.moved += Math.hypot(p.pos[0] - p.prev[0], p.pos[2] - p.prev[2]);
       if (this.ui.screen instanceof ContainerScreen) this.tutStat.inv = true;
