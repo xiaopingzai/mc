@@ -365,8 +365,9 @@ function dpFeatureConfig() {
 }
 // Runs the placed features of each data pack custom biome present in this chunk. Chunks here are packed
 // Chunk objects (getB/setB/getM/setM); heightmap ch.hm stores world Y, minY is the world Y of internal layer 0.
-// Supports configured_feature minecraft:ore / minecraft:simple_block and placement count / in_square /
-// height_range (absolute, above_bottom, below_top) / heightmap / random_offset, same subset as flat worlds.
+// Supports configured_feature minecraft:ore / simple_block / block_pile / random_patch / flower and placement
+// count / in_square / square / height_range (uniform/constant, absolute/above_bottom/below_top) / heightmap
+// (MOTION_BLOCKING, OCEAN_FLOOR...) / random_offset / block_predicate_filter, same subset as flat worlds.
 function runCustomBiomeFeatures(ch, seed, minY, dp) {
   if (!dp || !Array.isArray(dp.biomes) || !dp.biomes.length || !ch || !ch.biome) return;
   const configured = dp.configured || {}, placed = dp.placed || {};
@@ -376,10 +377,43 @@ function runCustomBiomeFeatures(ch, seed, minY, dp) {
   const getI = (i) => ch.getB(i);
   const setI = (i, id) => { ch.setB(i, id); if (ch.setM) ch.setM(i, 0); };
   const specY = (sp) => sp.k === 'abs' ? Math.round(sp.v - baseY) : sp.k === 'bottom' ? Math.round(sp.v) : H - 1 - Math.round(sp.v);
-  const surfaceY = (col) => {
-    if (ch.hm && ch.hm[col] != null) return Math.round(ch.hm[col] - baseY);
-    for (let y = H - 1; y >= 0; y--) if (getI((y << 8) | col)) return y;
+  const surfaceY = (col, floorOnly) => {
+    if (!floorOnly && ch.hm && ch.hm[col] != null) return Math.round(ch.hm[col] - baseY);
+    for (let y = H - 1; y >= 0; y--) {
+      const id = getI((y << 8) | col);
+      if (!id) continue;
+      if (floorOnly && (id === BID.water || id === BID.lava)) continue;
+      return y;
+    }
     return 0;
+  };
+  const pickState = (choices, r) => {
+    if (!choices || !choices.length) return null;
+    if (choices.length === 1) return choices[0].id;
+    let tot = 0; for (const c of choices) tot += c.w || 1;
+    let k = r.int(tot);
+    for (const c of choices) { k -= (c.w || 1); if (k < 0) return c.id; }
+    return choices[0].id;
+  };
+  const evalPred = (p, cur, below) => {
+    if (!p) return true;
+    if (p.t === 'survive') return cur === 0 && below !== 0 && below !== BID.water && below !== BID.lava;
+    if (p.t === 'blocks') return (p.ids || []).indexOf(cur) >= 0;
+    if (p.t === 'all') { for (const q of p.l || []) if (!evalPred(q, cur, below)) return false; return true; }
+    if (p.t === 'any') { for (const q of p.l || []) if (evalPred(q, cur, below)) return true; return false; }
+    if (p.t === 'not') return !evalPred(p.p, cur, below);
+    return true;
+  };
+  const placeSimple = (lx, y, lz, cf, r, pred) => {
+    if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < 1 || y >= H) return false;
+    const idx = (y << 8) | (lz << 4) | lx, cur = getI(idx);
+    if (cur !== 0) return false;
+    const below = getI(idx - 256);
+    if (below === 0 || below === BID.water || below === BID.lava) return false;
+    if (!evalPred(pred, cur, below)) return false;
+    const id = pickState(cf.choices, r);
+    if (id == null) return false;
+    setI(idx, id); return true;
   };
   for (const b of dp.biomes) {
     if (b == null || b.id == null || !present.has(b.id) || !Array.isArray(b.features)) continue;
@@ -389,12 +423,13 @@ function runCustomBiomeFeatures(ch, seed, minY, dp) {
       const r = RNG(hashStr(String(seed) + ':ft:' + fk + ':' + x0 + ':' + z0));
       const cmin = pf.count ? pf.count.min : 1, cmax = pf.count ? pf.count.max : 1;
       const cnt = cmin + (cmax > cmin ? r.int(cmax - cmin + 1) : 0);
+      const floorOnly = /OCEAN_FLOOR/i.test(pf.heightmapType || '');
       for (let n = 0; n < cnt; n++) {
         let lx = r.int(16), lz = r.int(16);
         const col = (lz << 4) | lx;
         if (ch.biome[col] !== b.id) continue;
         let y;
-        if (pf.heightmap || (!pf.minSpec || !pf.maxSpec)) y = surfaceY(col) + 1;
+        if (pf.heightmap || (!pf.minSpec || !pf.maxSpec)) y = surfaceY(col, floorOnly) + 1;
         else {
           const a = specY(pf.minSpec), bb = specY(pf.maxSpec), lo = Math.min(a, bb), hi = Math.max(a, bb);
           y = lo + (hi > lo ? r.int(hi - lo + 1) : 0);
@@ -406,10 +441,16 @@ function runCustomBiomeFeatures(ch, seed, minY, dp) {
         }
         if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < 1 || y >= H) continue;
         if (cf.kind === 'simple_block') {
-          const idx = (y << 8) | (lz << 4) | lx;
-          const below = y > 0 ? getI(idx - 256) : 0;
-          // 只放在实体方块表面上；高度图含水面，直接放置会让花浮在水面上
-          if (getI(idx) === 0 && below !== 0 && below !== BID.water && below !== BID.lava) setI(idx, cf.id);
+          placeSimple(lx, y, lz, cf, r, pf.pred);
+        } else if (cf.kind === 'patch') {
+          const tries = Math.max(1, Math.min(128, cf.tries || 1)), xs = cf.xz || 0, ys = cf.y || 0;
+          for (let t = 0; t < tries; t++) {
+            const lx2 = lx + (xs ? r.int(xs * 2 + 1) - xs : 0), lz2 = lz + (xs ? r.int(xs * 2 + 1) - xs : 0);
+            if (lx2 < 0 || lx2 > 15 || lz2 < 0 || lz2 > 15) continue;
+            let y2 = pf.heightmap ? surfaceY((lz2 << 4) | lx2, floorOnly) + 1 : y;
+            if (ys) y2 += r.int(ys * 2 + 1) - ys;
+            placeSimple(lx2, y2, lz2, cf, r, pf.pred);
+          }
         } else if (cf.kind === 'ore' && Array.isArray(cf.targets)) {
           // random walk vein; stays inside this chunk so a neighbour never has to cut it in half
           let cx = lx, cy = y, cz = lz;
@@ -1076,13 +1117,39 @@ class World {
       }
     }
     // 数据包自定义群系 features：超平坦世界（含 flat 自定义维度）按 placed_feature 生成
-    // 支持 configured_feature: minecraft:ore（矿脉）/ minecraft:simple_block（单方块）
-    // 支持 placement: count / in_square / height_range（absolute、above_bottom、below_top）/ heightmap / random_offset
+    // 支持 configured_feature: minecraft:ore（矿脉）/ minecraft:simple_block、block_pile / minecraft:random_patch、flower（随机斑块）
+    // 支持 placement: count / in_square / square / height_range（uniform、constant）/ heightmap（OCEAN_FLOOR 忽略水面）/ random_offset / block_predicate_filter
     const fdef = this.flatBiomeDef;
     const pfKeys = fdef && Array.isArray(fdef.features) ? fdef.features : null;
     if (pfKeys && pfKeys.length && typeof DataPacks !== 'undefined' && DataPacks.placedFeatures && DataPacks.configuredFeatures) {
       const baseY = this.minY || 0;
       const specY = (sp) => sp.k === 'abs' ? Math.round(sp.v - baseY) : sp.k === 'bottom' ? Math.round(sp.v) : HEIGHT - 1 - Math.round(sp.v);
+      const pickState = (choices, r) => {
+        if (!choices || !choices.length) return null;
+        if (choices.length === 1) return choices[0].id;
+        let tot = 0; for (const c of choices) tot += c.w || 1;
+        let k = r.int(tot);
+        for (const c of choices) { k -= (c.w || 1); if (k < 0) return c.id; }
+        return choices[0].id;
+      };
+      const evalPred = (p, cur, below) => {
+        if (!p) return true;
+        if (p.t === 'survive') return cur === 0 && below !== 0 && below !== WTR && below !== LAVA;
+        if (p.t === 'blocks') return (p.ids || []).indexOf(cur) >= 0;
+        if (p.t === 'all') { for (const q of p.l || []) if (!evalPred(q, cur, below)) return false; return true; }
+        if (p.t === 'any') { for (const q of p.l || []) if (evalPred(q, cur, below)) return true; return false; }
+        if (p.t === 'not') return !evalPred(p.p, cur, below);
+        return true;
+      };
+      const placeFlower = (wx, y, wz, cf, r, pred) => {
+        if (y < 1 || y >= HEIGHT) return false;
+        const cur = get(wx, y, wz); if (cur !== 0) return false;
+        const below = get(wx, y - 1, wz);
+        if (below === -1 || below === 0 || below === WTR || below === LAVA) return false;
+        if (!evalPred(pred, cur, below)) return false;
+        const id = pickState(cf.choices, r); if (id == null) return false;
+        return put(wx, y, wz, id);
+      };
       for (const fk of pfKeys) {
         const pf = DataPacks.placedFeatures[fk]; if (!pf) continue;
         const cf = DataPacks.configuredFeatures[pf.feature]; if (!cf) continue;
@@ -1102,7 +1169,16 @@ class World {
           }
           if (lx < 0 || lx > 15 || lz < 0 || lz > 15) continue;
           if (cf.kind === 'simple_block') {
-            if (y >= 1 && y < HEIGHT && get(x0 + lx, y, z0 + lz) === 0) put(x0 + lx, y, z0 + lz, cf.id);
+            if (y >= 1 && y < HEIGHT && get(x0 + lx, y, z0 + lz) === 0) put(x0 + lx, y, z0 + lz, pickState(cf.choices, r) ?? cf.id);
+          } else if (cf.kind === 'patch') {
+            const tries = Math.max(1, Math.min(128, cf.tries || 1)), xs = cf.xz || 0, ys = cf.y || 0;
+            for (let t = 0; t < tries; t++) {
+              const lx2 = lx + (xs ? r.int(xs * 2 + 1) - xs : 0), lz2 = lz + (xs ? r.int(xs * 2 + 1) - xs : 0);
+              if (lx2 < 0 || lx2 > 15 || lz2 < 0 || lz2 > 15) continue;
+              let y2 = pf.heightmap ? G + 1 : y;
+              if (ys) y2 += r.int(ys * 2 + 1) - ys;
+              placeFlower(x0 + lx2, y2, z0 + lz2, cf, r, pf.pred);
+            }
           } else if (cf.kind === 'ore') {
             // 矿脉随机游走：只替换匹配的目标方块，且不跨出当前区块（避免被邻区块切一半）
             let cx = lx, cy = y, cz = lz;

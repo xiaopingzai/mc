@@ -73,11 +73,22 @@
   function makeGenCore() {
     let gen = null, seed = null, palette = null, initErr = null;
     const gens = {};
+    let baseOpts = { customBiomes: null, fixedBiome: '' };
     // one generator per dimension; chunks are padded to the world's full height. (A generator that could not be built
     // says why in every answer: the jobs used to fail with "G is null", and the page's error log never showed the cause)
-    const genFor = (dim) => {
+    // 数据包自定义维度（dim 不是 overworld / nether / end）：使用主世界类噪声生成器，并可带该维度自己的固定群系。
+    const genFor = (dim, fixedBiome) => {
       if (!gen) throw new Error('generator not built' + (initErr ? ': ' + initErr : ''));
-      return gens[dim] || (gens[dim] = dim === 'overworld' ? gen : new WG.Generator(BigInt(seed), self.WG_DATA, palette, dim));
+      const custom = dim !== 'overworld' && dim !== 'nether' && dim !== 'end';
+      const fb = String(fixedBiome || '');
+      if (dim === 'overworld' && !fb) return gen;
+      const key = dim + '|' + fb;
+      if (gens[key]) return gens[key];
+      const o = {};
+      if (baseOpts.customBiomes) o.customBiomes = baseOpts.customBiomes;
+      if (custom) { if (fb) o.fixedBiome = fb; }
+      else if (baseOpts.fixedBiome || fb) o.fixedBiome = fb || baseOpts.fixedBiome;
+      return (gens[key] = new WG.Generator(BigInt(seed), self.WG_DATA, palette, custom ? 'overworld' : dim, Object.keys(o).length ? o : null));
     };
     return async function handle(m, post) {
       try {
@@ -90,11 +101,12 @@
           const gopts = {};
           if (m.fixedBiome) gopts.fixedBiome = m.fixedBiome;
           if (Array.isArray(m.customBiomes) && m.customBiomes.length) gopts.customBiomes = m.customBiomes;
+          baseOpts = { customBiomes: gopts.customBiomes || null, fixedBiome: gopts.fixedBiome || '' };
           gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette, 'overworld', Object.keys(gopts).length ? gopts : null);
           gens.overworld = gen;
           post({ type: 'ready' });
         } else if (m.type === 'gen') {
-          const G = genFor(m.dim || 'overworld'), t0 = performance.now();
+          const G = genFor(m.dim || 'overworld', m.fixedBiome), t0 = performance.now();
           // structures reaching this chunk: their terrain adaptation goes into the noise, their pieces
           // are placed right after the carvers (vanilla places them in the feature steps)
           // (structures that fail - their templates not unpacked, a browser without DecompressionStream - leave the chunk

@@ -74,11 +74,22 @@
   function makeGenCore() {
     let gen = null, seed = null, palette = null, initErr = null;
     const gens = {};
+    let baseOpts = { customBiomes: null, fixedBiome: '' };
     // one generator per dimension; chunks are padded to the world's full height. (A generator that could not be built
     // says why in every answer: the jobs used to fail with "G is null", and the page's error log never showed the cause)
-    const genFor = (dim) => {
+    // 数据包自定义维度（dim 不是 overworld / nether / end）：使用主世界类噪声生成器，并可带该维度自己的固定群系。
+    const genFor = (dim, fixedBiome) => {
       if (!gen) throw new Error('generator not built' + (initErr ? ': ' + initErr : ''));
-      return gens[dim] || (gens[dim] = dim === 'overworld' ? gen : new WG.Generator(BigInt(seed), self.WG_DATA, palette, dim));
+      const custom = dim !== 'overworld' && dim !== 'nether' && dim !== 'end';
+      const fb = String(fixedBiome || '');
+      if (dim === 'overworld' && !fb) return gen;
+      const key = dim + '|' + fb;
+      if (gens[key]) return gens[key];
+      const o = {};
+      if (baseOpts.customBiomes) o.customBiomes = baseOpts.customBiomes;
+      if (custom) { if (fb) o.fixedBiome = fb; }
+      else if (baseOpts.fixedBiome || fb) o.fixedBiome = fb || baseOpts.fixedBiome;
+      return (gens[key] = new WG.Generator(BigInt(seed), self.WG_DATA, palette, custom ? 'overworld' : dim, Object.keys(o).length ? o : null));
     };
     return async function handle(m, post) {
       try {
@@ -91,11 +102,12 @@
           const gopts = {};
           if (m.fixedBiome) gopts.fixedBiome = m.fixedBiome;
           if (Array.isArray(m.customBiomes) && m.customBiomes.length) gopts.customBiomes = m.customBiomes;
+          baseOpts = { customBiomes: gopts.customBiomes || null, fixedBiome: gopts.fixedBiome || '' };
           gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette, 'overworld', Object.keys(gopts).length ? gopts : null);
           gens.overworld = gen;
           post({ type: 'ready' });
         } else if (m.type === 'gen') {
-          const G = genFor(m.dim || 'overworld'), t0 = performance.now();
+          const G = genFor(m.dim || 'overworld', m.fixedBiome), t0 = performance.now();
           // structures reaching this chunk: their terrain adaptation goes into the noise, their pieces
           // are placed right after the carvers (vanilla places them in the feature steps)
           // (structures that fail - their templates not unpacked, a browser without DecompressionStream - leave the chunk
@@ -7513,6 +7525,13 @@ Game.prototype.makeWorld = function (dim) {
     w.hasSky = w.dimType.hasSkylight !== false;
   }
   w.applyPreset(wt, m);
+  // 数据包 noise 自定义维度：gen2 存档里接入和生产主世界同一套 1.18+ 噪声生成器（含自定义群系与自定义特征）
+  if (cd && cd.gen === 'noise' && this.worldMeta && this.worldMeta.gen === 2) {
+    w.gen2 = true; w.minY = MIN_Y; w.genDim = 'overworld';
+    let fb = cd.biome ? String(cd.biome) : '';
+    if (fb.indexOf('minecraft:') === 0) fb = fb.slice(10);
+    w.genFixedBiome = fb;
+  }
   // 新版超平坦底层对齐 1.18：内部 0 对应世界 -64，地表仍在世界 60；旧存档没有 flatBottom，保持原样
   if (w.flat && dim === 'overworld' && m.flatBottom === -64) w.minY = -64;
   w.experiments = m.experiments || {};
@@ -29953,23 +29972,86 @@ function dpBlockByName(name) {
   const s = dpStrip(typeof name === 'string' ? name : '');
   return s && typeof BID !== 'undefined' && BID[s] != null ? BID[s] : null;
 }
+function dpTagBlockIds(tag) {
+  const ids = new Set();
+  const list = (typeof BLOCK_TAGS !== 'undefined' && BLOCK_TAGS[tag]) || [];
+  for (const b of list) { const id = dpBlockByName(typeof b === 'string' ? b : b && b.id); if (id != null) ids.add(id); }
+  return ids;
+}
+// 解析方块状态提供器：simple_state_provider / weighted_state_provider（entries 带 weight）
+function dpStateProvider(tp) {
+  if (!tp || typeof tp !== 'object') return null;
+  if (tp.provider && typeof tp.provider === 'object') return dpStateProvider(tp.provider);
+  if (tp.state && tp.state.Name) { const id = dpBlockByName(tp.state.Name); if (id != null) return { id, choices: [{ id, w: 1 }] }; }
+  if (Array.isArray(tp.entries)) {
+    const choices = [];
+    for (const e of tp.entries) {
+      if (!e) continue;
+      const d = e.data || e.state || e;
+      const nm = d && (d.Name || (d.state && d.state.Name));
+      const id = nm != null ? dpBlockByName(nm) : null;
+      if (id != null) choices.push({ id, w: Math.max(1, Math.min(1000, Math.round(Number(e.weight) || 1))) });
+    }
+    if (choices.length) return { id: choices[0].id, choices };
+  }
+  return null;
+}
+// 解析方块谓词（block_predicate_filter 里用到的常见类型）
+function dpPredicate(v, depth) {
+  depth = depth || 0;
+  if (!v || typeof v !== 'object' || depth > 5) return null;
+  const t = dpStrip(String(v.predicate_type || v.type || ''));
+  if (t === 'would_survive' || t === 'has_sturdy_face' || t === 'solid') return { t: 'survive' };
+  if (t === 'matching_blocks') {
+    const ids = new Set();
+    const add1 = (b) => {
+      if (typeof b === 'string') { if (b[0] === '#') { for (const x of dpTagBlockIds(dpStrip(b.slice(1)))) ids.add(x); } else { const id = dpBlockByName(b); if (id != null) ids.add(id); } }
+      else if (b && typeof b === 'object') add1(b.id || b.Name || b.block || '');
+    };
+    for (const b of Array.isArray(v.blocks) ? v.blocks : []) add1(b);
+    return ids.size ? { t: 'blocks', ids: [...ids] } : null;
+  }
+  if (t === 'matching_block_tag') {
+    const ids = dpTagBlockIds(dpStrip(String(v.tag || '')));
+    return ids.size ? { t: 'blocks', ids: [...ids] } : null;
+  }
+  if (t === 'all_of' || t === 'any_of') {
+    const list = [];
+    for (const q of (Array.isArray(v.terms) ? v.terms : Array.isArray(v.predicates) ? v.predicates : [])) { const pr = dpPredicate(q, depth + 1); if (pr) list.push(pr); }
+    if (!list.length) return null;
+    return { t: t === 'all_of' ? 'all' : 'any', l: list };
+  }
+  if (t === 'not') { const pr = dpPredicate(v.term || v.predicate, depth + 1); return pr ? { t: 'not', p: pr } : null; }
+  return null;
+}
 function dpConfiguredFeature(obj, key) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { error: 'JSON 不是对象' };
   const t = dpStrip(String(obj.type || ''));
-  if (t === 'ore') {
-    const size = Math.max(1, Math.min(16, Math.round(Number(obj.size) || 3)));
+  const cfg = obj.config && typeof obj.config === 'object' && !Array.isArray(obj.config) ? obj.config : obj;
+  const pick = (k) => cfg[k] !== undefined ? cfg[k] : obj[k];
+  if (t === 'ore' || t === 'replace_single_block') {
+    const size = t === 'replace_single_block' ? 1 : Math.max(1, Math.min(16, Math.round(Number(pick('size')) || 3)));
     const targets = [];
-    for (const tg of Array.isArray(obj.targets) ? obj.targets : []) {
+    for (const tg of Array.isArray(pick('targets')) ? pick('targets') : []) {
       if (!tg || typeof tg !== 'object') continue;
-      const pred = tg.target || {}, pt = dpStrip(String(pred.predicate_type || ''));
+      const pred = tg.target || {}, pt = dpStrip(String(pred.predicate_type || pred.type || ''));
       const ids = new Set();
       if (pt === 'block_match' || pt === 'blockstate_match') {
         const id = dpBlockByName(pred.block || (pred.state && pred.state.Name));
         if (id != null) ids.add(id);
       } else if (pt === 'tag_match') {
-        const tag = dpStrip(String(pred.tag || ''));
-        const list = (typeof BLOCK_TAGS !== 'undefined' && BLOCK_TAGS[tag]) || [];
-        for (const b of list) { const id = dpBlockByName(b); if (id != null) ids.add(id); }
+        for (const x of dpTagBlockIds(dpStrip(String(pred.tag || '')))) ids.add(x);
+      } else if (pt === 'matching_blocks' || pt === 'all_of' || pt === 'any_of') {
+        const pr = dpPredicate(pred);
+        const walk = (p) => { if (!p) return; if (p.t === 'blocks') for (const x of p.ids || []) ids.add(x); if (p.l) for (const q of p.l) walk(q); if (p.p) walk(p.p); };
+        walk(pr);
+      } else {
+        // 有的数据包 target 直接写方块 id / 标签（字符串或 tag）
+        const direct = pred.block || pred.tag || (typeof tg.target === 'string' ? tg.target : '');
+        if (typeof direct === 'string' && direct) {
+          if (direct[0] === '#') for (const x of dpTagBlockIds(dpStrip(direct.slice(1)))) ids.add(x);
+          else { const id = dpBlockByName(direct); if (id != null) ids.add(id); }
+        }
       }
       const sid = dpBlockByName(tg.state && tg.state.Name);
       if (ids.size && sid != null) targets.push({ ids: [...ids], id: sid });
@@ -29977,23 +30059,28 @@ function dpConfiguredFeature(obj, key) {
     if (!targets.length) return { error: '矿脉没有可用的 targets（需要 block_match / tag_match 和 state.Name）' };
     return { key, kind: 'ore', size, targets };
   }
-  if (t === 'simple_block') {
-    const tp = obj.to_place && typeof obj.to_place === 'object' ? obj.to_place : {};
-    let id = null;
-    if (tp.state && tp.state.Name) id = dpBlockByName(tp.state.Name);
-    else if (Array.isArray(tp.entries)) {
-      for (const e of tp.entries) { const d = e && (e.data || e.state); if (d && d.Name) { id = dpBlockByName(d.Name); if (id != null) break; } }
-    }
-    if (id == null) return { error: '单方块特征的 to_place 里没有可用方块' };
-    return { key, kind: 'simple_block', id };
+  if (t === 'simple_block' || t === 'block_pile') {
+    const sp = dpStateProvider(cfg.to_place || cfg.state_provider || obj.to_place || obj.state_provider);
+    if (!sp) return { error: '单方块特征的 to_place / state_provider 里没有可用方块' };
+    return { key, kind: 'simple_block', id: sp.id, choices: sp.choices };
   }
-  return { error: '不支持的类型 ' + (obj.type || '（空）') + '（只支持 minecraft:ore、minecraft:simple_block）' };
+  if (t === 'random_patch' || t === 'flower' || t === 'no_bonemeal_flower') {
+    const sp = dpStateProvider(cfg.to_place || cfg.state_provider || (cfg.block_placer && cfg.block_placer.state ? cfg.block_placer : null) || obj.to_place || obj.state_provider);
+    if (!sp) return { error: '花丛/随机斑块特征的 to_place / state_provider 里没有可用方块' };
+    const tries = Math.max(1, Math.min(128, Math.round(Number(cfg.tries != null ? cfg.tries : obj.tries) || 1)));
+    const xzs = Math.max(0, Math.min(16, Math.round(Number(cfg.xz_spread) || 0)));
+    const ys = Math.max(0, Math.min(32, Math.round(Number(cfg.y_spread) || 0)));
+    return { key, kind: 'patch', id: sp.id, choices: sp.choices, tries, xz: xzs, y: ys };
+  }
+  return { error: '不支持的类型 ' + (obj.type || '（空）') + '（支持 minecraft:ore、minecraft:simple_block、minecraft:random_patch / flower、minecraft:block_pile、minecraft:replace_single_block）' };
 }
 function dpHeightSpec(v) {
   if (!v || typeof v !== 'object') return null;
   if (v.absolute != null && Number.isFinite(Number(v.absolute))) return { k: 'abs', v: Number(v.absolute) };
   if (v.above_bottom != null && Number.isFinite(Number(v.above_bottom))) return { k: 'bottom', v: Number(v.above_bottom) };
   if (v.below_top != null && Number.isFinite(Number(v.below_top))) return { k: 'top', v: Number(v.below_top) };
+  if (v.value != null && typeof v.value === 'object') return dpHeightSpec(v.value);
+  if (v.value != null && Number.isFinite(Number(v.value))) return { k: 'abs', v: Number(v.value) };
   return null;
 }
 function dpCountRange(c) {
@@ -30014,21 +30101,32 @@ function dpPlacedFeature(obj, key) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { error: 'JSON 不是对象' };
   const feature = dpNormKey(obj.feature);
   if (!feature) return { error: '缺少 feature 字段' };
-  let count = { min: 1, max: 1 }, heightmap = false, minSpec = null, maxSpec = null, offset = null;
+  let count = { min: 1, max: 1 }, heightmap = false, heightmapType = '', minSpec = null, maxSpec = null, offset = null, pred = null;
   for (const mod of Array.isArray(obj.placement) ? obj.placement : []) {
     if (!mod || typeof mod !== 'object') continue;
     const t = dpStrip(String(mod.type || ''));
     if (t === 'count') count = dpCountRange(mod.count);
-    else if (t === 'heightmap') heightmap = true;
+    else if (t === 'heightmap') { heightmap = true; heightmapType = String(mod.heightmap || ''); }
     else if (t === 'height_range') {
       const h = mod.height || {};
-      const lo = dpHeightSpec(h.min_inclusive != null ? h.min_inclusive : h.min), hi = dpHeightSpec(h.max_inclusive != null ? h.max_inclusive : h.max);
+      let lo = null, hi = null;
+      if (h.absolute != null || h.above_bottom != null || h.below_top != null) { lo = dpHeightSpec(h); hi = lo; }
+      else {
+        const hmin = h.min_inclusive != null ? h.min_inclusive : h.min;
+        const hmax = h.max_inclusive != null ? h.max_inclusive : h.max;
+        if (hmin != null || hmax != null) { lo = dpHeightSpec(hmin); hi = dpHeightSpec(hmax); }
+        else if (h.value != null) { const v = dpHeightSpec(h.value != null && typeof h.value === 'object' ? h.value : h); if (v) { lo = v; hi = v; } }
+      }
       if (lo && hi) { minSpec = lo; maxSpec = hi; }
     } else if (t === 'random_offset') {
       offset = { xz: Math.max(0, Math.min(16, Math.round(Number(mod.xz_spread) || 0))), y: Math.max(0, Math.min(64, Math.round(Number(mod.y_spread) || 0))) };
+    } else if (t === 'block_predicate_filter') {
+      const pr = dpPredicate(mod.predicate);
+      if (pr) pred = pred ? { t: 'all', l: [pred, pr] } : pr;
     }
+    // in_square / square：本身取区块内均匀随机列，和执行器的基准列一致；biome / count_on_every_layer 等未知修饰符忽略
   }
-  return { key, feature, count, heightmap, minSpec, maxSpec, offset };
+  return { key, feature, count, heightmap, heightmapType, minSpec, maxSpec, offset, pred };
 }
 function dpCustomBiome(obj, key) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
@@ -30732,6 +30830,10 @@ class DataPacksScreen extends MenuScreen {
       add('data/opusmc/worldgen/configured_feature/aurora_bloom.json', { type: 'minecraft:simple_block', to_place: { type: 'minecraft:simple_state_provider', state: { Name: 'minecraft:blue_orchid' } } });
       add('data/opusmc/worldgen/placed_feature/aurora_bloom_patch.json', { feature: 'opusmc:aurora_bloom', placement: [
         { type: 'minecraft:count', count: 12 }, { type: 'minecraft:in_square' }, { type: 'minecraft:heightmap', heightmap: 'MOTION_BLOCKING' }] });
+      add('data/opusmc/worldgen/configured_feature/aurora_orchid_patch.json', { type: 'minecraft:random_patch', to_place: { type: 'minecraft:simple_state_provider', state: { Name: 'minecraft:blue_orchid' } }, tries: 16, xz_spread: 6, y_spread: 2 });
+      add('data/opusmc/worldgen/placed_feature/aurora_orchid_cluster.json', { feature: 'opusmc:aurora_orchid_patch', placement: [
+        { type: 'minecraft:count', count: 2 }, { type: 'minecraft:in_square' }, { type: 'minecraft:heightmap', heightmap: 'OCEAN_FLOOR' },
+        { type: 'minecraft:block_predicate_filter', predicate: { predicate_type: 'minecraft:would_survive' } }] });
       add('data/opusmc/worldgen/configured_feature/aurora_ore.json', { type: 'minecraft:ore', size: 5, discard_chance_on_air_exposure: 0, targets: [
         { target: { predicate_type: 'minecraft:block_match', block: 'minecraft:dirt' }, state: { Name: 'minecraft:diamond_ore' } }] });
       add('data/opusmc/worldgen/placed_feature/aurora_ore_vein.json', { feature: 'opusmc:aurora_ore', placement: [
@@ -30744,7 +30846,7 @@ class DataPacksScreen extends MenuScreen {
         { type: 'minecraft:count', count: 6 }, { type: 'minecraft:in_square' },
         { type: 'minecraft:height_range', height: { type: 'minecraft:uniform', min_inclusive: { absolute: -58 }, max_inclusive: { absolute: -28 } } }] });
       add('data/opusmc/worldgen/biome/aurora_glow.json', { display: '极光草甸', temperature: 0.5, downfall: 0.5, has_precipitation: false,
-        features: [['opusmc:aurora_bloom_patch'], ['opusmc:aurora_ore_vein', 'opusmc:aurora_deep_ore_vein']],
+        features: [['opusmc:aurora_bloom_patch', 'opusmc:aurora_orchid_cluster'], ['opusmc:aurora_ore_vein', 'opusmc:aurora_deep_ore_vein']],
         effects: { grass_color: '#52e8b4', foliage_color: '#7dffd0', water_color: '#27b8ff' },
         attributes: { 'minecraft:visual/sky_color': '#5b2a86', 'minecraft:visual/fog_color': '#b06cff', 'minecraft:visual/water_fog_color': '#0b3f7a' } });
       add('data/opusmc/worldgen/flat_level_generator_preset/aurora_flat.json', { display: '极光草甸（示例）',
@@ -30755,10 +30857,12 @@ class DataPacksScreen extends MenuScreen {
       add('data/opusmc/dimension_type/ember_type.json', { display: '余烬维度', effects: 'minecraft:the_nether', ambient_light: 0.1, fixed_time: 18000, has_skylight: false, natural: false });
       add('data/opusmc/dimension/ember_hall.json', { display: '余烬大厅', type: 'opusmc:ember_type',
         generator: { type: 'minecraft:flat', settings: { biome: 'minecraft:nether_wastes', features: false, layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:netherrack', height: 3 }] } } });
+      add('data/opusmc/dimension/aurora_hill.json', { display: '极光山丘', type: 'opusmc:aurora_type',
+        generator: { type: 'minecraft:noise', settings: 'minecraft:overworld', biome_source: { type: 'minecraft:fixed', biome: 'opusmc:aurora_glow' } } });
       const zip = dpZip(files);
       const pack = await DataPacks.addZip(zip.buffer, '示例数据包');
       this.busy = '';
-      this.say('已生成「' + pack.name + '」：试试 9 个煤炭合成钻石、/function opusmc:hello、/loot give @p loot opusmc:gift；创建超平坦世界或单一生物群系的普通世界时群系选「极光草甸」，或用 /tpdim opusmc:aurora_hall、/tpdim opusmc:ember_hall 进入两个自定义维度（都会按群系 features 长蓝兰花、泥土/地下生钻石矿脉）');
+      this.say('已生成「' + pack.name + '」：试试 9 个煤炭合成钻石、/function opusmc:hello、/loot give @p loot opusmc:gift；创建普通世界时会随机混入极光草甸斑块，创建超平坦世界或单一生物群系的普通世界时群系可选「极光草甸」；用 /tpdim opusmc:aurora_hall、/tpdim opusmc:ember_hall 进入超平坦/下界风格维度，用 /tpdim opusmc:aurora_hill 进入真实噪声地形 + 极光草甸的自定义维度（都会按群系 features 长蓝兰花丛、泥土/地下生钻石矿脉）');
       this.game.ui.message('示例数据包已导入，进度里能看到「示例包已生效」', '#55FF55');
     } catch (e) {
       this.busy = '';
@@ -30769,7 +30873,7 @@ class DataPacksScreen extends MenuScreen {
     const c = ui.ctx, cx = ui.w / 2, W = this.listW, x0 = this.listX, nar = this.narrowUI, compact = this.compactUI;
     this.rows = []; this.del = [];
     const tipTxt = compact ? '支持：配方、函数、标签、结构、战利品表、进度、谓词、超平坦预设、群系、维度、特征；点包名看内容'
-      : '支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词、超平坦预设、自定义群系、自定义维度（flat / 主世界类噪声）、自定义特征（矿脉 / 单方块）；点包名看内容、导出 zip';
+      : '支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词、超平坦预设、自定义群系、自定义维度（flat / 主世界类噪声）、自定义特征（矿脉 / 单方块 / 花丛随机斑块）；点包名看内容、导出 zip';
     let head = [];
     if (this.busy) head = [[this.busy, '#FFFF55']];
     else if (this.note) head = (typeof fbWrap === 'function' ? fbWrap(this.note, W - 4, 2) : [this.note]).slice(0, 2).map((t) => [t, this.noteColor]);
@@ -30783,7 +30887,7 @@ class DataPacksScreen extends MenuScreen {
     if (!DataPacks.packs.length) {
       Font.center(c, '还没有数据包', cx, this.listTop + 18, '#A0A0A0');
       Font.center(c, fitText('点「导入 zip…」选一个原版或社区数据包', W), cx, this.listTop + 32, '#707070');
-      Font.center(c, fitText('世界生成支持超平坦预设、自定义群系（超平坦与单一生物群系普通地形均可选）、自定义维度（flat / 主世界类噪声）与自定义群系特征（矿脉 / 单方块，超平坦与普通单一群系地形都会生成）；自定义噪声设置与自定义结构生成不支持', W), cx, this.listTop + 46, '#606060');
+      Font.center(c, fitText('世界生成支持超平坦预设、自定义群系（超平坦、单一生物群系与普通多群系随机主世界均可选/混入）、自定义维度（flat / 主世界类噪声均走完整地形）与自定义群系特征（矿脉 / 单方块 / 花丛随机斑块，超平坦与所有 1.18+ 普通/自定义噪声维度都会生成）；自定义噪声设置与自定义结构生成不支持', W), cx, this.listTop + 46, '#606060');
     } else {
       let y = this.listTop;
       const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);
@@ -49748,6 +49852,13 @@ const p2pTopicLobbyAns = (nonce, code) => 'omc2/lobby/ans/' + nonce + '/' + p2pR
 const p2pTopicLobbyAnsWild = (nonce) => 'omc2/lobby/ans/' + nonce + '/+';
 const p2pRoomCard = (code, o, players) => ({ t: 'room', code, name: String(o.title || o.name || '联机房间').slice(0, 32), owner: String(o.owner || '房主').slice(0, 24), players: (players | 0) || 1, max: o.max || 4, gamemode: o.mode || 'survival', flat: !!o.flat, at: Date.now() });
 let p2pLocalCD = null; // 原版 Game.prototype.changeDimension（补丁 IIFE 里赋值，客人本地切维度直接调用）
+// 房间维度 id：原版三主维度 + 数据包启用的自定义维度；其余未知值回退主世界
+function p2pNormDim(d) {
+  d = String(d == null ? '' : d);
+  if (d === 'overworld' || d === 'nether' || d === 'end') return d;
+  if (typeof DataPacks !== 'undefined' && DataPacks.dimensions && DataPacks.dimensions[d]) return d;
+  return 'overworld';
+}
 const p2pMakeCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 6; i++) s += A[(Math.random() * A.length) | 0]; return s; };
 const p2pGenPid = () => 'g' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
 const p2pUtf8 = (s) => new TextEncoder().encode(s);
@@ -50990,11 +51101,22 @@ class LocalHost {
         const now = performance.now(); if (now - (p.dimReqAt || 0) < 2500) break; p.dimReqAt = now;
         const say = (text, color) => { try { p.link.send({ t: 'tpmsg', text, color: color || '#FFD24A' }); } catch (e) { } };
         if (g.state !== 'play') { say('房主正在切换维度，请稍候…'); break; }
-        const t = m.target;
+        const t = p2pNormDim(m.target);
         try {
-          if (t === 'overworld') { if (g.dim === 'nether') g.useNetherPortal(); else if (g.dim === 'end') g.leaveEnd(); else say('已经在大世界了', '#AAAAAA'); }
-          else if (t === 'nether') { if (g.dim === 'overworld') g.useNetherPortal(); else if (g.dim === 'nether') say('已经在下界了', '#AAAAAA'); else say('房主正在末地，先回主世界再去下界', '#FFAA00'); }
-          else if (t === 'end') { if (g.dim === 'overworld') g.enterEndPortal(); else if (g.dim === 'end') say('已经在末地了', '#AAAAAA'); else say('房主正在下界，先回主世界再去末地', '#FFAA00'); }
+          if (t === 'overworld') { if (g.dim === 'nether') g.useNetherPortal(); else if (g.dim === 'end') g.leaveEnd(); else if (g.dim !== 'overworld') { const p = g.player, place = () => { const w = g.world && g.world.flat ? g.world.flatTopY() + (g.world.minY || 0) + 1 : null; if (w != null && p) { p.pos[1] = w; p.prev = [...p.pos]; p.vel = [0, 0, 0]; p.fallDist = 0; } }; g.changeDimension('overworld', [p.pos[0], p.pos[1], p.pos[2]], place); } else say('已经在大世界了', '#AAAAAA'); }
+          else if (t === 'nether') { if (g.dim === 'overworld') g.useNetherPortal(); else if (g.dim === 'nether') say('已经在下界了', '#AAAAAA'); else say('房主正在末地/自定义维度，先回主世界再去下界', '#FFAA00'); }
+          else if (t === 'end') { if (g.dim === 'overworld') g.enterEndPortal(); else if (g.dim === 'end') say('已经在末地了', '#AAAAAA'); else say('房主正在下界/自定义维度，先回主世界再去末地', '#FFAA00'); }
+          else if (typeof DataPacks !== 'undefined' && DataPacks.dimensions && DataPacks.dimensions[t]) {
+            if (g.dim === t) { say('已经在这个维度了', '#AAAAAA'); break; }
+            say('房主正在进入' + ((typeof DIM_CN !== 'undefined' && DIM_CN[t]) || t) + '…', '#AAAAAA');
+            const p = g.player;
+            const place = () => {
+              const w = g.world; if (!w || !p) return;
+              if (w.flat) { p.pos[1] = w.flatTopY() + (w.minY || 0) + 1; p.prev = [...p.pos]; p.vel = [0, 0, 0]; p.fallDist = 0; }
+              else { const sy = w.surfaceY(Math.floor(p.pos[0]), Math.floor(p.pos[2])); if (sy > 0) { p.pos[1] = sy + 1; p.prev = [...p.pos]; p.vel = [0, 0, 0]; p.fallDist = 0; } }
+            };
+            g.changeDimension(t, [p.pos[0], p.pos[1], p.pos[2]], place);
+          } else say('未知维度：' + t, '#FF5555');
         } catch (e) { console.warn('p2p dimreq', e); }
         break;
       }
@@ -51645,7 +51767,7 @@ class LocalGuest {
     switch (m.t) {
       case 'wkeys': {
         const list = Array.isArray(m.list) ? m.list : [];
-        const dim = (m.dim === 'nether' || m.dim === 'end') ? m.dim : 'overworld';
+        const dim = p2pNormDim(m.dim);
         if (!this.dimKeys) { const D = this.wkeysD || (this.wkeysD = {}); (D[dim] || (D[dim] = [])).push(...list); break; }
         const ks = this.dimKeys[dim] || (this.dimKeys[dim] = new Set());
         for (const k of list) ks.add(k);
@@ -51655,7 +51777,7 @@ class LocalGuest {
       }
       case 'wbes': {
         const list = Array.isArray(m.list) ? m.list : [];
-        const dim = (m.dim === 'nether' || m.dim === 'end') ? m.dim : 'overworld';
+        const dim = p2pNormDim(m.dim);
         if (!this.dimKeys || !this.meta) { const D = this.wbesD || (this.wbesD = {}); (D[dim] || (D[dim] = [])).push(...list); break; }
         // welcome 之后才到的方块实体：写进该维度的表；如果正是当前维度再同步进当前世界（否则箱子是空的）
         const md = this.meta.dims[dim] || (this.meta.dims[dim] = { blockEntities: {}, mobs: [] });
@@ -51860,7 +51982,7 @@ class LocalGuest {
     const g = this.g;
     if (this.state !== 'joined' || !this.joined) return;
     if (this.switching) return;
-    const dim = (m.dim === 'nether' || m.dim === 'end') ? m.dim : 'overworld', seq = m.seq | 0;
+    const dim = p2pNormDim(m.dim), seq = m.seq | 0;
     if (seq <= (this.dimSeq || 0)) { this.send({ t: 'dimok', seq }); return; }
     this.dimSeq = seq; this.switching = true;
     const ok = () => { try { this.send({ t: 'dimok', seq }); } catch (e) { } };
@@ -52173,7 +52295,7 @@ function p2pTpExec(g, ctx, a) {
   const cd = Game.prototype.changeDimension;
   p2pLocalCD = cd;
   Game.prototype.changeDimension = function (target, pos, place) {
-    const g = this, t = (target === 'nether' || target === 'end') ? target : 'overworld';
+    const g = this, t = p2pNormDim(target);
     if (g.p2pGuest) {
       const G = g.p2pGuest;
       if (G.state === 'joined' && !G.switching) {

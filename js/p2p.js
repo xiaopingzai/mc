@@ -283,6 +283,13 @@ const p2pTopicLobbyAns = (nonce, code) => 'omc2/lobby/ans/' + nonce + '/' + p2pR
 const p2pTopicLobbyAnsWild = (nonce) => 'omc2/lobby/ans/' + nonce + '/+';
 const p2pRoomCard = (code, o, players) => ({ t: 'room', code, name: String(o.title || o.name || '联机房间').slice(0, 32), owner: String(o.owner || '房主').slice(0, 24), players: (players | 0) || 1, max: o.max || 4, gamemode: o.mode || 'survival', flat: !!o.flat, at: Date.now() });
 let p2pLocalCD = null; // 原版 Game.prototype.changeDimension（补丁 IIFE 里赋值，客人本地切维度直接调用）
+// 房间维度 id：原版三主维度 + 数据包启用的自定义维度；其余未知值回退主世界
+function p2pNormDim(d) {
+  d = String(d == null ? '' : d);
+  if (d === 'overworld' || d === 'nether' || d === 'end') return d;
+  if (typeof DataPacks !== 'undefined' && DataPacks.dimensions && DataPacks.dimensions[d]) return d;
+  return 'overworld';
+}
 const p2pMakeCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 6; i++) s += A[(Math.random() * A.length) | 0]; return s; };
 const p2pGenPid = () => 'g' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
 const p2pUtf8 = (s) => new TextEncoder().encode(s);
@@ -1525,11 +1532,22 @@ class LocalHost {
         const now = performance.now(); if (now - (p.dimReqAt || 0) < 2500) break; p.dimReqAt = now;
         const say = (text, color) => { try { p.link.send({ t: 'tpmsg', text, color: color || '#FFD24A' }); } catch (e) { } };
         if (g.state !== 'play') { say('房主正在切换维度，请稍候…'); break; }
-        const t = m.target;
+        const t = p2pNormDim(m.target);
         try {
-          if (t === 'overworld') { if (g.dim === 'nether') g.useNetherPortal(); else if (g.dim === 'end') g.leaveEnd(); else say('已经在大世界了', '#AAAAAA'); }
-          else if (t === 'nether') { if (g.dim === 'overworld') g.useNetherPortal(); else if (g.dim === 'nether') say('已经在下界了', '#AAAAAA'); else say('房主正在末地，先回主世界再去下界', '#FFAA00'); }
-          else if (t === 'end') { if (g.dim === 'overworld') g.enterEndPortal(); else if (g.dim === 'end') say('已经在末地了', '#AAAAAA'); else say('房主正在下界，先回主世界再去末地', '#FFAA00'); }
+          if (t === 'overworld') { if (g.dim === 'nether') g.useNetherPortal(); else if (g.dim === 'end') g.leaveEnd(); else if (g.dim !== 'overworld') { const p = g.player, place = () => { const w = g.world && g.world.flat ? g.world.flatTopY() + (g.world.minY || 0) + 1 : null; if (w != null && p) { p.pos[1] = w; p.prev = [...p.pos]; p.vel = [0, 0, 0]; p.fallDist = 0; } }; g.changeDimension('overworld', [p.pos[0], p.pos[1], p.pos[2]], place); } else say('已经在大世界了', '#AAAAAA'); }
+          else if (t === 'nether') { if (g.dim === 'overworld') g.useNetherPortal(); else if (g.dim === 'nether') say('已经在下界了', '#AAAAAA'); else say('房主正在末地/自定义维度，先回主世界再去下界', '#FFAA00'); }
+          else if (t === 'end') { if (g.dim === 'overworld') g.enterEndPortal(); else if (g.dim === 'end') say('已经在末地了', '#AAAAAA'); else say('房主正在下界/自定义维度，先回主世界再去末地', '#FFAA00'); }
+          else if (typeof DataPacks !== 'undefined' && DataPacks.dimensions && DataPacks.dimensions[t]) {
+            if (g.dim === t) { say('已经在这个维度了', '#AAAAAA'); break; }
+            say('房主正在进入' + ((typeof DIM_CN !== 'undefined' && DIM_CN[t]) || t) + '…', '#AAAAAA');
+            const p = g.player;
+            const place = () => {
+              const w = g.world; if (!w || !p) return;
+              if (w.flat) { p.pos[1] = w.flatTopY() + (w.minY || 0) + 1; p.prev = [...p.pos]; p.vel = [0, 0, 0]; p.fallDist = 0; }
+              else { const sy = w.surfaceY(Math.floor(p.pos[0]), Math.floor(p.pos[2])); if (sy > 0) { p.pos[1] = sy + 1; p.prev = [...p.pos]; p.vel = [0, 0, 0]; p.fallDist = 0; } }
+            };
+            g.changeDimension(t, [p.pos[0], p.pos[1], p.pos[2]], place);
+          } else say('未知维度：' + t, '#FF5555');
         } catch (e) { console.warn('p2p dimreq', e); }
         break;
       }
@@ -2180,7 +2198,7 @@ class LocalGuest {
     switch (m.t) {
       case 'wkeys': {
         const list = Array.isArray(m.list) ? m.list : [];
-        const dim = (m.dim === 'nether' || m.dim === 'end') ? m.dim : 'overworld';
+        const dim = p2pNormDim(m.dim);
         if (!this.dimKeys) { const D = this.wkeysD || (this.wkeysD = {}); (D[dim] || (D[dim] = [])).push(...list); break; }
         const ks = this.dimKeys[dim] || (this.dimKeys[dim] = new Set());
         for (const k of list) ks.add(k);
@@ -2190,7 +2208,7 @@ class LocalGuest {
       }
       case 'wbes': {
         const list = Array.isArray(m.list) ? m.list : [];
-        const dim = (m.dim === 'nether' || m.dim === 'end') ? m.dim : 'overworld';
+        const dim = p2pNormDim(m.dim);
         if (!this.dimKeys || !this.meta) { const D = this.wbesD || (this.wbesD = {}); (D[dim] || (D[dim] = [])).push(...list); break; }
         // welcome 之后才到的方块实体：写进该维度的表；如果正是当前维度再同步进当前世界（否则箱子是空的）
         const md = this.meta.dims[dim] || (this.meta.dims[dim] = { blockEntities: {}, mobs: [] });
@@ -2395,7 +2413,7 @@ class LocalGuest {
     const g = this.g;
     if (this.state !== 'joined' || !this.joined) return;
     if (this.switching) return;
-    const dim = (m.dim === 'nether' || m.dim === 'end') ? m.dim : 'overworld', seq = m.seq | 0;
+    const dim = p2pNormDim(m.dim), seq = m.seq | 0;
     if (seq <= (this.dimSeq || 0)) { this.send({ t: 'dimok', seq }); return; }
     this.dimSeq = seq; this.switching = true;
     const ok = () => { try { this.send({ t: 'dimok', seq }); } catch (e) { } };
@@ -2708,7 +2726,7 @@ function p2pTpExec(g, ctx, a) {
   const cd = Game.prototype.changeDimension;
   p2pLocalCD = cd;
   Game.prototype.changeDimension = function (target, pos, place) {
-    const g = this, t = (target === 'nether' || target === 'end') ? target : 'overworld';
+    const g = this, t = p2pNormDim(target);
     if (g.p2pGuest) {
       const G = g.p2pGuest;
       if (G.state === 'joined' && !G.switching) {

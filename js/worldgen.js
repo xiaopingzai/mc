@@ -1149,6 +1149,42 @@ const WG = {};
       // （包括 26.3 斑驳森林、26.4 冰洞与原版 the_void 虚空；下界/末地不受影响）
       const fb = opts && opts.fixedBiome && dim === 'overworld' && this.biomeIdx.has(opts.fixedBiome) ? opts.fixedBiome : null;
       if (fb) { this.fixedBiome = fb; this.biomes = { at: () => fb }; }
+      // 普通多群系主世界：用低频值噪声划出一块块自定义群系斑块，混进原版随机群系分布里（同 seed 同位置结果固定）。
+      // 只在没有固定群系（非 single_biome）时启用；斑块按水平坐标决定，垂直方向整列同群系，和原版群系一致。
+      if (!fb && opts && Array.isArray(opts.customBiomes) && opts.customBiomes.length && dim === 'overworld') {
+        const mix = [];
+        for (const cb of opts.customBiomes) {
+          if (!cb || !cb.name) continue;
+          const idx = this.biomeIdx.has(cb.name) ? this.biomeIdx.get(cb.name) : (cb.index | 0);
+          if (this.biomeList[idx] === cb.name && !mix.some((m) => m.name === cb.name)) mix.push({ name: cb.name, idx });
+        }
+        if (mix.length) {
+          const baseAt = this.biomes.at.bind(this.biomes);
+          const sd = this.rs.seed, lo = Number(BigInt.asUintN(32, sd)) | 0, hi = Number(BigInt.asUintN(32, sd >> 32n)) | 0;
+          const h2 = (x, z, salt) => {
+            let h = (Math.imul(x | 0, 374761393) + Math.imul(z | 0, 668265263) + lo + Math.imul(salt, 1442695041)) | 0;
+            h ^= hi; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+            return (h >>> 0) / 4294967296;
+          };
+          const vn = (x, z, scale, salt) => {
+            const fx = x / scale, fz = z / scale, ix = Math.floor(fx), iz = Math.floor(fz);
+            let tx = fx - ix, tz = fz - iz; tx = tx * tx * (3 - 2 * tx); tz = tz * tz * (3 - 2 * tz);
+            const a = h2(ix, iz, salt), b = h2(ix + 1, iz, salt), c = h2(ix, iz + 1, salt), d = h2(ix + 1, iz + 1, salt);
+            const t0 = a + (b - a) * tx, t1 = c + (d - c) * tx;
+            return t0 + (t1 - t0) * tz;
+          };
+          this.biomes = {
+            at: (qx, qy, qz) => {
+              if (vn(qx, qz, 64, 1) > 0.70) {
+                const k = Math.min(mix.length - 1, Math.floor(vn(qx, qz, 28, 7) * mix.length));
+                return mix[k].name;
+              }
+              return baseAt(qx, qy, qz);
+            }
+          };
+          this.customMixBiomes = mix.map((m) => m.name);
+        }
+      }
       this.biomeDef = this.biomeList.map(n => data.biome[n]);
       this.pal = palette;
       const P = (n) => { const v = palette[n]; return v === undefined ? palette.stone : v; };

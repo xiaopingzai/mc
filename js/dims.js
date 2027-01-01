@@ -25,6 +25,13 @@ Game.prototype.makeWorld = function (dim) {
     w.hasSky = w.dimType.hasSkylight !== false;
   }
   w.applyPreset(wt, m);
+  // 数据包 noise 自定义维度：gen2 存档里接入和生产主世界同一套 1.18+ 噪声生成器（含自定义群系与自定义特征）
+  if (cd && cd.gen === 'noise' && this.worldMeta && this.worldMeta.gen === 2) {
+    w.gen2 = true; w.minY = MIN_Y; w.genDim = 'overworld';
+    let fb = cd.biome ? String(cd.biome) : '';
+    if (fb.indexOf('minecraft:') === 0) fb = fb.slice(10);
+    w.genFixedBiome = fb;
+  }
   // 新版超平坦底层对齐 1.18：内部 0 对应世界 -64，地表仍在世界 60；旧存档没有 flatBottom，保持原样
   if (w.flat && dim === 'overworld' && m.flatBottom === -64) w.minY = -64;
   w.experiments = m.experiments || {};

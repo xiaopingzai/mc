@@ -72,6 +72,21 @@ function initVanillaBiomes(grassMap, foliageMap) {
   initCustomBiomeVisuals(grassMap, foliageMap);
 }
 const vbiomeIndex = (name) => self.WG_DATA.biome_order.indexOf(name) + VB_BASE;
+// 数据包自定义群系签名：装了/卸了数据包或改了群系时，地形线程的群系表必须重建（否则固定群系/混入不生效）
+function dpCustomBiomeSig() {
+  let sig = '';
+  try {
+    if (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
+      const a = [];
+      for (const k in DataPacks.customBiomes) {
+        const b = DataPacks.customBiomes[k];
+        if (b && b.id != null) a.push(k + ':' + b.id + ':' + (b.temp || 0) + ':' + (b.down || 0) + ':' + (b.precip !== false ? 1 : 0));
+      }
+      a.sort(); sig = a.join('|');
+    }
+  } catch (e) { }
+  return sig;
+}
 // vanilla parses numeric seeds as longs and hashes anything else with String.hashCode
 function parseSeed(str) {
   str = (str || '').trim();
@@ -243,6 +258,7 @@ class GenPool {
     this.keys = new Map();
     this.okN = 0; this.errRun = 0; this.errSeen = new Set(); // chunks made, errors in a row, error kinds reported
     this.init = { type: 'init', seed: this.seed, palette, smap: structStateMap(), swl: structStateMap.wl };
+    this.customSig = dpCustomBiomeSig();
     if (this.fixedBiome) this.init.fixedBiome = this.fixedBiome;
     // 数据包自定义群系：把 160..223 的运行期 ID 对应到 worker 群系表 128..191（VB_BASE + 128 = 160）
     try {
@@ -397,9 +413,10 @@ class GenPool {
 Game.prototype.genSetup = function (seed, fixedBiome) {
   fixedBiome = String(fixedBiome || '');
   if (fixedBiome.indexOf('minecraft:') === 0) fixedBiome = fixedBiome.slice(10);
-  if (this.genPool && this.genPool.seed === String(seed) && (this.genPool.fixedBiome || '') === fixedBiome) return this.genPool.ready;
+  const custSig = dpCustomBiomeSig();
+  if (this.genPool && this.genPool.customSig === custSig && this.genPool.seed === String(seed) && (this.genPool.fixedBiome || '') === fixedBiome) return this.genPool.ready;
   // reuse live workers across worlds instead of reloading all generation scripts (and unpacking structures)
-  if (this.genPool && !this.genPool.dead && (this.genPool.fixedBiome || '') === fixedBiome &&
+  if (this.genPool && !this.genPool.dead && this.genPool.customSig === custSig && (this.genPool.fixedBiome || '') === fixedBiome &&
       this.genPool.workers.length && !this.genPool.workers.every((x) => x.broken)) {
     this.genPool.reseed(seed);
     if (!this.chunkWorker) this.chunkWorker = new ChunkWorker(this);
@@ -708,7 +725,7 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
         const rec = w.savedChunks && w.savedChunks.get(k);
         if (!rec) continue; // 等存档/房主区块回来，不再同时浪费 CPU 生成一份马上会被覆盖的地形
         // 新扩展记录自带群系和着色：直接按存档区块载入，跳过 worker 生成和装饰
-        if (this.dim === 'overworld' && (!w.gen2 || rec.bi)) { savedNow.push([cx, cz, d2]); continue; }
+        if ((w.dim === 'overworld' || (w.gen2 && w.customDim)) && (!w.gen2 || rec.bi)) { savedNow.push([cx, cz, d2]); continue; }
       }
       if (fails) { const f = fails.get(k); if (f && now < f.until) continue; }
       want.push([cx, cz, d2]);
@@ -718,7 +735,9 @@ Game.prototype.genStep = function (pcx, pcz, R, t0, budget) {
     for (const [cx, cz] of want.slice(0, pool.workers.length * INFLIGHT - pool.inflight())) {
       const k = ckey(cx, cz);
       pending.add(k);
-      pool.request({ type: 'gen', cx, cz, dim: w.dim, height: HEIGHT, structures: w.structures !== false }, (m) => { pending.delete(k); if (this.genEpoch === epoch && this.world === w) this.genAnswer(w, cx, cz, m); });
+      const req = { type: 'gen', cx, cz, dim: w.dim, height: HEIGHT, structures: w.structures !== false };
+      if (w.genFixedBiome) req.fixedBiome = w.genFixedBiome;
+      pool.request(req, (m) => { pending.delete(k); if (this.genEpoch === epoch && this.world === w) this.genAnswer(w, cx, cz, m); });
     }
   }
   // 存档区块 / 房主直传区块直接载入（不用等在生成队列后面，也不重新生成地形）
@@ -821,7 +840,7 @@ Game.prototype.genReceive = function (m) {
   const w = this.world, k = ckey(m.cx, m.cz);
   // 1.18 overworld has bedrock at the bottom of every column (y=-64..-61 in the world);
   // the density pass leaves stone there, so stamp the vanilla bottom layers before the chunk is handed on.
-  if (w.gen2 && w.dim === 'overworld') {
+  if (w.gen2 && (w.dim === 'overworld' || w.customDim)) {
     const BED = BID.bedrock ?? 6;
     for (let y = 0; y < 4; y++) for (let i = 0; i < 256; i++) m.blocks[(y << 8) | i] = BED;
   }
