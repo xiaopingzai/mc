@@ -1,0 +1,71 @@
+OpusMC 网页版 独立升级包 20270101b 使用说明
+==================================================
+
+【升级包性质】
+- 这是单独的增量升级包（20270101b），只包含本轮修改的文件，不合并上一版。
+- 适用版本：在 20270101a（或已含 20270101a 的线上版本）基础上，把本 zip 内所有文件按原目录结构覆盖到 OpusMC 网页版根目录即可。
+- 线上地址：https://xiaopingzai.github.io/mc/index.html （本包已同步上线，版本号 VERSION='20270101b'）。
+
+【本轮新增 / 修复】
+1. 普通噪声地形（gen2）也会生成数据包自定义群系特征
+   - 以前数据包自定义群系的 features（矿脉、单方块等）只在超平坦世界和 flat 自定义维度里生成；
+     现在普通噪声地形（包括「单一生物群系」普通世界）里，只要某一列属于自定义群系，就会执行该群系挂载的自定义特征。
+   - 负责生成区块的 Web Worker（js/chunk_worker.js）和主线程备用路径都会运行自定义特征；
+     在游戏里重新导入/启用数据包时，会立即把新特征同步给正在运行的区块生成线程，不用重进世界。
+   - 支持范围与超平坦一致：minecraft:ore（矿脉，按目标方块列表替换）和 minecraft:simple_block（单方块），
+     placement 支持 count / in_square / height_range / heightmap / random_offset。
+
+2. 示例数据包新增「深层钻石矿脉」并接入极光草甸
+   - 示例包新增 data/opusmc/worldgen/configured_feature/aurora_deep_ore.json：
+     type=minecraft:ore，size=6，把石头和深板岩替换成钻石矿。
+   - 新增 data/opusmc/worldgen/placed_feature/aurora_deep_ore_vein.json：
+     每个区块 6 次，in_square 随机偏移，绝对高度 -58 ~ -28 均匀分布。
+   - 示例群系 aurora_glow 的 features 列表增加 opusmc:aurora_deep_ore_vein；
+     示例包统计从「特征 2」变为「特征 3」（另有极光兰花与浅层泥土矿脉）。
+   - 创建「单一生物群系 → 极光草甸（自定义）」普通世界后：地表草地上会生成蓝兰花，地下 -58~-28 层会生成钻石矿脉；
+     超平坦与 /tpdim opusmc:aurora_hall 里的蓝兰花、泥土矿脉保持原样。
+
+3. 修复自定义单方块特征浮在水面上的问题
+   - 高度图取的是包含水面的世界表面高度，之前自定义 simple_block 会在水面那一格的上方直接放花，
+     造成海面/湖面上出现悬空的蓝兰花。
+   - 现在只有下方是实体方块（不是空气、水、岩浆）时才会放置；普通地形里 31 个已加载区块的蓝兰花数量
+     从 366 朵降为 77 朵，剩下的全部长在草方块上；浮空/浮水花不再出现。
+
+【实测结果（真实 Chromium 加载 20270101b，0 个页面报错）】
+- 示例包导入：「配方 1 · 函数 1 · 方块标签 1 · 战利品 1 · 进度 1 · 预设 1 · 群系 1 · 维度 2 · 特征 3」，skipped 0；
+  aurora_deep_ore 解析为 kind=ore、size=6、目标 石头(1)→钻石矿(18)、深板岩(75)→钻石矿(18)；
+  高度范围 -58 ~ -28、每个区块 6 次；dpFeatureConfig() 返回 1 个群系、3 个已放置特征。
+- 新建单一生物群系普通世界（opusmc:aurora_glow，gen2）：确认走 chunk_worker 路径（cw:true, useCW:true）；
+  扫描 31 个已加载区块：蓝兰花 77 朵（仅草方块表面）、钻石矿 914 块（世界高度约 -57 ~ -29）；
+  F3 显示「生物群系：极光草甸」「维度：主世界」，目标方块 minecraft:blue_orchid (370, 64, 33)。
+- 实景验证：青绿色草方块小岛上多株蓝兰花正常生长，不再出现在蓝色水面上；
+  从地表向下清理出一条竖井到矿层后，可见深板岩中真实生成的钻石矿脉（共 12 块矿簇）。
+- 手机竖屏 390×844 dpr2 打开数据包界面：示例包统计行完整显示「…维度 2 特征 3」，0 个 pageerror。
+
+【本包文件清单（共 21 个）】
+- index.html
+- js/chunk_worker.js
+- js/datapack.js
+- js/terrain2.js
+- js/world.js
+- js/pages-part1.js、js/pages-part2.js、js/pages-part3.js（由源码重建）
+- js/min/pages-part1-20270101b.js / .dat
+- js/min/pages-part2-20270101b.js / .dat
+- js/min/pages-part3-20270101b.js / .dat
+- js/min/pages-part4-20270101b.js / .dat
+- js/min/pages-part5-20270101b.js / .dat
+- js/min/pages-part6-20270101b.js / .dat
+- 使用说明.txt（本文件）
+
+【已知限制 / 后续还没做的】
+- 数据包自定义群系仍只能通过「单一生物群系」世界整张地图统一使用；普通多群系主世界还不会把自定义群系混进按种子
+  随机出的原版群系分布里（随机群系源仍只产出原版群系）。
+- 普通噪声地形里的自定义特征只在「属于自定义群系」的列生成；自定义特征目前只支持 minecraft:ore 与
+  minecraft:simple_block；placement 只支持 count / in_square / height_range / heightmap / random_offset，其余修饰符忽略。
+- 单方块特征目前只做「下方是实体方块」的简单生存检查，不会按原版每种植物的具体存活条件（比如必须放在沙子上、
+  不能放在水里等）逐项判断，也没有实现 placed_feature 的 block_predicate_filter。
+- 数据包自定义维度里的噪声地形还没有接入本轮 gen2 的自定义特征执行（本轮只接了主世界普通 gen2 地形；
+  超平坦与 flat 自定义维度继续走原有特征执行路径）。
+- 数据包自定义噪声设置（worldgen/noise_settings，目前仍只认原版 overworld / large_biomes / amplified）。
+- 自定义结构生成（structure / template_pool / jigsaw 等在数据包里自动生成结构）仍不支持。
+- 自定义维度专用传送门、联机/P2P 房间进入自定义维度、资源包自定义实体模型（OptiFine CEM 等）仍未做。

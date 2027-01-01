@@ -518,7 +518,8 @@ class ChunkWorker {
   reset(w, keepQ) {
     const g = this.game, q = keepQ && this.world === w ? (g.finalQ || []).filter((m) => m.epoch === this.epoch) : [];
     this.epoch++; this.world = w; w.protoKeys = new Set(); this.sent = null; this.asking.clear(); this.inQ.clear(); g.finalQ = q;
-    this.post({ type: 'reset', epoch: this.epoch, seed: w.seedStr, dim: w.dim, minY: w.minY || 0, structures: w.structures !== false });
+    let dp = null; try { if (typeof dpFeatureConfig === 'function') dp = dpFeatureConfig(); } catch (e) { }
+    this.post({ type: 'reset', epoch: this.epoch, seed: w.seedStr, dim: w.dim, minY: w.minY || 0, structures: w.structures !== false, dp });
     this.opts();
     const keys = [], bio = [];
     for (const ch of w.chunks.values()) { keys.push(ckey(ch.cx, ch.cz)); bio.push(ch.biome); }
@@ -530,6 +531,12 @@ class ChunkWorker {
     }
     const p = this.poisonFor(w);
     if (p) this.post({ type: 'skip', keys: [...p.keys()], stages: [...p.values()] });
+  }
+  // data packs changed while a world is loaded: tell the chunk worker the new custom biome / feature tables
+  syncDp() {
+    if (this.failed || !this.w) return;
+    let dp = null; try { if (typeof dpFeatureConfig === 'function') dp = dpFeatureConfig(); } catch (e) { }
+    try { this.post({ type: 'dp', epoch: this.epoch, dp }); } catch (e) { }
   }
   poisonFor(w) { return this.poison.size && w && this.poisonId === ChunkWorker.genId(w) ? this.poison : null; }
   static genId(w) { return w.seedStr + ':' + (w.dim || 'overworld') + ':' + (w.structures !== false); }
@@ -848,6 +855,9 @@ Game.prototype.decorateChunk = function (ch) {
   const w = this.world;
   if (w.structures !== false) for (const sb of w.structuresFor(ch.cx, ch.cz)) sb.apply(ch);
   if (typeof Features !== 'undefined' && !w.flat) Features.decorate(this, w, ch);
+  if (w.gen2 && !w.flat && typeof runCustomBiomeFeatures === 'function' && typeof dpFeatureConfig === 'function') {
+    try { const dp = dpFeatureConfig(); if (dp) runCustomBiomeFeatures(ch, w.seedStr != null ? String(w.seedStr) : String(w.seed), w.minY || 0, dp); } catch (e) { this.reportError('dp features ' + ch.cx + ',' + ch.cz, e, true); }
+  }
 };
 Game.prototype.finaliseChunk = function (ch) {
   const w = this.world, k = ckey(ch.cx, ch.cz);

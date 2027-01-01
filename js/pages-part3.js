@@ -30525,6 +30525,7 @@ const DataPacks = {
       }
     }
     try { if (typeof initCustomBiomeVisuals === 'function') initCustomBiomeVisuals(); } catch (e) { /* terrain2.js not loaded yet */ }
+    try { if (typeof game !== 'undefined' && game && game.chunkWorker && game.chunkWorker.ready) game.chunkWorker.syncDp(); } catch (e) { /* 世界尚未创建或不支持区块线程 */ }
     // 自定义维度：解析它的维度类型（自定义 dimension_type 或原版三种），并把中文名挂到维度显示表
     for (const k in this.dimensions) {
       const d = this.dimensions[k];
@@ -30736,8 +30737,14 @@ class DataPacksScreen extends MenuScreen {
       add('data/opusmc/worldgen/placed_feature/aurora_ore_vein.json', { feature: 'opusmc:aurora_ore', placement: [
         { type: 'minecraft:count', count: 4 }, { type: 'minecraft:in_square' },
         { type: 'minecraft:height_range', height: { type: 'minecraft:uniform', min_inclusive: { above_bottom: 1 }, max_inclusive: { above_bottom: 2 } } }] });
+      add('data/opusmc/worldgen/configured_feature/aurora_deep_ore.json', { type: 'minecraft:ore', size: 6, discard_chance_on_air_exposure: 0, targets: [
+        { target: { predicate_type: 'minecraft:block_match', block: 'minecraft:stone' }, state: { Name: 'minecraft:diamond_ore' } },
+        { target: { predicate_type: 'minecraft:block_match', block: 'minecraft:deepslate' }, state: { Name: 'minecraft:diamond_ore' } }] });
+      add('data/opusmc/worldgen/placed_feature/aurora_deep_ore_vein.json', { feature: 'opusmc:aurora_deep_ore', placement: [
+        { type: 'minecraft:count', count: 6 }, { type: 'minecraft:in_square' },
+        { type: 'minecraft:height_range', height: { type: 'minecraft:uniform', min_inclusive: { absolute: -58 }, max_inclusive: { absolute: -28 } } }] });
       add('data/opusmc/worldgen/biome/aurora_glow.json', { display: '极光草甸', temperature: 0.5, downfall: 0.5, has_precipitation: false,
-        features: [['opusmc:aurora_bloom_patch'], ['opusmc:aurora_ore_vein']],
+        features: [['opusmc:aurora_bloom_patch'], ['opusmc:aurora_ore_vein', 'opusmc:aurora_deep_ore_vein']],
         effects: { grass_color: '#52e8b4', foliage_color: '#7dffd0', water_color: '#27b8ff' },
         attributes: { 'minecraft:visual/sky_color': '#5b2a86', 'minecraft:visual/fog_color': '#b06cff', 'minecraft:visual/water_fog_color': '#0b3f7a' } });
       add('data/opusmc/worldgen/flat_level_generator_preset/aurora_flat.json', { display: '极光草甸（示例）',
@@ -30751,7 +30758,7 @@ class DataPacksScreen extends MenuScreen {
       const zip = dpZip(files);
       const pack = await DataPacks.addZip(zip.buffer, '示例数据包');
       this.busy = '';
-      this.say('已生成「' + pack.name + '」：试试 9 个煤炭合成钻石、/function opusmc:hello、/loot give @p loot opusmc:gift；创建超平坦世界时群系选「极光草甸」，或用 /tpdim opusmc:aurora_hall、/tpdim opusmc:ember_hall 进入两个自定义维度（极光大厅会按群系 features 长蓝兰花、泥土层里生钻石矿脉）');
+      this.say('已生成「' + pack.name + '」：试试 9 个煤炭合成钻石、/function opusmc:hello、/loot give @p loot opusmc:gift；创建超平坦世界或单一生物群系的普通世界时群系选「极光草甸」，或用 /tpdim opusmc:aurora_hall、/tpdim opusmc:ember_hall 进入两个自定义维度（都会按群系 features 长蓝兰花、泥土/地下生钻石矿脉）');
       this.game.ui.message('示例数据包已导入，进度里能看到「示例包已生效」', '#55FF55');
     } catch (e) {
       this.busy = '';
@@ -30776,7 +30783,7 @@ class DataPacksScreen extends MenuScreen {
     if (!DataPacks.packs.length) {
       Font.center(c, '还没有数据包', cx, this.listTop + 18, '#A0A0A0');
       Font.center(c, fitText('点「导入 zip…」选一个原版或社区数据包', W), cx, this.listTop + 32, '#707070');
-      Font.center(c, fitText('世界生成支持超平坦预设、自定义群系（超平坦与单一生物群系普通地形均可选）、自定义维度（flat / 主世界类噪声）与超平坦群系特征（矿脉 / 单方块）；自定义噪声设置与自定义结构生成不支持', W), cx, this.listTop + 46, '#606060');
+      Font.center(c, fitText('世界生成支持超平坦预设、自定义群系（超平坦与单一生物群系普通地形均可选）、自定义维度（flat / 主世界类噪声）与自定义群系特征（矿脉 / 单方块，超平坦与普通单一群系地形都会生成）；自定义噪声设置与自定义结构生成不支持', W), cx, this.listTop + 46, '#606060');
     } else {
       let y = this.listTop;
       const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);

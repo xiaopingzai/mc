@@ -350,6 +350,83 @@ class StructBuilder {
   }
 }
 
+// ---- data pack custom biome features on gen-2 (noise) chunks ----
+// Delt with both on the page (fallback decoration) and inside chunk_worker.js: pl/placed and configured
+// feature tables are plain JSON-like objects, so they can be cloned into the chunk worker.
+function dpFeatureConfig() {
+  if (typeof DataPacks === 'undefined' || !DataPacks.customBiomes || !DataPacks.customBiomes) return null;
+  const biomes = [];
+  for (const k in DataPacks.customBiomes) {
+    const b = DataPacks.customBiomes[k];
+    if (b && b.id != null && Array.isArray(b.features) && b.features.length) biomes.push({ id: b.id, key: b.key || k, features: b.features.slice() });
+  }
+  if (!biomes.length) return null;
+  return { biomes, configured: DataPacks.configuredFeatures || {}, placed: DataPacks.placedFeatures || {} };
+}
+// Runs the placed features of each data pack custom biome present in this chunk. Chunks here are packed
+// Chunk objects (getB/setB/getM/setM); heightmap ch.hm stores world Y, minY is the world Y of internal layer 0.
+// Supports configured_feature minecraft:ore / minecraft:simple_block and placement count / in_square /
+// height_range (absolute, above_bottom, below_top) / heightmap / random_offset, same subset as flat worlds.
+function runCustomBiomeFeatures(ch, seed, minY, dp) {
+  if (!dp || !Array.isArray(dp.biomes) || !dp.biomes.length || !ch || !ch.biome) return;
+  const configured = dp.configured || {}, placed = dp.placed || {};
+  const x0 = ch.cx * 16, z0 = ch.cz * 16, baseY = minY || 0, H = HEIGHT;
+  const present = new Set();
+  for (let i = 0; i < 256; i++) present.add(ch.biome[i]);
+  const getI = (i) => ch.getB(i);
+  const setI = (i, id) => { ch.setB(i, id); if (ch.setM) ch.setM(i, 0); };
+  const specY = (sp) => sp.k === 'abs' ? Math.round(sp.v - baseY) : sp.k === 'bottom' ? Math.round(sp.v) : H - 1 - Math.round(sp.v);
+  const surfaceY = (col) => {
+    if (ch.hm && ch.hm[col] != null) return Math.round(ch.hm[col] - baseY);
+    for (let y = H - 1; y >= 0; y--) if (getI((y << 8) | col)) return y;
+    return 0;
+  };
+  for (const b of dp.biomes) {
+    if (b == null || b.id == null || !present.has(b.id) || !Array.isArray(b.features)) continue;
+    for (const fk of b.features) {
+      const pf = placed[fk]; if (!pf) continue;
+      const cf = configured[pf.feature]; if (!cf) continue;
+      const r = RNG(hashStr(String(seed) + ':ft:' + fk + ':' + x0 + ':' + z0));
+      const cmin = pf.count ? pf.count.min : 1, cmax = pf.count ? pf.count.max : 1;
+      const cnt = cmin + (cmax > cmin ? r.int(cmax - cmin + 1) : 0);
+      for (let n = 0; n < cnt; n++) {
+        let lx = r.int(16), lz = r.int(16);
+        const col = (lz << 4) | lx;
+        if (ch.biome[col] !== b.id) continue;
+        let y;
+        if (pf.heightmap || (!pf.minSpec || !pf.maxSpec)) y = surfaceY(col) + 1;
+        else {
+          const a = specY(pf.minSpec), bb = specY(pf.maxSpec), lo = Math.min(a, bb), hi = Math.max(a, bb);
+          y = lo + (hi > lo ? r.int(hi - lo + 1) : 0);
+        }
+        if (pf.offset) {
+          const sp = pf.offset.xz, sy = pf.offset.y;
+          if (sp) { lx += r.int(sp * 2 + 1) - sp; lz += r.int(sp * 2 + 1) - sp; }
+          if (sy) y += r.int(sy * 2 + 1) - sy;
+        }
+        if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < 1 || y >= H) continue;
+        if (cf.kind === 'simple_block') {
+          const idx = (y << 8) | (lz << 4) | lx;
+          const below = y > 0 ? getI(idx - 256) : 0;
+          // 只放在实体方块表面上；高度图含水面，直接放置会让花浮在水面上
+          if (getI(idx) === 0 && below !== 0 && below !== BID.water && below !== BID.lava) setI(idx, cf.id);
+        } else if (cf.kind === 'ore' && Array.isArray(cf.targets)) {
+          // random walk vein; stays inside this chunk so a neighbour never has to cut it in half
+          let cx = lx, cy = y, cz = lz;
+          for (let st = 0; st < (cf.size || 3); st++) {
+            if (cx >= 0 && cx < 16 && cz >= 0 && cz < 16 && cy >= 1 && cy < H) {
+              const idx = (cy << 8) | (cz << 4) | cx, cur = getI(idx);
+              for (const tg of cf.targets) if (tg.ids.indexOf(cur) >= 0) { setI(idx, tg.id); break; }
+            }
+            const d = r.int(6);
+            if (d === 0) cx++; else if (d === 1) cx--; else if (d === 2) cy++; else if (d === 3) cy--; else if (d === 4) cz++; else cz--;
+          }
+        }
+      }
+    }
+  }
+}
+
 class World {
   constructor(seed, dim = 'overworld') {
     this.seed = seed | 0;

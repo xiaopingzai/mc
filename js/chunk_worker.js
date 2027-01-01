@@ -31,6 +31,7 @@ let finished = new Map();    // key -> final chunk kept for neighbour reads (als
 let skip = new Map();        // key -> poisoned stage from the page
 let center = null;           // { cx, cz, R }
 let workTO = 0, busy = false;
+let dp = null;              // data pack custom biome features (from the page's DataPacks tables)
 
 const gameStub = {
   _zoom: null, _zoomSeed: '',
@@ -102,6 +103,10 @@ function decorateChunk(ch) {
       }
     }
     if (typeof Features !== 'undefined') Features.decorate(gameStub, world, ch);
+    if (dp && typeof runCustomBiomeFeatures === 'function') {
+      try { runCustomBiomeFeatures(ch, seedStr, minY, dp); }
+      catch (e) { try { postMessage({ type: 'error', where: 'dp-features ' + ch.cx + ',' + ch.cz, msg: String(e && e.message || e), stack: String(e && e.stack || '') }); } catch (e2) { } }
+    }
   } catch (e) {
     try { postMessage({ type: 'error', where: 'decorate ' + ch.cx + ',' + ch.cz, msg: String(e && e.message || e), stack: String(e && e.stack || '') }); } catch (e2) { }
   }
@@ -221,11 +226,13 @@ self.onmessage = (e) => {
     switch (m.type) {
       case 'opts': if (typeof setFastLeaves === 'function') setFastLeaves(!!m.fastLeaves); return;
       case 'ping': postMessage({ type: 'pong' }); return;
+      case 'dp': if (m.epoch !== undefined && m.epoch !== epoch) return; dp = m.dp || null; return;
       case 'reset': {
         epoch = m.epoch | 0; seedStr = String(m.seed == null ? '0' : m.seed);
         dim = (m.dim === 'nether' || m.dim === 'end') ? m.dim : 'overworld';
         minY = m.minY === undefined || m.minY === null ? (dim === 'overworld' ? -64 : 0) : (m.minY | 0);
         structures = m.structures !== false;
+        dp = m.dp || null;
         clearWorld();
         world = makeWorld();
         return;
