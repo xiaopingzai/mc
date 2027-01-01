@@ -541,6 +541,34 @@ const Mesher = {
     return w ? sum / w : f;
   },
 
+  // FlowingFluid.getFlow: height of this fluid in a cell itself (source/falling 8/9, level L (8-L)/9, waterlogged 8/9)
+  // or 0 when the cell does not hold it - no "1 under the same fluid" raise, unlike fluidHeight above
+  fluidOwnHeight(id, x, y, z) {
+    const p = this.P(x, y, z), n = this.ids[p], wls = this.wls;
+    if (id === WATER && (WLOG[n] || (wls && wls[p]))) return 8 / 9;
+    if (n !== id) return 0;
+    const m = this.metas[p];
+    return m === 0 || (m & 8) ? 8 / 9 : (8 - m) / 9;
+  },
+  // horizontal flow direction (unit vector, pointing down-slope) as vanilla FlowingFluid.getFlow builds it from the
+  // four horizontal neighbours' own heights - including the "empty cell over a lower fluid" ledge term
+  fluidFlow(id, x, y, z) {
+    const own = this.fluidOwnHeight(id, x, y, z);
+    let fx = 0, fz = 0;
+    for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const hn = this.fluidOwnHeight(id, x + dx, y, z + dz);
+      let d = 0;
+      if (hn > 0) d = own - hn;
+      else {
+        const hb = this.fluidOwnHeight(id, x + dx, y - 1, z + dz);
+        if (hb > 0) d = own - (hb - 8 / 9);
+      }
+      if (d !== 0) { fx += dx * d; fz += dz * d; }
+    }
+    const len = Math.hypot(fx, fz);
+    return len > 1e-6 ? [fx / len, fz / len] : [0, 0];
+  },
+
   liquid(b, id, meta, x, y, z, ox, oy, oz, single) {
     const buf = b.render === 'translucent' ? this.transBuf : this.opaqueBuf;
     const ids = this.ids, layer = b.tex[0], anim = ANIM_FRAMES[layer];
@@ -564,9 +592,24 @@ const Mesher = {
     if (!same(above, pAbove) && !capped) {
       const l = lmax(L(0, 1, 0), own), sbuf = !single && this.surf && b.render === 'translucent' ? this.surf : buf; // (buildGathered)
       const e = 0.001;
-      this.quadFlat(sbuf, [[X, Y + h00 - e, Z, 0, 0], [X, Y + h01 - e, Z + 1, 0, 1], [X + 1, Y + h11 - e, Z + 1, 1, 1], [X + 1, Y + h10 - e, Z, 1, 0]], layer, 0, t[0], t[1], t[2], 1, l, anim);
+      // vanilla FluidRenderer: a flat surface with no flow uses the still sprite straight; moving water uses the flowing
+      // sprite, rotated around its centre by atan2(flowZ, flowX) - PI/2 and sampled over a 0.5-wide frame
+      let topLayer = layer, topAnim = anim;
+      let u00 = 0, v00 = 0, u01 = 0, v01 = 1, u10 = 1, v10 = 1, u11 = 1, v11 = 0;
+      if (id === WATER && !single) {
+        const fl = this.fluidFlow(id, x, y, z), flLayer = ASSETS.tiles.water_flow;
+        if ((fl[0] !== 0 || fl[1] !== 0) && flLayer !== undefined) {
+          const ang = Math.atan2(fl[1], fl[0]) - Math.PI / 2, sn = Math.sin(ang) * 0.25, cs = Math.cos(ang) * 0.25;
+          u00 = 0.5 + (-cs - sn); v00 = 0.5 + (-cs + sn);
+          u01 = 0.5 + (-cs + sn); v01 = 0.5 + (cs + sn);
+          u10 = 0.5 + (cs + sn); v10 = 0.5 + (cs - sn);
+          u11 = 0.5 + (cs - sn); v11 = 0.5 + (-cs - sn);
+          topLayer = flLayer; topAnim = ANIM_FRAMES[flLayer] || anim;
+        }
+      }
+      this.quadFlat(sbuf, [[X, Y + h00 - e, Z, u00, v00], [X, Y + h01 - e, Z + 1, u01, v01], [X + 1, Y + h11 - e, Z + 1, u10, v10], [X + 1, Y + h10 - e, Z, u11, v11]], topLayer, 0, t[0], t[1], t[2], 1, l, topAnim);
       if (b.render === 'translucent') // underside visible from below the surface
-        this.quadFlat(sbuf, [[X + 1, Y + h10 - e, Z, 1, 0], [X + 1, Y + h11 - e, Z + 1, 1, 1], [X, Y + h01 - e, Z + 1, 0, 1], [X, Y + h00 - e, Z, 0, 0]], layer, 0, t[0], t[1], t[2], 0.8, l, anim);
+        this.quadFlat(sbuf, [[X + 1, Y + h10 - e, Z, u11, v11], [X + 1, Y + h11 - e, Z + 1, u10, v10], [X, Y + h01 - e, Z + 1, u01, v01], [X, Y + h00 - e, Z, u00, v00]], topLayer, 0, t[0], t[1], t[2], 0.8, l, topAnim);
     }
     // bottom (a little above the floor, out of the plane of a glass or leaf top below; not over a flat box's top)
     const pBelow = this.P(x, y - 1, z), below = ids[pBelow];
@@ -598,8 +641,16 @@ const Mesher = {
       // the bottom raised to the box's top (no higher than the lower end, so nothing that shows is cut), the top
       // lowered to a top slab's underside when both ends reach it
       const y0 = Math.min(lo, hmin), ta = cap <= hmin ? cap : ha, tb2 = cap <= hmin ? cap : hb;
-      const q = [[ax, Y + y0, az, 0, 1 - y0], [bx, Y + y0, bz, 1, 1 - y0], [bx, Y + tb2, bz, 1, 1 - tb2], [ax, Y + ta, az, 0, 1 - ta]];
-      this.quadFlat(buf, q, layer, 0, t[0], t[1], t[2], FACE_SHADE[f], lmax(L(dx, 0, dz), own), anim);
+      let q, sl = layer, sAnim = anim;
+      if (id === WATER && !single && ASSETS.tiles.water_flow !== undefined) {
+        // vanilla FluidRenderer sides always use the flowing sprite: u 0..0.5 across the face, v from (1-height)*0.5
+        // (top of the water column) down to 0.5 (the block floor) - the half-height columns keep the falling streaks
+        // unstretched, and a stair-step cascade no longer shows a stack of full still-water tiles on every riser
+        sl = ASSETS.tiles.water_flow; sAnim = ANIM_FRAMES[sl] || anim;
+        const ua = f === 0 ? 0 : 0.5, ub = f === 0 ? 0.5 : 0;
+        q = [[ax, Y + y0, az, ua, (1 - y0) * 0.5], [bx, Y + y0, bz, ub, (1 - y0) * 0.5], [bx, Y + tb2, bz, ub, (1 - tb2) * 0.5], [ax, Y + ta, az, ua, (1 - ta) * 0.5]];
+      } else q = [[ax, Y + y0, az, 0, 1 - y0], [bx, Y + y0, bz, 1, 1 - y0], [bx, Y + tb2, bz, 1, 1 - tb2], [ax, Y + ta, az, 0, 1 - ta]];
+      this.quadFlat(buf, q, sl, 0, t[0], t[1], t[2], FACE_SHADE[f], lmax(L(dx, 0, dz), own), sAnim);
     }
   },
   // the vertical extent of a block that fills its whole footprint between two heights (FLAT_BOX), in 16ths: bottom
