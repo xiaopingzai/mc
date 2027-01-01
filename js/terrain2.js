@@ -10,8 +10,35 @@
 const VB_BASE = 32;            // biome ids of gen-2 chunks: VB_BASE + index in WG_DATA.biome_order
 const VBIOME = [];
 function hexRGB(h) { const v = parseInt(h.slice(1), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; }
+let _vbGrass = null, _vbFoliage = null, _customVisIds = [];
+// 数据包自定义群系（DataPacks.apply 分配的运行期 ID 160..223）在主线程的配色与属性表：
+// 让普通噪声地形（gen2）选作唯一群系时草/树叶染色、水色、雨雪、F3 群系名都能正常显示。
+function initCustomBiomeVisuals(grassMap, foliageMap) {
+  if (grassMap) _vbGrass = grassMap;
+  if (foliageMap) _vbFoliage = foliageMap;
+  if (typeof DataPacks === 'undefined' || !DataPacks.customBiomes || typeof dpBiomeColors !== 'function') return;
+  const now = new Set();
+  for (const key in DataPacks.customBiomes) {
+    const b = DataPacks.customBiomes[key];
+    if (!b || b.id == null) continue;
+    now.add(b.id);
+    const cols = dpBiomeColors(b, _vbGrass, _vbFoliage);
+    const water = (b.water || [63, 118, 228]).slice();
+    const def = { temperature: b.temp, downfall: b.down, has_precipitation: b.precip !== false };
+    VBIOME[b.id] = {
+      name: b.key || key, def, cn: b.name || b.key || key, precip: b.precip !== false,
+      sky: b.sky ? b.sky.slice() : null, fog: b.fog ? b.fog.slice() : null, waterFog: b.waterFog ? b.waterFog.slice() : null,
+      grass: cols.grass, foliage: cols.foliage, swamp: b.modifier === 'swamp', water, music: null, amb: null,
+    };
+    BIOMES[b.id] = b.name || b.key || key; BIOME_TEMP[b.id] = b.temp; BIOME_WATER[b.id] = water;
+  }
+  for (const old of _customVisIds) if (!now.has(old)) { delete VBIOME[old]; delete BIOMES[old]; delete BIOME_WATER[old]; delete BIOME_TEMP[old]; }
+  _customVisIds = Array.from(now);
+}
 function initVanillaBiomes(grassMap, foliageMap) {
-  if (VBIOME.length) return;
+  if (grassMap) _vbGrass = grassMap;
+  if (foliageMap) _vbFoliage = foliageMap;
+  if (!VBIOME.length) {
   const D = self.WG_DATA;
   D.biome_order.forEach((name, i) => {
     const id = VB_BASE + i, b = D.biome[name], e = b.effects || {}, at = b.attributes || {};
@@ -41,6 +68,8 @@ function initVanillaBiomes(grassMap, foliageMap) {
     };
     BIOMES[id] = VBIOME[id].cn; BIOME_TEMP[id] = b.temperature; BIOME_WATER[id] = VBIOME[id].water;
   });
+  }
+  initCustomBiomeVisuals(grassMap, foliageMap);
 }
 const vbiomeIndex = (name) => self.WG_DATA.biome_order.indexOf(name) + VB_BASE;
 // vanilla parses numeric seeds as longs and hashes anything else with String.hashCode
@@ -200,7 +229,9 @@ const newGenWorker = () => {
 
 class GenPool {
   constructor(seed, fixedBiome = '') {
-    this.seed = String(seed); this.fixedBiome = fixedBiome || '';
+    fixedBiome = String(fixedBiome || '');
+    if (fixedBiome.indexOf('minecraft:') === 0) fixedBiome = fixedBiome.slice(10);
+    this.seed = String(seed); this.fixedBiome = fixedBiome;
     if (location.protocol === 'file:') GenPool.inline = true;
     const n = GenPool.inline ? 1 : genWorkerCount();
     const palette = { air: 0 };
@@ -213,6 +244,18 @@ class GenPool {
     this.okN = 0; this.errRun = 0; this.errSeen = new Set(); // chunks made, errors in a row, error kinds reported
     this.init = { type: 'init', seed: this.seed, palette, smap: structStateMap(), swl: structStateMap.wl };
     if (this.fixedBiome) this.init.fixedBiome = this.fixedBiome;
+    // 数据包自定义群系：把 160..223 的运行期 ID 对应到 worker 群系表 128..191（VB_BASE + 128 = 160）
+    try {
+      if (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
+        const cbs = [];
+        for (const k in DataPacks.customBiomes) {
+          const b = DataPacks.customBiomes[k];
+          if (b && b.id != null) cbs.push({ index: b.id - VB_BASE, name: b.key || k,
+            temperature: b.temp, downfall: b.down, has_precipitation: b.precip !== false });
+        }
+        if (cbs.length) this.init.customBiomes = cbs;
+      }
+    } catch (e) { }
     // ready once a worker has built its generator (jobs sent before that wait in it)
     this.ready = new Promise((res) => { this.readyRes = res; });
     for (let i = 0; i < n; i++) this.spawn(0);
@@ -352,7 +395,8 @@ class GenPool {
 }
 
 Game.prototype.genSetup = function (seed, fixedBiome) {
-  fixedBiome = fixedBiome || '';
+  fixedBiome = String(fixedBiome || '');
+  if (fixedBiome.indexOf('minecraft:') === 0) fixedBiome = fixedBiome.slice(10);
   if (this.genPool && this.genPool.seed === String(seed) && (this.genPool.fixedBiome || '') === fixedBiome) return this.genPool.ready;
   // reuse live workers across worlds instead of reloading all generation scripts (and unpacking structures)
   if (this.genPool && !this.genPool.dead && (this.genPool.fixedBiome || '') === fixedBiome &&

@@ -1129,6 +1129,22 @@ const WG = {};
       this.minY = this.set.noise.min_y; this.height = this.set.noise.height; this.sea = this.set.sea_level;
       this.biomeList = data.biome_order;            // index -> name
       this.biomeIdx = new Map(this.biomeList.map((n, i) => [n, i]));
+      // 数据包自定义群系接入普通噪声地形：主线程把 160..223 当作运行期群系 ID，这里在 worker 的群系表
+      // 128..191 位（VB_BASE 32 + 128 = 160）登记同名群系与温度/降水属性，噪声地表规则与群系缩放即可使用。
+      if (opts && Array.isArray(opts.customBiomes) && opts.customBiomes.length && dim === 'overworld') {
+        this.biomeList = data.biome_order.slice();
+        for (const cb of opts.customBiomes) {
+          const idx = cb && cb.index | 0, name = cb && cb.name;
+          if (!name || idx < 0 || idx > 255) continue;
+          this.biomeList[idx] = name;
+          this.biomeIdx.set(name, idx);
+          data.biome[name] = Object.assign({}, data.biome[name] || {}, {
+            temperature: Number.isFinite(Number(cb.temperature)) ? Number(cb.temperature) : 0.8,
+            downfall: Number.isFinite(Number(cb.downfall)) ? Number(cb.downfall) : 0.4,
+            has_precipitation: cb.has_precipitation !== false,
+          });
+        }
+      }
       // 原版 single_biome_surface：FixedBiomeSource 把主世界群系源固定为选中的那一种
       // （包括 26.3 斑驳森林、26.4 冰洞与原版 the_void 虚空；下界/末地不受影响）
       const fb = opts && opts.fixedBiome && dim === 'overworld' && this.biomeIdx.has(opts.fixedBiome) ? opts.fixedBiome : null;

@@ -2308,6 +2308,10 @@ class World {
     this.amplified = wt === 'amplified';
     this.biomeScale = wt === 'large_biomes' ? 8 : 1; // 这里的群系由地形高度决定，倍率取 8 才有原版 4 倍的体感
     this.fixedBiome = wt === 'single_biome' ? (SINGLE[m.biome] != null ? SINGLE[m.biome] : BI.PLAINS) : null;
+    if (wt === 'single_biome' && SINGLE[m.biome] == null && typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
+      const cb = DataPacks.customBiomes[m.biome];
+      if (cb && cb.id != null) this.fixedBiome = cb.id;
+    }
     // 数据包自定义维度：flat 生成器（层/群系/结构开关按维度 JSON）或主世界类 noise（overworld / large_biomes / amplified）
     const cd = m.customDimension && m.customDimension.gen ? m.customDimension : null;
     if (cd) {

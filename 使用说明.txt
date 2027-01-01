@@ -1,130 +1,86 @@
-OpusMC 网页版 独立升级包 20261231g 使用说明
+OpusMC 网页版 独立升级包 20270101a 使用说明
 ==================================================
 
 【升级包性质】
-- 这是单独的增量升级包（20261231g），只包含本轮修改的文件，不合并上一版。
-- 适用版本：在 20261231f（或已含 20261231f 的线上版本）基础上，把本 zip 内所有文件按原目录结构覆盖到 OpusMC 网页版根目录即可。
-- 线上地址：https://xiaopingzai.github.io/mc/index.html （本包已同步上线，版本号 VERSION='20261231g'）。
+- 这是单独的增量升级包（20270101a），只包含本轮修改的文件，不合并上一版。
+- 适用版本：在 20261231g（或已含 20261231g 的线上版本）基础上，把本 zip 内所有文件按原目录结构覆盖到 OpusMC 网页版根目录即可。
+- 线上地址：https://xiaopingzai.github.io/mc/index.html （本包已同步上线，版本号 VERSION='20270101a'）。
 
 【本轮新增 / 修复】
-1. 数据包自定义特征（configured_feature + placed_feature）
-   - 支持数据包里的两类文件：
-       data/<命名空间>/worldgen/configured_feature/<名字>.json   特征配置
-       data/<命名空间>/worldgen/placed_feature/<名字>.json       特征放置
-   - 自定义生物群系 JSON 里新增读取原版字段 "features"（二维数组，如 [["ns:名字"]]），
-     按顺序拍平后会在「超平坦世界（选了这个自定义群系）」和「flat 生成器的自定义维度」里生成。
-   - 目前支持的 configured_feature 类型：
-       * minecraft:ore（矿脉）
-           字段：size（1~16，默认 3）、targets 数组
-           target 支持 minecraft:block_match、minecraft:blockstate_match、minecraft:tag_match（找内置方块标签）
-           state.Name 是替换后的方块；只替换匹配的目标方块。
-       * minecraft:simple_block（单方块）
-           字段：to_place.state.Name（也兼容 weighted_state_provider 的第一项），只放在空气格上。
-       其它类型（如 minecraft:tree、random_patch 等）导入时会跳过并计入“不支持”提示，不会让导入失败。
-   - 目前支持的 placed_feature 的 placement 修饰符：
-       * minecraft:count：数字，或 uniform 对象（min_inclusive / max_inclusive），每个值上限 64
-       * minecraft:in_square：在区块 16×16 内随机取点（默认就有随机取点，重复写不报错）
-       * minecraft:height_range：height.min_inclusive / max_inclusive 支持 absolute（世界绝对 Y）、
-         above_bottom（相对维度底层，也就是超平坦层列表起点，例如 above_bottom:1 就是第一层泥土的位置）、
-         below_top（相对维度顶层）；uniform 与 trapezoid 都按区间近似随机
-       * minecraft:heightmap：放在超平坦地表上方一格（如 MOTION_BLOCKING）；写了它时以地表高度为准
-       * minecraft:random_offset：xz_spread（0~16）与 y_spread（0~64）随机偏移
-       其它修饰符（biome、block_predicate_filter 等）暂不处理，不影响导入。
-   - 每个区块用种子 + 特征 ID 计算稳定随机数，同一个种子每次生成结果一致；
-     矿脉随机游走只在当前区块内替换，不跨区块切断。
-   - 数据包列表与详情页统计新增「特征 N」（按成功解析的 placed_feature 数量计）；
-     导入提示也会显示「自定义特征 N」；导出 zip 会把原始特征 JSON 一并导出。
-     注意：统计行较长时会自动改用紧凑分隔符，手机竖屏也能完整看到「特征 N」和右侧删除按钮。
+1. 普通噪声地形（gen2）可以使用数据包自定义群系
+   - 以前数据包里的自定义群系只在超平坦世界、超平坦预设和 flat 自定义维度里生效；
+     现在新建「单一生物群系」的普通世界（走完整噪声地形生成的 gen2 世界）时，可以直接选择数据包自定义群系。
+   - 操作路径：导入并启用带自定义群系的数据包 → 创建新的世界 → 世界类型选「单一生物群系」→
+     点「生物群系」打开选择列表 → 列表末尾会出现「群系中文名（自定义）」，选中后点「完成」创建即可。
+   - 数据包界面 / 数据包开发器 / 单群系选择列表均已支持；桌面与手机竖屏都能完整显示和选择。
 
-2. 示例数据包增强（点数据包界面「示例包」即可导入）
-   - 极光草甸 opusmc:aurora_glow 现在带两个特征：
-       * opusmc:aurora_bloom（minecraft:simple_block，蓝兰花）+ opusmc:aurora_bloom_patch
-         （count 12、in_square、heightmap MOTION_BLOCKING）→ 草地上每区块约 12 朵蓝兰花
-       * opusmc:aurora_ore（minecraft:ore，size 5，目标 dirt → 钻石矿）+ opusmc:aurora_ore_vein
-         （count 4、in_square、height_range above_bottom 1~2）→ 泥土层里每区块 4 条钻石矿脉
-   - 验证方式：
-       * 创建超平坦世界时群系选「极光草甸」，进世界就能看到草地上的蓝兰花，挖开草方块能看到泥土里的钻石矿；
-       * 或导入示例包后执行 /tpdim opusmc:aurora_hall（极光大厅维度同样会生成）。
+2. 自定义群系在普通地形里的实际效果
+   - 整个主世界统一使用选中的自定义群系（包括地表、地下洞穴等地形），草地/树叶按自定义草色、树叶色染色，
+     水色、水下雾色、天空色、雾色按自定义群系设置显示，温度/降水决定是否下雨下雪，F3 显示自定义群系中文名。
+   - 示例包里的「极光草甸」在普通单一群系世界里：天空变紫、草方块呈青绿色、仍保留真实的高低山丘地形。
+   - 内置单一群系（平原、森林、沙漠等）行为保持不变。
 
-3. 自定义维度类型 natural 字段生效
-   - 之前 dimension_type 里的 natural 只写入 JSON 不生效；现在 natural:false 时，
-     该维度的每 20 tick 自然刷怪（主世界类 spawnMobs / 下界末地类 spawnMobsDim）会整体跳过，
-     不会再生成自然怪物/动物；natural:true 保持原样。
-   - 数据包开发器「自定义维度」编辑器里的「自然生成：关」现在也真正生效（不用改编辑器代码）。
-   - 示例包里的「余烬大厅」（ember_type，natural:false）现在不会自然刷怪；「极光大厅」（natural:true）正常。
+3. 实现细节（面向后续维护）
+   - 主线程给数据包自定义群系分配固定运行期群系 ID 160~223；生成线程的群系表在 128~191 位登记同名群系
+     （主线程显示 ID = 32 + 生成线程索引，正好对齐 160~223），噪声地表规则与群系缩放都能识别自定义群系。
+   - 为自定义群系补充主线程群系显示表（草/树叶颜色、水色、天空、雾、水下雾、温度、降水、中文名、是否沼泽），
+     区块染色、下雨下雪、F3 群系名、地图群系显示都走同一套表。
 
 【JSON 示例】
--- data/opusmc/worldgen/configured_feature/aurora_ore.json
-{
-  "type": "minecraft:ore",
-  "size": 5,
-  "discard_chance_on_air_exposure": 0,
-  "targets": [
-    {
-      "target": { "predicate_type": "minecraft:block_match", "block": "minecraft:dirt" },
-      "state": { "Name": "minecraft:diamond_ore" }
-    }
-  ]
-}
--- data/opusmc/worldgen/placed_feature/aurora_ore_vein.json
-{
-  "feature": "opusmc:aurora_ore",
-  "placement": [
-    { "type": "minecraft:count", "count": 4 },
-    { "type": "minecraft:in_square" },
-    { "type": "minecraft:height_range", "height": {
-        "type": "minecraft:uniform",
-        "min_inclusive": { "above_bottom": 1 },
-        "max_inclusive": { "above_bottom": 2 } } }
-  ]
-}
+示例包（数据包界面点「示例包」即可导入）里的极光草甸保持不变，可直接体验普通地形效果：
 -- data/opusmc/worldgen/biome/aurora_glow.json（节选）
 {
-  "features": [["opusmc:aurora_bloom_patch"], ["opusmc:aurora_ore_vein"]]
+  "display": "极光草甸",
+  "temperature": 0.5,
+  "downfall": 0.5,
+  "has_precipitation": false,
+  "effects": { "grass_color": "#52e8b4", "foliage_color": "#7dffd0", "water_color": "#27b8ff" },
+  "attributes": {
+    "minecraft:visual/sky_color": "#5b2a86",
+    "minecraft:visual/fog_color": "#b06cff",
+    "minecraft:visual/water_fog_color": "#0b3f7a"
+  }
 }
-说明：features 也可以写成原版的二维数组（外层每项是一个生成步骤），本引擎会按顺序拍平；
-      placed_feature 里的 feature 引用必须写成命名空间:名字（如 opusmc:aurora_ore）。
+创建世界时选「单一生物群系」→「极光草甸（自定义）」，无需任何额外参数。
 
-【实测结果（真实 Chromium 加载 20261231g，0 个页面报错）】
-- 示例包导入：stats = recipes 1、functions 1、blockTags 1、loot 1、advancements 1、worldPresets 1、
-  biomes 1、dimensions 2、dimensionTypes 2、features 2、skipped 0、unsupported 无。
-  configuredFeatures：opusmc:aurora_bloom（simple_block，blue_orchid id 1519）、
-  opusmc:aurora_ore（ore，size 5，目标 dirt id 3 → diamond_ore id 18）。
-  placedFeatures：aurora_bloom_patch（count 12、heightmap）、aurora_ore_vein（count 4、above_bottom 1~2）。
-  customBiomes['opusmc:aurora_glow'].features = ['opusmc:aurora_bloom_patch','opusmc:aurora_ore_vein']。
-- 新建超平坦世界、群系选极光草甸（worldType:'flat'，flatBiome:'opusmc:aurora_glow'，关闭植被）：
-  扫描 77 个已加载区块，共找到 992 个钻石矿方块、906 朵蓝兰花（每区块约 12~13 矿块、11~12 朵花，加载区块数会随时序略有浮动）。
-- /tpdim opusmc:aurora_hall：F3 显示「生物群系：极光草甸」「维度：极光大厅」「时间：第 1 天 12:00」；
-  扫描 69 个区块，共找到 893 个钻石矿方块、813 朵蓝兰花（同上，加载区块数略浮动）。
-- 清掉地表草方块后，泥土层里的钻石矿脉成片露出（见验收截图）。
-- natural 开关：在极光大厅（natural:true，overworld 效果）调用一次 20-tick 主循环，spawnMobs 被调用 1 次；
-  在余烬大厅（natural:false）调用一次 20-tick 主循环，spawnMobs 与 spawnMobsDim 均调用 0 次。
-- 坏特征测试：导入只含 minecraft:tree 类型 configured_feature 的包，skipped=1，
-  unsupported 提示「自定义特征（不支持的类型 minecraft:tree（只支持 minecraft:ore、minecraft:simple_block））」。
-- 桌面 1280×720 dpr2：数据包界面统计行显示「… 维度 2·特征 2」；手机竖屏 390×844 dpr2：
-  统计行完整显示到「特征 2」，右侧「删」按钮不重叠，控件无越界，0 个 pageerror。
+【实测结果（真实 Chromium 加载 20270101a，0 个页面报错）】
+- 示例包导入后：customBiomes['opusmc:aurora_glow'] 的 id=160、名称「极光草甸」、温度 0.5、降水 false；
+  单一生物群系选择列表共 69 项（原版 68 种 + 虚空改在首位 + 新增自定义群系），末尾出现「极光草甸（自定义）」；
+  VBIOME[160] 草色 [82,232,180]、树叶色 [125,255,208]、水色 [39,184,255]、天空色 [91,42,134]，与 JSON 设置一致。
+- 新建单一生物群系普通世界（worldType:'single_biome'，biome:'opusmc:aurora_glow'）：
+  扫描 32 个已加载区块共 8192 列，全部群系 ID 都是 160（极光草甸），fixedBiome=160；
+  抽查 18 个区块中心的最高非空气方块，高度在 131~155 之间（高低差 24 格，确认是噪声山丘地形而非超平坦），
+  18 处地表方块全部为草方块；区块草色染色取样为 [82,232,180]，snowsAt=false、dryAt=true（对应 has_precipitation:false）。
+  F3 显示「生物群系：极光草甸」「维度：主世界」「时间：第 1 天 12:05」，实景为紫色天空、青绿色草地与真实丘陵。
+- 内置平原单一群系回归：区块群系 ID 72（32 + 平原索引），显示名「平原」，草色 [145,189,89]，降水正常。
+- 桌面 1280×720 dpr2 与手机竖屏 390×844 dpr2：单选列表均完整显示「极光草甸（自定义）」并自动滚动到选中项，
+  控件不重叠，0 个 pageerror。
 
-【本包文件清单（共 20 个）】
+【本包文件清单（共 23 个）】
 - index.html
-- js/datapack.js
+- js/terrain2.js
+- js/worldgen.js
+- js/gen_worker.js
 - js/world.js
-- js/game.js
+- js/screens.js
+- js/datapack.js
 - js/pages-part1.js、js/pages-part2.js、js/pages-part3.js（由源码重建）
-- js/min/pages-part1-20261231g.js / .dat
-- js/min/pages-part2-20261231g.js / .dat
-- js/min/pages-part3-20261231g.js / .dat
-- js/min/pages-part4-20261231g.js / .dat
-- js/min/pages-part5-20261231g.js / .dat
-- js/min/pages-part6-20261231g.js / .dat
+- js/min/pages-part1-20270101a.js / .dat
+- js/min/pages-part2-20270101a.js / .dat
+- js/min/pages-part3-20270101a.js / .dat
+- js/min/pages-part4-20270101a.js / .dat
+- js/min/pages-part5-20270101a.js / .dat
+- js/min/pages-part6-20270101a.js / .dat
 - 使用说明.txt（本文件）
 
 【已知限制 / 后续还没做的】
-- 自定义特征目前只在超平坦世界与 flat 自定义维度（通过自定义群系的 features）里生成；
-  普通噪声地形（gen2）与主世界类 noise 自定义维度暂不生成数据包特征。
-- configured_feature 只支持 minecraft:ore 与 minecraft:simple_block；placement 只支持
+- 数据包自定义群系目前只能通过「单一生物群系」世界整张地图统一使用；普通多群系主世界还不会把自定义群系混进按种子
+  随机出的原版群系分布里（随机群系源仍只产出原版群系）。
+- 数据包自定义群系的 features（矿脉 / 单方块等自定义特征）仍只在超平坦世界与 flat 自定义维度里生成；
+  普通噪声地形目前只应用群系本身（地形、草/树叶染色、水色、天空/雾、温度降水、F3 名称），不运行自定义特征，
+  也不替换原版群系自带的地表植被特征。
+- 自定义特征目前只支持 minecraft:ore 与 minecraft:simple_block；placement 只支持
   count / in_square / height_range / heightmap / random_offset，其余修饰符忽略。
-- 自定义特征必须由群系 JSON 的 features 引用才会生成；地形自带的矿脉分布不会自动改动。
 - 数据包自定义噪声设置（worldgen/noise_settings，目前仍只认原版 overworld / large_biomes / amplified）。
 - 自定义结构生成（structure / template_pool / jigsaw 等在数据包里自动生成结构）仍不支持。
-- 普通非超平坦地形（gen2）使用数据包自定义群系仍不支持（目前只在超平坦预设/超平坦世界/flat 自定义维度生效）。
 - 自定义维度专用传送门、联机/P2P 房间进入自定义维度、资源包自定义实体模型（OptiFine CEM 等）仍未做。

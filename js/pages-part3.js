@@ -88,7 +88,10 @@
           gen = null; initErr = null;
           seed = m.seed; palette = m.palette;
           if (m.smap && self.SG) { SG.setStateMap(m.smap, m.swl); SG.setPalette(m.palette); }
-          gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette, 'overworld', m.fixedBiome ? { fixedBiome: m.fixedBiome } : null);
+          const gopts = {};
+          if (m.fixedBiome) gopts.fixedBiome = m.fixedBiome;
+          if (Array.isArray(m.customBiomes) && m.customBiomes.length) gopts.customBiomes = m.customBiomes;
+          gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette, 'overworld', Object.keys(gopts).length ? gopts : null);
           gens.overworld = gen;
           post({ type: 'ready' });
         } else if (m.type === 'gen') {
@@ -2895,6 +2898,15 @@ function allBiomeChoices() {
   const D = self.WG_DATA || {}, cn = D.biome_cn || {}, order = D.biome_order || [];
   const out = [{ key: 'the_void', label: cn.the_void || '虚空' }];
   for (const k of order) if (k !== 'the_void') out.push({ key: k, label: cn[k] || k });
+  // 数据包自定义群系（导入后可在单一生物群系世界直接选择，普通噪声地形生效）
+  try {
+    const cb = (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) || {};
+    for (const k in cb) {
+      const b = cb[k]; if (!b || b.id == null) continue;
+      const key = b.key || k;
+      if (!out.some(x => x.key === key)) out.push({ key, label: (b.name || key) + '（自定义）' });
+    }
+  } catch (e) { }
   // 没有加载到世界生成数据时的保底（至少保留旧版 8 种群系与虚空）
   if (out.length === 1) for (const [key, label] of FLAT_BIOME_LIST) if (key !== 'void' && key !== 'the_void') out.push({ key, label });
   return out;
@@ -30512,6 +30524,7 @@ const DataPacks = {
         if (typeof BIOME_TEMP !== 'undefined') BIOME_TEMP[id] = b.temp;
       }
     }
+    try { if (typeof initCustomBiomeVisuals === 'function') initCustomBiomeVisuals(); } catch (e) { /* terrain2.js not loaded yet */ }
     // 自定义维度：解析它的维度类型（自定义 dimension_type 或原版三种），并把中文名挂到维度显示表
     for (const k in this.dimensions) {
       const d = this.dimensions[k];
@@ -30763,7 +30776,7 @@ class DataPacksScreen extends MenuScreen {
     if (!DataPacks.packs.length) {
       Font.center(c, '还没有数据包', cx, this.listTop + 18, '#A0A0A0');
       Font.center(c, fitText('点「导入 zip…」选一个原版或社区数据包', W), cx, this.listTop + 32, '#707070');
-      Font.center(c, fitText('世界生成支持超平坦预设、自定义群系、自定义维度（flat / 主世界类噪声）与超平坦群系特征（矿脉 / 单方块）；自定义噪声设置与自定义结构生成不支持', W), cx, this.listTop + 46, '#606060');
+      Font.center(c, fitText('世界生成支持超平坦预设、自定义群系（超平坦与单一生物群系普通地形均可选）、自定义维度（flat / 主世界类噪声）与超平坦群系特征（矿脉 / 单方块）；自定义噪声设置与自定义结构生成不支持', W), cx, this.listTop + 46, '#606060');
     } else {
       let y = this.listTop;
       const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);

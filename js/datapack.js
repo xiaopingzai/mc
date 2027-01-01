@@ -769,6 +769,7 @@ const DataPacks = {
         if (typeof BIOME_TEMP !== 'undefined') BIOME_TEMP[id] = b.temp;
       }
     }
+    try { if (typeof initCustomBiomeVisuals === 'function') initCustomBiomeVisuals(); } catch (e) { /* terrain2.js not loaded yet */ }
     // 自定义维度：解析它的维度类型（自定义 dimension_type 或原版三种），并把中文名挂到维度显示表
     for (const k in this.dimensions) {
       const d = this.dimensions[k];
@@ -1020,7 +1021,7 @@ class DataPacksScreen extends MenuScreen {
     if (!DataPacks.packs.length) {
       Font.center(c, '还没有数据包', cx, this.listTop + 18, '#A0A0A0');
       Font.center(c, fitText('点「导入 zip…」选一个原版或社区数据包', W), cx, this.listTop + 32, '#707070');
-      Font.center(c, fitText('世界生成支持超平坦预设、自定义群系、自定义维度（flat / 主世界类噪声）与超平坦群系特征（矿脉 / 单方块）；自定义噪声设置与自定义结构生成不支持', W), cx, this.listTop + 46, '#606060');
+      Font.center(c, fitText('世界生成支持超平坦预设、自定义群系（超平坦与单一生物群系普通地形均可选）、自定义维度（flat / 主世界类噪声）与超平坦群系特征（矿脉 / 单方块）；自定义噪声设置与自定义结构生成不支持', W), cx, this.listTop + 46, '#606060');
     } else {
       let y = this.listTop;
       const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);

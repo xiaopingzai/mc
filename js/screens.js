@@ -1154,6 +1154,15 @@ function allBiomeChoices() {
   const D = self.WG_DATA || {}, cn = D.biome_cn || {}, order = D.biome_order || [];
   const out = [{ key: 'the_void', label: cn.the_void || '虚空' }];
   for (const k of order) if (k !== 'the_void') out.push({ key: k, label: cn[k] || k });
+  // 数据包自定义群系（导入后可在单一生物群系世界直接选择，普通噪声地形生效）
+  try {
+    const cb = (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) || {};
+    for (const k in cb) {
+      const b = cb[k]; if (!b || b.id == null) continue;
+      const key = b.key || k;
+      if (!out.some(x => x.key === key)) out.push({ key, label: (b.name || key) + '（自定义）' });
+    }
+  } catch (e) { }
   // 没有加载到世界生成数据时的保底（至少保留旧版 8 种群系与虚空）
   if (out.length === 1) for (const [key, label] of FLAT_BIOME_LIST) if (key !== 'void' && key !== 'the_void') out.push({ key, label });
   return out;
