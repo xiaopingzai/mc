@@ -73,7 +73,17 @@
   function makeGenCore() {
     let gen = null, seed = null, palette = null, initErr = null;
     const gens = {};
-    let baseOpts = { customBiomes: null, fixedBiome: '' };
+    let baseOpts = { customBiomes: null, fixedBiome: '', customDims: null };
+    // 自定义噪声设置：克隆一份主世界 noise_settings（避免修改共享 WG_DATA），保留自定义 sea_level、含水层、噪声路由等
+    const buildCustomData = (raw, base) => {
+      if (!raw) return base;
+      const w0 = base.noise_settings.overworld;
+      const ns = Object.assign({}, w0, raw);
+      ns.noise = Object.assign({}, w0.noise || {}, raw.noise || {});
+      ns.noise_router = raw.noise_router || w0.noise_router;
+      ns.surface_rule = raw.surface_rule || w0.surface_rule;
+      return Object.assign({}, base, { noise_settings: Object.assign({}, base.noise_settings, { overworld: ns }), biome: Object.assign({}, base.biome) });
+    };
     // one generator per dimension; chunks are padded to the world's full height. (A generator that could not be built
     // says why in every answer: the jobs used to fail with "G is null", and the page's error log never showed the cause)
     // 数据包自定义维度（dim 不是 overworld / nether / end）：使用主世界类噪声生成器，并可带该维度自己的固定群系。
@@ -88,7 +98,20 @@
       if (baseOpts.customBiomes) o.customBiomes = baseOpts.customBiomes;
       if (custom) { if (fb) o.fixedBiome = fb; }
       else if (baseOpts.fixedBiome || fb) o.fixedBiome = fb || baseOpts.fixedBiome;
-      return (gens[key] = new WG.Generator(BigInt(seed), self.WG_DATA, palette, custom ? 'overworld' : dim, Object.keys(o).length ? o : null));
+      const cdim = custom && baseOpts.customDims ? baseOpts.customDims[dim] : null;
+      const wdim = custom ? 'overworld' : dim;
+      const opts = Object.keys(o).length ? o : null;
+      if (cdim && cdim.noiseSettings) {
+        try {
+          return (gens[key] = new WG.Generator(BigInt(seed), buildCustomData(cdim.noiseSettings, self.WG_DATA), palette, wdim, opts));
+        } catch (e) {
+          // 自定义噪声路由用了网页版不支持的密度函数：退回主世界噪声路由，海平面等参数仍按自定义设置生效
+          try { console.warn('custom noise_settings router fallback:', e && e.message || e); } catch (e2) { }
+          const raw = Object.assign({}, cdim.noiseSettings, { noise_router: self.WG_DATA.noise_settings.overworld.noise_router });
+          return (gens[key] = new WG.Generator(BigInt(seed), buildCustomData(raw, self.WG_DATA), palette, wdim, opts));
+        }
+      }
+      return (gens[key] = new WG.Generator(BigInt(seed), self.WG_DATA, palette, wdim, opts));
     };
     return async function handle(m, post) {
       try {
@@ -101,7 +124,7 @@
           const gopts = {};
           if (m.fixedBiome) gopts.fixedBiome = m.fixedBiome;
           if (Array.isArray(m.customBiomes) && m.customBiomes.length) gopts.customBiomes = m.customBiomes;
-          baseOpts = { customBiomes: gopts.customBiomes || null, fixedBiome: gopts.fixedBiome || '' };
+          baseOpts = { customBiomes: gopts.customBiomes || null, fixedBiome: gopts.fixedBiome || '', customDims: m.customDims || null };
           gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette, 'overworld', Object.keys(gopts).length ? gopts : null);
           gens.overworld = gen;
           post({ type: 'ready' });
@@ -159,19 +182,19 @@
           const dim = m.dim || 'overworld';
           let lr = null;
           if (dim === 'end' && m.name === 'end_city') lr = endCityNearest(seed, m.cx, m.cz);
-          else lr = SG.locate(genFor(dim), m.name, m.cx, m.cz);
+          else lr = SG.locate(genFor(dim, m.fixedBiome), m.name, m.cx, m.cz);
           post({ type: 'locate', id: m.id, r: lr });
         } else if (m.type === 'seedfeatures') {
           await SG.ready;
           const dim = m.dim || 'overworld';
           const ff = dim === 'end'
             ? endFeaturesIn(seed, Math.round(+m.x0 || 0), Math.round(+m.z0 || 0), Math.round(+m.x1 || 0), Math.round(+m.z1 || 0))
-            : (SG.featuresIn ? SG.featuresIn(genFor(dim), Math.round(+m.x0 || 0), Math.round(+m.z0 || 0), Math.round(+m.x1 || 0), Math.round(+m.z1 || 0), Array.isArray(m.prefixes) ? m.prefixes : null) : []);
+            : (SG.featuresIn ? SG.featuresIn(genFor(dim, m.fixedBiome), Math.round(+m.x0 || 0), Math.round(+m.z0 || 0), Math.round(+m.x1 || 0), Math.round(+m.z1 || 0), Array.isArray(m.prefixes) ? m.prefixes : null) : []);
           post({ type: 'seedfeatures', id: m.id, r: ff, key: m.key || null });
         } else if (m.type === 'biomes') {
           // vanilla's 3D biomes (one per 4 x 4 x 4 cell, indices into biome_order) of some chunks, for turning a save
           // into a vanilla world (export.js)
-          const G = genFor(m.dim || 'overworld'), QY = G.height >> 2, n = 16 * QY, out = new Uint8Array(m.list.length * n);
+          const G = genFor(m.dim || 'overworld', m.fixedBiome), QY = G.height >> 2, n = 16 * QY, out = new Uint8Array(m.list.length * n);
           G.rs.endChunk();
           m.list.forEach(([cx, cz], k) => {
             for (let qy = 0; qy < QY; qy++) for (let qz = 0; qz < 4; qz++) for (let qx = 0; qx < 4; qx++)
@@ -205,7 +228,7 @@
             post({ type: 'seedmap', id: m.id, cols, rows, step, x0, z0, dim: 'end', biomes: bio, dens, heights: hgt, query: m.query || null, key: m.key || null }, tr);
             return;
           }
-          const G = genFor(wantDim), dim = G.dim;
+          const G = genFor(wantDim, m.fixedBiome), dim = G.dim;
           const bio = new Uint8Array(cols * rows), hgt = m.heights ? new Int16Array(cols * rows) : null;
           const isNether = dim === 'nether', isEnd = dim === 'end';
           const raw = !!m.raw;

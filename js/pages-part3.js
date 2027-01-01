@@ -74,7 +74,17 @@
   function makeGenCore() {
     let gen = null, seed = null, palette = null, initErr = null;
     const gens = {};
-    let baseOpts = { customBiomes: null, fixedBiome: '' };
+    let baseOpts = { customBiomes: null, fixedBiome: '', customDims: null };
+    // 自定义噪声设置：克隆一份主世界 noise_settings（避免修改共享 WG_DATA），保留自定义 sea_level、含水层、噪声路由等
+    const buildCustomData = (raw, base) => {
+      if (!raw) return base;
+      const w0 = base.noise_settings.overworld;
+      const ns = Object.assign({}, w0, raw);
+      ns.noise = Object.assign({}, w0.noise || {}, raw.noise || {});
+      ns.noise_router = raw.noise_router || w0.noise_router;
+      ns.surface_rule = raw.surface_rule || w0.surface_rule;
+      return Object.assign({}, base, { noise_settings: Object.assign({}, base.noise_settings, { overworld: ns }), biome: Object.assign({}, base.biome) });
+    };
     // one generator per dimension; chunks are padded to the world's full height. (A generator that could not be built
     // says why in every answer: the jobs used to fail with "G is null", and the page's error log never showed the cause)
     // 数据包自定义维度（dim 不是 overworld / nether / end）：使用主世界类噪声生成器，并可带该维度自己的固定群系。
@@ -89,7 +99,20 @@
       if (baseOpts.customBiomes) o.customBiomes = baseOpts.customBiomes;
       if (custom) { if (fb) o.fixedBiome = fb; }
       else if (baseOpts.fixedBiome || fb) o.fixedBiome = fb || baseOpts.fixedBiome;
-      return (gens[key] = new WG.Generator(BigInt(seed), self.WG_DATA, palette, custom ? 'overworld' : dim, Object.keys(o).length ? o : null));
+      const cdim = custom && baseOpts.customDims ? baseOpts.customDims[dim] : null;
+      const wdim = custom ? 'overworld' : dim;
+      const opts = Object.keys(o).length ? o : null;
+      if (cdim && cdim.noiseSettings) {
+        try {
+          return (gens[key] = new WG.Generator(BigInt(seed), buildCustomData(cdim.noiseSettings, self.WG_DATA), palette, wdim, opts));
+        } catch (e) {
+          // 自定义噪声路由用了网页版不支持的密度函数：退回主世界噪声路由，海平面等参数仍按自定义设置生效
+          try { console.warn('custom noise_settings router fallback:', e && e.message || e); } catch (e2) { }
+          const raw = Object.assign({}, cdim.noiseSettings, { noise_router: self.WG_DATA.noise_settings.overworld.noise_router });
+          return (gens[key] = new WG.Generator(BigInt(seed), buildCustomData(raw, self.WG_DATA), palette, wdim, opts));
+        }
+      }
+      return (gens[key] = new WG.Generator(BigInt(seed), self.WG_DATA, palette, wdim, opts));
     };
     return async function handle(m, post) {
       try {
@@ -102,7 +125,7 @@
           const gopts = {};
           if (m.fixedBiome) gopts.fixedBiome = m.fixedBiome;
           if (Array.isArray(m.customBiomes) && m.customBiomes.length) gopts.customBiomes = m.customBiomes;
-          baseOpts = { customBiomes: gopts.customBiomes || null, fixedBiome: gopts.fixedBiome || '' };
+          baseOpts = { customBiomes: gopts.customBiomes || null, fixedBiome: gopts.fixedBiome || '', customDims: m.customDims || null };
           gen = new WG.Generator(BigInt(m.seed), self.WG_DATA, m.palette, 'overworld', Object.keys(gopts).length ? gopts : null);
           gens.overworld = gen;
           post({ type: 'ready' });
@@ -160,19 +183,19 @@
           const dim = m.dim || 'overworld';
           let lr = null;
           if (dim === 'end' && m.name === 'end_city') lr = endCityNearest(seed, m.cx, m.cz);
-          else lr = SG.locate(genFor(dim), m.name, m.cx, m.cz);
+          else lr = SG.locate(genFor(dim, m.fixedBiome), m.name, m.cx, m.cz);
           post({ type: 'locate', id: m.id, r: lr });
         } else if (m.type === 'seedfeatures') {
           await SG.ready;
           const dim = m.dim || 'overworld';
           const ff = dim === 'end'
             ? endFeaturesIn(seed, Math.round(+m.x0 || 0), Math.round(+m.z0 || 0), Math.round(+m.x1 || 0), Math.round(+m.z1 || 0))
-            : (SG.featuresIn ? SG.featuresIn(genFor(dim), Math.round(+m.x0 || 0), Math.round(+m.z0 || 0), Math.round(+m.x1 || 0), Math.round(+m.z1 || 0), Array.isArray(m.prefixes) ? m.prefixes : null) : []);
+            : (SG.featuresIn ? SG.featuresIn(genFor(dim, m.fixedBiome), Math.round(+m.x0 || 0), Math.round(+m.z0 || 0), Math.round(+m.x1 || 0), Math.round(+m.z1 || 0), Array.isArray(m.prefixes) ? m.prefixes : null) : []);
           post({ type: 'seedfeatures', id: m.id, r: ff, key: m.key || null });
         } else if (m.type === 'biomes') {
           // vanilla's 3D biomes (one per 4 x 4 x 4 cell, indices into biome_order) of some chunks, for turning a save
           // into a vanilla world (export.js)
-          const G = genFor(m.dim || 'overworld'), QY = G.height >> 2, n = 16 * QY, out = new Uint8Array(m.list.length * n);
+          const G = genFor(m.dim || 'overworld', m.fixedBiome), QY = G.height >> 2, n = 16 * QY, out = new Uint8Array(m.list.length * n);
           G.rs.endChunk();
           m.list.forEach(([cx, cz], k) => {
             for (let qy = 0; qy < QY; qy++) for (let qz = 0; qz < 4; qz++) for (let qx = 0; qx < 4; qx++)
@@ -206,7 +229,7 @@
             post({ type: 'seedmap', id: m.id, cols, rows, step, x0, z0, dim: 'end', biomes: bio, dens, heights: hgt, query: m.query || null, key: m.key || null }, tr);
             return;
           }
-          const G = genFor(wantDim), dim = G.dim;
+          const G = genFor(wantDim, m.fixedBiome), dim = G.dim;
           const bio = new Uint8Array(cols * rows), hgt = m.heights ? new Int16Array(cols * rows) : null;
           const isNether = dim === 'nether', isEnd = dim === 'end';
           const raw = !!m.raw;
@@ -30024,9 +30047,26 @@ function dpPredicate(v, depth) {
   if (t === 'not') { const pr = dpPredicate(v.term || v.predicate, depth + 1); return pr ? { t: 'not', p: pr } : null; }
   return null;
 }
+// 把数据包里的特征 JSON 规整成 Features 引擎的 {type, config} 形状（保留完整原版配置，交给原版地物引擎执行）
+function dpRawFeature(obj) {
+  if (obj.config && typeof obj.config === 'object' && !Array.isArray(obj.config)) return obj;
+  const cfg = {};
+  for (const k in obj) if (k !== 'type' && k !== 'config') cfg[k] = obj[k];
+  return { type: obj.type, config: cfg };
+}
+const DP_SIMPLE_CF = new Set(['ore', 'replace_single_block', 'simple_block', 'block_pile', 'random_patch', 'flower', 'no_bonemeal_flower']);
+// 交给完整地物引擎（js/features.js）的配置特征类型：原版有实现的常用类型都接受原始 JSON
+const DP_RAW_CF = new Set(['tree', 'geode', 'block_column', 'flower', 'random_patch', 'no_bonemeal_flower', 'block_pile', 'simple_block', 'replace_single_block', 'ore',
+  'random_selector', 'simple_random_selector', 'random_boolean_selector', 'weighted_random_selector', 'sequence',
+  'coral_tree', 'coral_claw', 'coral_mushroom', 'seagrass', 'sea_pickle', 'kelp', 'bamboo', 'vines', 'multiface_growth', 'glow_lichen', 'sculk_patch', 'underwater_magma',
+  'vegetation_patch', 'waterlogged_vegetation_patch', 'root_system', 'huge_fungus', 'huge_brown_mushroom', 'huge_red_mushroom', 'twisting_vines', 'weeping_vines',
+  'nether_forest_vegetation', 'basalt_columns', 'basalt_pillar', 'delta_feature', 'pointed_dripstone', 'dripstone_cluster', 'large_dripstone', 'speleothem', 'speleothem_cluster',
+  'spring_feature', 'lake', 'iceberg', 'blue_ice', 'disk', 'scattered_ore', 'fallen_tree', 'fossil', 'desert_well', 'bonus_chest', 'monster_room', 'end_island', 'end_gateway',
+  'end_platform', 'end_spike', 'chorus_plant', 'freeze_top_layer', 'void_start_platform', 'netherrack_replace_blobs', 'block_blob', 'ice_patch']);
 function dpConfiguredFeature(obj, key) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { error: 'JSON 不是对象' };
   const t = dpStrip(String(obj.type || ''));
+  const raw = dpRawFeature(obj);
   const cfg = obj.config && typeof obj.config === 'object' && !Array.isArray(obj.config) ? obj.config : obj;
   const pick = (k) => cfg[k] !== undefined ? cfg[k] : obj[k];
   if (t === 'ore' || t === 'replace_single_block') {
@@ -30057,22 +30097,90 @@ function dpConfiguredFeature(obj, key) {
       if (ids.size && sid != null) targets.push({ ids: [...ids], id: sid });
     }
     if (!targets.length) return { error: '矿脉没有可用的 targets（需要 block_match / tag_match 和 state.Name）' };
-    return { key, kind: 'ore', size, targets };
+    return { key, kind: 'ore', size, targets, raw };
   }
   if (t === 'simple_block' || t === 'block_pile') {
     const sp = dpStateProvider(cfg.to_place || cfg.state_provider || obj.to_place || obj.state_provider);
     if (!sp) return { error: '单方块特征的 to_place / state_provider 里没有可用方块' };
-    return { key, kind: 'simple_block', id: sp.id, choices: sp.choices };
+    return { key, kind: 'simple_block', id: sp.id, choices: sp.choices, raw };
   }
   if (t === 'random_patch' || t === 'flower' || t === 'no_bonemeal_flower') {
-    const sp = dpStateProvider(cfg.to_place || cfg.state_provider || (cfg.block_placer && cfg.block_placer.state ? cfg.block_placer : null) || obj.to_place || obj.state_provider);
-    if (!sp) return { error: '花丛/随机斑块特征的 to_place / state_provider 里没有可用方块' };
     const tries = Math.max(1, Math.min(128, Math.round(Number(cfg.tries != null ? cfg.tries : obj.tries) || 1)));
     const xzs = Math.max(0, Math.min(16, Math.round(Number(cfg.xz_spread) || 0)));
     const ys = Math.max(0, Math.min(32, Math.round(Number(cfg.y_spread) || 0)));
-    return { key, kind: 'patch', id: sp.id, choices: sp.choices, tries, xz: xzs, y: ys };
+    if (cfg.feature != null || obj.feature != null) {
+      // 原版 flower / random_patch 的 config.feature 指向另一个 placed_feature（由地物引擎递归放置）
+      const ref = dpNormKey(cfg.feature != null ? cfg.feature : obj.feature);
+      if (!ref) return { error: '花丛/随机斑块特征的 feature 引用为空' };
+      return { key, kind: 'patch_ref', feature: ref, tries, xz: xzs, y: ys, raw };
+    }
+    const sp = dpStateProvider(cfg.to_place || cfg.state_provider || (cfg.block_placer && cfg.block_placer.state ? cfg.block_placer : null) || obj.to_place || obj.state_provider);
+    if (!sp) return { error: '花丛/随机斑块特征的 feature / to_place / state_provider 里没有可用方块' };
+    return { key, kind: 'patch', id: sp.id, choices: sp.choices, tries, xz: xzs, y: ys, raw };
   }
-  return { error: '不支持的类型 ' + (obj.type || '（空）') + '（支持 minecraft:ore、minecraft:simple_block、minecraft:random_patch / flower、minecraft:block_pile、minecraft:replace_single_block）' };
+  if (DP_RAW_CF.has(t)) return { key, kind: 'raw', raw };
+  return { error: '不支持的类型 ' + (obj.type || '（空）') + '（支持 minecraft:ore、simple_block、replace_single_block、block_pile、flower / random_patch / no_bonemeal_flower、tree、block_column、geode 等原版特征与选择器/序列）' };
+}
+// ---- 旧存档兼容：早先导入的数据包只存了简化特征对象，没有 raw；从包内原始 JSON 或简化对象还原给地物引擎 ----
+let _dpBlockRev = null;
+function dpRawBlockName(id) {
+  if (!_dpBlockRev && typeof BID !== 'undefined') { _dpBlockRev = {}; for (const k in BID) if (_dpBlockRev[BID[k]] === undefined) _dpBlockRev[BID[k]] = k; }
+  return 'minecraft:' + ((_dpBlockRev && _dpBlockRev[id]) || 'air');
+}
+function dpProviderRaw(e) {
+  const ch = (e.choices && e.choices.length) ? e.choices : [{ id: e.id, w: 1 }];
+  if (ch.length === 1) return { type: 'minecraft:simple_state_provider', state: { Name: dpRawBlockName(ch[0].id) } };
+  return { type: 'minecraft:weighted_state_provider', entries: ch.map((c) => ({ data: { Name: dpRawBlockName(c.id) }, weight: c.w || 1 })) };
+}
+function dpRebuildCF(e) {
+  if (!e) return null;
+  if (e.raw) return e.raw;
+  if (e.kind === 'ore') {
+    const targets = [];
+    for (const tg of (e.targets || [])) for (const id of (tg.ids || [])) targets.push({ target: { predicate_type: 'minecraft:block_match', block: dpRawBlockName(id) }, state: { Name: dpRawBlockName(tg.id) } });
+    if (targets.length) return dpRawFeature({ type: 'minecraft:ore', size: e.size || 3, discard_chance_on_air_exposure: 0, targets });
+  } else if (e.kind === 'simple_block') {
+    return dpRawFeature({ type: 'minecraft:simple_block', to_place: dpProviderRaw(e) });
+  } else if (e.kind === 'patch') {
+    return dpRawFeature({ type: 'minecraft:random_patch', to_place: dpProviderRaw(e), tries: e.tries || 1, xz_spread: e.xz || 0, y_spread: e.y || 0 });
+  } else if (e.kind === 'raw') return null;
+  return null;
+}
+function dpRebuildPF(pf) {
+  if (pf && pf.raw) return pf.raw;
+  if (!pf || !pf.feature) return null;
+  const pl = [], c = pf.count || { min: 1, max: 1 };
+  pl.push({ type: 'minecraft:count', count: c.min === c.max ? { type: 'minecraft:constant', value: c.min } : { type: 'minecraft:uniform', min_inclusive: c.min, max_inclusive: c.max } });
+  pl.push({ type: 'minecraft:in_square' });
+  const hs = (sp) => sp && (sp.k === 'abs' ? { absolute: Math.round(sp.v) } : sp.k === 'bottom' ? { above_bottom: Math.round(sp.v) } : { below_top: Math.round(sp.v) });
+  if (pf.heightmap && pf.heightmapType) pl.push({ type: 'minecraft:heightmap', heightmap: pf.heightmapType });
+  else if (pf.minSpec && pf.maxSpec) {
+    const a = hs(pf.minSpec), b = hs(pf.maxSpec), ka = Object.keys(a)[0], kb = Object.keys(b)[0];
+    pl.push({ type: 'minecraft:height_range', height: (ka === kb && a[ka] === b[kb]) ? { type: 'minecraft:constant', value: a } : { type: 'minecraft:uniform', min_inclusive: a, max_inclusive: b } });
+  }
+  if (pf.offset) pl.push({ type: 'minecraft:random_offset', xz_spread: { type: 'minecraft:constant', value: pf.offset.xz | 0 }, y_spread: { type: 'minecraft:constant', value: pf.offset.y | 0 } });
+  return { feature: pf.feature, placement: pl };
+}
+function dpPackRawJson(p, kind, key) {
+  try {
+    const i = key.indexOf(':'); if (i < 0 || !p.raw) return null;
+    const txt = p.raw['data/' + key.slice(0, i) + '/worldgen/' + kind + '/' + key.slice(i + 1) + '.json'];
+    return txt ? JSON.parse(txt) : null;
+  } catch (e) { return null; }
+}
+function dpHydratePackFeatures(p) {
+  try {
+    for (const k in (p.configuredFeatures || {})) {
+      const e = p.configuredFeatures[k]; if (!e) continue;
+      if (!e.raw) { const j = dpPackRawJson(p, 'configured_feature', e.key || k); if (j) e.raw = dpRawFeature(j); }
+      if (!e.raw) { const r = dpRebuildCF(e); if (r) e.raw = r; }
+    }
+    for (const k in (p.placedFeatures || {})) {
+      const e = p.placedFeatures[k]; if (!e) continue;
+      if (!e.raw) { const j = dpPackRawJson(p, 'placed_feature', e.key || k); if (j) e.raw = j; }
+      if (!e.raw) { const r = dpRebuildPF(e); if (r) e.raw = r; }
+    }
+  } catch (e) { }
 }
 function dpHeightSpec(v) {
   if (!v || typeof v !== 'object') return null;
@@ -30126,7 +30234,18 @@ function dpPlacedFeature(obj, key) {
     }
     // in_square / square：本身取区块内均匀随机列，和执行器的基准列一致；biome / count_on_every_layer 等未知修饰符忽略
   }
-  return { key, feature, count, heightmap, heightmapType, minSpec, maxSpec, offset, pred };
+  return { key, feature, count, heightmap, heightmapType, minSpec, maxSpec, offset, pred, raw: obj };
+}
+function dpNoiseSettings(obj, key) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { error: 'JSON 不是对象' };
+  if (!obj.noise_router || typeof obj.noise_router !== 'object') return { error: '缺少 noise_router' };
+  const n = obj.noise || {};
+  const minY = Number.isFinite(Number(n.min_y)) ? Number(n.min_y) : -64;
+  const height = Number.isFinite(Number(n.height)) ? Number(n.height) : 384;
+  if (minY !== -64 || height !== 384) return { error: '噪声设置高度 min_y=' + minY + '、height=' + height + '（网页版暂只支持 1.18 主世界的 -64 / 384）' };
+  const sea = Number.isFinite(Number(obj.sea_level)) ? Math.max(-63, Math.min(319, Math.round(Number(obj.sea_level)))) : 63;
+  return { key, sea_level: sea, aquifers: obj.aquifers_enabled !== false, oreVeins: obj.ore_veins_enabled !== false,
+    legacy: !!obj.legacy_random_source, noMobs: !!obj.disable_mob_generation, raw: obj };
 }
 function dpCustomBiome(obj, key) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
@@ -30241,13 +30360,21 @@ function dpDimension(obj, key) {
     return Object.assign(base, { gen: 'flat', layers: pr.layers, biome: pr.biome, opts: pr.opts, structures });
   }
   if (gt === 'noise') {
-    const settings = dpStrip(String(gen.settings || '')).toLowerCase();
-    const preset = { overworld: 'normal', large_biomes: 'large_biomes', amplified: 'amplified' }[settings];
-    if (!preset) return { error: '噪声设置 ' + (gen.settings || '（没写）') + ' 不支持（只支持 minecraft:overworld / large_biomes / amplified）' };
     const bs = gen.biome_source && typeof gen.biome_source === 'object' ? gen.biome_source : {};
     let biome = null;
     if (dpStrip(String(bs.type || '')) === 'fixed' && typeof bs.biome === 'string') biome = dpNormId(bs.biome);
-    return Object.assign(base, { gen: 'noise', preset, biome, structures: false });
+    if (gen.settings && typeof gen.settings === 'object' && !Array.isArray(gen.settings)) {
+      // 直接内嵌在维度 JSON 里的噪声设置
+      const ns = dpNoiseSettings(gen.settings, key + '|settings');
+      if (ns.error) return { error: '噪声设置：' + ns.error };
+      return Object.assign(base, { gen: 'noise', preset: 'normal', biome, structures: false, noiseSettingsObj: ns.raw, seaLevel: ns.sea_level });
+    }
+    const settings = dpStrip(String(gen.settings || '')).toLowerCase();
+    const preset = { overworld: 'normal', large_biomes: 'large_biomes', amplified: 'amplified' }[settings];
+    if (preset) return Object.assign(base, { gen: 'noise', preset, biome, structures: false });
+    if (!gen.settings || typeof gen.settings !== 'string') return { error: '噪声设置 ' + (gen.settings || '（没写）') + ' 不支持（只支持 minecraft:overworld / large_biomes / amplified 或数据包里的 worldgen/noise_settings）' };
+    // 引用数据包自己的 worldgen/noise_settings/<名字>.json：读完包内所有文件后再解析（文件顺序不固定）
+    return Object.assign(base, { gen: 'noise', preset: 'normal', biome, structures: false, settingsRef: dpNormId(gen.settings) });
   }
   return { error: '生成器 ' + (gen.type || '（没写）') + ' 不支持（只支持 minecraft:flat 与主世界类 minecraft:noise）' };
 }
@@ -30373,8 +30500,8 @@ const DataPacks = {
   async addZip(buf, filename) {
     const files = await dpUnzip(buf);
     const name = String(filename || '数据包').replace(/\.zip$/i, '').slice(0, 60);
-    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [], itemMods: {}, enchants: {}, damageTypes: {}, flatPresets: {}, biomes: {}, dimensions: {}, dimTypes: {}, configuredFeatures: {}, placedFeatures: {},
-      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, itemModifiers: 0, enchantments: 0, damageTypes: 0, worldPresets: 0, biomes: 0, dimensions: 0, dimensionTypes: 0, features: 0, skipped: 0, unsupported: {} } };
+    const pack = { name, at: Date.now(), on: true, items: [], fns: {}, tags: {}, blockTags: {}, raw: {}, loot: {}, pred: {}, adv: {}, structIds: [], itemMods: {}, enchants: {}, damageTypes: {}, flatPresets: {}, biomes: {}, dimensions: {}, dimTypes: {}, configuredFeatures: {}, placedFeatures: {}, noiseSettings: {},
+      stats: { recipes: 0, functions: 0, tags: 0, blockTags: 0, structures: 0, loot: 0, advancements: 0, predicates: 0, itemModifiers: 0, enchantments: 0, damageTypes: 0, worldPresets: 0, biomes: 0, dimensions: 0, dimensionTypes: 0, noiseSettings: 0, features: 0, skipped: 0, unsupported: {} } };
     const bad = (k) => { pack.stats.unsupported[k] = (pack.stats.unsupported[k] || 0) + 1; };
     const bins = []
     for (const [path, ent] of files) {
@@ -30398,6 +30525,7 @@ const DataPacks = {
       const cdimType = rest.match(/^dimension_types?\/(.+)\.json$/i);
       const cfeat = rest.match(/^worldgen\/configured_features?\/(.+)\.json$/i);
       const pfeat = rest.match(/^worldgen\/placed_features?\/(.+)\.json$/i);
+      const nset = rest.match(/^worldgen\/noise_settings?\/(.+)\.json$/i);
       const text = ent && ent.text;
       if (recipe) {
         let obj = null;
@@ -30496,6 +30624,12 @@ const DataPacks = {
         const pf = dpPlacedFeature(obj, ns + ':' + pfeat[1]);
         if (pf && !pf.error) { pack.placedFeatures[pf.key] = pf; pack.stats.features++; pack.raw['data/' + ns + '/worldgen/placed_feature/' + pfeat[1] + '.json'] = text; }
         else { pack.stats.skipped++; bad('特征放置（' + ((pf && pf.error) || '认不出') + '）'); }
+      } else if (nset) {
+        let obj = null;
+        try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
+        const nso = dpNoiseSettings(obj, ns + ':' + nset[1]);
+        if (nso && !nso.error) { pack.noiseSettings[nso.key] = nso; pack.stats.noiseSettings++; pack.raw['data/' + ns + '/worldgen/noise_settings/' + nset[1] + '.json'] = text; }
+        else { pack.stats.skipped++; bad('噪声设置（' + ((nso && nso.error) || '认不出') + '）'); }
       } else if (cdimType) {
         let obj = null;
         try { obj = JSON.parse(text); } catch (e) { pack.stats.skipped++; continue; }
@@ -30510,6 +30644,18 @@ const DataPacks = {
         else { pack.stats.skipped++; bad('自定义维度（' + ((cd && cd.error) || '认不出') + '）'); }
       } else if (/^(worldgen|dimensions?|dimension_type|biome|worldgen\/|tags\/entity_types?|tags\/fluids?|tags\/functions?)\//.test(rest)) {
         bad(rest.split('/')[0]);
+      }
+    }
+    // 维度引用的数据包噪声设置：文件读完后再对应（跨文件顺序无关）
+    for (const dk in pack.dimensions) {
+      const d = pack.dimensions[dk];
+      if (d.gen === 'noise' && d.settingsRef && !d.noiseSettingsObj) {
+        const ns = pack.noiseSettings[d.settingsRef];
+        if (ns) { d.noiseSettingsObj = ns.raw; d.seaLevel = ns.sea_level; d.noiseSettingsRef = d.settingsRef; delete d.settingsRef; }
+        else { delete pack.dimensions[dk]; pack.stats.dimensions = Object.keys(pack.dimensions).length; pack.stats.skipped++; bad('自定义维度（找不到噪声设置 ' + d.settingsRef + '）'); }
+      } else if (d.gen === 'noise' && d.noiseSettingsObj) {
+        d.seaLevel = Number.isFinite(+d.seaLevel) ? +d.seaLevel : (d.noiseSettingsObj.sea_level != null ? +d.noiseSettingsObj.sea_level : 63);
+        delete d.settingsRef;
       }
     }
     // 结构二进制放 IndexedDB：localStorage 只有 5 MB，一个 48³ 的结构就放不下
@@ -30597,14 +30743,16 @@ const DataPacks = {
     for (const p of this.enabled()) for (const t in p.blockTags) this.blockTags[t] = p.blockTags[t].slice();
     if (typeof self !== 'undefined') self.__chainTagDirty = true;
     // 注册表：物品修改器 / 自定义附魔 / 伤害类型 / 超平坦预设 / 自定义群系 / 自定义维度与维度类型
-    this.itemModifiers = {}; this.enchants = {}; this.damageTypes = {}; this.flatPresets = {}; this.customBiomes = {}; this.dimensions = {}; this.dimTypes = {}; this.configuredFeatures = {}; this.placedFeatures = {};
+    this.itemModifiers = {}; this.enchants = {}; this.damageTypes = {}; this.flatPresets = {}; this.customBiomes = {}; this.dimensions = {}; this.dimTypes = {}; this.configuredFeatures = {}; this.placedFeatures = {}; this.noiseSettings = {};
     for (const p of this.enabled()) {
+      dpHydratePackFeatures(p);
       Object.assign(this.itemModifiers, p.itemMods || {});
       Object.assign(this.enchants, p.enchants || {});
       Object.assign(this.damageTypes, p.damageTypes || {});
       Object.assign(this.flatPresets, p.flatPresets || {});
       for (const k in (p.biomes || {})) this.customBiomes[k] = p.biomes[k];
       Object.assign(this.dimTypes, p.dimTypes || {});
+      Object.assign(this.noiseSettings, p.noiseSettings || {});
       for (const k in (p.dimensions || {})) this.dimensions[k] = Object.assign({}, p.dimensions[k]);
       Object.assign(this.configuredFeatures, p.configuredFeatures || {});
       Object.assign(this.placedFeatures, p.placedFeatures || {});
@@ -30627,6 +30775,11 @@ const DataPacks = {
     // 自定义维度：解析它的维度类型（自定义 dimension_type 或原版三种），并把中文名挂到维度显示表
     for (const k in this.dimensions) {
       const d = this.dimensions[k];
+      if (d.gen === 'noise' && d.settingsRef && !d.noiseSettingsObj) {
+        const ns = this.noiseSettings[d.settingsRef];
+        if (ns) { d.noiseSettingsObj = ns.raw; d.seaLevel = ns.sea_level; d.noiseSettingsRef = d.settingsRef; delete d.settingsRef; }
+      }
+      if (d.gen === 'noise' && d.noiseSettingsObj) { if (!Number.isFinite(+d.seaLevel)) d.seaLevel = 63; delete d.settingsRef; }
       d.typeDef = this.dimTypes[d.type] || dpVanillaDimType(d.type) || dpVanillaDimType('minecraft:overworld');
       // flat 维度的群系：数据包自定义群系原样保留；原版的 minecraft:xxx 转成本引擎超平坦群系
       if (d.gen === 'flat' && d.biome && !this.customBiomes[d.biome]) d.biome = flatBiomeId(dpStrip(d.biome));
@@ -30647,7 +30800,7 @@ const DataPacks = {
     try { if (typeof DPAdv !== 'undefined') DPAdv.apply(this); } catch (e) { if (!e || !/before initialization/.test(String(e.message))) console.warn('[数据包] 进度', e); }
     const sum = (k) => this.enabled().reduce((n, p) => n + ((p.stats && p.stats[k]) || 0), 0);
     return { recipes: sum('recipes'), functions: sum('functions'), structures: sum('structures'), loot: sum('loot'), advancements: sum('advancements'), predicates: sum('predicates'),
-      itemModifiers: sum('itemModifiers'), enchantments: sum('enchantments'), damageTypes: sum('damageTypes'), worldPresets: sum('worldPresets'), biomes: sum('biomes'), dimensions: sum('dimensions'), dimensionTypes: sum('dimensionTypes'), features: sum('features') };
+      itemModifiers: sum('itemModifiers'), enchantments: sum('enchantments'), damageTypes: sum('damageTypes'), worldPresets: sum('worldPresets'), biomes: sum('biomes'), dimensions: sum('dimensions'), dimensionTypes: sum('dimensionTypes'), noiseSettings: sum('noiseSettings'), features: sum('features') };
   },
 
   // 把启用的自定义附魔挂进 ENCH（/enchant、铁砧、提示框都走这一张表）
@@ -30806,7 +30959,7 @@ class DataPacksScreen extends MenuScreen {
       this.busy = '';
       this.say('已导入「' + pack.name + '」：配方 ' + st.recipes + '、函数 ' + st.functions + '、物品标签 ' + st.tags + '、方块标签 ' + (st.blockTags || 0) +
         (st.itemModifiers ? '、物品修改器 ' + st.itemModifiers : '') + (st.enchantments ? '、附魔 ' + st.enchantments : '') +
-        (st.damageTypes ? '、伤害类型 ' + st.damageTypes : '') + (st.worldPresets ? '、超平坦预设 ' + st.worldPresets : '') + (st.biomes ? '、自定义群系 ' + st.biomes : '') + (st.dimensions ? '、自定义维度 ' + st.dimensions : '') + (st.features ? '、自定义特征 ' + st.features : '') +
+        (st.damageTypes ? '、伤害类型 ' + st.damageTypes : '') + (st.worldPresets ? '、超平坦预设 ' + st.worldPresets : '') + (st.biomes ? '、自定义群系 ' + st.biomes : '') + (st.dimensions ? '、自定义维度 ' + st.dimensions : '') + (st.noiseSettings ? '、噪声设置 ' + st.noiseSettings : '') + (st.features ? '、自定义特征 ' + st.features : '') +
         (st.skipped ? '，跳过 ' + st.skipped + ' 条认不出的' : '') + (skip ? '；不支持的内容：' + skip : ''));
       this.game.ui.message('已导入数据包「' + pack.name + '」', '#55FF55');
     } catch (e) {
@@ -30872,8 +31025,8 @@ class DataPacksScreen extends MenuScreen {
   drawExtra(ui) {
     const c = ui.ctx, cx = ui.w / 2, W = this.listW, x0 = this.listX, nar = this.narrowUI, compact = this.compactUI;
     this.rows = []; this.del = [];
-    const tipTxt = compact ? '支持：配方、函数、标签、结构、战利品表、进度、谓词、超平坦预设、群系、维度、特征；点包名看内容'
-      : '支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词、超平坦预设、自定义群系、自定义维度（flat / 主世界类噪声）、自定义特征（矿脉 / 单方块 / 花丛随机斑块）；点包名看内容、导出 zip';
+    const tipTxt = compact ? '支持：配方、函数、标签、结构、战利品表、进度、谓词、超平坦预设、群系、维度、噪声设置、特征；点包名看内容'
+      : '支持：配方（合成 / 熔炉 / 切石 / 锻造等）、函数、物品与方块标签、结构、战利品表、进度、谓词、超平坦预设、自定义群系、自定义维度（flat / 主世界类噪声 / 自定义噪声设置）、自定义特征（矿脉 / 单方块 / 花丛 / 树 / 晶洞 / 方块柱等原版特征）；点包名看内容、导出 zip';
     let head = [];
     if (this.busy) head = [[this.busy, '#FFFF55']];
     else if (this.note) head = (typeof fbWrap === 'function' ? fbWrap(this.note, W - 4, 2) : [this.note]).slice(0, 2).map((t) => [t, this.noteColor]);
@@ -30887,7 +31040,7 @@ class DataPacksScreen extends MenuScreen {
     if (!DataPacks.packs.length) {
       Font.center(c, '还没有数据包', cx, this.listTop + 18, '#A0A0A0');
       Font.center(c, fitText('点「导入 zip…」选一个原版或社区数据包', W), cx, this.listTop + 32, '#707070');
-      Font.center(c, fitText('世界生成支持超平坦预设、自定义群系（超平坦、单一生物群系与普通多群系随机主世界均可选/混入）、自定义维度（flat / 主世界类噪声均走完整地形）与自定义群系特征（矿脉 / 单方块 / 花丛随机斑块，超平坦与所有 1.18+ 普通/自定义噪声维度都会生成）；自定义噪声设置与自定义结构生成不支持', W), cx, this.listTop + 46, '#606060');
+      Font.center(c, fitText('世界生成支持超平坦预设、自定义群系（超平坦、单一生物群系与普通多群系随机主世界均可选/混入）、自定义维度（flat / 主世界类噪声均走完整地形）与自定义群系特征（矿脉 / 单方块 / 花丛随机斑块，超平坦与所有 1.18+ 普通/自定义噪声维度都会生成）；支持自定义噪声设置（1.18 主世界 -64~320 高度、海平面等参数）；自定义结构自动生成暂不支持', W), cx, this.listTop + 46, '#606060');
     } else {
       let y = this.listTop;
       const maxScroll = Math.max(0, DataPacks.packs.length - this.visible);
@@ -30903,7 +31056,7 @@ class DataPacksScreen extends MenuScreen {
         Font.draw(c, fitText(p.name, W - 56), x0 + 22, y + l0, on ? '#FFFFFF' : '#A0A0A0');
         const st = p.stats || {};
         const bits = [];
-        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '预设'], ['biomes', '群系'], ['dimensions', '维度'], ['features', '特征']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+        for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '预设'], ['biomes', '群系'], ['dimensions', '维度'], ['noiseSettings', '噪声设置'], ['features', '特征']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
         if (st.skipped) bits.push('跳过 ' + st.skipped);
         Font.draw(c, fitText(bits.length ? bits.join(bits.length >= 7 ? '·' : ' · ') : '没有可用的内容', W - 36), x0 + 22, y + l1, '#808080');
         const uns = Object.keys(st.unsupported || {});
@@ -31079,7 +31232,7 @@ class PackDetailScreen extends MenuScreen {
     const c = ui.ctx, cx = ui.w / 2, W = Math.min(440, ui.w - 24), x0 = Math.round((ui.w - W) / 2);
     const st = this.pack.stats || {};
     const bits = [];
-    for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设'], ['biomes', '自定义群系'], ['dimensions', '维度'], ['features', '特征']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
+    for (const [k, lbl] of [['recipes', '配方'], ['functions', '函数'], ['tags', '物品标签'], ['blockTags', '方块标签'], ['structures', '结构'], ['loot', '战利品'], ['advancements', '进度'], ['predicates', '谓词'], ['itemModifiers', '物品修改器'], ['enchantments', '附魔'], ['damageTypes', '伤害类型'], ['worldPresets', '超平坦预设'], ['biomes', '自定义群系'], ['dimensions', '维度'], ['noiseSettings', '噪声设置'], ['features', '特征']]) if (st[k]) bits.push(lbl + ' ' + st[k]);
     Font.center(c, fitText((bits.length >= 7 ? bits.join('·') : bits.join(' · ')) || '这个包没有导入到内容', W - 4), cx, 26, '#A0A0A0');
     let y = this.listTop;
     const maxScroll = Math.max(0, this.list.length - this.visible);
@@ -53318,6 +53471,18 @@ const MM_COL_CACHE = new Map();
 function mmBiomeRGB(name) {
   let v = MM_COL_CACHE.get(name);
   if (v) return v;
+  // 数据包自定义群系：优先用群系 JSON 里写的草/水颜色
+  try {
+    if (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
+      const cb = DataPacks.customBiomes[name] || DataPacks.customBiomes['minecraft:' + name];
+      if (cb) {
+        let g = cb.grass;
+        if (!g && cb.water) g = cb.water;
+        if (!g) { g = [124, 189, 107]; }
+        MM_COL_CACHE.set(name, g); return g;
+      }
+    }
+  } catch (e) { }
   const hex = MM_BIOME_COLORS[name];
   if (hex) { const n = parseInt(hex.slice(1), 16); v = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
   else {
@@ -54896,14 +55061,38 @@ function smFeatPrefixes(dim, bpp) {
   return out;
 }
 let _smPalCache = null;
+function smBiomeNames() {
+  const a = ((typeof WG_DATA !== 'undefined' && WG_DATA.biome_order) || []).slice();
+  while (a.length < 224) a.push('');
+  try {
+    if (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
+      for (const k in DataPacks.customBiomes) {
+        const b = DataPacks.customBiomes[k];
+        if (b && b.id != null) {
+          const idx = b.id - (typeof VB_BASE === 'number' ? VB_BASE : 32);
+          if (idx >= 0 && idx < a.length) a[idx] = b.key || k;
+        }
+      }
+    }
+  } catch (e) { }
+  return a;
+}
 function smPalette(names) {
-  if (_smPalCache && _smPalCache.n === names.length) return _smPalCache.lut;
+  let sig = names.length + '';
+  try {
+    if (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
+      const a = []; for (const k in DataPacks.customBiomes) { const b = DataPacks.customBiomes[k]; if (b && b.id != null) a.push(k + '@' + b.id); }
+      a.sort(); sig += '|' + a.join(',');
+    }
+  } catch (e) { }
+  if (_smPalCache && _smPalCache.k === sig) return _smPalCache.lut;
   const lut = new Uint32Array(Math.max(256, names.length));
   for (let i = 0; i < names.length; i++) {
+    if (!names[i]) continue;
     let rgb; try { rgb = (typeof mmBiomeRGB === 'function' && mmBiomeRGB(names[i] || '')) || [60, 60, 60]; } catch (e) { rgb = [60, 60, 60]; }
     lut[i] = (255 << 24 | ((rgb[2] | 0) << 16) | ((rgb[1] | 0) << 8) | (rgb[0] | 0)) >>> 0;
   }
-  _smPalCache = { n: names.length, lut }; return lut;
+  _smPalCache = { k: sig, lut }; return lut;
 }
 // 末地2D瓦片：用有符号密度场在 4 倍超采样画布上重建平滑海岸线 + 原版末地石质感/地形明暗；
 // 主岛轮廓与 world.js generateEnd 完全同源（nEnd.fbm2），不再是粗糙的方块马赛克。
@@ -55278,7 +55467,7 @@ class Seed3DStream {
       this.pending.set(p.k, now); reqN++;
       const cx = p.cx, cz = p.cz, k = p.k;
       try {
-        pool.request({ type: 'gen', cx, cz, dim: this.dim, height: HEIGHT, structures: true }, (m) => {
+        pool.request({ type: 'gen', cx, cz, dim: this.dim, height: HEIGHT, structures: true, fixedBiome: this.fixedBiome || undefined }, (m) => {
           if (this.dead) return;
           if (m && m.type === 'chunk') this.receive(m);
           else { this.pending.delete(k); this.failed.set(k, performance.now() + 4000); }
@@ -55347,7 +55536,8 @@ class SeedMapScreen extends MenuScreen {
     }
     this.seed = String(seed === '' || seed === undefined ? '12345' : seed);
     this.seedNum = parseSeed(this.seed || '0');
-    this.dim = (opts.dim && SM_DIMS.includes(opts.dim)) ? opts.dim : (SM_DIMS.includes(s.seedMapDim) ? s.seedMapDim : 'overworld');
+    const dimOk = (d) => SM_DIMS.includes(d) || !!(typeof DataPacks !== 'undefined' && DataPacks.dimensions && DataPacks.dimensions[d]);
+    this.dim = (opts.dim && dimOk(opts.dim)) ? opts.dim : (dimOk(s.seedMapDim) ? s.seedMapDim : 'overworld');
     this.mode = (opts.mode === '3d' || opts.mode === '2d') ? opts.mode : '2d';
     if (this.mode === '3d' && !room3DAllowed(game)) this.mode = '2d';
     // 游玩中打开 3D：直接显示当前所在维度、当前世界的真实方块
@@ -55395,9 +55585,20 @@ class SeedMapScreen extends MenuScreen {
   }
   defaultCutY() { const b = this.cutBounds(); return this.dim === 'nether' ? Math.min(100, b.hi) : b.hi; }
   seedFixedBiome() {
-    const g = this.game, wm = g.worldMeta;
-    if (g.state === 'play' && wm && wm.worldType === 'single_biome') return wm.biome || 'plains';
-    if (g.state === 'play' && g.world && g.world.fixedBiome) return String(g.world.fixedBiome);
+    const strip = (v) => { const t = String(v || ''); return t.indexOf('minecraft:') === 0 ? t.slice(10) : t; };
+    const g = this.game, wm = g.worldMeta, w = g.world;
+    // 正在看的维度是数据包自定义噪声维度：按该维度 biome_source 的固定群系取（与游戏里世界生成一致）
+    let cd = null;
+    try { cd = (typeof DataPacks !== 'undefined' && DataPacks.dimensions && DataPacks.dimensions[this.dim]) || null; } catch (e) { }
+    if (cd) {
+      if (cd.biome) return strip(cd.biome);
+      if (g.state === 'play' && w && w.dim === this.dim && w.genFixedBiome) return strip(w.genFixedBiome);
+      return '';
+    }
+    if (this.dim !== 'overworld' && this.dim !== 'nether' && this.dim !== 'end') return '';
+    if (g.state !== 'play') return '';
+    if (wm && wm.worldType === 'single_biome') return strip(wm.biome || 'plains');
+    if (w && typeof w.fixedBiome === 'string' && w.fixedBiome) return strip(w.fixedBiome);
     return '';
   }
   // 旧版 gen1（256 高度）普通世界也允许按种子 3D：用本地旧生成器（每维 0..255/127），不再只支持 1.18+ 的 384 高度
@@ -55591,7 +55792,9 @@ class SeedMapScreen extends MenuScreen {
     this.say('种子已设为 ' + this.seed + '（' + this.seedNum + '）');
   }
   cycleDim() {
-    this.dim = SM_DIMS[(SM_DIMS.indexOf(this.dim) + 1) % SM_DIMS.length];
+    const list = SM_DIMS.slice();
+    try { if (typeof DataPacks !== 'undefined' && DataPacks.dimensions) for (const k in DataPacks.dimensions) if (!list.includes(k)) list.push(k); } catch (e) { }
+    this.dim = list[(list.indexOf(this.dim) + 1) % list.length];
     const s = this.game.settings || (this.game.settings = {}); s.seedMapDim = this.dim; this.saveSettings();
     this.markers = []; this.locIdx = 0; this.locPanel = null; this.locResult = null; this.endLoc = null; this.endCellCache = new Map();
     this.lastKey = ''; this.tiles = new Map(); this.tileNeed = []; this.tileBusy = 0;
@@ -55911,7 +56114,7 @@ class SeedMapScreen extends MenuScreen {
       else if (m && m.type === 'error') this.say('定位失败：' + String(m.message || '').split('\n')[0]);
       else this.say('附近找不到' + cn);
     };
-    try { this.pool.request({ type: 'locate', name: key, cx: Math.floor(cx) >> 4, cz: Math.floor(cz) >> 4, dim: this.dim }, done); }
+    try { this.pool.request({ type: 'locate', name: key, cx: Math.floor(cx) >> 4, cz: Math.floor(cz) >> 4, dim: this.dim, fixedBiome: this.seedFixedBiome() || undefined }, done); }
     catch (e) { this.locBusy = false; this.say('定位失败：' + (e && e.message || e)); }
   }
   ensurePool() {
@@ -56037,7 +56240,7 @@ class SeedMapScreen extends MenuScreen {
     const req = { key: d.key, meta: d, cols, rows, parts, done: 0, all: parts.length, H: new Int16Array(cols * rows), B: new Uint8Array(cols * rows), dead: false };
     this.farReq = req; this.lastFarReqAt = performance.now();
     parts.forEach((p, pi) => {
-      const q = { type: 'seedmap', cols: p.cc, rows: p.rr, step: d.step, x0: d.x0 + p.c0 * d.step, z0: d.z0 + p.r0 * d.step, dim: d.dim, heights: true, raw: true };
+      const q = { type: 'seedmap', cols: p.cc, rows: p.rr, step: d.step, x0: d.x0 + p.c0 * d.step, z0: d.z0 + p.r0 * d.step, dim: d.dim, heights: true, raw: true, fixedBiome: this.seedFixedBiome() || undefined };
       try { this.pool.request(q, (m) => this.onFarPart(req, pi, p, m)); }
       catch (e) { this.onFarPart(req, pi, p, null); }
     });
@@ -56092,7 +56295,7 @@ class SeedMapScreen extends MenuScreen {
     const lim = 72;
     const cols = Math.max(2, Math.min(lim, Math.ceil(blocksW / step) + 2)), rows = Math.max(2, Math.min(lim, Math.ceil(blocksH / step) + 2));
     const x0 = Math.floor((this.view.cx - blocksW / 2) / step) * step, z0 = Math.floor((this.view.cz - blocksH / 2) / step) * step;
-    return { type: 'seedmap', x0, z0, step, cols, rows, dim: this.dim, heights: true, key: [this.seedNum, this.dim, step, x0, z0, cols, rows].join('|') };
+    return { type: 'seedmap', x0, z0, step, cols, rows, dim: this.dim, heights: true, fixedBiome: this.seedFixedBiome() || undefined, key: [this.seedNum, this.dim, this.seedFixedBiome(), step, x0, z0, cols, rows].join('|') };
   }
   tickRequest(ui) {
     if (this.mode === '2d') { this.pump2D(); return; }
@@ -56130,7 +56333,7 @@ class SeedMapScreen extends MenuScreen {
       const pad = dim === 'end' ? 1 : 0;
       this.tileBusy++;
       try {
-        this.pool.request({ type: 'seedmap', cols: sn + pad * 2, rows: sn + pad * 2, step, x0: x0 - pad * step, z0: z0 - pad * step, dim, y: yy, heights: false, raw: true }, (m) => {
+        this.pool.request({ type: 'seedmap', cols: sn + pad * 2, rows: sn + pad * 2, step, x0: x0 - pad * step, z0: z0 - pad * step, dim, y: yy, heights: false, raw: true, fixedBiome: this.seedFixedBiome() || undefined }, (m) => {
           this.tileBusy = Math.max(0, this.tileBusy - 1);
           if (this.closed) return;
           if (m && m.type === 'seedmap' && m.biomes) {
@@ -56144,7 +56347,7 @@ class SeedMapScreen extends MenuScreen {
               if (!cv) {
                 cv = document.createElement('canvas'); cv.width = sn; cv.height = sn;
                 const c2 = cv.getContext('2d'), img = c2.createImageData(sn, sn), u32 = new Uint32Array(img.data.buffer);
-                const pal = smPalette((typeof WG_DATA !== 'undefined' && WG_DATA.biome_order) || []);
+                const pal = smPalette(smBiomeNames());
                 const n = sn * sn, nb = pal.length;
                 for (let i = 0; i < n; i++) { let b = m.biomes[i] | 0; if (b >= nb) b = 0; u32[i] = pal[b]; }
                 c2.putImageData(img, 0, 0);
@@ -56166,7 +56369,7 @@ class SeedMapScreen extends MenuScreen {
       this.featBusy++;
       const key = cell.key, prefs = cell.prefixes || null;
       try {
-        this.pool.request({ type: 'seedfeatures', x0: cell.x0, z0: cell.z0, x1: cell.x1, z1: cell.z1, dim: this.dim, prefixes: prefs }, (m) => {
+        this.pool.request({ type: 'seedfeatures', x0: cell.x0, z0: cell.z0, x1: cell.x1, z1: cell.z1, dim: this.dim, prefixes: prefs, fixedBiome: this.seedFixedBiome() || undefined }, (m) => {
           this.featBusy = Math.max(0, this.featBusy - 1);
           if (this.closed) return;
           if (m && m.type === 'seedfeatures') {

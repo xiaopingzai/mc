@@ -85,7 +85,34 @@ function dpCustomBiomeSig() {
       a.sort(); sig = a.join('|');
     }
   } catch (e) { }
+  return sig + '|ns:' + dpCustomNoiseSig();
+}
+// 数据包自定义噪声设置签名：自定义维度引用的 noise_settings 改了，地形线程要重建生成器
+function dpCustomNoiseSig() {
+  let sig = '';
+  try {
+    if (typeof DataPacks !== 'undefined' && DataPacks.dimensions) {
+      const a = [];
+      for (const k in DataPacks.dimensions) {
+        const d = DataPacks.dimensions[k];
+        if (d && d.gen === 'noise' && d.noiseSettingsObj) a.push(k + ':' + (d.seaLevel != null ? d.seaLevel : 63) + ':' + hashStr(JSON.stringify(d.noiseSettingsObj)));
+      }
+      a.sort(); sig = a.join('|');
+    }
+  } catch (e) { }
   return sig;
+}
+function dpCustomDimsConfig() {
+  const out = {};
+  try {
+    if (typeof DataPacks !== 'undefined' && DataPacks.dimensions) {
+      for (const k in DataPacks.dimensions) {
+        const d = DataPacks.dimensions[k];
+        if (d && d.gen === 'noise' && d.noiseSettingsObj) out[k] = { noiseSettings: d.noiseSettingsObj, seaLevel: d.seaLevel != null ? d.seaLevel : 63 };
+      }
+    }
+  } catch (e) { }
+  return Object.keys(out).length ? out : null;
 }
 // vanilla parses numeric seeds as longs and hashes anything else with String.hashCode
 function parseSeed(str) {
@@ -260,6 +287,7 @@ class GenPool {
     this.init = { type: 'init', seed: this.seed, palette, smap: structStateMap(), swl: structStateMap.wl };
     this.customSig = dpCustomBiomeSig();
     if (this.fixedBiome) this.init.fixedBiome = this.fixedBiome;
+    try { const cdims = dpCustomDimsConfig(); if (cdims) this.init.customDims = cdims; } catch (e) { }
     // 数据包自定义群系：把 160..223 的运行期 ID 对应到 worker 群系表 128..191（VB_BASE + 128 = 160）
     try {
       if (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
@@ -874,8 +902,14 @@ Game.prototype.decorateChunk = function (ch) {
   const w = this.world;
   if (w.structures !== false) for (const sb of w.structuresFor(ch.cx, ch.cz)) sb.apply(ch);
   if (typeof Features !== 'undefined' && !w.flat) Features.decorate(this, w, ch);
-  if (w.gen2 && !w.flat && typeof runCustomBiomeFeatures === 'function' && typeof dpFeatureConfig === 'function') {
-    try { const dp = dpFeatureConfig(); if (dp) runCustomBiomeFeatures(ch, w.seedStr != null ? String(w.seedStr) : String(w.seed), w.minY || 0, dp); } catch (e) { this.reportError('dp features ' + ch.cx + ',' + ch.cz, e, true); }
+  if (w.gen2 && !w.flat && typeof dpFeatureConfig === 'function') {
+    try {
+      const dp = dpFeatureConfig();
+      if (dp) {
+        if (typeof Features !== 'undefined' && Features.decorateCustom) Features.decorateCustom(w, ch, w.seedStr != null ? String(w.seedStr) : String(w.seed), dp);
+        else if (typeof runCustomBiomeFeatures === 'function') runCustomBiomeFeatures(ch, w.seedStr != null ? String(w.seedStr) : String(w.seed), w.minY || 0, dp);
+      }
+    } catch (e) { this.reportError('dp features ' + ch.cx + ',' + ch.cz, e, true); }
   }
 };
 Game.prototype.finaliseChunk = function (ch) {

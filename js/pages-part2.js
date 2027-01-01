@@ -14190,7 +14190,34 @@ function dpCustomBiomeSig() {
       a.sort(); sig = a.join('|');
     }
   } catch (e) { }
+  return sig + '|ns:' + dpCustomNoiseSig();
+}
+// 数据包自定义噪声设置签名：自定义维度引用的 noise_settings 改了，地形线程要重建生成器
+function dpCustomNoiseSig() {
+  let sig = '';
+  try {
+    if (typeof DataPacks !== 'undefined' && DataPacks.dimensions) {
+      const a = [];
+      for (const k in DataPacks.dimensions) {
+        const d = DataPacks.dimensions[k];
+        if (d && d.gen === 'noise' && d.noiseSettingsObj) a.push(k + ':' + (d.seaLevel != null ? d.seaLevel : 63) + ':' + hashStr(JSON.stringify(d.noiseSettingsObj)));
+      }
+      a.sort(); sig = a.join('|');
+    }
+  } catch (e) { }
   return sig;
+}
+function dpCustomDimsConfig() {
+  const out = {};
+  try {
+    if (typeof DataPacks !== 'undefined' && DataPacks.dimensions) {
+      for (const k in DataPacks.dimensions) {
+        const d = DataPacks.dimensions[k];
+        if (d && d.gen === 'noise' && d.noiseSettingsObj) out[k] = { noiseSettings: d.noiseSettingsObj, seaLevel: d.seaLevel != null ? d.seaLevel : 63 };
+      }
+    }
+  } catch (e) { }
+  return Object.keys(out).length ? out : null;
 }
 // vanilla parses numeric seeds as longs and hashes anything else with String.hashCode
 function parseSeed(str) {
@@ -14365,6 +14392,7 @@ class GenPool {
     this.init = { type: 'init', seed: this.seed, palette, smap: structStateMap(), swl: structStateMap.wl };
     this.customSig = dpCustomBiomeSig();
     if (this.fixedBiome) this.init.fixedBiome = this.fixedBiome;
+    try { const cdims = dpCustomDimsConfig(); if (cdims) this.init.customDims = cdims; } catch (e) { }
     // 数据包自定义群系：把 160..223 的运行期 ID 对应到 worker 群系表 128..191（VB_BASE + 128 = 160）
     try {
       if (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
@@ -14979,8 +15007,14 @@ Game.prototype.decorateChunk = function (ch) {
   const w = this.world;
   if (w.structures !== false) for (const sb of w.structuresFor(ch.cx, ch.cz)) sb.apply(ch);
   if (typeof Features !== 'undefined' && !w.flat) Features.decorate(this, w, ch);
-  if (w.gen2 && !w.flat && typeof runCustomBiomeFeatures === 'function' && typeof dpFeatureConfig === 'function') {
-    try { const dp = dpFeatureConfig(); if (dp) runCustomBiomeFeatures(ch, w.seedStr != null ? String(w.seedStr) : String(w.seed), w.minY || 0, dp); } catch (e) { this.reportError('dp features ' + ch.cx + ',' + ch.cz, e, true); }
+  if (w.gen2 && !w.flat && typeof dpFeatureConfig === 'function') {
+    try {
+      const dp = dpFeatureConfig();
+      if (dp) {
+        if (typeof Features !== 'undefined' && Features.decorateCustom) Features.decorateCustom(w, ch, w.seedStr != null ? String(w.seedStr) : String(w.seed), dp);
+        else if (typeof runCustomBiomeFeatures === 'function') runCustomBiomeFeatures(ch, w.seedStr != null ? String(w.seedStr) : String(w.seed), w.minY || 0, dp);
+      }
+    } catch (e) { this.reportError('dp features ' + ch.cx + ',' + ch.cz, e, true); }
   }
 };
 Game.prototype.finaliseChunk = function (ch) {
@@ -15360,7 +15394,7 @@ const Features = (() => {
 
   // ---- block predicates: f(region, x, y, z) -> bool ----------------------------------------------------------
   function predicate(p) {
-    const t = strip(p.type), off = p.offset || [0, 0, 0], ox = off[0], oy = off[1], oz = off[2];
+    const t = strip(p.type || p.predicate_type), off = p.offset || [0, 0, 0], ox = off[0], oy = off[1], oz = off[2];
     switch (t) {
       case 'true': return () => true;
       case 'not': { const f = predicate(p.predicate); return (R, x, y, z) => !f(R, x, y, z); }
@@ -15375,7 +15409,15 @@ const Features = (() => {
       }
       case 'solid': return (R, x, y, z) => { const b = BLOCKS[R.id(x + ox, y + oy, z + oz)]; return !!b && b.solid; };
       case 'replaceable': return (R, x, y, z) => { const id = R.id(x + ox, y + oy, z + oz); return id === 0 || IS_FLUID[id] || REPLACEABLE[id]; };
-      case 'would_survive': { const s = stateOf(p.state); return (R, x, y, z) => !!s && canSurvive(R, s[0], s[1], x + ox, y + oy, z + oz); };
+      case 'would_survive': {
+        let st = p.state;
+        if (st && st.type && st.state) st = st.state;
+        else if (st && Array.isArray(st.entries) && st.entries.length) st = st.entries[0].data;
+        const s = st && typeof st === 'object' && st.Name ? stateOf(st) : null;
+        // 数据包简写里的 would_survive 不带 state（如示例包）：交给 simple_block / random_patch 自己检查能否存活
+        if (!s) return () => true;
+        return (R, x, y, z) => canSurvive(R, s[0], s[1], x + ox, y + oy, z + oz);
+      };
       case 'has_sturdy_face': return (R, x, y, z) => !!SOLIDCUBE[R.id(x + ox, y + oy, z + oz)];
       case 'inside_world_bounds': return (R, x, y, z) => y + oy >= R.minY && y + oy < R.maxY;
       case 'unobstructed': return () => true;
@@ -15478,8 +15520,17 @@ const Features = (() => {
   }
 
   // ---- placed features --------------------------------------------------------------------------------------------
-  const resolvePF = (pf) => typeof pf === 'string' ? D.placed_feature[strip(pf)] : pf;
-  const resolveCF = (cf) => typeof cf === 'string' ? D.configured_feature[strip(cf)] : cf;
+  // 数据包自定义特征：按原版 JSON 直接喂给同一套地物引擎（resolvePF/resolveCF 同时查数据包注册表）
+  let DP_CF = null, DP_PF = null, DP_SIG = '';
+  const dpLook = (map, k) => {
+    if (!map) return undefined;
+    if (Object.prototype.hasOwnProperty.call(map, k)) return map[k];
+    const s = strip(k);
+    if (Object.prototype.hasOwnProperty.call(map, s)) return map[s];
+    return undefined;
+  };
+  const resolvePF = (pf) => typeof pf === 'string' ? (D.placed_feature[strip(pf)] || dpLook(DP_PF, pf)) : pf;
+  const resolveCF = (cf) => typeof cf === 'string' ? (D.configured_feature[strip(cf)] || dpLook(DP_CF, cf)) : cf;
   const compiledPF = new Map();
   function compilePlacement(m) {
     const t = strip(m.type);
@@ -15580,6 +15631,48 @@ const Features = (() => {
   }
   const once = (cfg, k, f) => cfg[k] || (cfg[k] = f());
 
+  // 花丛 / 随机斑块（data pack 常用）：把内嵌的 placed_feature 在若干随机偏移处各放一次
+  const randomPatch = (ctx, cfg, r, x, y, z) => {
+    const c = cfg.raw;
+    const tries = once(cfg, 'tries', () => intProvider(c.tries != null ? c.tries : 1))(r);
+    const xs = once(cfg, 'xs', () => intProvider(c.xz_spread != null ? c.xz_spread : 0))(r);
+    const ys = once(cfg, 'ys', () => intProvider(c.y_spread != null ? c.y_spread : 0))(r);
+    if (c.feature != null) {
+      // 1.18 的 flower 内嵌 configured_feature（{type,config}）；1.19+ 的 random_patch 内嵌 placed_feature（{feature,placement}）
+      let asPlaced;
+      if (typeof c.feature === 'string') asPlaced = !!(D.placed_feature[strip(c.feature)] || dpLook(DP_PF, c.feature));
+      else asPlaced = !!(c.feature && c.feature.feature != null);
+      let any = false;
+      for (let i = 0; i < tries; i++) {
+        const dx = xs ? r.nextInt(xs * 2 + 1) - xs : 0, dz = xs ? r.nextInt(xs * 2 + 1) - xs : 0, dy = ys ? r.nextInt(ys * 2 + 1) - ys : 0;
+        const p = [x + dx, y + dy, z + dz];
+        let ok = false;
+        try { ok = asPlaced ? placePF(ctx, c.feature, r, p) : placeCF(ctx, c.feature, r, p); } catch (e) { ok = false; }
+        if (ok) any = true;
+      }
+      return any;
+    }
+    const R = ctx.R, p = once(cfg, 'p', () => provider(c.to_place || c.state_provider));
+    let any = false;
+    for (let i = 0; i < tries; i++) {
+      const dx = xs ? r.nextInt(xs * 2 + 1) - xs : 0, dz = xs ? r.nextInt(xs * 2 + 1) - xs : 0, dy = ys ? r.nextInt(ys * 2 + 1) - ys : 0;
+      const st = p(r, x + dx, y + dy, z + dz, R);
+      if (st && canSurvive(R, st[0], st[1], x + dx, y + dy, z + dz) && R.setState(x + dx, y + dy, z + dz, st)) any = true;
+    }
+    return any;
+  };
+  FEATURE.flower = FEATURE.random_patch = FEATURE.no_bonemeal_flower = randomPatch;
+  FEATURE.block_pile = (ctx, cfg, r, x, y, z) => {
+    const R = ctx.R, p = once(cfg, 'p', () => provider(cfg.raw.state_provider || cfg.raw.to_place));
+    const st = p(r, x, y, z, R);
+    return st ? R.setState(x, y, z, st) : false;
+  };
+  FEATURE.replace_single_block = (ctx, cfg, r, x, y, z) => {
+    const R = ctx.R, ts = once(cfg, 't', () => (cfg.raw.targets || []).map((e) => [ruleTest(e.target), stateOf(e.state)]).filter((e) => e[0] && e[1]));
+    const id = R.id(x, y, z);
+    for (const [test, st] of ts) if (test(r, id)) return R.set(x, y, z, st[0], st[1]);
+    return false;
+  };
   FEATURE.random_selector = (ctx, cfg, r, x, y, z) => {
     for (const e of cfg.raw.features) if (r.nextFloat() < e.chance) return placePF(ctx, e.feature, r, [x, y, z]);
     return placePF(ctx, cfg.raw.default, r, [x, y, z]);
@@ -15591,7 +15684,7 @@ const Features = (() => {
     let i = r.nextInt(tot); for (const e of L) { i -= e.weight; if (i < 0) return placePF(ctx, e.data || e.feature, r, [x, y, z]); }
     return false;
   };
-  FEATURE.sequence = (ctx, cfg, r, x, y, z) => { let ok = true; for (const f of cfg.raw.features) if (!placePF(ctx, f, r, [x, y, z])) ok = false; return ok; };
+  FEATURE.sequence = (ctx, cfg, r, x, y, z) => { let ok = true; for (const f of cfg.raw.features) if (!placeCF(ctx, f, r, [x, y, z])) ok = false; return ok; };
 
   FEATURE.simple_block = (ctx, cfg, r, x, y, z) => {
     const R = ctx.R, prov = once(cfg, 'p', () => provider(cfg.raw.to_place)), s = prov(r, x, y, z, R);
@@ -16912,7 +17005,74 @@ const Features = (() => {
     }
     return any;
   };
-  const api = { decorate, WRand, Region, stateOf, provider, predicate, intProvider, placePF, placeCF: (ctx, cf, r, p) => { if (!LEAVES) initTags(); return placeCF(ctx, cf, r, p); }, FEATURE, canSurvive, tagSet, withProp, msin, mcos, propOf };
+  // ---- 数据包自定义群系特征：复用原版同一套放置修饰符/谓词/特征实现 ----
+  // dp = { biomes:[{id, key, features:[placedKey...]}], configured:{k:{raw}}, placed:{k:{raw}} }
+  function decorateCustom(world, ch, seedStr, dp) {
+    if (!dp || !Array.isArray(dp.biomes) || !dp.biomes.length) return 0;
+    const cfMap = {}, pfMap = {};
+    for (const k in (dp.configured || {})) { const e = dp.configured[k]; const raw = e && (e.raw || e); if (raw && raw.type) cfMap[k] = raw; }
+    for (const k in (dp.placed || {})) { const e = dp.placed[k]; const raw = e && (e.raw || e); if (raw && raw.feature != null) pfMap[k] = raw; }
+    let sig = Object.keys(cfMap).join(',') + '|' + Object.keys(pfMap).join(',');
+    for (const b of dp.biomes) sig += '|' + b.id + ':' + (b.key || '') + ':' + (b.features || []).join(',');
+    if (DP_SIG !== sig) {
+      DP_SIG = sig; DP_CF = cfMap; DP_PF = pfMap;
+      compiledPF.clear(); cfCache.clear();
+    }
+    if (!LEAVES) initTags();
+    if (!BIOME_FEATS) buildOrder('overworld');
+    const R = new Region(world, ch.cx, ch.cz), x0 = ch.cx * 16, z0 = ch.cz * 16;
+    const DIM_OLD = DIM.minY; DIM.minY = R.minY;
+    const cbById = new Map(), cbByKey = new Map();
+    for (const b of dp.biomes) {
+      cbById.set(b.id, b);
+      // 仅含特征的自定义群系在群系过滤时按 key 比较；同一个 key 可能出现多次（多群系表），合并特征表
+      const prev = cbByKey.get(b.key); if (prev) prev.features = prev.features.concat(b.features || []); else cbByKey.set(b.key, { key: b.key, features: (b.features || []).slice() });
+    }
+    const biomeIdAt = (x, z) => {
+      const c = R.chunk(x, z);
+      if (!c) return null;
+      if (c.biome && c.biome.length === 256) return c.biome[((z & 15) << 4) | (x & 15)];
+      const qi = c.qb ? c.qb[((z & 15) << 4) | (x & 15)] : 0;
+      return VB_BASE + (qi | 0);
+    };
+    const biomeNameAt = (x, y, z) => {
+      const id = biomeIdAt(x, z);
+      if (id != null) { const cb = cbById.get(id) || cbByKey.get(id); if (cb && cb.key) return cb.key; }
+      const c = R.chunk(x, z);
+      if (c && c.qb && ORDER) { const nm = ORDER[c.qb[((z & 15) << 4) | (x & 15)]]; if (nm) return strip(nm); }
+      return 'plains';
+    };
+    const ctx = {
+      R, top: null, seed: String(seedStr),
+      biomeAt: (x, y, z) => biomeNameAt(x, y, z),
+      biomeHas: (p, top) => {
+        if (!top) return true;
+        const id = biomeIdAt(p[0], p[2]), cb = id != null ? (cbById.get(id) || cbByKey.get(id)) : null;
+        if (cb) return Array.isArray(cb.features) && cb.features.indexOf(top) >= 0;
+        const b = biomeNameAt(p[0], p[1], p[2]);
+        if (cbByKey.has(b)) return cbByKey.get(b).features.indexOf(top) >= 0;
+        return !!(BIOME_FEATS && BIOME_FEATS[b] && BIOME_FEATS[b].has(top));
+      }
+    };
+    // 只执行当前区块表层群系能出现的自定义群系特征
+    const present = new Set();
+    for (let i = 0; i < 256; i++) { const id = biomeIdAt(x0 + (i & 15), z0 + (i >> 4)); if (id != null && cbById.has(id)) present.add(id); }
+    // 跨区块写入（区域等）时也允许写进未定稿的比邻区块；区块的 final 标记与装饰阶段原版一致
+    const rand = new WRand();
+    let n = 0;
+    for (const id of present) {
+      const b = cbById.get(id);
+      for (const fk of (b.features || [])) {
+        if (!dpLook(DP_PF, fk)) continue;
+        rand.setSeed(BigInt(hashStr(String(seedStr) + ':dpft:' + fk + ':' + x0 + ':' + z0)) | 0n);
+        try { if (placePF(ctx, fk, rand, [x0, R.minY, z0], fk)) n++; }
+        catch (e) { if (!decorateCustom.warned) { decorateCustom.warned = true; console.warn('datapack feature', fk, e); } }
+      }
+    }
+    DIM.minY = DIM_OLD;
+    return n;
+  }
+  const api = { decorate, decorateCustom, WRand, Region, stateOf, provider, predicate, intProvider, placePF, placeCF: (ctx, cf, r, p) => { if (!LEAVES) initTags(); return placeCF(ctx, cf, r, p); }, FEATURE, canSurvive, tagSet, withProp, msin, mcos, propOf };
   api.helpers = () => ({ LEAVES, LOGS, DIRT, REPLACE_TREES, DIR6, once });
   return api;
 })();

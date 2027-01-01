@@ -27,6 +27,18 @@ const MM_COL_CACHE = new Map();
 function mmBiomeRGB(name) {
   let v = MM_COL_CACHE.get(name);
   if (v) return v;
+  // 数据包自定义群系：优先用群系 JSON 里写的草/水颜色
+  try {
+    if (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
+      const cb = DataPacks.customBiomes[name] || DataPacks.customBiomes['minecraft:' + name];
+      if (cb) {
+        let g = cb.grass;
+        if (!g && cb.water) g = cb.water;
+        if (!g) { g = [124, 189, 107]; }
+        MM_COL_CACHE.set(name, g); return g;
+      }
+    }
+  } catch (e) { }
   const hex = MM_BIOME_COLORS[name];
   if (hex) { const n = parseInt(hex.slice(1), 16); v = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
   else {
@@ -1605,14 +1617,38 @@ function smFeatPrefixes(dim, bpp) {
   return out;
 }
 let _smPalCache = null;
+function smBiomeNames() {
+  const a = ((typeof WG_DATA !== 'undefined' && WG_DATA.biome_order) || []).slice();
+  while (a.length < 224) a.push('');
+  try {
+    if (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
+      for (const k in DataPacks.customBiomes) {
+        const b = DataPacks.customBiomes[k];
+        if (b && b.id != null) {
+          const idx = b.id - (typeof VB_BASE === 'number' ? VB_BASE : 32);
+          if (idx >= 0 && idx < a.length) a[idx] = b.key || k;
+        }
+      }
+    }
+  } catch (e) { }
+  return a;
+}
 function smPalette(names) {
-  if (_smPalCache && _smPalCache.n === names.length) return _smPalCache.lut;
+  let sig = names.length + '';
+  try {
+    if (typeof DataPacks !== 'undefined' && DataPacks.customBiomes) {
+      const a = []; for (const k in DataPacks.customBiomes) { const b = DataPacks.customBiomes[k]; if (b && b.id != null) a.push(k + '@' + b.id); }
+      a.sort(); sig += '|' + a.join(',');
+    }
+  } catch (e) { }
+  if (_smPalCache && _smPalCache.k === sig) return _smPalCache.lut;
   const lut = new Uint32Array(Math.max(256, names.length));
   for (let i = 0; i < names.length; i++) {
+    if (!names[i]) continue;
     let rgb; try { rgb = (typeof mmBiomeRGB === 'function' && mmBiomeRGB(names[i] || '')) || [60, 60, 60]; } catch (e) { rgb = [60, 60, 60]; }
     lut[i] = (255 << 24 | ((rgb[2] | 0) << 16) | ((rgb[1] | 0) << 8) | (rgb[0] | 0)) >>> 0;
   }
-  _smPalCache = { n: names.length, lut }; return lut;
+  _smPalCache = { k: sig, lut }; return lut;
 }
 // 末地2D瓦片：用有符号密度场在 4 倍超采样画布上重建平滑海岸线 + 原版末地石质感/地形明暗；
 // 主岛轮廓与 world.js generateEnd 完全同源（nEnd.fbm2），不再是粗糙的方块马赛克。
@@ -1987,7 +2023,7 @@ class Seed3DStream {
       this.pending.set(p.k, now); reqN++;
       const cx = p.cx, cz = p.cz, k = p.k;
       try {
-        pool.request({ type: 'gen', cx, cz, dim: this.dim, height: HEIGHT, structures: true }, (m) => {
+        pool.request({ type: 'gen', cx, cz, dim: this.dim, height: HEIGHT, structures: true, fixedBiome: this.fixedBiome || undefined }, (m) => {
           if (this.dead) return;
           if (m && m.type === 'chunk') this.receive(m);
           else { this.pending.delete(k); this.failed.set(k, performance.now() + 4000); }
@@ -2056,7 +2092,8 @@ class SeedMapScreen extends MenuScreen {
     }
     this.seed = String(seed === '' || seed === undefined ? '12345' : seed);
     this.seedNum = parseSeed(this.seed || '0');
-    this.dim = (opts.dim && SM_DIMS.includes(opts.dim)) ? opts.dim : (SM_DIMS.includes(s.seedMapDim) ? s.seedMapDim : 'overworld');
+    const dimOk = (d) => SM_DIMS.includes(d) || !!(typeof DataPacks !== 'undefined' && DataPacks.dimensions && DataPacks.dimensions[d]);
+    this.dim = (opts.dim && dimOk(opts.dim)) ? opts.dim : (dimOk(s.seedMapDim) ? s.seedMapDim : 'overworld');
     this.mode = (opts.mode === '3d' || opts.mode === '2d') ? opts.mode : '2d';
     if (this.mode === '3d' && !room3DAllowed(game)) this.mode = '2d';
     // 游玩中打开 3D：直接显示当前所在维度、当前世界的真实方块
@@ -2104,9 +2141,20 @@ class SeedMapScreen extends MenuScreen {
   }
   defaultCutY() { const b = this.cutBounds(); return this.dim === 'nether' ? Math.min(100, b.hi) : b.hi; }
   seedFixedBiome() {
-    const g = this.game, wm = g.worldMeta;
-    if (g.state === 'play' && wm && wm.worldType === 'single_biome') return wm.biome || 'plains';
-    if (g.state === 'play' && g.world && g.world.fixedBiome) return String(g.world.fixedBiome);
+    const strip = (v) => { const t = String(v || ''); return t.indexOf('minecraft:') === 0 ? t.slice(10) : t; };
+    const g = this.game, wm = g.worldMeta, w = g.world;
+    // 正在看的维度是数据包自定义噪声维度：按该维度 biome_source 的固定群系取（与游戏里世界生成一致）
+    let cd = null;
+    try { cd = (typeof DataPacks !== 'undefined' && DataPacks.dimensions && DataPacks.dimensions[this.dim]) || null; } catch (e) { }
+    if (cd) {
+      if (cd.biome) return strip(cd.biome);
+      if (g.state === 'play' && w && w.dim === this.dim && w.genFixedBiome) return strip(w.genFixedBiome);
+      return '';
+    }
+    if (this.dim !== 'overworld' && this.dim !== 'nether' && this.dim !== 'end') return '';
+    if (g.state !== 'play') return '';
+    if (wm && wm.worldType === 'single_biome') return strip(wm.biome || 'plains');
+    if (w && typeof w.fixedBiome === 'string' && w.fixedBiome) return strip(w.fixedBiome);
     return '';
   }
   // 旧版 gen1（256 高度）普通世界也允许按种子 3D：用本地旧生成器（每维 0..255/127），不再只支持 1.18+ 的 384 高度
@@ -2300,7 +2348,9 @@ class SeedMapScreen extends MenuScreen {
     this.say('种子已设为 ' + this.seed + '（' + this.seedNum + '）');
   }
   cycleDim() {
-    this.dim = SM_DIMS[(SM_DIMS.indexOf(this.dim) + 1) % SM_DIMS.length];
+    const list = SM_DIMS.slice();
+    try { if (typeof DataPacks !== 'undefined' && DataPacks.dimensions) for (const k in DataPacks.dimensions) if (!list.includes(k)) list.push(k); } catch (e) { }
+    this.dim = list[(list.indexOf(this.dim) + 1) % list.length];
     const s = this.game.settings || (this.game.settings = {}); s.seedMapDim = this.dim; this.saveSettings();
     this.markers = []; this.locIdx = 0; this.locPanel = null; this.locResult = null; this.endLoc = null; this.endCellCache = new Map();
     this.lastKey = ''; this.tiles = new Map(); this.tileNeed = []; this.tileBusy = 0;
@@ -2620,7 +2670,7 @@ class SeedMapScreen extends MenuScreen {
       else if (m && m.type === 'error') this.say('定位失败：' + String(m.message || '').split('\n')[0]);
       else this.say('附近找不到' + cn);
     };
-    try { this.pool.request({ type: 'locate', name: key, cx: Math.floor(cx) >> 4, cz: Math.floor(cz) >> 4, dim: this.dim }, done); }
+    try { this.pool.request({ type: 'locate', name: key, cx: Math.floor(cx) >> 4, cz: Math.floor(cz) >> 4, dim: this.dim, fixedBiome: this.seedFixedBiome() || undefined }, done); }
     catch (e) { this.locBusy = false; this.say('定位失败：' + (e && e.message || e)); }
   }
   ensurePool() {
@@ -2746,7 +2796,7 @@ class SeedMapScreen extends MenuScreen {
     const req = { key: d.key, meta: d, cols, rows, parts, done: 0, all: parts.length, H: new Int16Array(cols * rows), B: new Uint8Array(cols * rows), dead: false };
     this.farReq = req; this.lastFarReqAt = performance.now();
     parts.forEach((p, pi) => {
-      const q = { type: 'seedmap', cols: p.cc, rows: p.rr, step: d.step, x0: d.x0 + p.c0 * d.step, z0: d.z0 + p.r0 * d.step, dim: d.dim, heights: true, raw: true };
+      const q = { type: 'seedmap', cols: p.cc, rows: p.rr, step: d.step, x0: d.x0 + p.c0 * d.step, z0: d.z0 + p.r0 * d.step, dim: d.dim, heights: true, raw: true, fixedBiome: this.seedFixedBiome() || undefined };
       try { this.pool.request(q, (m) => this.onFarPart(req, pi, p, m)); }
       catch (e) { this.onFarPart(req, pi, p, null); }
     });
@@ -2801,7 +2851,7 @@ class SeedMapScreen extends MenuScreen {
     const lim = 72;
     const cols = Math.max(2, Math.min(lim, Math.ceil(blocksW / step) + 2)), rows = Math.max(2, Math.min(lim, Math.ceil(blocksH / step) + 2));
     const x0 = Math.floor((this.view.cx - blocksW / 2) / step) * step, z0 = Math.floor((this.view.cz - blocksH / 2) / step) * step;
-    return { type: 'seedmap', x0, z0, step, cols, rows, dim: this.dim, heights: true, key: [this.seedNum, this.dim, step, x0, z0, cols, rows].join('|') };
+    return { type: 'seedmap', x0, z0, step, cols, rows, dim: this.dim, heights: true, fixedBiome: this.seedFixedBiome() || undefined, key: [this.seedNum, this.dim, this.seedFixedBiome(), step, x0, z0, cols, rows].join('|') };
   }
   tickRequest(ui) {
     if (this.mode === '2d') { this.pump2D(); return; }
@@ -2839,7 +2889,7 @@ class SeedMapScreen extends MenuScreen {
       const pad = dim === 'end' ? 1 : 0;
       this.tileBusy++;
       try {
-        this.pool.request({ type: 'seedmap', cols: sn + pad * 2, rows: sn + pad * 2, step, x0: x0 - pad * step, z0: z0 - pad * step, dim, y: yy, heights: false, raw: true }, (m) => {
+        this.pool.request({ type: 'seedmap', cols: sn + pad * 2, rows: sn + pad * 2, step, x0: x0 - pad * step, z0: z0 - pad * step, dim, y: yy, heights: false, raw: true, fixedBiome: this.seedFixedBiome() || undefined }, (m) => {
           this.tileBusy = Math.max(0, this.tileBusy - 1);
           if (this.closed) return;
           if (m && m.type === 'seedmap' && m.biomes) {
@@ -2853,7 +2903,7 @@ class SeedMapScreen extends MenuScreen {
               if (!cv) {
                 cv = document.createElement('canvas'); cv.width = sn; cv.height = sn;
                 const c2 = cv.getContext('2d'), img = c2.createImageData(sn, sn), u32 = new Uint32Array(img.data.buffer);
-                const pal = smPalette((typeof WG_DATA !== 'undefined' && WG_DATA.biome_order) || []);
+                const pal = smPalette(smBiomeNames());
                 const n = sn * sn, nb = pal.length;
                 for (let i = 0; i < n; i++) { let b = m.biomes[i] | 0; if (b >= nb) b = 0; u32[i] = pal[b]; }
                 c2.putImageData(img, 0, 0);
@@ -2875,7 +2925,7 @@ class SeedMapScreen extends MenuScreen {
       this.featBusy++;
       const key = cell.key, prefs = cell.prefixes || null;
       try {
-        this.pool.request({ type: 'seedfeatures', x0: cell.x0, z0: cell.z0, x1: cell.x1, z1: cell.z1, dim: this.dim, prefixes: prefs }, (m) => {
+        this.pool.request({ type: 'seedfeatures', x0: cell.x0, z0: cell.z0, x1: cell.x1, z1: cell.z1, dim: this.dim, prefixes: prefs, fixedBiome: this.seedFixedBiome() || undefined }, (m) => {
           this.featBusy = Math.max(0, this.featBusy - 1);
           if (this.closed) return;
           if (m && m.type === 'seedfeatures') {

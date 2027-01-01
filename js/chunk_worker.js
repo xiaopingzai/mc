@@ -103,9 +103,11 @@ function decorateChunk(ch) {
       }
     }
     if (typeof Features !== 'undefined') Features.decorate(gameStub, world, ch);
-    if (dp && typeof runCustomBiomeFeatures === 'function') {
-      try { runCustomBiomeFeatures(ch, seedStr, minY, dp); }
-      catch (e) { try { postMessage({ type: 'error', where: 'dp-features ' + ch.cx + ',' + ch.cz, msg: String(e && e.message || e), stack: String(e && e.stack || '') }); } catch (e2) { } }
+    if (dp) {
+      try {
+        if (typeof Features !== 'undefined' && Features.decorateCustom) Features.decorateCustom(world, ch, seedStr, dp);
+        else if (typeof runCustomBiomeFeatures === 'function') runCustomBiomeFeatures(ch, seedStr, minY, dp);
+      } catch (e) { try { postMessage({ type: 'error', where: 'dp-features ' + ch.cx + ',' + ch.cz, msg: String(e && e.message || e), stack: String(e && e.stack || '') }); } catch (e2) { } }
     }
   } catch (e) {
     try { postMessage({ type: 'error', where: 'decorate ' + ch.cx + ',' + ch.cz, msg: String(e && e.message || e), stack: String(e && e.stack || '') }); } catch (e2) { }
