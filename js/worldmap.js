@@ -30,7 +30,7 @@ function xwDimMinY(dim, g) {
 function xwWorldKey(g) {
   const wm = g.worldMeta || {};
   const w = g.world || {};
-  return String(wm.id || '') + '|' + String(w.seed || '') + '|' + (w.gen2 ? 'g2' : 'g1');
+  return String(wm.id || '') + '|' + String(w.seed || '') + '|' + (w.gen2 ? 'g2' : 'g1') + '|t2';
 }
 
 // 多张世界地图（Xaero 风格「地图选择」）：每个维度可有多张地图，各自记录探索内容
@@ -118,7 +118,7 @@ const XW = {
   colOf(w, dim, wx, wz) {
     if (!w.isLoaded(wx, wz)) return null;
     const nether = dim === 'nether';
-    let y = w.surfaceY(wx, wz), id = 0, meta = 0, guard = 0;
+    let y = (w.mapSurfaceY ? w.mapSurfaceY(wx, wz) : w.surfaceY(wx, wz)), id = 0, meta = 0, guard = 0;
     do {
       id = w.getBlock(wx, y, wz); meta = w.getMeta(wx, y, wz);
       if (nether && id && typeof BLOCKS !== 'undefined' && BLOCKS[id] && BLOCKS[id].key === 'bedrock') { id = 0; y--; guard++; continue; }

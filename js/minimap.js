@@ -95,7 +95,7 @@ const Minimap = {
   colOf(g, wx, wz, prevH) {
     const w = g.world;
     if (!w.isLoaded(wx, wz)) return null;
-    let y = w.surfaceY(wx, wz), id = 0, meta = 0;
+    let y = (w.mapSurfaceY ? w.mapSurfaceY(wx, wz) : w.surfaceY(wx, wz)), id = 0, meta = 0;
     const nether = this.dim === 'nether';
     let guard = 0;
     do {

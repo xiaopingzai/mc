@@ -2894,8 +2894,8 @@ window.VF_DATA = {"states":["air","chest[facing=north,type=SINGLE,waterlogged=fa
       for (let px = 0; px < 128; px++) for (let pz = 0; pz < 128; pz++) {
         const wx = m.cx + (px - 64) * s, wz = m.cz + (pz - 64) * s;
         if (!w.isLoaded(wx, wz)) continue;
-        let y = w.surfaceY(wx, wz) + 1, idb = 0;
-        do { y--; idb = w.getBlock(wx, y, wz); } while (y > -64 && (idb === 0 || mapColorOf(idb, 0) === 0));
+        let y = (w.mapSurfaceY ? w.mapSurfaceY(wx, wz) : w.surfaceY(wx, wz)) + 1, idb = 0;
+        do { y--; idb = w.getBlock(wx, y, wz); } while (y > 0 && (idb === 0 || mapColorOf(idb, 0) === 0));
         const col = mapColorOf(idb, w.getMeta(wx, y, wz));
         m.px[pz * 128 + px] = col * 4 + 1;
       }

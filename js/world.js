@@ -615,6 +615,20 @@ class World {
     }
     return 0;
   }
+  // 地图（小地图 / 世界地图 / 地图物品）用：实心地表上方如果还有水（海洋、湖泊、河流），
+  // 返回最上面一格水的内部 Y，让地图画出蓝色水面而不是水底的沙子/石头；没有水时等同 surfaceY。
+  mapSurfaceY(x, z) {
+    const sy = this.surfaceY(x, z);
+    let wy = -1;
+    for (let y = sy + 1, n = 0; y < HEIGHT && n < 96; y++, n++) {
+      const id = this.getBlock(x, y, z);
+      if (id === WATER) { wy = y; continue; }
+      if (!id) break;
+      const b = BLOCKS[id];
+      if (b && b.solid) break; // 水面上方被实心方块盖住（例如冰）：仍显示那个方块
+    }
+    return wy >= 0 ? wy : sy;
+  }
 
   // ---- terrain functions -----------------------------------------------------
   column(x, z) {

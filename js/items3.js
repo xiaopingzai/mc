@@ -250,10 +250,10 @@ Game.prototype.updateMap = function (m) {
       let h = 0, col = 0, depth = 0;
       const counts = {};
       for (let ix = 0; ix < s; ix++) for (let iz = 0; iz < s; iz++) {
-        let y = w.surfaceY(wx + ix, wz + iz) + 1, id = 0;
-        do { y--; id = w.getBlock(wx + ix, y, wz + iz); } while (y > -64 && (id === 0 || mapColorOf(id, 0) === 0));
+        let y = (w.mapSurfaceY ? w.mapSurfaceY(wx + ix, wz + iz) : w.surfaceY(wx + ix, wz + iz)), id = 0;
+        do { id = w.getBlock(wx + ix, y, wz + iz); if (id !== 0 && mapColorOf(id, 0) !== 0) break; y--; } while (y > 0);
         let c = mapColorOf(id, w.getMeta(wx + ix, y, wz + iz));
-        if (IS_FLUID[id] && id === WATER) { let yy = y; while (yy > -64 && IS_FLUID[w.getBlock(wx + ix, yy, wz + iz)]) { yy--; depth++; } }
+        if (IS_FLUID[id] && id === WATER) { let yy = y; while (yy > 0 && IS_FLUID[w.getBlock(wx + ix, yy, wz + iz)]) { yy--; depth++; } }
         h += y; counts[c] = (counts[c] || 0) + 1;
       }
       h /= s * s; depth /= s * s;

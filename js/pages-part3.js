@@ -21302,10 +21302,10 @@ Game.prototype.updateMap = function (m) {
       let h = 0, col = 0, depth = 0;
       const counts = {};
       for (let ix = 0; ix < s; ix++) for (let iz = 0; iz < s; iz++) {
-        let y = w.surfaceY(wx + ix, wz + iz) + 1, id = 0;
-        do { y--; id = w.getBlock(wx + ix, y, wz + iz); } while (y > -64 && (id === 0 || mapColorOf(id, 0) === 0));
+        let y = (w.mapSurfaceY ? w.mapSurfaceY(wx + ix, wz + iz) : w.surfaceY(wx + ix, wz + iz)), id = 0;
+        do { id = w.getBlock(wx + ix, y, wz + iz); if (id !== 0 && mapColorOf(id, 0) !== 0) break; y--; } while (y > 0);
         let c = mapColorOf(id, w.getMeta(wx + ix, y, wz + iz));
-        if (IS_FLUID[id] && id === WATER) { let yy = y; while (yy > -64 && IS_FLUID[w.getBlock(wx + ix, yy, wz + iz)]) { yy--; depth++; } }
+        if (IS_FLUID[id] && id === WATER) { let yy = y; while (yy > 0 && IS_FLUID[w.getBlock(wx + ix, yy, wz + iz)]) { yy--; depth++; } }
         h += y; counts[c] = (counts[c] || 0) + 1;
       }
       h /= s * s; depth /= s * s;
@@ -53539,7 +53539,7 @@ const Minimap = {
   colOf(g, wx, wz, prevH) {
     const w = g.world;
     if (!w.isLoaded(wx, wz)) return null;
-    let y = w.surfaceY(wx, wz), id = 0, meta = 0;
+    let y = (w.mapSurfaceY ? w.mapSurfaceY(wx, wz) : w.surfaceY(wx, wz)), id = 0, meta = 0;
     const nether = this.dim === 'nether';
     let guard = 0;
     do {
@@ -57606,7 +57606,7 @@ function xwDimMinY(dim, g) {
 function xwWorldKey(g) {
   const wm = g.worldMeta || {};
   const w = g.world || {};
-  return String(wm.id || '') + '|' + String(w.seed || '') + '|' + (w.gen2 ? 'g2' : 'g1');
+  return String(wm.id || '') + '|' + String(w.seed || '') + '|' + (w.gen2 ? 'g2' : 'g1') + '|t2';
 }
 
 // 多张世界地图（Xaero 风格「地图选择」）：每个维度可有多张地图，各自记录探索内容
@@ -57694,7 +57694,7 @@ const XW = {
   colOf(w, dim, wx, wz) {
     if (!w.isLoaded(wx, wz)) return null;
     const nether = dim === 'nether';
-    let y = w.surfaceY(wx, wz), id = 0, meta = 0, guard = 0;
+    let y = (w.mapSurfaceY ? w.mapSurfaceY(wx, wz) : w.surfaceY(wx, wz)), id = 0, meta = 0, guard = 0;
     do {
       id = w.getBlock(wx, y, wz); meta = w.getMeta(wx, y, wz);
       if (nether && id && typeof BLOCKS !== 'undefined' && BLOCKS[id] && BLOCKS[id].key === 'bedrock') { id = 0; y--; guard++; continue; }
